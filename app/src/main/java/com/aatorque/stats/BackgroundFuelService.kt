@@ -45,7 +45,7 @@ class BackgroundFuelService : Service() {
                 DiagnosticLog.event("PID_RECOVERY_INVENTORY", "missingActive=${missing.filter { it in active }.joinToString(";")}")
                 missing.filter { it.matches(Regex("[0-9a-fA-F]{2},0")) }.forEach { pid ->
                     if (generation == recoveryGeneration && api.isConnectedToECU)
-                        runCatching { api.getValueForPid(("01" + pid.substringBefore(\',\')).toLong(16), true) }
+                        runCatching { api.getValueForPid(("01" + pid.substringBefore(',')).toLong(16), true) }
                 }
             } catch (e: Exception) { DiagnosticLog.event("PID_RECOVERY_ERROR", e.javaClass.simpleName) }
             finally { recoveryBusy.set(false) }
