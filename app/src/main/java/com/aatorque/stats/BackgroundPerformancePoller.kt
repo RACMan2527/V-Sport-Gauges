@@ -17,6 +17,11 @@ class BackgroundPerformancePoller(
     private var startup: Job? = null
     private var active = false
 
+    fun requiredPids(): Set<String> = refresher?.data?.values?.mapNotNull { it.pid }
+        ?.filter { VirtualPid.find(it) == null }?.toSet().orEmpty()
+
+    fun isActive(): Boolean = active
+
     fun start() {
         if (active || startup != null || !PerformancePollingOwnership.shouldPollDashboardOne()) return
         startup = scope.launch {

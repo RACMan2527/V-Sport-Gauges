@@ -23,6 +23,34 @@ class BackgroundFuelService : Service() {
     private val performance by lazy { BackgroundPerformancePoller(this, torque, performanceScope) }
     private val handler = Handler(Looper.getMainLooper())
     private var lastState: String? = null
+    private val watchdog = PidAvailabilityWatchdog()
+    private val projection by lazy { androidx.car.app.connection.CarConnection(this).type }
+    private val projectionObserver = androidx.lifecycle.Observer<Int> { }
+    private val recoveryWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val recoveryBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var recoveryGeneration = 0L
+    private var requiredGaugePids = emptySet<String>()
+    private fun recoverPids(attempt: Int, missing: Set<String>) {
+        if (!recoveryBusy.compareAndSet(false, true)) return
+        val generation = recoveryGeneration
+        val api = torque.torqueService ?: run { recoveryBusy.set(false); return }
+        DiagnosticLog.event("PID_RECOVERY_ATTEMPT", "attempt=$attempt missing=${missing.joinToString(";")} method=standard_refresh")
+        if (PerformancePollingOwnership.shouldPollDashboardOne()) { performance.stop(); performance.start() }
+        recoveryWorker.execute {
+            try {
+                if (generation != recoveryGeneration || !api.isConnectedToECU) return@execute
+                // Torque AIDL documents this legacy call as requesting ECU refresh.
+                // Only standard Mode 01 PIDs with header 0 are unambiguous here.
+                val active = runCatching { api.listActivePIDs().toSet() }.getOrDefault(emptySet())
+                DiagnosticLog.event("PID_RECOVERY_INVENTORY", "missingActive=${missing.filter { it in active }.joinToString(";")}")
+                missing.filter { it.matches(Regex("[0-9a-fA-F]{2},0")) }.forEach { pid ->
+                    if (generation == recoveryGeneration && api.isConnectedToECU)
+                        runCatching { api.getValueForPid(("01" + pid.substringBefore(\',\')).toLong(16), true) }
+                }
+            } catch (e: Exception) { DiagnosticLog.event("PID_RECOVERY_ERROR", e.javaClass.simpleName) }
+            finally { recoveryBusy.set(false) }
+        }
+    }
     private var attemptedAt = 0L
     private val apl by lazy { AplController(this, torque) }
     private val engineWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -67,11 +95,27 @@ class BackgroundFuelService : Service() {
                 try { api.isConnectedToECU } catch (_: Exception) { false } -> "ECU_CONNECTED"
                 else -> "ECU_DISCONNECTED"
             }
+            if (state != lastState) {
+                recoveryGeneration++
+                watchdog.reset()
+                requiredGaugePids = emptySet()
+            }
             activateFuelIfReady(now)
             monitorEngine(state == "ECU_CONNECTED", now)
             apl.update(state == "ECU_CONNECTED")
             if (fuelOpened && state == "ECU_CONNECTED" && PerformancePollingOwnership.shouldPollDashboardOne()) performance.start()
             else performance.stop()
+            if (performance.isActive()) requiredGaugePids = performance.requiredPids()
+            if (fuelOpened && requiredGaugePids.isNotEmpty()) {
+                val engine = EngineState.state(now)
+                val required = requiredGaugePids + setOf("0c,0", "2f,0", "ff1204,0", "ff1266,0", "ff1271,0")
+                watchdog.update(now, state == "ECU_CONNECTED", engine == EngineState.State.RUNNING,
+                    engine == EngineState.State.OFF, required, { healthy ->
+                        if (projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED &&
+                            !PerformancePollingOwnership.isForeground())
+                            BackgroundSounds.play(this@BackgroundFuelService, healthy, false)
+                    }, ::recoverPids)
+            }
             BatteryStats.sample(this@BackgroundFuelService, monitoring = true,
                 ecuDisconnected = state != "ECU_CONNECTED")
             if (state != lastState) {
@@ -97,6 +141,7 @@ class BackgroundFuelService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
+        projection.observeForever(projectionObserver)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(
             "fuel_monitor", "Fuel and trip monitoring", NotificationManager.IMPORTANCE_LOW))
@@ -127,6 +172,10 @@ class BackgroundFuelService : Service() {
         return START_STICKY
     }
     override fun onDestroy() {
+        projection.removeObserver(projectionObserver)
+        recoveryGeneration++
+        recoveryWorker.shutdownNow()
+        watchdog.reset()
         BatteryStats.interrupted(this)
         handler.removeCallbacks(check)
         handler.removeCallbacks(batteryReport)

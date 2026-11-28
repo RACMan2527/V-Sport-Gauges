@@ -183,6 +183,7 @@ object PidValidator {
         }
         // Do not alter Quality, counters, or the existing Suspect Data denominator.
         recordFreshness(pid, result.updateTime, !disconnected && result.quality != Quality.SUSPECT)
+        if (!disconnected) PidAvailability.observe(pid, result.updateTime, result.quality != Quality.SUSPECT)
         when (result.quality) {
             Quality.VALID -> validCount.incrementAndGet()
             Quality.STALE -> staleCount.incrementAndGet()

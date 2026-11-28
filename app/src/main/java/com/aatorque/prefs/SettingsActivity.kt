@@ -145,12 +145,23 @@ class SettingsActivity : AppCompatActivity(),
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         menuInflater.inflate(R.menu.settings_menu, menu)
         menu?.findItem(R.id.action_apl)?.isChecked = com.aatorque.stats.AplStatus.enabled(this)
+        menu?.findItem(R.id.action_background_sounds)?.isChecked = com.aatorque.stats.BackgroundSounds.enabled(this)
         return true
     }
 
     override fun onOptionsItemSelected(item: android.view.MenuItem): Boolean {
         // Handle item selection
         return when (item.itemId) {
+            R.id.action_background_sounds -> {
+                val enabled = !com.aatorque.stats.BackgroundSounds.enabled(this)
+                com.aatorque.stats.BackgroundSounds.setEnabled(this, enabled)
+                item.isChecked = enabled
+                true
+            }
+            R.id.action_test_operational_sound, R.id.action_test_failure_sound -> {
+                com.aatorque.stats.BackgroundSounds.play(this, item.itemId == R.id.action_test_operational_sound, true)
+                true
+            }
             R.id.action_apl -> {
                 val enabled = !com.aatorque.stats.AplStatus.enabled(this)
                 com.aatorque.stats.AplStatus.setEnabled(this, enabled)

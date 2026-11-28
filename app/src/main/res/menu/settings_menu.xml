@@ -31,6 +31,9 @@
                 android:checkable="true"
                 android:checked="true"
                 app:showAsAction="never" />
+            <item android:id="@+id/action_background_sounds" android:title="Enable Background Sounds" android:checkable="true" app:showAsAction="never"/>
+            <item android:id="@+id/action_test_operational_sound" android:title="Test Operational Sound" app:showAsAction="never"/>
+            <item android:id="@+id/action_test_failure_sound" android:title="Test Failure Sound" app:showAsAction="never"/>
         </menu>
     </item>
     <item android:id="@+id/menu_data_management" android:title="Data Management" app:showAsAction="never">

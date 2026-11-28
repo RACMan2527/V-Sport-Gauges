@@ -154,7 +154,7 @@ object DiagnosticLog {
     // First occurrence is recorded immediately; repeats are coalesced.
     private data class SuspectAggregate(var count: Long, var firstMs: Long, var lastMs: Long, var detail: String)
     private val suspectAggregates = mutableMapOf<String, SuspectAggregate>()
-    private const val SUSPECT_SUMMARY_MS = 10_000L
+    private const val SUSPECT_SUMMARY_MS = 60_000L
 
     @Synchronized
     fun repeatedSuspect(pid: String, reason: String, detail: String) {
@@ -172,10 +172,10 @@ object DiagnosticLog {
     }
 
     @Synchronized
-    private fun flushSuspects() {
+    private fun flushSuspects(force: Boolean = false) {
         val now = android.os.SystemClock.elapsedRealtime()
         suspectAggregates.forEach { (key, item) ->
-            if (item.count > 0L) {
+            if (item.count > 0L && (force || now - item.firstMs >= SUSPECT_SUMMARY_MS)) {
                 event("PID_SUSPECT_SUMMARY",
                     "key=$key repeated=${item.count} durationMs=${item.lastMs - item.firstMs} last=${item.detail}")
                 item.count = 0L
@@ -187,7 +187,7 @@ object DiagnosticLog {
     fun endSession() {
         flushRecords()
         flushMinRejects()
-        flushSuspects()
+        flushSuspects(true)
         event("APP_STOP")
     }
 

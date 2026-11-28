@@ -123,6 +123,7 @@ object AppStateStore {
                     .getBoolean("all_round_gauges_large", false))
                 .put("center", center))
             .put("batteryStats", BatteryStats.snapshot(context))
+            .put("backgroundSoundsEnabled", BackgroundSounds.enabled(context))
             .put("aaContentWidthPx", prefs(context, "aa_content_area").getInt("width_px", 0))
             .put("aaContentHeightPx", prefs(context, "aa_content_area").getInt("height_px", 0))
             .put("aaContentDensityDpi", prefs(context, AaViewport.PREFS).getInt("density_dpi", 0))
@@ -226,6 +227,10 @@ object AppStateStore {
                     }
                 }
             }
+        }
+        if (json.has("backgroundSoundsEnabled")) {
+            prefs(context, BackgroundSounds.PREFS).edit().putBoolean(BackgroundSounds.ENABLED,
+                json.optBoolean("backgroundSoundsEnabled", true)).commit()
         }
         BatteryStats.restore(context, json.optJSONObject("batteryStats"))
         val sizes = json.getJSONObject("gaugeSizes")

@@ -134,7 +134,8 @@ class FuelTracker(context: Context, private var service: TorqueService) {
     }
 
     private fun readTripCounter(ts: ITorqueService, pid: String, maximum: Double,
-                                now: Long, wall: Long): TripReading? = try {
+                                now: Long, wall: Long): TripReading? {
+        val result = try {
         val value = read(ts, pid)
         val token = ts.getPIDUpdateTime(arrayOf(pid)).firstOrNull() ?: 0L
         val previous = observedCounters[pid]
@@ -150,7 +151,10 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         } else {
             TripReading(value, token).also { observedCounters[pid] = ObservedCounter(it, now) }
         }
-    } catch (_: Exception) { null }
+        } catch (_: Exception) { null }
+        PidAvailability.observe(pid, result?.token ?: 0L, result != null, now)
+        return result
+    }
 
     private fun allowedFuel(seconds: Double): Double =
         maxFuelGallonsPerHour * (seconds.coerceAtLeast(0.0) + 5.0) / 3600.0 + 0.005
