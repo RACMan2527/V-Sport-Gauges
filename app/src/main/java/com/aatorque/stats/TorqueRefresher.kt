@@ -208,6 +208,15 @@ class TorqueRefresher {
             }
             return
         }
+        val pidId = torqueData.pid ?: return
+        val unit = (PidValidator.bounds(pidId)?.unit ?: torqueData.display.unit).trim().lowercase(java.util.Locale.US)
+        val zeroAtStop = !torqueData.display.modifierEnabled && (
+            pidId in setOf("e15b07,-2138499810", "e1a236,1880094478", "221c1b,-318725782", AplPidInventory.RPM) ||
+            unit in setOf("hp", "bhp", "lb-ft", "lb·ft", "lbft", "ft-lb", "nm", "n·m", "kw"))
+        if (EngineState.stoppedForDisplay() && zeroAtStop) {
+            if (torqueData.showStoppedEngineZero()) handler.post { torqueData.sendNotifyUpdate() }
+            return
+        }
         val queried = service.runIfConnected { ts ->
             if (!ts.isConnectedToECU) {
                 markPollResult(torqueData, false)
@@ -252,6 +261,10 @@ class TorqueRefresher {
                     AplPollingGuard.observeGauge(owner, duration, usable,
                         usable && PidValidator.sourceExpired(pid, checked!!.updateTime))
                 }
+            }
+            if (EngineState.stoppedForDisplay() && zeroAtStop) {
+                if (torqueData.showStoppedEngineZero()) handler.post { torqueData.sendNotifyUpdate() }
+                return@runIfConnected
             }
             if (modifierEnabled && quality.quality != PidValidator.Quality.VALID) {
                 return@runIfConnected
