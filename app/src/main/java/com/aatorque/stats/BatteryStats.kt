@@ -72,6 +72,7 @@ object BatteryStats {
             p.edit().putLong("startElapsed", now).putLong("bootAt", boot)
                 .putInt("startLevel", level!!).putLong("startWall", System.currentTimeMillis()).putInt("sampleCount", 0).apply()
             DiagnosticLog.event("BATTERY_CYCLE_START", "level=$level")
+            if (monitoring) BackgroundSounds.play(context, healthy = true, test = false, source = "battery_cycle_start")
             AppStateStore.changed(context)
             return
         }

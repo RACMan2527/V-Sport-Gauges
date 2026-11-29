@@ -26,9 +26,9 @@ object BackgroundSounds {
         AppStateStore.changed(context)
     }
 
-    fun play(context: Context, healthy: Boolean, test: Boolean) {
+    fun play(context: Context, healthy: Boolean, test: Boolean, source: String = "pid_monitor") {
         val app = context.applicationContext
-        val detail = "healthy=$healthy test=$test"
+        val detail = "healthy=$healthy test=$test source=$source"
         fun report(kind: String, reason: String) {
             DiagnosticLog.event(kind, "$detail $reason")
             if (test) Handler(Looper.getMainLooper()).post {
