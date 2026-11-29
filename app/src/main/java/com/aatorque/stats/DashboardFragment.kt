@@ -86,7 +86,9 @@ open class DashboardFragment : AlbumArt() {
         val broken = (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
             (currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (communicationFaultActive || (EngineState.connectionKnown() && engine == EngineState.State.DISCONNECTED)))
-        val icon = HeaderStatus.select(broken, engine, AplStatus.enabled(requireContext()))
+        val stopped = EngineState.stoppedForDisplay()
+        val icon = HeaderStatus.select(broken && !stopped,
+            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()))
         val image = binding.statusIndicator
         val visible = if (icon == HeaderStatus.Icon.NONE) View.GONE else View.VISIBLE
         binding.connectionIndicatorSlot.visibility = visible
