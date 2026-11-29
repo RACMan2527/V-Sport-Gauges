@@ -247,7 +247,7 @@ object DiagnosticLog {
                 put(MediaStore.Files.FileColumns.MIME_TYPE, "text/plain")
                 put(MediaStore.Files.FileColumns.RELATIVE_PATH, logPath)
             })
-            val uri = if (savedName != null) {
+            val uri: Uri = (if (savedName != null) {
                 // Never search for the base name after a numbered file was created.
                 if (authorized) PublicDocuments.logDocument(context, savedName, false)
                     ?: PublicDocuments.logDocument(context, savedName, true)
@@ -266,7 +266,7 @@ object DiagnosticLog {
                 // A revoked grant must not create a new file in a different folder.
                 check(logPath == PublicDocuments.LOGS) { "Documents folder authorization required" }
                 createMediaFile(newName(day, 0))
-            } ?: error("Unable to resolve Documents log")
+            }) ?: error("Unable to resolve Documents log")
             val actualName = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
                 null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
                 ?: error("Unable to identify Documents log")
