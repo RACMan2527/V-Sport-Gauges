@@ -327,6 +327,15 @@ class TorqueData(var display: Display) {
         return true
     }
 
+    // Presentation only: a confirmed stopped engine must not create extrema or alarms.
+    fun showStoppedEngineZero(): Boolean {
+        if (lastData == 0.0 && hasReceivedReading) return false
+        lastData = 0.0
+        lastDataStr = (if (display.wholeNumbers) intPlaces else twoPlaces).format(0.0)
+        hasReceivedReading = true
+        return true
+    }
+
     private fun updateAlarm(field: Double) {
         if (!hasReceivedNonZero) {
             return
