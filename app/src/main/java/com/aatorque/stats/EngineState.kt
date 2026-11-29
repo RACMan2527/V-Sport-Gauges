@@ -6,6 +6,8 @@ object EngineState {
     private var connected = false
     private var known = false
     @Synchronized fun connectionKnown(): Boolean = known
+    private var confirmedStopped = false
+    @Synchronized fun stoppedForDisplay(): Boolean = confirmedStopped
     private var token = 0L
     private var rpm = 0.0
     private var runningCount = 0
@@ -15,6 +17,7 @@ object EngineState {
         known = true
         if (connected == value) return
         connected = value
+        if (value) confirmedStopped = false
         token = 0L
         runningCount = 0
         observedAt = 0L
@@ -26,6 +29,8 @@ object EngineState {
         if (token == 0L || now - observedAt + sourceAge > 5000L) runningCount = 0
         token = timestamp
         rpm = value
+        if (value == 0.0) confirmedStopped = true
+        else confirmedStopped = false
         observedAt = now
         sourceAge = wall - timestamp
         runningCount = if (value > 300.0) (runningCount + 1).coerceAtMost(2) else 0
