@@ -213,12 +213,16 @@ class TorqueRefresher {
         val zeroAtStop = !torqueData.display.modifierEnabled && (
             pidId in setOf("e15b07,-2138499810", "e1a236,1880094478", "221c1b,-318725782", AplPidInventory.RPM) ||
             unit in setOf("hp", "bhp", "lb-ft", "lb·ft", "lbft", "ft-lb", "nm", "n·m", "kw"))
-        if (EngineState.stoppedForDisplay() && zeroAtStop) {
+        if (EngineState.stoppedForDisplay() && zeroAtStop && pidId != AplPidInventory.RPM) {
             if (torqueData.showStoppedEngineZero()) handler.post { torqueData.sendNotifyUpdate() }
             return
         }
         val queried = service.runIfConnected { ts ->
             if (!ts.isConnectedToECU) {
+                if (EngineState.stoppedForDisplay() && zeroAtStop) {
+                    if (torqueData.showStoppedEngineZero()) handler.post { torqueData.sendNotifyUpdate() }
+                    return@runIfConnected
+                }
                 markPollResult(torqueData, false)
                 return@runIfConnected
             }
