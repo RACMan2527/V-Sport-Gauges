@@ -317,6 +317,7 @@ class TorqueData(var display: Display) {
                 StatisticalModifier.ROLLING_AVERAGE -> rollingAverage(converted.first, nowMs)
             }
         }
+        stoppedEngineDisplayOnly = false
         lastData = output
         lastDataStr = if (modifier != StatisticalModifier.NONE) {
             (if (display.wholeNumbers) intPlaces else twoPlaces).format(output)
@@ -328,7 +329,10 @@ class TorqueData(var display: Display) {
     }
 
     // Presentation only: a confirmed stopped engine must not create extrema or alarms.
+    @Volatile var stoppedEngineDisplayOnly = false
+        private set
     fun showStoppedEngineZero(): Boolean {
+        stoppedEngineDisplayOnly = true
         if (lastData == 0.0 && hasReceivedReading) return false
         lastData = 0.0
         lastDataStr = (if (display.wholeNumbers) intPlaces else twoPlaces).format(0.0)
