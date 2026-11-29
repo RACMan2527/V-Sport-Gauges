@@ -449,7 +449,7 @@ open class DashboardFragment : AlbumArt() {
                     )
                 } else {
                     screens.gaugesList.forEachIndexed { index, display ->
-                        if (showChartChanged || torqueRefresher.hasChanged(index, display)) {
+                        if (showChartChanged || torqueRefresher.hasChanged(index, display, screenIndex)) {
                             val clock = torqueRefresher.populateQuery(index, screenIndex, display)
                             guages[index]?.setupClock(clock)
                         }
@@ -457,7 +457,7 @@ open class DashboardFragment : AlbumArt() {
                 }
                 setupConfiguredBar(screenIndex, it)
                 screens.displaysList.forEachIndexed { index, display ->
-                    if (torqueRefresher.hasChanged(index + DISPLAY_OFFSET, display)) {
+                    if (torqueRefresher.hasChanged(index + DISPLAY_OFFSET, display, screenIndex)) {
                         val td = torqueRefresher.populateQuery(
                             index + DISPLAY_OFFSET,
                             screenIndex,
@@ -1052,7 +1052,7 @@ open class DashboardFragment : AlbumArt() {
         // The horizontal bar changes only the renderer, not PID construction.
         val configuredDisplay = barDisplay
         val barPid = configuredDisplay.pid.removePrefix("torque_")
-        val barData = if (torqueRefresher.hasChanged(7, configuredDisplay)) {
+        val barData = if (torqueRefresher.hasChanged(7, configuredDisplay, screenIndex)) {
             torqueRefresher.populateQuery(7, screenIndex, configuredDisplay)
         } else torqueRefresher.data[7]!!
         barData.allowInitialZeroUpdates = true

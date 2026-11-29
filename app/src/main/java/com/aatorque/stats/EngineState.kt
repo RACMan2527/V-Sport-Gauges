@@ -30,6 +30,8 @@ object EngineState {
         sourceAge = wall - timestamp
         runningCount = if (value > 300.0) (runningCount + 1).coerceAtMost(2) else 0
     }
+    @Synchronized fun hasFreshRpm(now: Long): Boolean =
+        connected && token != 0L && now - observedAt + sourceAge <= 2500L
     @Synchronized fun state(now: Long = android.os.SystemClock.elapsedRealtime()): State {
         if (!connected) return State.DISCONNECTED
         if (token == 0L || now - observedAt + sourceAge > 5000L) return State.UNKNOWN

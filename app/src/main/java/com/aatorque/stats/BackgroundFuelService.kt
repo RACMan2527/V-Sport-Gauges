@@ -60,7 +60,7 @@ class BackgroundFuelService : Service() {
     private fun monitorEngine(connected: Boolean, now: Long) {
         EngineState.connection(connected)
         if (!connected) { engineConnectionGeneration++; return }
-        if (FuelMonitor.active() || now - lastEnginePoll < 2000L || !engineBusy.compareAndSet(false, true)) return
+        if ((FuelMonitor.active() && EngineState.hasFreshRpm(now)) || now - lastEnginePoll < 2000L || !engineBusy.compareAndSet(false, true)) return
         lastEnginePoll = now
         val generation = engineConnectionGeneration
         engineWorker.execute {

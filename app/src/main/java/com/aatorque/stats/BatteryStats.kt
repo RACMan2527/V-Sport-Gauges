@@ -82,16 +82,17 @@ object BatteryStats {
             return
         }
         // Keep the original baseline across samples and app restarts.
-        // A qualified longer observation may improve the retained result.
+        // The newest qualified observation replaces the retained result.
         qualify(context, p, now - startAt, p.getInt("startLevel", level),
             level, p.getLong("startWall", 0L))
     }
 
     private fun qualify(context: Context, p: android.content.SharedPreferences,
                         elapsed: Long, start: Int, end: Int, startWall: Long) {
-        if (elapsed < 2L * HOUR_MS || startWall <= 0L || end > start) return
-        // Prefer longer stable intervals, including overnight observations.
-        if (elapsed <= p.getLong("lastElapsed", -1L)) return
+        if (elapsed < 4L * HOUR_MS || startWall <= 0L || end > start) return
+        // Prefer the newest cycle; extend an already qualified cycle only forward.
+        val previousStart = p.getLong("lastStartWall", 0L)
+        if (startWall < previousStart || (startWall == previousStart && elapsed <= p.getLong("lastElapsed", -1L))) return
         p.edit().putLong("lastMinutes", elapsed / 60_000L)
             .putInt("lastStart", start).putInt("lastEnd", end)
             .putLong("lastElapsed", elapsed).putLong("lastStartWall", startWall)

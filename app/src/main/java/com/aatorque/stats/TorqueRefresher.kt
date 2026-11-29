@@ -32,6 +32,7 @@ class TorqueRefresher {
         if (updateMs <= 0L || updateMs > nowMs) null else nowMs - updateMs
     private val minSequence = java.util.concurrent.atomic.AtomicLong()
     private var activeScreen: Int? = null
+    private val slotScreens = HashMap<Int, Int>()
     private val pendingMinimums = ConcurrentHashMap<TorqueData, PendingMinimum>()
     val handler = Handler(Looper.getMainLooper())
     @Volatile private var pollingEnabled = false
@@ -149,6 +150,7 @@ class TorqueRefresher {
         }[pos] = torqueData
         // Cached gauges retain their statistical samples until a fresh source update.
         data[pos] = torqueData
+        slotScreens[pos] = screen
         Timber.i("Setting query: $query for pos $pos on screen $screen")
         return torqueData
     }
@@ -169,7 +171,7 @@ class TorqueRefresher {
                 foundValid = true
                 if (torqueData.refreshTimer == null) {
                     Timber.i("Scheduled item in position $index with $refreshOffset delay")
-                    doRefresh(service, torqueData)
+                    // The scheduled task must survive initial connection/API failures.
                     torqueData.refreshTimer = executor.scheduleWithFixedDelay({
                         try {
                             doRefresh(service, torqueData)
@@ -207,6 +209,10 @@ class TorqueRefresher {
             return
         }
         val queried = service.runIfConnected { ts ->
+            if (!ts.isConnectedToECU) {
+                markPollResult(torqueData, false)
+                return@runIfConnected
+            }
             // ECU connectivity is independent of the configured PID's value,
             // conversion, modifier warm-up, and validation outcome.
             if (ts.isConnectedToECU && conWatcher.value != ConnectStatus.CONNECTED) {
@@ -318,7 +324,14 @@ class TorqueRefresher {
      * RPM is checked only at the beginning and end of the window.
      */
     private fun validateMinimumIfNeeded(service: TorqueService, gauge: TorqueData, candidate: Double) {
-        if (!pollingEnabled || gauge.modifierWindowIncomplete || EngineState.state() != EngineState.State.RUNNING) return
+        if (!pollingEnabled || gauge.modifierWindowIncomplete) return
+        val engine = EngineState.state()
+        if (engine == EngineState.State.OFF) {
+            if (DailyPeakStore.isNewMinimum(appContext, gauge.display, candidate))
+                DiagnosticLog.recordChange("MIN_BLOCKED", "${activeScreen}:${gauge.display.pid}", null, candidate, gauge.display.label, "reason=engine_off dashboard=$activeScreen")
+            return
+        }
+        // UNKNOWN or disconnected global state must not prevent direct RPM validation.
         synchronized(pendingMinimums) {
             // Existing windows consume only readings from this gauge's normal PID polling.
             val existing = pendingMinimums[gauge]
@@ -483,13 +496,13 @@ class TorqueRefresher {
         }
     }
 
-    fun hasChanged(idx: Int, otherScreen: Display?): Boolean {
-        if (!data.containsKey(idx)) return true
+    fun hasChanged(idx: Int, otherScreen: Display?, screen: Int? = null): Boolean {
+        if (!data.containsKey(idx) || (screen != null && slotScreens[idx] != screen)) return true
         return data[idx]?.display?.equals(otherScreen) != true
     }
 
     fun updateIfNeeded(pos: Int, screen: Int, query: Display): TorqueData {
-        return if (hasChanged(pos, query)) {
+        return if (hasChanged(pos, query, screen)) {
             populateQuery(pos, screen, query)
         } else {
             data[pos]!!
