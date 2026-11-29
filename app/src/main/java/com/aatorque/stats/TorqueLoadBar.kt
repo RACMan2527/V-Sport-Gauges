@@ -102,7 +102,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
     private fun recordAllTimePeak(data: TorqueData) {
         val value = data.lastData
         val display = allTimeDisplay ?: return
-        if (data.stoppedEngineDisplayOnly || !data.hasReceivedReading || !value.isFinite() || display.pid.isBlank() || data.modifierWindowIncomplete) return
+        if (!data.hasReceivedReading || !value.isFinite() || display.pid.isBlank() || data.modifierWindowIncomplete) return
         val saved = AllTimePeakStore.get(requireContext(), display)
         if (saved == null || value > saved) {
             AllTimePeakStore.set(requireContext(), display, value)
