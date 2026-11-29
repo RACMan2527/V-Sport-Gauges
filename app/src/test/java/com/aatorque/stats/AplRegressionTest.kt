@@ -87,13 +87,32 @@ class AplRegressionTest {
             }
             val first = PidSampleCache.snapshot(session).getValue(pid)
             assertEquals(600L, first.sourceIntervalMs)
-            assertEquals(800L, first.freshnessLimitMs)
-            PidSampleCache.publish(session, pid, 70.0, epoch + 1800L, q, 2800L, epoch + 2800L)
+            assertEquals(1000L, first.freshnessLimitMs)
+            PidSampleCache.publish(session, pid, 70.0, epoch + 1800L, q, 2900L, epoch + 2900L)
             val repeat = PidSampleCache.snapshot(session).getValue(pid)
-            assertEquals(1000L, repeat.ageMs(2800L))
-            assertEquals(800L, repeat.freshnessLimitMs)
-            assertTrue(repeat.ageMs(2800L)!! > repeat.freshnessLimitMs)
+            assertEquals(1100L, repeat.ageMs(2900L))
+            assertEquals(1000L, repeat.freshnessLimitMs)
+            assertTrue(repeat.ageMs(2900L)!! > repeat.freshnessLimitMs)
         } finally { PidSampleCache.endSession(session) }
+    }
+
+    @Test fun guardKeepsTriggerAcquisitionDuringBaselineAndOwnerRebase() {
+        AplPollingGuard.start(0L)
+        try {
+            val initial = AplPollingGuard.decide(0L)
+            assertTrue(initial.allowed)
+            assertFalse(initial.batch)
+            assertEquals("baseline", initial.reason)
+            repeat(30) { AplPollingGuard.observeGauge("background", 10L, true, false) }
+            AplPollingGuard.decide(10000L)
+            repeat(30) { AplPollingGuard.observeGauge("foreground", 10L, true, false) }
+            val rebase = AplPollingGuard.decide(20000L)
+            assertTrue(rebase.allowed)
+            assertFalse(rebase.batch)
+            assertEquals("baseline", rebase.reason)
+            repeat(30) { AplPollingGuard.observeGauge("foreground", 10L, true, false) }
+            assertEquals("normal", AplPollingGuard.decide(30000L).reason)
+        } finally { AplPollingGuard.stop() }
     }
 
     @Test fun regularGaugeLeaseExpiresAfterHandoff() {

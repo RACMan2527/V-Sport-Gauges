@@ -119,7 +119,7 @@ class AplAcquisition(private val torque: TorqueService) {
         val optional = due.filter { it !in AplPidInventory.triggerIds }
             .sortedBy { lastAttempt[it] ?: Long.MIN_VALUE }
         val optionalPeriod = if (decision.batch) 200L else 1000L
-        if (optional.isNotEmpty() && now - optionalAt >= optionalPeriod) {
+        if (decision.reason != "baseline" && optional.isNotEmpty() && now - optionalAt >= optionalPeriod) {
             selected.addAll(optional.take(if (decision.batch) 2 else 1))
             optionalAt = now
         }

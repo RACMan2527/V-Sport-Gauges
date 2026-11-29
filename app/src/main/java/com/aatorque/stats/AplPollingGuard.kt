@@ -85,7 +85,8 @@ object AplPollingGuard {
         }
         val decision = when {
             level == 2 -> Decision(false, false, "suspended")
-            now < nextAllowed -> Decision(false, false, if (baseline == null) "baseline" else "backoff")
+            now < nextAllowed && baseline == null && level == 0 -> Decision(true, false, "baseline")
+            now < nextAllowed -> Decision(false, false, "backoff")
             level == 1 || baseline == null -> Decision(true, false, "reduced")
             else -> Decision(true, true, "normal")
         }

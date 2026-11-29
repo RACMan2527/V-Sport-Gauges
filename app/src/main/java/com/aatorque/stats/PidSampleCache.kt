@@ -67,7 +67,7 @@ object PidSampleCache {
     }
     fun triggerAgeLimit(pid: String, interval: Long?): Long {
         if (pid !in AplPidInventory.triggerIds) return AplPidInventory.maxAgeMs(pid)
-        return if (interval == null) 400L else (interval + 200L).coerceIn(400L, 2000L)
+        return if (interval == null) 400L else (interval + 400L).coerceIn(400L, 2000L)
     }
     fun drainMetrics(generation: Long, now: Long, elapsed: Long): List<String> = synchronized(lock) {
         if (active != generation) return@synchronized emptyList()

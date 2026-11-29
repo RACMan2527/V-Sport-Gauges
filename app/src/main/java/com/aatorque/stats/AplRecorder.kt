@@ -93,7 +93,7 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         ticks++
         val row = Row(now, System.currentTimeMillis(), PidSampleCache.snapshot(generation))
         val signal = if (triggerVerified(generation)) input(row) else null
-        // Only trigger inputs require 400 ms freshness. Optional telemetry may have
+        // Trigger inputs use bounded adaptive freshness. Optional telemetry may have
         // slower native update rates (GPS/gear), and is quality-tagged in every CSV row.
         val bufferReady = ring.size == 50 && now - ring.first().elapsedMs >= 9_500L
         val ready = bufferReady && signal != null
@@ -143,8 +143,12 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
             else -> State.ARMED
         }
         if (nextState != state) {
-            if (state == State.RECORDING || nextState == State.RECORDING || nextState == State.SAVED)
-                DiagnosticLog.event("APL_STATE", "old=$state new=$nextState reason=$readinessReason")
+            val triggerDetails = AplPidInventory.requirements.filter { it.id in AplPidInventory.triggerIds }
+                .joinToString(" ") { pid ->
+                    val sample = row.samples[pid.id]
+                    "${pid.key}AgeMs=${sample?.ageMs(now)} ${pid.key}LimitMs=${sample?.freshnessLimitMs} ${pid.key}Quality=${sample?.quality}"
+                }
+            DiagnosticLog.event("APL_STATE", "old=$state new=$nextState reason=$readinessReason guard=${AplStatus.acquisitionStats()?.mode} buffer=${ring.size} $triggerDetails")
             state = nextState
         }
     }
