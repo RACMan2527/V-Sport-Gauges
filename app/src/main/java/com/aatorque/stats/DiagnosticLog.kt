@@ -19,12 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Append-only diagnostics in the selected Documents folder's Logs subfolder. No disk I/O on PID polling threads.
- * Android 10+ uses MediaStore; older Android uses public Documents.
+ * Android 10+ uses the authorized folder or MediaStore before authorization.
  */
 object DiagnosticLog {
     private const val PREFIX = "V-Sport-Gauges-"
-    private const val MAX_BYTES = 5L * 1024 * 1024
-    private const val KEEP_FILES = 8
+    private const val KEEP_DAYS = 8
     private const val MAX_PENDING = 512
     private val pending = AtomicInteger()
     private val eventSequence = java.util.concurrent.atomic.AtomicLong()
@@ -36,10 +35,9 @@ object DiagnosticLog {
     @Volatile private var app: Context? = null
     private var currentUri: Uri? = null
     private var currentLogPath: String? = null
+    private var currentAuthorized = false
     private var currentFile: File? = null
-    private var bytesWritten = 0L
     private var currentDay: String? = null
-    private var currentPart = 0
 
     fun initialize(context: Context) {
         app = context.applicationContext
@@ -208,9 +206,10 @@ object DiagnosticLog {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     writeMediaStore(context, line, day)
                 } else {
-                    writeLegacy(line, day)
+                    writeLegacy(context, line, day)
                 }
             } catch (e: Exception) {
+                currentUri = null
                 Log.w("V-Sport-Diagnostic-Log", "Log write failed: ${e.message}")
             } finally {
                 pending.decrementAndGet()
@@ -222,52 +221,70 @@ object DiagnosticLog {
     private fun writeMediaStore(context: Context, line: String, day: String) {
         val resolver = context.contentResolver
         val bytes = line.toByteArray(Charsets.UTF_8)
-        val logPath = PublicDocuments.selectedRoot(context) + "Logs/"
-        if (currentLogPath != logPath) {
+        val logPath = PublicDocuments.rememberedRoot(context) + "Logs/"
+        val authorized = PublicDocuments.hasFolderAccess(context)
+        if (currentLogPath != logPath || currentAuthorized != authorized) {
+            currentAuthorized = authorized
             currentLogPath = logPath
             currentUri = null
             currentDay = null
         }
-        if (currentDay != day || currentUri == null || bytesWritten + bytes.size > MAX_BYTES) {
-            if (currentDay != day) {
-                currentDay = day
-                currentPart = 0
-            } else if (currentUri != null) {
-                currentPart++
-            }
+        if (currentDay != day || currentUri == null) {
+            val prefs = context.getSharedPreferences("diagnostic_log_identity", Context.MODE_PRIVATE)
+            val key = "${BuildConfig.VERSION_CODE}|$logPath|$day"
+            val savedName = prefs.getString("$key.name", null)
+            val savedUri = prefs.getString("$key.uri", null)?.let(Uri::parse)
             val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            while (true) {
-                val name = newName(day, currentPart)
-                var existingUri: Uri? = null
-                var existingBytes = 0L
-                resolver.query(collection,
-                    arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.SIZE),
-                    "${MediaStore.Files.FileColumns.RELATIVE_PATH}=? AND ${MediaStore.Files.FileColumns.DISPLAY_NAME}=?",
-                    arrayOf(logPath, name), null
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        existingUri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
-                        existingBytes = cursor.getLong(1).coerceAtLeast(0L)
+            fun mediaFile(name: String): Uri? = resolver.query(collection,
+                arrayOf(MediaStore.Files.FileColumns._ID),
+                "${MediaStore.Files.FileColumns.RELATIVE_PATH}=? AND ${MediaStore.Files.FileColumns.DISPLAY_NAME}=?",
+                arrayOf(logPath, name), null)?.use { cursor ->
+                if (cursor.moveToFirst()) android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
+                else null
+            }
+            fun createMediaFile(name: String): Uri? = resolver.insert(collection, ContentValues().apply {
+                put(MediaStore.Files.FileColumns.DISPLAY_NAME, name)
+                put(MediaStore.Files.FileColumns.MIME_TYPE, "text/plain")
+                put(MediaStore.Files.FileColumns.RELATIVE_PATH, logPath)
+            })
+            val uri = if (savedName != null) {
+                // Never search for the base name after a numbered file was created.
+                if (authorized) PublicDocuments.logDocument(context, savedName, false)
+                    ?: PublicDocuments.logDocument(context, savedName, true)
+                else mediaFile(savedName)
+                    ?: savedUri?.takeIf { candidate ->
+                        resolver.query(candidate, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null, null, null)?.use { it.moveToFirst() && it.getString(0) == savedName } == true
                     }
+                    ?: error("Active log requires Documents folder authorization")
+            } else if (authorized) {
+                var part = 0
+                while (PublicDocuments.logDocument(context, newName(day, part), false) != null) part++
+                PublicDocuments.logDocument(context, newName(day, part), true)
+            } else {
+                // Before the first grant, MediaStore allocates the actual unique name.
+                // A revoked grant must not create a new file in a different folder.
+                check(logPath == PublicDocuments.LOGS) { "Documents folder authorization required" }
+                createMediaFile(newName(day, 0))
+            } ?: error("Unable to resolve Documents log")
+            val actualName = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                ?: error("Unable to identify Documents log")
+            val edit = prefs.edit().putString("$key.name", actualName)
+            if (!authorized) edit.putString("$key.uri", uri.toString())
+            check(edit.commit())
+            currentUri = uri
+            currentDay = day
+            if (savedName == null || authorized) {
+                runCatching {
+                    if (authorized) PublicDocuments.trimLogs(context, KEEP_DAYS)
+                    else trimMediaStore(context, logPath)
                 }
-                if (existingUri != null && existingBytes + bytes.size > MAX_BYTES) {
-                    currentPart++
-                    continue
-                }
-                currentUri = existingUri ?: resolver.insert(collection, ContentValues().apply {
-                    put(MediaStore.Files.FileColumns.DISPLAY_NAME, name)
-                    put(MediaStore.Files.FileColumns.MIME_TYPE, "text/plain")
-                    put(MediaStore.Files.FileColumns.RELATIVE_PATH, logPath)
-                }) ?: throw IllegalStateException("Unable to create Documents log")
-                bytesWritten = existingBytes
-                if (existingUri == null) trimMediaStore(context, logPath)
-                break
             }
         }
         resolver.openOutputStream(currentUri!!, "wa")?.use {
             it.write(bytes)
             it.flush()
-            bytesWritten += bytes.size
         } ?: throw IllegalStateException("Unable to append Documents log")
     }
 
@@ -283,45 +300,41 @@ object DiagnosticLog {
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1)
-                if (name.startsWith(PREFIX) && name.endsWith(".log")) {
+                if (name.startsWith(PREFIX) && name.endsWith(".log") &&
+                    name.removePrefix(PREFIX).take(8).let { it.length == 8 && it.all(Char::isDigit) }) {
                     entries.add(name to android.content.ContentUris.withAppendedId(collection, cursor.getLong(0)))
                 }
             }
         }
-        entries.sortedBy { it.first }.dropLast(KEEP_FILES).forEach { (_, uri) ->
+        val days = entries.map { it.first.removePrefix(PREFIX).take(8) }.distinct().sorted().takeLast(KEEP_DAYS).toSet()
+        entries.filter { it.first.removePrefix(PREFIX).take(8) !in days }.forEach { (_, uri) ->
             try { resolver.delete(uri, null, null) } catch (_: Exception) { }
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun writeLegacy(line: String, day: String) {
+    private fun writeLegacy(context: Context, line: String, day: String) {
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "V-Sport Gauges/Logs")
         if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Documents unavailable")
-        val bytes = line.toByteArray(Charsets.UTF_8).size
-        if (currentDay != day) {
+        if (currentDay != day || currentFile == null) {
             currentDay = day
-            currentPart = 0
-            currentFile = null
-        }
-        if (currentFile == null || bytesWritten + bytes > MAX_BYTES) {
-            if (currentFile != null) currentPart++
-            while (true) {
-                val candidate = File(dir, newName(day, currentPart))
-                if (!candidate.exists() || candidate.length() + bytes <= MAX_BYTES) {
-                    currentFile = candidate
-                    bytesWritten = candidate.length()
-                    break
-                }
-                currentPart++
+            val prefs = context.getSharedPreferences("diagnostic_log_identity", Context.MODE_PRIVATE)
+            val key = "${BuildConfig.VERSION_CODE}|legacy|$day.name"
+            var name = prefs.getString(key, null)
+            if (name == null) {
+                var part = 0
+                while (File(dir, newName(day, part)).exists()) part++
+                name = newName(day, part)
+                check(prefs.edit().putString(key, name).commit())
             }
-            dir.listFiles()?.filter {
-                it.name.startsWith(PREFIX) && it.name.endsWith(".log")
-            }?.sortedBy { it.name }?.dropLast(KEEP_FILES)?.forEach { it.delete() }
+            currentFile = File(dir, name!!)
+            val logs = dir.listFiles()?.filter { it.name.startsWith(PREFIX) && it.name.endsWith(".log") }.orEmpty()
+            val days = (logs.map { it.name.removePrefix(PREFIX).take(8) } + day).distinct().sorted().takeLast(KEEP_DAYS).toSet()
+            logs.filter { it.name.removePrefix(PREFIX).take(8) !in days }.forEach { it.delete() }
         }
         currentFile!!.appendText(line)
-        bytesWritten += bytes
     }
 
     private fun newName(day: String, part: Int): String =
-        "$PREFIX$day${if (part == 0) "" else "-part$part"}.log"
+        "$PREFIX$day${if (part == 0) "" else " ($part)"}.log"
 }

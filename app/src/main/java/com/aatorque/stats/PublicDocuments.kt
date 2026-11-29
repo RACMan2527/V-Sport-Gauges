@@ -31,6 +31,11 @@ object PublicDocuments {
     /** Actual selected Documents path; ROOT remains the logical SAF path prefix. */
     fun selectedRoot(context: Context): String {
         if (!hasFolderAccess(context)) return ROOT
+        return rememberedRoot(context)
+    }
+
+    // Diagnostic logging must not silently switch directories when a grant is lost.
+    fun rememberedRoot(context: Context): String {
         val saved = context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
             .getString(FOLDER_URI, null) ?: return ROOT
         return android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(saved))
@@ -94,6 +99,36 @@ object PublicDocuments {
                 parent, mime, name)
                 ?: throw IllegalStateException("Cannot create $name")
             else null
+    }
+
+    fun logDocument(context: Context, name: String, create: Boolean): Uri? =
+        folderDocument(context, LOGS, name, "application/octet-stream", create)
+
+    fun trimLogs(context: Context, keepDays: Int) {
+        val directory = folderDocument(context, ROOT, "Logs",
+            android.provider.DocumentsContract.Document.MIME_TYPE_DIR, false) ?: return
+        val saved = context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
+            .getString(FOLDER_URI, null) ?: return
+        val tree = Uri.parse(saved)
+        val resolver = context.contentResolver
+        val contract = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree, android.provider.DocumentsContract.getDocumentId(directory))
+        val entries = mutableListOf<Pair<String, Uri>>()
+        resolver.query(contract, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1)
+                val day = name.removePrefix("V-Sport-Gauges-").take(8)
+                if (name.startsWith("V-Sport-Gauges-") && name.endsWith(".log") &&
+                    day.length == 8 && day.all { it.isDigit() }) {
+                    entries.add(day to android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0)))
+                }
+            }
+        }
+        val retained = entries.map { it.first }.distinct().sorted().takeLast(keepDays).toSet()
+        entries.filter { it.first !in retained }.forEach { (_, uri) ->
+            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, uri) }
+        }
     }
 
     fun readExisting(context: Context, folder: String, name: String): ByteArray? {
