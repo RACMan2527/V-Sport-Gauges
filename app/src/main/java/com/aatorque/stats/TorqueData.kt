@@ -274,7 +274,7 @@ class TorqueData(var display: Display) {
     // Accept only finite raw and converted readings. Rejected samples leave the
     // last valid display value, min/max, and alarm state unchanged.
     fun updateReading(value: Double): Boolean {
-        if (!value.isFinite()) {
+        if (!value.isFinite() || kotlin.math.abs(value) >= Float.MAX_VALUE.toDouble()) {
             Timber.w("Rejected non-finite PID reading $value for ${display.label}")
             return false
         }
@@ -286,14 +286,11 @@ class TorqueData(var display: Display) {
             return false
         }
 
-        // Reject shutdown sentinels and readings beyond 200% of the configured
-        // display range before updating the gauge, session extrema, or peaks.
+        // Dial geometry is not PID metadata. Preserve real readings outside
+        // the chosen display range; reject explicit sentinel values.
         val reading = converted.first
-        val upperLimit = display.maxValue * 2.0
-        // Negative readings remain valid; the gauge itself clamps them to its
-        // display minimum, as it did before this shutdown-spike guard.
         if (reading == Int.MAX_VALUE.toDouble() || reading == Int.MIN_VALUE.toDouble() ||
-            (modifier == StatisticalModifier.NONE && upperLimit.isFinite() && reading > upperLimit)) {
+            kotlin.math.abs(reading) >= Float.MAX_VALUE.toDouble()) {
             return false
         }
 
