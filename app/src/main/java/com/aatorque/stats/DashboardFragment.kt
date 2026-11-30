@@ -1545,14 +1545,21 @@ open class DashboardFragment : AlbumArt() {
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         val overlay = FrameLayout(context).apply {
             setBackgroundColor(overlayDimColor)
+            setPadding(0, dp(2), 0, dp(2))
             // Gauges can have their own Z elevation; keep the modal above them.
             elevation = dp(100).toFloat()
             isClickable = true
             setOnClickListener { quickBack() }
         }
+        val compactApl = quickPage == "apl"
+        val panelVerticalPadding = when (quickPage) {
+            "main" -> 7
+            "apl" -> 8
+            else -> 12
+        }
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setPadding(dp(18), dp(panelVerticalPadding), dp(18), dp(panelVerticalPadding))
             background = GradientDrawable().apply {
                 setColor(Color.rgb(32, 37, 44))
                 cornerRadius = dp(12).toFloat()
@@ -1566,7 +1573,8 @@ open class DashboardFragment : AlbumArt() {
                 textSize = 17f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(9), dp(14), dp(9))
+                val verticalPadding = if (compactApl) 6 else 9
+                setPadding(dp(14), dp(verticalPadding), dp(14), dp(verticalPadding))
                 background = GradientDrawable().apply {
                     setColor(if (selected) Color.rgb(57, 85, 115) else Color.rgb(40, 46, 54))
                     cornerRadius = dp(5).toFloat()
@@ -1574,7 +1582,7 @@ open class DashboardFragment : AlbumArt() {
                 isClickable = true
                 setOnClickListener { quickTouch(); action() }
             }
-            panel.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            panel.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (compactApl) 2 else 4) })
             if (selected) selectedView = view
         }
         val heading = when (quickPage) {
@@ -1603,7 +1611,7 @@ open class DashboardFragment : AlbumArt() {
                 val qualification = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(10), dp(4), dp(10), dp(2))
+                    setPadding(dp(10), dp(2), dp(10), dp(1))
                 }
                 qualification.addView(TextView(context).apply {
                     text = "Qualified buffer"
@@ -1616,10 +1624,10 @@ open class DashboardFragment : AlbumArt() {
                 }
                 panel.addView(qualification)
                 aplBufferBar = DiagnosticBar(context).also { bar ->
-                    panel.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply { setMargins(dp(10), 0, dp(10), dp(6)) })
+                    panel.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply { setMargins(dp(10), 0, dp(10), dp(3)) })
                 }
                 updateAplBar()
-                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
+                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(3), dp(10), dp(3)); setLineSpacing(dp(1).toFloat(), 1f); text = aplStyledSummary() }
                 aplLiveText = stats
                 panel.addView(stats)
                 row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
