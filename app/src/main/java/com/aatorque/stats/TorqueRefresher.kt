@@ -71,6 +71,16 @@ class TorqueRefresher {
         diagLastResponseMs.get(), diagLastSuccessAtMs.get(), PidValidator.snapshot()
     )
 
+    private fun ecuUnavailable(service: TorqueService): Boolean =
+        !runCatching { service.torqueService?.isConnectedToECU == true }.getOrDefault(false)
+
+    private fun suspendPhysicalPolling() {
+        clearPeaks("ecu_disconnected")
+        cancelPendingMinimums()
+        failedPolls.clear()
+        commFaultState.value = false
+    }
+
     private fun markPollResult(gauge: TorqueData, successful: Boolean) {
         if (!pollingEnabled) return
         if (successful) {
@@ -189,7 +199,8 @@ class TorqueRefresher {
                             doRefresh(service, torqueData)
                         } catch (e: Exception) {
                             Timber.e("Refresh failed in pos $index", e)
-                            markPollResult(torqueData, false)
+                            if (ecuUnavailable(service)) suspendPhysicalPolling()
+                            else markPollResult(torqueData, false)
                         }
                     }, refreshOffset, period, TimeUnit.MILLISECONDS)
                 }
@@ -220,7 +231,12 @@ class TorqueRefresher {
             }
             return
         }
+        if (!pollingEnabled) return
         val queried = service.runIfConnected { ts ->
+            if (!ts.isConnectedToECU) {
+                suspendPhysicalPolling()
+                return@runIfConnected
+            }
             // ECU connectivity is independent of the configured PID's value,
             // conversion, modifier warm-up, and validation outcome.
             if (ts.isConnectedToECU && conWatcher.value != ConnectStatus.CONNECTED) {
@@ -237,6 +253,10 @@ class TorqueRefresher {
                 val raw = try {
                     ts.getPIDValuesAsDouble(arrayOf(pid))[0]
                 } catch (e: ArrayIndexOutOfBoundsException) {
+                    if (!ts.isConnectedToECU) {
+                        suspendPhysicalPolling()
+                        return@runIfConnected
+                    }
                     Timber.e("Torque returned invalid data for $pid")
                     clearPeak(torqueData, "missing_response")
                     markPollResult(torqueData, false)
@@ -245,8 +265,16 @@ class TorqueRefresher {
                 } finally {
                     diagLastResponseMs.set(android.os.SystemClock.elapsedRealtime() - requestStarted)
                 }
+                if (!pollingEnabled || activeService !== service || !ts.isConnectedToECU) {
+                    if (!ts.isConnectedToECU) suspendPhysicalPolling()
+                    return@runIfConnected
+                }
                 val checked = PidValidator.inspect(ts, pid, raw,
                     consumer = if (modifierEnabled) "modifier-${System.identityHashCode(torqueData)}" else "gauges")
+                if (!ts.isConnectedToECU || !pollingEnabled || activeService !== service) {
+                    if (!ts.isConnectedToECU) suspendPhysicalPolling()
+                    return@runIfConnected
+                }
                 if (pid == AplPidInventory.RPM && checked.quality != PidValidator.Quality.SUSPECT)
                     EngineState.observe(raw, checked.updateTime, android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 requestQuality = checked
@@ -348,10 +376,7 @@ class TorqueRefresher {
                 }
             }
         }
-        if (!queried) {
-            clearPeak(torqueData, "disconnected")
-            markPollResult(torqueData, false)
-        }
+        if (!queried) suspendPhysicalPolling()
     }
 
     /**
@@ -360,7 +385,11 @@ class TorqueRefresher {
      * RPM is checked only at the beginning and end of the window.
      */
     private fun validateMinimumIfNeeded(service: TorqueService, gauge: TorqueData, candidate: Double) {
-        if (!pollingEnabled || gauge.modifierWindowIncomplete) return
+        if (!pollingEnabled || gauge.modifierWindowIncomplete || ecuUnavailable(service)) return
+        if (EngineState.minimumBlocked()) {
+            cancelPendingMinimums()
+            return
+        }
         val engine = EngineState.state()
         if (engine == EngineState.State.OFF) {
             if (DailyPeakStore.isNewMinimum(appContext, gauge.display, candidate))
@@ -400,6 +429,7 @@ class TorqueRefresher {
                         val deadline = android.os.SystemClock.elapsedRealtime() + 1000L
                         var initialAgeMs: Long? = null
                         do {
+                            if (!ts.isConnectedToECU || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
                             val aplGeneration = PidSampleCache.generation()
                             val aplRpmStarted = android.os.SystemClock.elapsedRealtime()
                             PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "minimum", aplRpmStarted)
@@ -455,6 +485,7 @@ class TorqueRefresher {
                                         var finalUpdate = 0L
                                         var finalAgeMs: Long? = null
                                         do {
+                                            if (!ts.isConnectedToECU || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
                                             val aplGeneration = PidSampleCache.generation()
                             val aplRpmStarted = android.os.SystemClock.elapsedRealtime()
                             PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "minimum", aplRpmStarted)

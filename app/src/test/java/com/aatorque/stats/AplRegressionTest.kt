@@ -135,13 +135,33 @@ class AplRegressionTest {
         try {
             assertEquals(EngineState.State.UNKNOWN, EngineState.state(0))
             EngineState.observe(0.0, epoch, 0, epoch)
-            assertEquals(EngineState.State.OFF, EngineState.state(0))
+            assertEquals(EngineState.State.UNKNOWN, EngineState.state(0))
+            EngineState.observe(0.0, epoch + 500, 500, epoch + 500)
+            assertEquals(EngineState.State.OFF, EngineState.state(500))
             EngineState.observe(600.0, epoch + 1000, 1000, epoch + 1000)
             assertEquals(EngineState.State.UNKNOWN, EngineState.state(1000))
             EngineState.observe(600.0, epoch + 1500, 1500, epoch + 1500)
             assertEquals(EngineState.State.RUNNING, EngineState.state(1500))
             EngineState.observe(600.0, epoch + 1500, 7000, epoch + 7000)
-            assertEquals(EngineState.State.UNKNOWN, EngineState.state(7000))
+            assertEquals(EngineState.State.OFF, EngineState.state(7000))
+            assertEquals("OFF_INFERRED", EngineState.stopReason())
+            assertEquals(false, EngineState.hasFreshRpm(7000))
+            EngineState.observe(650.0, epoch + 7500, 7500, epoch + 7500)
+            assertEquals(EngineState.State.UNKNOWN, EngineState.state(7500))
+            EngineState.observe(650.0, epoch + 8000, 8000, epoch + 8000)
+            assertEquals(EngineState.State.RUNNING, EngineState.state(8000))
+        } finally { EngineState.connection(false) }
+    }
+
+    @Test fun frozenHighRpmIsNotShutdown() {
+        val epoch = 1_800_000_000_000L
+        EngineState.connection(false)
+        EngineState.connection(true)
+        try {
+            EngineState.observe(1200.0, epoch, 0, epoch)
+            EngineState.observe(1200.0, epoch + 500, 500, epoch + 500)
+            EngineState.observe(1200.0, epoch + 500, 6000, epoch + 6000)
+            assertEquals(EngineState.State.UNKNOWN, EngineState.state(6000))
         } finally { EngineState.connection(false) }
     }
 

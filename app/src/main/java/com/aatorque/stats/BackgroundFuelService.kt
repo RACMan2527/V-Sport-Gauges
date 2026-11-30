@@ -56,6 +56,7 @@ class BackgroundFuelService : Service() {
     private val engineWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val engineBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastEnginePoll = -2000L
+    private var lastEngineDiagnostic: String? = null
     @Volatile private var engineConnectionGeneration = 0L
     private fun monitorEngine(connected: Boolean, now: Long) {
         EngineState.connection(connected)
@@ -102,6 +103,11 @@ class BackgroundFuelService : Service() {
             }
             activateFuelIfReady(now)
             monitorEngine(state == "ECU_CONNECTED", now)
+            val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
+            if (engineDiagnostic != lastEngineDiagnostic) {
+                DiagnosticLog.event("ENGINE_STATE", engineDiagnostic)
+                lastEngineDiagnostic = engineDiagnostic
+            }
             apl.update(state == "ECU_CONNECTED")
             if (fuelOpened && state == "ECU_CONNECTED" && PerformancePollingOwnership.shouldPollDashboardOne()) performance.start()
             else performance.stop()
