@@ -333,6 +333,26 @@ object PublicDocuments {
         }
     }
 
+    /** Inspect finalized recordings only; listing failures must not be treated as an empty folder. */
+    fun hasPerformanceRecording(context: Context): Boolean {
+        require(hasFolderAccess(context)) { "APL folder authorization required" }
+        val saved = context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
+            .getString(FOLDER_URI, null) ?: error("Missing APL folder")
+        val tree = Uri.parse(saved)
+        val directory = folderDocument(context, ROOT, "Performance",
+            android.provider.DocumentsContract.Document.MIME_TYPE_DIR, true) ?: error("Cannot open Performance")
+        val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree, android.provider.DocumentsContract.getDocumentId(directory))
+        return context.contentResolver.query(children, arrayOf(
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(0) ?: continue
+                if (name.startsWith("APL-") && name.endsWith(".csv")) return@use true
+            }
+            false
+        } ?: error("Cannot list Performance")
+    }
+
     fun cleanupPerformanceTemps(context: Context) {
         if (!hasFolderAccess(context)) return
         val saved = context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
