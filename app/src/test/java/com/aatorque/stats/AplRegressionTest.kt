@@ -216,6 +216,33 @@ class AplRegressionTest {
         } finally { PidSampleCache.endSession(session) }
     }
 
+    @Test fun fullWindowRequiresAllTenPidsAndAcceptsFreshCachedValues() {
+        val epoch = 1_800_000_000_000L
+        fun row(i: Int, missing: String? = null, expired: String? = null,
+                suspect: String? = null): AplRecorder.Row {
+            val now = i * 200L
+            val samples = AplPidInventory.ids.filter { it != missing }.associateWith { id ->
+                val value = if (id == AplPidInventory.RPM) 650.0 else 20.0
+                val age = if (id == expired) 2100L else 100L
+                PidSampleCache.Sample(id, value, epoch + now - age, now, now,
+                    if (id == suspect) PidValidator.Quality.SUSPECT else PidValidator.Quality.STALE,
+                    1L, age, true, freshnessLimitMs = 2000L)
+            }
+            return AplRecorder.Row(now, epoch + now, samples)
+        }
+        val complete = (0 until 50).map { row(it) }
+        assertEquals(50, AplWindowQuality.qualifiedRows(complete))
+        assertTrue(AplWindowQuality.incompletePids(complete).isEmpty())
+        val missingGps = (0 until 50).map { row(it, missing = "ff1001,0") }
+        assertEquals(0, AplWindowQuality.qualifiedRows(missingGps))
+        assertEquals(listOf("gps_speed"), AplWindowQuality.incompletePids(missingGps))
+        val missingThrottle = complete.dropLast(1) + row(49, missing = "11,0")
+        assertEquals(49, AplWindowQuality.qualifiedRows(missingThrottle))
+        assertEquals(listOf("throttle"), AplWindowQuality.incompletePids(missingThrottle))
+        assertEquals(49, AplWindowQuality.qualifiedRows(complete.dropLast(1) + row(49, expired = "ff1001,0")))
+        assertEquals(49, AplWindowQuality.qualifiedRows(complete.dropLast(1) + row(49, suspect = "49,0")))
+    }
+
     @Test fun inventoryRequiresMatchingPedalMetadata() {
         val statuses = AplPidInventory.verify(listOf("49,0"), listOf("Accelerator Pedal D,Pedal,%,100,0"))
         assertEquals("metadata_present", statuses["pedal"])

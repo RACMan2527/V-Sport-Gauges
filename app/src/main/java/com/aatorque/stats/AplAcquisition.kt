@@ -119,7 +119,7 @@ class AplAcquisition(private val torque: TorqueService) {
         val decision = AplPollingGuard.decide(now)
         mode = decision.reason
         if (!decision.allowed) { skipped++; report(now, decision.reason); return }
-        if (metadataGeneration != session || (!triggerVerified(session) && now - lastVerifyAt >= 10_000L)) {
+        if (metadataGeneration != session || (!verified.containsAll(AplPidInventory.ids) && now - lastVerifyAt >= 10_000L)) {
             verify(ts, session)
             return
         }

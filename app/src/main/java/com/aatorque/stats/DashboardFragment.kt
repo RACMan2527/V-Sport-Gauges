@@ -266,7 +266,7 @@ open class DashboardFragment : AlbumArt() {
         summary.lines().forEach { line ->
             val colon = line.indexOf(':')
             if (colon >= 0) styled.setSpan(android.text.style.ForegroundColorSpan(blue), offset, offset + colon + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (line.startsWith("Readiness: Trigger ready")) styled.setSpan(android.text.style.ForegroundColorSpan(Color.GREEN), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (line.startsWith("Readiness: Full telemetry ready")) styled.setSpan(android.text.style.ForegroundColorSpan(Color.GREEN), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             offset += line.length + 1
         }
         return styled
@@ -285,6 +285,7 @@ open class DashboardFragment : AlbumArt() {
         val reason = stats?.reason ?: if (state == "OFF") "Disabled" else if (state == "STANDBY") "Engine: ${EngineState.state()}" else "Waiting for ECU / folder / service"
         return "APL: $state  |  Buffer ${stats?.buffer ?: 0}/50  |  Fresh $fresh/10  |  $hz Hz\n" +
             "Readiness: $reason\n" +
+            "Qualified: ${stats?.qualifiedRows ?: 0}/50  |  Trigger: ${if (stats?.triggerReady == true) "Ready" else "Waiting"}  |  Telemetry: ${if (stats?.telemetryReady == true) "Ready" else "Waiting"}\n" +
             "Mode: ${acq?.mode ?: "—"}  |  Supplemental $rate PID/s  |  Skips ${acq?.skipped ?: 0}\n" +
             "Recording: ${stats?.durationMs?.let { "${it / 1000}s" } ?: "—"}  |  Saved ${stats?.count ?: 0}  |  Last $saved  |  Save errors ${stats?.failures ?: 0}\n" +
             "Acquisition errors: ${acq?.failures ?: 0}"

@@ -5,6 +5,24 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
+/** Full-window quality is separate from trigger readiness. Cached values within
+ * their own age limit are legitimate samples; missing/expired/suspect values are not. */
+internal object AplWindowQuality {
+    fun usable(row: AplRecorder.Row, id: String): Boolean {
+        val sample = row.samples[id] ?: return false
+        val age = sample.ageMs(row.elapsedMs) ?: return false
+        return sample.pid == id && sample.quality != PidValidator.Quality.SUSPECT &&
+            AplReadPolicy.plausible(id, sample.value, sample.sourceToken) &&
+            age in 0L..sample.freshnessLimitMs
+    }
+
+    fun qualifiedRows(rows: Iterable<AplRecorder.Row>): Int =
+        rows.count { row -> AplPidInventory.requirements.all { usable(row, it.id) } }
+
+    fun incompletePids(rows: Iterable<AplRecorder.Row>): List<String> =
+        AplPidInventory.requirements.filter { pid -> rows.any { !usable(it, pid.id) } }.map { it.key }
+}
+
 /** Separate 200 ms recording clock; no IPC and no disk access here.
  * Only the lifecycle owner starts/stops this recorder. */
 class AplRecorder(private val writer: AplLogWriter, private val triggerVerified: (Long) -> Boolean = { false }) {
@@ -32,17 +50,23 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
     private var firstTick = 0L
     private var readinessReason = "Filling pre-trigger buffer"
     private var lastReadyAt: Long? = null
+    private var qualifiedRows = 0
+    private var triggerReady = false
+    private var telemetryReady = false
+    private var lastTelemetryReady = false
     private var testPending = false
     private var nextTestCheck = 0L
     private var readinessChanges = 0
     private var lastReadinessReport = 0L
     private var loggedReadiness = ""
     data class Stats(val buffer: Int, val durationMs: Long?, val count: Int, val failures: Int,
-                     val lastSaved: Long?, val hz: Double?, val reason: String)
+                     val lastSaved: Long?, val hz: Double?, val reason: String,
+                     val qualifiedRows: Int, val triggerReady: Boolean, val telemetryReady: Boolean)
     fun stats(): Stats = synchronized(lock) {
         Stats(ring.size, if (event != null) (lastTick - triggerMs).coerceAtLeast(0L) else null,
             count, failures, lastSaved, if (ticks > 1 && lastTick > firstTick)
-                (ticks - 1) * 1000.0 / (lastTick - firstTick) else null, readinessReason)
+                (ticks - 1) * 1000.0 / (lastTick - firstTick) else null, readinessReason,
+            qualifiedRows, triggerReady, telemetryReady)
     }
     private var lastTick = 0L
     private val detector = AplEventDetector()
@@ -99,8 +123,21 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         // slower native update rates (GPS/gear), and is quality-tagged in every CSV row.
         val bufferReady = ring.size == 50 && now - ring.first().elapsedMs >= 9_500L
         val ready = bufferReady && signal != null
-        if (ready) {
-            lastReadyAt = now
+        if (ready) lastReadyAt = now
+        triggerReady = ready
+        // Qualify the actual pre-trigger rows that would be written, not just
+        // the newest row. No new PID reads, no timestamp rewriting.
+        qualifiedRows = AplWindowQuality.qualifiedRows(ring)
+        telemetryReady = ready && qualifiedRows == 50 &&
+            AplPidInventory.requirements.all { AplWindowQuality.usable(row, it.id) }
+        if (telemetryReady != lastTelemetryReady) {
+            DiagnosticLog.event("APL_TELEMETRY_STATE",
+                "qualified=$telemetryReady rows=$qualifiedRows/50 triggerReady=$ready" +
+                    " incomplete=${AplWindowQuality.incompletePids(ring).joinToString(";")}" +
+                    " currentMissing=${AplPidInventory.requirements.filterNot { AplWindowQuality.usable(row, it.id) }.joinToString(";") { it.key }}")
+            lastTelemetryReady = telemetryReady
+        }
+        if (telemetryReady) {
             // Folder listing and saving run on the writer, not the recording clock.
             // Recheck infrequently so deleting all CSVs permits another test.
             if (!testPending && now >= nextTestCheck) {
@@ -123,11 +160,12 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
                     s.sourceToken > 0 && (s.ageMs(now) ?: Long.MAX_VALUE) <= s.freshnessLimitMs } != true }
                 .joinToString(",") { it.key }
             !bufferReady -> "Filling pre-trigger buffer"
-            else -> "Trigger ready"
+            telemetryReady -> "Full telemetry ready"
+            else -> "Trigger ready; telemetry $qualifiedRows/50"
         }
         if (readinessReason != loggedReadiness) { readinessChanges++; loggedReadiness = readinessReason }
         if (lastReadinessReport == 0L || now - lastReadinessReport >= 60_000L) {
-            DiagnosticLog.event("APL_READINESS", "reason=$readinessReason buffer=${ring.size} changes=$readinessChanges")
+            DiagnosticLog.event("APL_READINESS", "reason=$readinessReason buffer=${ring.size} qualifiedRows=$qualifiedRows triggerReady=$triggerReady telemetryReady=$telemetryReady changes=$readinessChanges")
             lastReadinessReport = now
             readinessChanges = 0
         }
@@ -185,6 +223,10 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
 
     private fun stopLocked(reason: String) {
         lastReadyAt = null
+        qualifiedRows = 0
+        triggerReady = false
+        telemetryReady = false
+        lastTelemetryReady = false
         lastReadinessReport = 0L
         readinessChanges = 0
         loggedReadiness = ""
