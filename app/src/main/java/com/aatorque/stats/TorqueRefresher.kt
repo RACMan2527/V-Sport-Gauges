@@ -30,6 +30,16 @@ class TorqueRefresher {
     private val maxRpmAgeMs = 2000L
     private fun rpmAgeMs(updateMs: Long, nowMs: Long): Long? =
         if (updateMs <= 0L || updateMs > nowMs) null else nowMs - updateMs
+    private data class PeakCandidate(val value: Double, val token: Long, val elapsedMs: Long)
+    private val pendingPeaks = java.util.concurrent.ConcurrentHashMap<TorqueData, PeakCandidate>()
+    private fun clearPeak(gauge: TorqueData, reason: String) {
+        pendingPeaks.remove(gauge)?.let {
+            DiagnosticLog.event("PEAK_REJECT", "${diagnosticPid(gauge)} candidate=${it.value} sourceTimestamp=${it.token} reason=$reason")
+        }
+    }
+    private fun clearPeaks(reason: String) {
+        pendingPeaks.keys.toList().forEach { clearPeak(it, reason) }
+    }
     private val minSequence = java.util.concurrent.atomic.AtomicLong()
     private var activeScreen: Int? = null
     private val slotScreens = HashMap<Int, Int>()
@@ -127,9 +137,11 @@ class TorqueRefresher {
     fun populateQuery(pos: Int, screen: Int, query: Display): TorqueData {
         if (activeScreen != screen) {
             cancelPendingMinimums()
+            clearPeaks("screen_change")
             activeScreen = screen
         }
         data[pos]?.let { old ->
+            clearPeak(old, "gauge_replaced")
             synchronized(pendingMinimums) {
                 pendingMinimums.remove(old)?.let { pending ->
                     DiagnosticLog.event("MIN_CANCEL", "id=${pending.id} ${diagnosticPid(old)} reason=gauge_replaced")
@@ -226,6 +238,7 @@ class TorqueRefresher {
                     ts.getPIDValuesAsDouble(arrayOf(pid))[0]
                 } catch (e: ArrayIndexOutOfBoundsException) {
                     Timber.e("Torque returned invalid data for $pid")
+                    clearPeak(torqueData, "missing_response")
                     markPollResult(torqueData, false)
                     DiagnosticLog.event("PID_RESPONSE_MISSING", diagnosticPid(torqueData))
                     return@runIfConnected
@@ -249,6 +262,11 @@ class TorqueRefresher {
                         usable && PidValidator.sourceExpired(pid, checked!!.updateTime))
                 }
             }
+            if (quality.quality == PidValidator.Quality.SUSPECT) {
+                clearPeak(torqueData, "suspect")
+                markPollResult(torqueData, false)
+                return@runIfConnected
+            }
             if (modifierEnabled && quality.quality != PidValidator.Quality.VALID) {
                 return@runIfConnected
             }
@@ -260,6 +278,7 @@ class TorqueRefresher {
             }
             if (modifierEnabled) torqueData.resumeModifierHistory()
             if (!torqueData.updateReading(value)) {
+                clearPeak(torqueData, "reading_rejected")
                 DiagnosticLog.event("PID_REJECTED", "${diagnosticPid(torqueData)} raw=$value")
                 markPollResult(torqueData, false)
                 return@runIfConnected
@@ -279,8 +298,26 @@ class TorqueRefresher {
                         "tolerance=1 sourceTimestamp=${quality.updateTime} quality=VALID " +
                         "dashboard=${activeScreen ?: "unknown"} " +
                         "mode=unspecified"
-                    AllTimePeakStore.set(appContext, display, torqueData.lastData, display.label, context)
-                }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val candidate = pendingPeaks[torqueData]
+                    if (candidate != null && quality.updateTime > candidate.token &&
+                        now - candidate.elapsedMs <= 2_000L) {
+                        // Commit the lower of two corroborating readings, not an isolated spike.
+                        val confirmed = minOf(candidate.value, torqueData.lastData)
+                        pendingPeaks.remove(torqueData)
+                        synchronized(AllTimePeakStore) {
+                            val latest = AllTimePeakStore.get(appContext, display)
+                            if (latest == null || confirmed > latest) {
+                                AllTimePeakStore.set(appContext, display, confirmed, display.label,
+                                    "$context candidate=${candidate.value} candidateToken=${candidate.token} corroborated=${torqueData.lastData}")
+                            }
+                        }
+                    } else if (candidate == null || quality.updateTime != candidate.token) {
+                        clearPeak(torqueData, "expired_or_reordered")
+                        pendingPeaks[torqueData] = PeakCandidate(torqueData.lastData, quality.updateTime, now)
+                        DiagnosticLog.event("PEAK_CANDIDATE", "${diagnosticPid(torqueData)} value=${torqueData.lastData} $context")
+                    }
+                } else clearPeak(torqueData, "not_above_record")
             }
             if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete && data[7] === torqueData) {
                 val mode = torqueData.display.maxMarksActive
@@ -311,7 +348,10 @@ class TorqueRefresher {
                 }
             }
         }
-        if (!queried) markPollResult(torqueData, false)
+        if (!queried) {
+            clearPeak(torqueData, "disconnected")
+            markPollResult(torqueData, false)
+        }
     }
 
     /**
@@ -481,6 +521,7 @@ class TorqueRefresher {
 
     fun stopExecutors() {
         pollingEnabled = false
+        clearPeaks("polling_stopped")
         failedPolls.clear()
         commFaultState.value = false
         cancelPendingMinimums()
