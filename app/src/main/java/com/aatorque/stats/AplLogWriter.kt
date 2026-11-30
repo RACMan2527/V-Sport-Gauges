@@ -31,8 +31,13 @@ class AplLogWriter(context: Context) {
             executor.execute {
                 var success = false
                 try {
+                    val test = event.reason == "first_ready_test"
+                    if (test && PublicDocuments.hasPerformanceRecording(app)) {
+                        success = true
+                        return@execute
+                    }
                     val time = Instant.ofEpochMilli(event.triggerWallMs).atZone(zone).format(stamp)
-                    val name = "APL-" + time + "-" + UUID.randomUUID().toString().take(8) + ".csv"
+                    val name = (if (test) "APL-TEST-" else "APL-") + time + "-" + UUID.randomUUID().toString().take(8) + ".csv"
                     val bytes = encode(event).toByteArray(Charsets.UTF_8)
                     PublicDocuments.writePerformanceAtomic(app, name, bytes)
                     success = true
