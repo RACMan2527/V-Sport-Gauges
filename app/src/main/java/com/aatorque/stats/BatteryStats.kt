@@ -50,17 +50,17 @@ object BatteryStats {
         val previousLevel = p.getInt("previousLevel", -1)
         val increased = level != null && previousLevel >= 0 && level > previousLevel
         if (level != null) p.edit().putInt("previousLevel", level).apply()
-        val eligible = !charging && !increased && level != null
+        val eligible = monitoring && ecuDisconnected && !charging && !increased && level != null
         val startAt = p.getLong("startElapsed", 0L)
         val bootAt = p.getLong("bootAt", 0L)
         val boot = System.currentTimeMillis() - now
         if (!eligible || (startAt != 0L && (now < startAt || kotlin.math.abs(boot - bootAt) > 60_000L))) {
-            if (startAt != 0L && charging && level != null && !increased &&
+            if (startAt != 0L && ecuDisconnected && charging && level != null && !increased &&
                 now >= startAt && kotlin.math.abs(boot - bootAt) <= 60_000L) {
                 qualify(context, p, now - startAt, p.getInt("startLevel", level),
                     level, p.getLong("startWall", 0L))
             }
-            if (startAt != 0L) DiagnosticLog.event("BATTERY_CYCLE_INTERRUPTED", "charging=$charging increased=$increased valid=${level != null} reboot=${now < startAt || kotlin.math.abs(boot - bootAt) > 60_000L}")
+            if (startAt != 0L) DiagnosticLog.event("BATTERY_CYCLE_INTERRUPTED", "charging=$charging ecuDisconnected=$ecuDisconnected monitoring=$monitoring increased=$increased valid=${level != null} reboot=${now < startAt || kotlin.math.abs(boot - bootAt) > 60_000L}")
             if (startAt != 0L) {
                 p.edit().remove("startElapsed").remove("startLevel").remove("sampleCount")
                     .remove("bootAt").apply()
