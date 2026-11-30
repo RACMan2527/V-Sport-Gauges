@@ -212,7 +212,7 @@ open class DashboardFragment : AlbumArt() {
         }
         panel.addView(ok)
         overlay.addView(panel, FrameLayout.LayoutParams(
-            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive") 700 else 490), overlayWidthPx() - dp(32)),
+            minOf(dp(490), overlayWidthPx() - dp(32)),
             -2, Gravity.CENTER))
         mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {
             startToStart = ConstraintLayout.LayoutParams.PARENT_ID
@@ -258,6 +258,19 @@ open class DashboardFragment : AlbumArt() {
     private val diagnosticsHandler = Handler(Looper.getMainLooper())
     private var diagnosticsValueViews: List<TextView> = emptyList()
     private var aplLiveText: TextView? = null
+    private fun aplStyledSummary(): CharSequence {
+        val summary = aplSummary()
+        val styled = android.text.SpannableString(summary)
+        val blue = Color.rgb(141, 188, 232)
+        var offset = 0
+        summary.lines().forEach { line ->
+            val colon = line.indexOf(':')
+            if (colon >= 0) styled.setSpan(android.text.style.ForegroundColorSpan(blue), offset, offset + colon + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (line.startsWith("Readiness: Trigger ready")) styled.setSpan(android.text.style.ForegroundColorSpan(Color.GREEN), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            offset += line.length + 1
+        }
+        return styled
+    }
     private fun aplSummary(): String {
         val stats = AplStatus.recorderStats()
         val acq = AplStatus.acquisitionStats()
@@ -279,7 +292,7 @@ open class DashboardFragment : AlbumArt() {
     private fun aplLive(): String {
         val now = android.os.SystemClock.elapsedRealtime()
         val samples = PidSampleCache.generation()?.let { PidSampleCache.snapshot(it) }.orEmpty()
-        return aplSummary() + "\n" + AplPidInventory.requirements.joinToString("\n") { pid ->
+        return String.format(java.util.Locale.US, "%-14s %10s %-19s %8s %8s", "PID", "VALUE", "QUALITY", "AGE", "CADENCE") + "\n" + AplPidInventory.requirements.joinToString("\n") { pid ->
             val s = samples[pid.id]
             val age = s?.ageMs(now)
             val value = s?.value?.takeIf { it.isFinite() && kotlin.math.abs(it) < Float.MAX_VALUE.toDouble() }
@@ -294,7 +307,7 @@ open class DashboardFragment : AlbumArt() {
                 else -> if (s.quality == PidValidator.Quality.STALE) "CACHED" else s.quality.name
             }
             val cadence = s?.sourceIntervalMs?.let { String.format(java.util.Locale.US, "%.1fHz", 1000.0 / it) } ?: "—"
-            "${pid.key}: $value  |  $quality  |  ${age?.let { "${it}ms" } ?: "—"}  |  $cadence"
+            String.format(java.util.Locale.US, "%-14s %10s %-19s %8s %8s", pid.key, value, quality, age?.let { "${it}ms" } ?: "—", cadence)
         }
     }
     private var diagnosticsLastCount = 0L
@@ -303,7 +316,7 @@ open class DashboardFragment : AlbumArt() {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
             if (quickPage == "apl" || quickPage == "aplLive") {
-                aplLiveText?.text = if (quickPage == "aplLive") aplLive() else aplSummary()
+                aplLiveText?.text = if (quickPage == "aplLive") aplLive() else aplStyledSummary()
                 diagnosticsHandler.postDelayed(this, 1000L)
                 return
             }
@@ -1498,16 +1511,16 @@ open class DashboardFragment : AlbumArt() {
             }
             "apl" -> {
                 row("APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF"), quickIndex == 0) { quickIndex = 0; quickSelect() }
-                val stats = TextView(context).apply { textSize = 13f; setTextColor(Color.WHITE); text = aplSummary() }
+                val stats = TextView(context).apply { textSize = 16f; setTextColor(Color.WHITE); setPadding(dp(10), dp(8), dp(10), dp(8)); setLineSpacing(dp(4).toFloat(), 1f); text = aplStyledSummary() }
                 aplLiveText = stats
                 panel.addView(stats)
                 row("Live PID Values", quickIndex == 1) { quickIndex = 1; quickSelect() }
                 row("BACK", quickIndex == 2) { quickIndex = 2; quickSelect() }
             }
             "aplLive" -> {
-                val stats = TextView(context).apply { textSize = 13f; setTextColor(Color.WHITE); text = aplLive() }
+                val stats = TextView(context).apply { textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE; setTextColor(Color.WHITE); setPadding(dp(6), dp(4), dp(6), dp(4)); setHorizontallyScrolling(true); text = aplLive() }
                 aplLiveText = stats
-                panel.addView(stats)
+                panel.addView(android.widget.HorizontalScrollView(context).apply { addView(stats) })
                 row("BACK") { openQuickControls("apl") }
             }
             "reset" -> quickReset.forEachIndexed { i, label ->
@@ -1662,7 +1675,7 @@ open class DashboardFragment : AlbumArt() {
         }
         val scroll = android.widget.ScrollView(context).apply { addView(panel); isFillViewport = false }
         overlay.addView(scroll, FrameLayout.LayoutParams(
-            minOf(dp(490), overlayWidthPx() - dp(32)),
+            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive") 700 else 490), overlayWidthPx() - dp(32)),
             -2, Gravity.CENTER))
         mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {
             startToStart = ConstraintLayout.LayoutParams.PARENT_ID
