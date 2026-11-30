@@ -1573,7 +1573,7 @@ open class DashboardFragment : AlbumArt() {
                 textSize = 17f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER_VERTICAL
-                val verticalPadding = if (compactApl) 6 else 9
+                val verticalPadding = if (compactApl) 8 else 9
                 setPadding(dp(14), dp(verticalPadding), dp(14), dp(verticalPadding))
                 background = GradientDrawable().apply {
                     setColor(if (selected) Color.rgb(57, 85, 115) else Color.rgb(40, 46, 54))
@@ -1582,7 +1582,7 @@ open class DashboardFragment : AlbumArt() {
                 isClickable = true
                 setOnClickListener { quickTouch(); action() }
             }
-            panel.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (compactApl) 2 else 4) })
+            panel.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (compactApl) 3 else 4) })
             if (selected) selectedView = view
         }
         val heading = when (quickPage) {
@@ -1627,7 +1627,7 @@ open class DashboardFragment : AlbumArt() {
                     panel.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply { setMargins(dp(10), 0, dp(10), dp(3)) })
                 }
                 updateAplBar()
-                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(3), dp(10), dp(3)); setLineSpacing(dp(1).toFloat(), 1f); text = aplStyledSummary() }
+                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(3), dp(10), dp(3)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
                 aplLiveText = stats
                 panel.addView(stats)
                 row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
