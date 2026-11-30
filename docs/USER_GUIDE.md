@@ -52,6 +52,8 @@ On the Android phone, open **V-Sport Gauges → Settings → Appearance**.
 
 The dashboard export/import feature preserves configured polling and refresh settings. Exported dashboards are stored under **Documents/V-Sport Gauges/Exports**; import uses Android's document picker. These settings are not duplicated in **AppState.json**.
 
+**Export safety:** Every manual dashboard export requires confirmation before writing `dashboards.pb`. Exporting replaces any existing backup with the current settings. To restore a saved configuration (especially after reinstalling), choose **Cancel** and then **Import dashboards**. Canceling leaves the backup untouched.
+
 ### Android Auto Test Screen (3.18)
 
 ![F.03 — Captured viewport and scaled preview](images/android-auto-test-screen.svg)

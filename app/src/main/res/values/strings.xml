@@ -124,6 +124,9 @@
     <string name="status_connecting_to_ecu">Connecting to ECU…</string>
     <string name="credits_modifications">Developed by:</string>
     <string name="export_dashboards">Export dashboards</string>
+    <string name="confirm_dashboard_export_title">Confirm dashboard export</string>
+    <string name="confirm_dashboard_export_message">Exporting saves your current dashboard settings to dashboards.pb and replaces any existing backup. If you intend to restore a saved backup, cancel and select Import dashboards instead.</string>
+    <string name="confirm_dashboard_export_action">Export anyway</string>
     <string name="import_dashboards">Import dashboards</string>
     <string name="file_exported_successfully">File exported successfully</string>
     <string name="file_imported_successfully">Settings imported successfully</string>

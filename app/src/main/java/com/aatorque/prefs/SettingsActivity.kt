@@ -200,7 +200,7 @@ class SettingsActivity : AppCompatActivity(),
             }
 
             R.id.action_export_dashboards -> {
-                // Export the file to a user provided location
+                // Confirm before replacing the saved dashboard export.
                 exportFile()
                 true
             }
@@ -245,7 +245,14 @@ class SettingsActivity : AppCompatActivity(),
     }
 
     private fun exportFile() {
-        performExport(null)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.confirm_dashboard_export_title)
+            .setMessage(R.string.confirm_dashboard_export_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.confirm_dashboard_export_action) { _, _ ->
+                performExport(null)
+            }
+            .show()
     }
 
     private fun launchFragment(
