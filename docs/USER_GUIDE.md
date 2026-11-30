@@ -186,7 +186,7 @@ The precise vehicle rotary mappings can vary by Android Auto receiver; the list 
 
 ![C.01 — Quick Controls](images/quick-controls-illustrated.svg)
 
-Press the rotary controller to open Quick Controls, rotate to choose an item, and press to select. In the test screen, hold the clock for three seconds to open the same menu, then tap items. The previous logo and round-gauge long holds are no longer assigned.
+Press the rotary controller to open Quick Controls, rotate clockwise to move down or counterclockwise to move up in every Quick Controls menu and submenu, and press to select. Entering a menu starts at its first selectable option; returning to the Quick Controls main menu highlights Close Menu at the bottom for immediate exit. Dashboard rotation and slider adjustment retain their existing direction. In the test screen, hold the clock for three seconds to open the same menu, then tap items. The previous logo and round-gauge long holds are no longer assigned.
 
 **Polling & Refresh → PID Polling** opens the existing 50–500 ms polling slider (default 200 ms). It controls the request interval, not necessarily the measured per-PID update rate.
 
@@ -279,11 +279,15 @@ Battery consumption is measured when the phone is not charging and its level has
 
 ![D.01 — APL controls](images/apl-controls.svg)
 
-APL is enabled by default. Open **Quick Controls → APL** to toggle it or inspect readiness, buffer size, fresh PID count, recording frequency, acquisition mode, supplemental request rate, skipped requests and saved-event/error counts. The illustration expands the compact summary for readability; the installed menu currently uses a compact text block.
+APL is enabled by default. Open **Quick Controls → APL** to toggle it or inspect status, qualified buffer percentage, valid PID count, recording frequency, acquisition mode and supplemental request rate. Qualified buffer is the percentage of the required 50 rows that contain usable readings from all ten PIDs; raw buffer fullness is not displayed. A valid cached reading within its own age limit qualifies. The first-ready test requires a complete qualified window and current usable data from all ten PIDs; ordinary event triggering retains the three-PID readiness rule.
+
+![D.01a — Recording Stats](images/apl-recording-stats.svg)
+
+**Recording Stats** shows current event duration, saved-event count, last save time, acquisition errors and save errors for the active APL session. Both it and Live PID Diagnostics update while open.
 
 ![D.02 — Live PID values](images/apl-live-pids.svg)
 
-**Live PID Values** shows the fixed ten-PID inventory: horsepower, torque, RPM, GPS speed, gear, accelerator pedal, throttle, engine load, timing advance and oil pressure. Values are raw Torque readings; consult the PID definition for units. Quality, source age and observed cadence help distinguish current values from cached, missing, expired or suspect data. The recorder's 5 Hz target does not imply that all ten ECU values update at 5 Hz.
+**Live PID Diagnostics** shows the fixed ten-PID inventory: horsepower, torque, RPM, GPS speed, gear, accelerator pedal, throttle, engine load, timing advance and oil pressure. Values are raw Torque readings; consult the PID definition for units. Quality, source age and observed cadence help distinguish current values from cached, missing, expired or suspect data. The recorder's 5 Hz target does not imply that all ten ECU values update at 5 Hz.
 
 ![D.03 — Event timeline](images/apl-timeline.svg)
 

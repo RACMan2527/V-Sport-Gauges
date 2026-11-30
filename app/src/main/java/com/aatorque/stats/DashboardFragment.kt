@@ -242,7 +242,7 @@ open class DashboardFragment : AlbumArt() {
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive") closeQuickControls()
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats") closeQuickControls()
     }
     private val quickMain = listOf("Reset Records", "Gauge Sizes", "Polling & Refresh",
         "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL", "Close Menu")
@@ -259,14 +259,17 @@ open class DashboardFragment : AlbumArt() {
     private var diagnosticsValueViews: List<TextView> = emptyList()
     private var aplLiveText: TextView? = null
     private fun aplStyledSummary(): CharSequence {
-        val summary = aplSummary()
+        val summary = if (quickPage == "aplStats") aplRecordingSummary() else aplSummary()
         val styled = android.text.SpannableString(summary)
         val blue = Color.rgb(141, 188, 232)
         var offset = 0
         summary.lines().forEach { line ->
             val colon = line.indexOf(':')
             if (colon >= 0) styled.setSpan(android.text.style.ForegroundColorSpan(blue), offset, offset + colon + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (line.startsWith("Readiness: Full telemetry ready")) styled.setSpan(android.text.style.ForegroundColorSpan(Color.GREEN), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (line.startsWith("Qualified buffer:")) {
+                val full = line.endsWith("100%")
+                styled.setSpan(android.text.style.ForegroundColorSpan(if (full) Color.GREEN else Color.rgb(255, 204, 80)), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             offset += line.length + 1
         }
         return styled
@@ -281,14 +284,22 @@ open class DashboardFragment : AlbumArt() {
         val state = if (!AplStatus.enabled(requireContext())) "OFF" else if (AplStatus.engineStandby) "STANDBY" else AplStatus.state().name
         val hz = stats?.hz?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
         val rate = acq?.requestsPerSec?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
+        return "Status: $state\n" +
+            "Qualified buffer: ${(stats?.qualifiedRows ?: 0) * 2}%\n" +
+            "Valid PIDs: $fresh/10\n" +
+            "Recording frequency: $hz Hz\n" +
+            "Acquisition mode: ${acq?.mode ?: "—"}\n" +
+            "Supplemental requests: $rate PID/s"
+    }
+    private fun aplRecordingSummary(): String {
+        val stats = AplStatus.recorderStats()
+        val acq = AplStatus.acquisitionStats()
         val saved = stats?.lastSaved?.let { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(it)) } ?: "—"
-        val reason = stats?.reason ?: if (state == "OFF") "Disabled" else if (state == "STANDBY") "Engine: ${EngineState.state()}" else "Waiting for ECU / folder / service"
-        return "APL: $state  |  Buffer ${stats?.buffer ?: 0}/50  |  Fresh $fresh/10  |  $hz Hz\n" +
-            "Readiness: $reason\n" +
-            "Qualified: ${stats?.qualifiedRows ?: 0}/50  |  Trigger: ${if (stats?.triggerReady == true) "Ready" else "Waiting"}  |  Telemetry: ${if (stats?.telemetryReady == true) "Ready" else "Waiting"}\n" +
-            "Mode: ${acq?.mode ?: "—"}  |  Supplemental $rate PID/s  |  Skips ${acq?.skipped ?: 0}\n" +
-            "Recording: ${stats?.durationMs?.let { "${it / 1000}s" } ?: "—"}  |  Saved ${stats?.count ?: 0}  |  Last $saved  |  Save errors ${stats?.failures ?: 0}\n" +
-            "Acquisition errors: ${acq?.failures ?: 0}"
+        return "Recording duration: ${stats?.durationMs?.let { "${it / 1000}s" } ?: "—"}\n" +
+            "Saved recordings: ${stats?.count ?: 0}\n" +
+            "Last saved: $saved\n" +
+            "Acquisition errors: ${acq?.failures ?: 0}\n" +
+            "Save errors: ${stats?.failures ?: 0}"
     }
     private fun aplLive(): String {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -316,7 +327,7 @@ open class DashboardFragment : AlbumArt() {
     private val diagnosticsRefresh = object : Runnable {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
-            if (quickPage == "apl" || quickPage == "aplLive") {
+            if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
                 aplLiveText?.text = if (quickPage == "aplLive") aplLive() else aplStyledSummary()
                 diagnosticsHandler.postDelayed(this, 1000L)
                 return
@@ -1276,7 +1287,7 @@ open class DashboardFragment : AlbumArt() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
@@ -1294,13 +1305,14 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun openQuickControls(page: String = "main") {
+        val returning = (quickOverlay != null && quickPage != "main") || quickSliderMode.isNotEmpty()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         diagnosticsValueViews = emptyList()
         aplLiveText = null
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         quickOverlay = null
         quickPage = page
-        quickIndex = 0
+        quickIndex = QuickMenuNavigation.initialIndex(page, returning, quickMain.size)
         quickSliderMode = ""
         renderQuickControls()
     }
@@ -1309,14 +1321,14 @@ open class DashboardFragment : AlbumArt() {
         if (quickSliderMode.isNotEmpty()) {
             if (quickSliderMode == "poll") dismissPollingIntervalOverlay(true)
             else dismissRefreshIntervalOverlay(true)
-            openQuickControls()
+            // The slider dismissal already returns to Quick Controls.
         } else if (quickPage == "main") closeQuickControls()
         else openQuickControls(when (quickPage) {
             "confirm" -> if (quickResetSelection == 3) "reset" else "dailyReset"
             "dailyReset" -> "reset"
             "fontLevels", "fontOffset" -> "fonts"
             "fonts" -> "sizes"
-            "aplLive" -> "apl"
+            "aplLive", "aplStats" -> "apl"
             else -> "main"
         })
     }
@@ -1329,7 +1341,7 @@ open class DashboardFragment : AlbumArt() {
         }
         val count = when (quickPage) {
             "main" -> quickMain.size
-            "apl" -> 3
+            "apl" -> 4
             "reset" -> quickReset.size
             "dailyReset" -> quickDailyReset.size
             "sizes" -> quickSizes.size
@@ -1340,7 +1352,7 @@ open class DashboardFragment : AlbumArt() {
             "confirm" -> 2
             else -> 1
         }
-        quickIndex = (quickIndex + direction + count) % count
+        quickIndex = QuickMenuNavigation.rotate(quickIndex, direction, count)
         renderQuickControls()
     }
 
@@ -1411,10 +1423,11 @@ open class DashboardFragment : AlbumArt() {
             }
             "apl" -> when (quickIndex) {
                 0 -> { AplStatus.setEnabled(requireContext(), !AplStatus.enabled(requireContext())); renderQuickControls() }
-                1 -> openQuickControls("aplLive")
+                1 -> openQuickControls("aplStats")
+                2 -> openQuickControls("aplLive")
                 else -> openQuickControls()
             }
-            "aplLive" -> openQuickControls("apl")
+            "aplLive", "aplStats" -> openQuickControls("apl")
             "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
         }
@@ -1474,6 +1487,7 @@ open class DashboardFragment : AlbumArt() {
             }
             isClickable = true
         }
+        var selectedView: View? = null
         fun row(label: String, selected: Boolean = false, action: () -> Unit) {
             val view = TextView(context).apply {
                 text = label
@@ -1489,6 +1503,7 @@ open class DashboardFragment : AlbumArt() {
                 setOnClickListener { quickTouch(); action() }
             }
             panel.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            if (selected) selectedView = view
         }
         val heading = when (quickPage) {
             "main" -> "QUICK CONTROLS"
@@ -1501,7 +1516,8 @@ open class DashboardFragment : AlbumArt() {
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
             "battery" -> "BATTERY STATS"
-            "apl" -> "AUTOMATIC PERFORMANCE LOGGING"
+            "apl" -> "APL STATUS"
+            "aplStats" -> "RECORDING STATS"
             "aplLive" -> "APL LIVE PIDS"
             else -> "LIVE DIAGNOSTICS"
         }
@@ -1512,17 +1528,24 @@ open class DashboardFragment : AlbumArt() {
             }
             "apl" -> {
                 row("APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF"), quickIndex == 0) { quickIndex = 0; quickSelect() }
-                val stats = TextView(context).apply { textSize = 16f; setTextColor(Color.WHITE); setPadding(dp(10), dp(8), dp(10), dp(8)); setLineSpacing(dp(4).toFloat(), 1f); text = aplStyledSummary() }
+                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
                 aplLiveText = stats
                 panel.addView(stats)
-                row("Live PID Values", quickIndex == 1) { quickIndex = 1; quickSelect() }
-                row("BACK", quickIndex == 2) { quickIndex = 2; quickSelect() }
+                row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
+                row("Live PID Diagnostics", quickIndex == 2) { quickIndex = 2; quickSelect() }
+                row("BACK", quickIndex == 3) { quickIndex = 3; quickSelect() }
+            }
+            "aplStats" -> {
+                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
+                aplLiveText = stats
+                panel.addView(stats)
+                row("BACK", true) { quickSelect() }
             }
             "aplLive" -> {
                 val stats = TextView(context).apply { textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE; setTextColor(Color.WHITE); setPadding(dp(6), dp(4), dp(6), dp(4)); setHorizontallyScrolling(true); text = aplLive() }
                 aplLiveText = stats
                 panel.addView(android.widget.HorizontalScrollView(context).apply { addView(stats) })
-                row("BACK") { openQuickControls("apl") }
+                row("BACK", true) { quickSelect() }
             }
             "reset" -> quickReset.forEachIndexed { i, label ->
                 row(label, i == quickIndex) { quickIndex = i; quickSelect() }
@@ -1621,7 +1644,7 @@ open class DashboardFragment : AlbumArt() {
                         bottomMargin = dp(3)
                     })
                 }
-                row("BACK") { openQuickControls() }
+                row("BACK", true) { quickSelect() }
             }
             else -> {
                 val state = TextView(context).apply {
@@ -1666,7 +1689,7 @@ open class DashboardFragment : AlbumArt() {
                 diagnosticsValueViews = valueViews
                 row("Torque Connection: " + currentConnectionStatus.name) {}
                 row("Data Stream: " + if (communicationFaultActive) "Fault" else "Monitoring") {}
-                row("BACK") { openQuickControls() }
+                row("BACK", true) { quickSelect() }
                 val snapshot = torqueRefresher.diagnosticsSnapshot()
                 diagnosticsLastCount = snapshot.successfulPolls
                 diagnosticsLastSampleMs = android.os.SystemClock.elapsedRealtime()
@@ -1675,8 +1698,14 @@ open class DashboardFragment : AlbumArt() {
             }
         }
         val scroll = android.widget.ScrollView(context).apply { addView(panel); isFillViewport = false }
+        // A selected row must be visible on short AA viewports, including CLOSE.
+        scroll.post {
+            selectedView?.let { view ->
+                scroll.requestChildRectangleOnScreen(panel, android.graphics.Rect(view.left, view.top, view.right, view.bottom), true)
+            }
+        }
         overlay.addView(scroll, FrameLayout.LayoutParams(
-            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive") 700 else 490), overlayWidthPx() - dp(32)),
+            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") 700 else 490), overlayWidthPx() - dp(32)),
             -2, Gravity.CENTER))
         mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {
             startToStart = ConstraintLayout.LayoutParams.PARENT_ID
@@ -1686,7 +1715,7 @@ open class DashboardFragment : AlbumArt() {
         })
         overlay.bringToFront()
         quickOverlay = overlay
-        if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive") {
+        if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
             diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
             diagnosticsHandler.post(diagnosticsRefresh)
         }
@@ -1705,7 +1734,7 @@ open class DashboardFragment : AlbumArt() {
                     ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER))
             ) {
                 val delta = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                handleRotaryStep(if (delta < 0) 1 else -1)
+                if (delta != 0f) handleRotaryStep(if (delta < 0) 1 else -1)
                 true
             } else {
                 false
