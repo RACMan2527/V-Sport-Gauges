@@ -49,7 +49,7 @@ object BatteryStats {
         }
         val previousLevel = p.getInt("previousLevel", -1)
         val increased = level != null && previousLevel >= 0 && level > previousLevel
-        if (level != null) p.edit().putInt("previousLevel", level).apply()
+        if (level != null && level != previousLevel) p.edit().putInt("previousLevel", level).apply()
         val eligible = monitoring && ecuDisconnected && !charging && !increased && level != null
         val startAt = p.getLong("startElapsed", 0L)
         val bootAt = p.getLong("bootAt", 0L)
@@ -58,7 +58,12 @@ object BatteryStats {
             if (startAt != 0L && ecuDisconnected && charging && level != null && !increased &&
                 now >= startAt && kotlin.math.abs(boot - bootAt) <= 60_000L) {
                 qualify(context, p, now - startAt, p.getInt("startLevel", level),
-                    level, p.getLong("startWall", 0L))
+                    level, p.getLong("startWall", 0L), final = true)
+            }
+            if (startAt != 0L && !charging && !increased && level != null &&
+                now >= startAt && kotlin.math.abs(boot - bootAt) <= 60_000L) {
+                qualify(context, p, now - startAt, p.getInt("startLevel", level),
+                    level, p.getLong("startWall", 0L), final = true)
             }
             if (startAt != 0L) DiagnosticLog.event("BATTERY_CYCLE_INTERRUPTED", "charging=$charging ecuDisconnected=$ecuDisconnected monitoring=$monitoring increased=$increased valid=${level != null} reboot=${now < startAt || kotlin.math.abs(boot - bootAt) > 60_000L}")
             if (startAt != 0L) {
@@ -89,16 +94,21 @@ object BatteryStats {
     }
 
     private fun qualify(context: Context, p: android.content.SharedPreferences,
-                        elapsed: Long, start: Int, end: Int, startWall: Long) {
+                        elapsed: Long, start: Int, end: Int, startWall: Long, final: Boolean = false) {
         if (elapsed < 4L * HOUR_MS || startWall <= 0L || end > start) return
         // Prefer the newest cycle; extend an already qualified cycle only forward.
         val previousStart = p.getLong("lastStartWall", 0L)
-        if (startWall < previousStart || (startWall == previousStart && elapsed <= p.getLong("lastElapsed", -1L))) return
+        val previousElapsed = p.getLong("lastElapsed", -1L)
+        if (startWall < previousStart || (startWall == previousStart && elapsed <= previousElapsed)) return
+        val firstQualification = startWall != previousStart
+        // Persist only meaningful changes, hourly progress, or the final valid sample.
+        if (!firstQualification && !final && end == p.getInt("lastEnd", -1) &&
+            elapsed - previousElapsed < HOUR_MS) return
         p.edit().putLong("lastMinutes", elapsed / 60_000L)
             .putInt("lastStart", start).putInt("lastEnd", end)
             .putLong("lastElapsed", elapsed).putLong("lastStartWall", startWall)
             .apply()
-        DiagnosticLog.event("BATTERY_CYCLE_QUALIFIED",
+        if (firstQualification) DiagnosticLog.event("BATTERY_CYCLE_QUALIFIED",
             "start=$start end=$end elapsedMinutes=${elapsed / 60_000L}")
         AppStateStore.changed(context)
     }

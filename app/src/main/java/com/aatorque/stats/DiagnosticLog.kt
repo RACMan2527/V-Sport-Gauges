@@ -296,11 +296,11 @@ object DiagnosticLog {
         resolver.query(collection,
             arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DISPLAY_NAME),
             "${MediaStore.Files.FileColumns.RELATIVE_PATH}=? AND ${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?",
-            arrayOf(logPath, "$PREFIX%.log"), null
+            arrayOf(logPath, "$PREFIX%"), null
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1)
-                if (name.startsWith(PREFIX) && name.endsWith(".log") &&
+                if (name.startsWith(PREFIX) && (name.endsWith(".log") || name.endsWith(".txt")) &&
                     name.removePrefix(PREFIX).take(8).let { it.length == 8 && it.all(Char::isDigit) }) {
                     entries.add(name to android.content.ContentUris.withAppendedId(collection, cursor.getLong(0)))
                 }
@@ -328,7 +328,8 @@ object DiagnosticLog {
                 check(prefs.edit().putString(key, name).commit())
             }
             currentFile = File(dir, name!!)
-            val logs = dir.listFiles()?.filter { it.name.startsWith(PREFIX) && it.name.endsWith(".log") }.orEmpty()
+            val logs = dir.listFiles()?.filter { it.name.startsWith(PREFIX) && (it.name.endsWith(".log") || it.name.endsWith(".txt")) &&
+                    it.name.removePrefix(PREFIX).take(8).let { day -> day.length == 8 && day.all(Char::isDigit) } }.orEmpty()
             val days = (logs.map { it.name.removePrefix(PREFIX).take(8) } + day).distinct().sorted().takeLast(KEEP_DAYS).toSet()
             logs.filter { it.name.removePrefix(PREFIX).take(8) !in days }.forEach { it.delete() }
         }
@@ -336,5 +337,5 @@ object DiagnosticLog {
     }
 
     private fun newName(day: String, part: Int): String =
-        "$PREFIX$day${if (part == 0) "" else " ($part)"}.log"
+        "$PREFIX$day${if (part == 0) "" else " ($part)"}.txt"
 }

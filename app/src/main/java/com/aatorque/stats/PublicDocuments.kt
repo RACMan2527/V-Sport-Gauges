@@ -102,7 +102,7 @@ object PublicDocuments {
     }
 
     fun logDocument(context: Context, name: String, create: Boolean): Uri? =
-        folderDocument(context, LOGS, name, "application/octet-stream", create)
+        folderDocument(context, LOGS, name, "text/plain", create)
 
     fun trimLogs(context: Context, keepDays: Int) {
         val directory = folderDocument(context, ROOT, "Logs",
@@ -119,7 +119,7 @@ object PublicDocuments {
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1)
                 val day = name.removePrefix("V-Sport-Gauges-").take(8)
-                if (name.startsWith("V-Sport-Gauges-") && name.endsWith(".log") &&
+                if (name.startsWith("V-Sport-Gauges-") && (name.endsWith(".log") || name.endsWith(".txt")) &&
                     day.length == 8 && day.all { it.isDigit() }) {
                     entries.add(day to android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0)))
                 }
