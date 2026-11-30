@@ -157,11 +157,12 @@ object PidValidator {
         val result = try {
             disconnected = !ts.isConnectedToECU
             if (disconnected || value == null || !value.isFinite() ||
-                value < lower || value > upper) {
+                kotlin.math.abs(value) >= Float.MAX_VALUE.toDouble() || value < lower || value > upper) {
                 suspectReason = when {
                     disconnected -> "ecu_disconnected"
                     value == null -> "null_value"
                     !value.isFinite() -> "nonfinite_value"
+                    kotlin.math.abs(value) >= Float.MAX_VALUE.toDouble() -> "sentinel_value"
                     else -> "out_of_range"
                 }
                 Result(Quality.SUSPECT, 0L)
