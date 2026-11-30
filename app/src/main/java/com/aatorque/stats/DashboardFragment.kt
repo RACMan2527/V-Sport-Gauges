@@ -258,6 +258,51 @@ open class DashboardFragment : AlbumArt() {
     private val diagnosticsHandler = Handler(Looper.getMainLooper())
     private var diagnosticsValueViews: List<TextView> = emptyList()
     private var aplLiveText: TextView? = null
+    private var aplBufferBar: DiagnosticBar? = null
+    private var expiredBar: DiagnosticBar? = null
+    private var suspectBar: DiagnosticBar? = null
+    private var diagnosticConnection: TextView? = null
+    private var diagnosticStream: TextView? = null
+
+    // Passive drawing only; no additional polling or animation.
+    private class DiagnosticBar(context: Context) : View(context) {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private var fraction = 0f
+        private var tint = Color.GRAY
+        private var available = false
+        fun update(percent: Double?, color: Int) {
+            available = percent != null && percent.isFinite()
+            fraction = ((percent?.takeIf { it.isFinite() } ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat()
+            tint = color
+            invalidate()
+        }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            paint.color = if (available) Color.rgb(16, 24, 32) else Color.DKGRAY
+            canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
+            if (fraction > 0f) {
+                paint.color = tint
+                canvas.save()
+                canvas.clipRect(0f, 0f, w * fraction, h)
+                canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
+                canvas.restore()
+            }
+        }
+    }
+    private fun qualifiedPercent(): Double? {
+        if (!AplStatus.enabled(requireContext()) || AplStatus.engineStandby) return null
+        return AplStatus.recorderStats()?.qualifiedRows?.let { (it * 2.0).coerceIn(0.0, 100.0) }
+    }
+    private fun percent(count: Number, total: Number): Double? =
+        if (total.toDouble() > 0.0) 100.0 * count.toDouble() / total.toDouble() else null
+    private fun percentText(value: Double?): String =
+        value?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—"
+    private fun updateAplBar() {
+        val value = qualifiedPercent()
+        aplBufferBar?.update(value, if (value == 100.0) Color.rgb(84, 216, 121) else Color.rgb(255, 204, 80))
+    }
     private fun aplStyledSummary(): CharSequence {
         val summary = if (quickPage == "aplStats") aplRecordingSummary() else aplSummary()
         val styled = android.text.SpannableString(summary)
@@ -268,7 +313,7 @@ open class DashboardFragment : AlbumArt() {
             if (colon >= 0) styled.setSpan(android.text.style.ForegroundColorSpan(blue), offset, offset + colon + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (line.startsWith("Qualified buffer:")) {
                 val full = line.endsWith("100%")
-                styled.setSpan(android.text.style.ForegroundColorSpan(if (full) Color.GREEN else Color.rgb(255, 204, 80)), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                styled.setSpan(android.text.style.ForegroundColorSpan(if (line.endsWith("—")) Color.GRAY else if (full) Color.GREEN else Color.rgb(255, 204, 80)), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             offset += line.length + 1
         }
@@ -285,7 +330,7 @@ open class DashboardFragment : AlbumArt() {
         val hz = stats?.hz?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
         val rate = acq?.requestsPerSec?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
         return "Status: $state\n" +
-            "Qualified buffer: ${(stats?.qualifiedRows ?: 0) * 2}%\n" +
+            "Qualified buffer: ${qualifiedPercent()?.let { "${it.toInt()}%" } ?: "—"}\n" +
             "Valid PIDs: $fresh/10\n" +
             "Recording frequency: $hz Hz\n" +
             "Acquisition mode: ${acq?.mode ?: "—"}\n" +
@@ -329,6 +374,7 @@ open class DashboardFragment : AlbumArt() {
             if (quickOverlay == null || !isAdded) return
             if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
                 aplLiveText?.text = if (quickPage == "aplLive") aplLive() else aplStyledSummary()
+                if (quickPage == "apl") updateAplBar()
                 diagnosticsHandler.postDelayed(this, 1000L)
                 return
             }
@@ -343,15 +389,24 @@ open class DashboardFragment : AlbumArt() {
             val quality = snapshot.quality
             val expired = PidValidator.expiredSnapshot()
             val total = quality.total
+            val expiredPercent = percent(expired.expired, expired.total)
+            val suspectPercent = percent(quality.suspect, total)
             val values = listOf(
                 "${TorqueRefresher.SAMPLE_INTERVAL} ms",
                 String.format(java.util.Locale.US, "%.1f /sec", rate),
                 if (snapshot.lastResponseMs >= 0) "${snapshot.lastResponseMs} ms" else "—",
                 age,
-                "${expired.expired} (${Math.round(100.0 * expired.expired / expired.total.coerceAtLeast(1))}%)",
-                "${quality.suspect} (${Math.round(100.0 * quality.suspect / total.coerceAtLeast(1))}%)"
+                percentText(expiredPercent),
+                percentText(suspectPercent)
             )
             diagnosticsValueViews.forEachIndexed { index, view -> view.text = values[index] }
+            expiredBar?.update(expiredPercent, Color.rgb(255, 204, 80))
+            suspectBar?.update(suspectPercent, Color.rgb(232, 92, 92))
+            diagnosticConnection?.apply {
+                text = "ECU: " + currentConnectionStatus.name
+                setTextColor(if (currentConnectionStatus == ConnectStatus.CONNECTED) Color.rgb(83, 220, 143) else Color.rgb(255, 204, 80))
+            }
+            diagnosticStream?.text = "Data Stream: " + if (communicationFaultActive) "Fault" else "Monitoring"
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
@@ -1294,6 +1349,11 @@ open class DashboardFragment : AlbumArt() {
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         diagnosticsValueViews = emptyList()
         aplLiveText = null
+        aplBufferBar = null
+        expiredBar = null
+        suspectBar = null
+        diagnosticConnection = null
+        diagnosticStream = null
         quickHandler.removeCallbacks(quickTimeout)
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         quickOverlay = null
@@ -1309,6 +1369,11 @@ open class DashboardFragment : AlbumArt() {
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         diagnosticsValueViews = emptyList()
         aplLiveText = null
+        aplBufferBar = null
+        expiredBar = null
+        suspectBar = null
+        diagnosticConnection = null
+        diagnosticStream = null
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         quickOverlay = null
         quickPage = page
@@ -1531,6 +1596,10 @@ open class DashboardFragment : AlbumArt() {
                 val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
                 aplLiveText = stats
                 panel.addView(stats)
+                aplBufferBar = DiagnosticBar(context).also { bar ->
+                    panel.addView(bar, LinearLayout.LayoutParams(-1, dp(10)).apply { setMargins(dp(10), 0, dp(10), dp(6)) })
+                }
+                updateAplBar()
                 row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
                 row("Live PID Diagnostics", quickIndex == 2) { quickIndex = 2; quickSelect() }
                 row("BACK", quickIndex == 3) { quickIndex = 3; quickSelect() }
@@ -1618,7 +1687,10 @@ open class DashboardFragment : AlbumArt() {
                     "Starting Battery" to (battery.start?.let { "${it}%" } ?: "—"),
                     "Battery Consumed" to (battery.consumed?.let { "${it}%" } ?: "—"),
                     "Est. Time to 20%" to (battery.remainingHours?.let {
-                        String.format(java.util.Locale.US, "%.1f hours", it)
+                        if (!it.isFinite() || it < 0.0) "—" else {
+                            val minutes = kotlin.math.round(it * 60.0).toLong()
+                            "${minutes / 1440}d ${minutes % 1440 / 60}h ${minutes % 60}m"
+                        }
                     } ?: "—")
                 )
                 rows.forEach { (label, value) ->
@@ -1640,7 +1712,23 @@ open class DashboardFragment : AlbumArt() {
                         textSize = 16f
                         setTextColor(Color.WHITE)
                     })
-                    panel.addView(line, LinearLayout.LayoutParams(-1, -2).apply {
+                    val content = if (label == "Battery Level") LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(0, 0, 0, dp(6))
+                        background = line.background
+                        line.background = null
+                        addView(line)
+                        val level = battery.level
+                        val color = when {
+                            level == null -> Color.GRAY
+                            level <= 20 -> Color.rgb(232, 92, 92)
+                            level <= 40 -> Color.rgb(255, 204, 80)
+                            else -> Color.rgb(84, 216, 121)
+                        }
+                        addView(DiagnosticBar(context).apply { update(level?.toDouble(), color) },
+                            LinearLayout.LayoutParams(-1, dp(8)).apply { setMargins(dp(10), 0, dp(10), 0) })
+                    } else line
+                    panel.addView(content, LinearLayout.LayoutParams(-1, -2).apply {
                         bottomMargin = dp(3)
                     })
                 }
@@ -1654,8 +1742,9 @@ open class DashboardFragment : AlbumArt() {
                     setPadding(dp(12), dp(5), dp(12), dp(12))
                 }
                 panel.addView(state)
+                diagnosticConnection = state
                 val labels = listOf("PID Polling Target", "Actual PID Rate",
-                    "Torque Response", "Last PID Age", "Expired Data", "Suspect Data")
+                    "Torque Response", "Last PID Age")
                 val valueViews = mutableListOf<TextView>()
                 labels.chunked(2).forEach { pair ->
                     val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1670,12 +1759,12 @@ open class DashboardFragment : AlbumArt() {
                         }
                         tile.addView(TextView(context).apply {
                             text = label
-                            textSize = 11f
-                            setTextColor(Color.rgb(170, 200, 225))
+                            textSize = 13f
+                            setTextColor(Color.rgb(141, 188, 232))
                         })
                         val value = TextView(context).apply {
                             text = "—"
-                            textSize = 18f
+                            textSize = 22f
                             setTextColor(Color.WHITE)
                         }
                         valueViews.add(value)
@@ -1686,9 +1775,37 @@ open class DashboardFragment : AlbumArt() {
                     }
                     panel.addView(line)
                 }
+                fun qualityRow(label: String): DiagnosticBar {
+                    val line = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(dp(10), dp(4), dp(10), dp(2))
+                    }
+                    line.addView(TextView(context).apply {
+                        text = label
+                        textSize = 15f
+                        setTextColor(Color.rgb(141, 188, 232))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    val value = TextView(context).apply {
+                        text = "—"
+                        textSize = 17f
+                        setTextColor(Color.WHITE)
+                    }
+                    valueViews.add(value)
+                    line.addView(value)
+                    panel.addView(line)
+                    return DiagnosticBar(context).also { bar ->
+                        panel.addView(bar, LinearLayout.LayoutParams(-1, dp(8)).apply { setMargins(dp(10), 0, dp(10), dp(4)) })
+                    }
+                }
+                expiredBar = qualityRow("Expired Data")
+                suspectBar = qualityRow("Suspect Data")
                 diagnosticsValueViews = valueViews
-                row("Torque Connection: " + currentConnectionStatus.name) {}
-                row("Data Stream: " + if (communicationFaultActive) "Fault" else "Monitoring") {}
+                diagnosticStream = TextView(context).apply {
+                    textSize = 15f
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    panel.addView(this)
+                }
                 row("BACK", true) { quickSelect() }
                 val snapshot = torqueRefresher.diagnosticsSnapshot()
                 diagnosticsLastCount = snapshot.successfulPolls

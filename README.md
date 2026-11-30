@@ -359,6 +359,8 @@ As the dashboard gained more options, repeatedly returning to the phone's settin
 
 Using the vehicle's rotary controller, the driver can open a menu over the current dashboard and select **Daily MIN/MAX Reset**, **Gauge Sizes**, **PID Polling**, or **Screen Refresh**. Daily records can be reset without disturbing all-time peaks. Gauge sizing and the two timing controls can be adjusted without navigating through the phone's full settings screens.
 
+Clockwise rotation advances down every Quick Controls list and submenu; counterclockwise moves up. Returning to the main menu selects Close Menu for immediate exit. Dashboard rotation remains unchanged.
+
 The menu is designed for brief interaction: ordinary pages close after five seconds without input. The phone's test screen also provides a three-second clock hold to open Quick Controls.
 
 This was an important shift in how V-Sport Gauges operates. The screen was no longer just a place to *view* engine information; it became a place to *manage* the instrumentation.
@@ -375,6 +377,8 @@ A gauge can look convincing while the underlying data is delayed, intermittent, 
 At its introduction, the diagnostic panel accessible through Quick Controls presented six measurements: **PID polling target**, **actual accepted PID rate**, **screen refresh interval**, **latest ECU response time**, **PID failures**, and **age of the last successful reading**. Connection and data-stream labels provide additional context.
 
 The distinction between a *configured* polling interval and the *rate actually achieved* is particularly useful. It helps explain why a gauge may respond differently from what its settings suggest. The panel observes existing activity rather than issuing extra ECU requests.
+
+The 3.19.23 display uses larger polling and timing values, a yellow rolling expired-data bar and a red cumulative suspect-data bar (one decimal place), and removes the redundant connection row. Missing observations are shown as a dash rather than zero. [Current layout](docs/USER_GUIDE.md#live-diagnostics-display).
 
 Unlike the brief Quick Controls pages, **Live Diagnostics remains displayed until explicitly dismissed**, allowing the readings to be observed over time.
 
@@ -438,7 +442,7 @@ Background monitoring raised a practical question: how long could the Samsung S1
 
 V-Sport Gauges now displays the **host Android phone's** charge level and charging status. The original objective was to measure consumption while parked. During qualifying noncharging monitoring, it measures battery consumption and estimates an average discharge rate and remaining time to a 20% charge level.
 
-**Battery Stats** in Quick Controls provides direct visibility into those measurements. This is monitoring of the Android phone running V-Sport Gauges, **not the Escalade's 12-volt vehicle battery**.
+**Battery Stats** in Quick Controls provides direct visibility into those measurements. In 3.19.23, battery level alone gains a graphical bar; the original discharge-rate styling remains, and remaining time is shown in days, hours and minutes. This is monitoring of the Android phone running V-Sport Gauges, **not the Escalade's 12-volt vehicle battery**.
 
 Together, these features make it easier to balance persistent trip monitoring with the phone's available battery life. The [User Guide](docs/USER_GUIDE.md#host-android-phone-battery-monitoring) explains the displayed measurements.
 
@@ -530,6 +534,8 @@ While daily MIN/MAX and all-time PEAK records capture important individual readi
 When the engine speed, accelerator pedal position and engine load satisfy the configured event criteria and the source readings corroborate the condition, recording begins automatically. The event continues through the release confirmation and a five-second post-event period. Completed recordings are saved as CSV files in the Performance folder, with timestamps and quality information for each PID. This allows an event to be examined in context rather than treating every recorded number as a fresh ECU reading.
 
 One of the important design considerations was protecting normal gauge responsiveness. Supplemental acquisition adapts to the observed source update cadence and can reduce or suspend its requests when gauge polling performance deteriorates. APL also responds to ECU connection, engine state and folder authorization. The shared header indicator communicates readiness or recording status without adding several competing icons to the instrument panel.
+
+In 3.19.22–3.19.23, the APL Status menu separates Recording Stats from readiness and shows qualified buffer percentage as a live bar. A row qualifies only when all ten readings are usable; raw fullness is not a readiness metric. The ordinary event trigger remains independent of full telemetry qualification. [APL controls and recording stats](docs/USER_GUIDE.md#automatic-performance-logging-319).
 
 The 3.19 development series also refined cumulative-fuel accounting, diagnostic freshness reporting, battery monitoring and daily log continuity. These improvements continue the same approach established in earlier phases: preserve meaningful data, understand the behavior of the underlying diagnostic system, and keep the display usable.
 

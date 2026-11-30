@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.19.15** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.19.23** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -200,7 +200,7 @@ Press the rotary controller to open Quick Controls, rotate clockwise to move dow
 
 **Live Diagnostics** displays polling, timing, connection, and data-quality information. It also shows the existing connection-state summaries. It does not show the application version.
 
-Ordinary Quick Controls pages close after five seconds without interaction. Live Diagnostics and Battery Stats remain open until explicitly dismissed. A timeout cancels unconfirmed resets and unsaved slider adjustments.
+Ordinary Quick Controls pages close after five seconds without interaction. Live Diagnostics, Battery Stats and all APL pages remain open until explicitly dismissed. A timeout cancels unconfirmed resets and unsaved slider adjustments.
 
 #### Exporting and importing PID polling settings
 
@@ -210,7 +210,7 @@ Settings export includes the manually selected **PID Polling Interval** as well 
 
 ![C.03 — Live Diagnostics](images/live-diagnostics-illustrated.svg)
 
-Select **Live Diagnostics** from Quick Controls to open the two-column, six-tile panel. Values refresh approximately once per second while the panel is open. No extra ECU requests are issued.
+Select **Live Diagnostics** from Quick Controls to open the two-column timing panel with two full-width data-quality bars. Values refresh approximately once per second while the panel is open. No extra ECU requests are issued.
 
 | Display | What it reports |
 | --- | --- |
@@ -218,10 +218,10 @@ Select **Live Diagnostics** from Quick Controls to open the two-column, six-tile
 | **Actual PID Rate** | Number of successful accepted PID polls per second across active gauge requests, measured over the preceding display interval |
 | **Torque Response** | Time spent retrieving the last PID value from Torque's API, in milliseconds; not confirmed ECU latency |
 | **Last PID Age** | Time since the most recent accepted PID reading; a dash appears until one is received |
-| **Expired Data** | Count and percentage of eligible source observations exceeding their freshness limit during the last 60 seconds |
-| **Suspect Data** | Cumulative count and whole-number percentage of PID validation results that failed validation, including invalid values or invalid timestamps; disconnected ECU is not counted |
+| **Expired Data** | Percentage of eligible source observations exceeding their freshness limit during the last 60 seconds |
+| **Suspect Data** | Cumulative percentage (one decimal place) of PID validation results that failed validation, including invalid values or invalid timestamps; disconnected ECU is not counted |
 
-The six tiles are grouped by polling, timing, and data quality. The existing ECU status line, **Torque Connection** and **Data Stream** rows retain their original connection-state logic and placement. A **Monitoring** status does not by itself establish fresh ECU data. Expired Data uses a rolling 60-second window; Suspect Data is cumulative. A repeated source timestamp is not automatically expired. The Screen Refresh setting remains available in Quick Controls even though its value is no longer displayed in Live Diagnostics.
+Four larger numerical tiles show polling and timing; yellow Expired Data and red Suspect Data bars show percentages on a 0–100% scale to one decimal place. No observations are shown as a dash and gray track, not zero. The redundant Torque Connection row is removed; ECU and Data Stream retain their existing state logic. A **Monitoring** status does not by itself establish fresh ECU data. Expired Data uses a rolling 60-second window; Suspect Data is cumulative. A repeated source timestamp is not automatically expired. The Screen Refresh setting remains available in Quick Controls even though its value is no longer displayed in Live Diagnostics.
 
 The diagnostics screen deliberately **does not display the application version**. Use the phone's About/Info screen to find the version.
 
@@ -273,13 +273,13 @@ This feature does not require opening Dashboard 1 before a drive, provided the b
 
 Open **Quick Controls → Battery Stats** to see **Battery Level**, **Charging**, **Monitoring Time**, **Starting Battery**, **Battery Consumed**, **Discharge Rate (Average)**, and **Est. Time to 20%**.
 
-Battery consumption is measured when the phone is not charging and its level has not increased. A measurement qualifies after at least four hours. The current implementation does not require ECU disconnection, despite the original off-time monitoring intent. A qualifying cycle can continue across service restarts; a version change resets the active baseline. The last qualified result remains available. The battery-cycle startup sound can occur without ECU connection, subject to phone notification volume, sound settings and verified speaker routing. The remaining-time figure is an estimate based on the observed discharge rate, not a guaranteed runtime.
+Battery consumption is measured when the phone is not charging and its level has not increased. A measurement qualifies after at least four hours. The current implementation does not require ECU disconnection, despite the original off-time monitoring intent. A qualifying cycle can continue across service restarts; a version change resets the active baseline. The last qualified result remains available. The battery-cycle startup sound can occur without ECU connection, subject to phone notification volume, sound settings and verified speaker routing. Battery Level alone has a graphical bar: green above 40%, yellow from 21–40%, red at 20% or below. The original red 22sp Discharge Rate label and white 27sp value are unchanged. Remaining time is formatted as days, hours and minutes. The remaining-time figure is an estimate based on the observed discharge rate, not a guaranteed runtime.
 
 ### Automatic Performance Logging (3.19)
 
 ![D.01 — APL controls](images/apl-controls.svg)
 
-APL is enabled by default. Open **Quick Controls → APL** to toggle it or inspect status, qualified buffer percentage, valid PID count, recording frequency, acquisition mode and supplemental request rate. Qualified buffer is the percentage of the required 50 rows that contain usable readings from all ten PIDs; raw buffer fullness is not displayed. A valid cached reading within its own age limit qualifies. The first-ready test requires a complete qualified window and current usable data from all ten PIDs; ordinary event triggering retains the three-PID readiness rule.
+APL is enabled by default. Open **Quick Controls → APL** to toggle it or inspect status, qualified buffer percentage, valid PID count, recording frequency, acquisition mode and supplemental request rate. Qualified buffer is the percentage of the required 50 rows that contain usable readings from all ten PIDs; raw buffer fullness is not displayed. The graphical qualified buffer bar is yellow below 100%, green at 100%, and gray with a dash when unavailable, disabled or in standby. A valid cached reading within its own age limit qualifies. The first-ready test requires a complete qualified window and current usable data from all ten PIDs; ordinary event triggering retains the three-PID readiness rule.
 
 ![D.01a — Recording Stats](images/apl-recording-stats.svg)
 
