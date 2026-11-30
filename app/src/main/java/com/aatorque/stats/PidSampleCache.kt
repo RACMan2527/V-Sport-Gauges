@@ -101,6 +101,19 @@ object PidSampleCache {
         }
     }
 
+    // A physical source timestamp identifies one observation. A different
+    // value for that same token is not a new observation. Do not apply this
+    // rule to derived horsepower/torque or unrelated optional calculations.
+    private val strictIdentity = setOf(AplPidInventory.RPM, "49,0", "11,0", "04,0")
+    private fun conflicts(previous: Sample?, pid: String, value: Double?, token: Long): Boolean =
+        pid in strictIdentity && previous != null && token == previous.sourceToken &&
+            value != null && previous.value != value
+
+    fun conflictingValue(generation: Long, pid: String, value: Double, token: Long): Boolean =
+        synchronized(lock) {
+            active == generation && conflicts(lastUsable[pid], pid, value, token)
+        }
+
     fun publish(generation: Long?, pid: String, value: Double?, token: Long,
                 quality: PidValidator.Quality,
                 observedAtMs: Long = android.os.SystemClock.elapsedRealtime(),
@@ -110,8 +123,9 @@ object PidSampleCache {
             if (active != generation) return
             val previous = lastUsable[pid]
             if ((latest[pid]?.observedAtMs ?: Long.MIN_VALUE) > observedAtMs) return
-            val usable = quality != PidValidator.Quality.SUSPECT && token > 0 &&
-                value != null && value.isFinite() && kotlin.math.abs(value) < Float.MAX_VALUE.toDouble() &&
+            val usable = quality != PidValidator.Quality.SUSPECT &&
+                AplReadPolicy.plausible(pid, value, token) &&
+                !conflicts(previous, pid, value, token) &&
                 (token < 1_000_000_000_000L || token <= wallMs)
             if (usable && previous != null && token < previous.sourceToken &&
                 token >= 1_000_000_000_000L && previous.sourceToken >= 1_000_000_000_000L) return
@@ -128,7 +142,9 @@ object PidSampleCache {
             val c = counts.getOrPut(pid) { Counts() }
             if (!usable) c.suspect++ else if (same) c.repeated++ else c.changes++
             val interval = if (usable) learnInterval(pid, previous, token) else previous?.sourceIntervalMs
-            val sample = Sample(pid, value, token, observedAtMs, firstSeen,
+            // Untrusted raw values are recorded at acquisition in diagnostic
+            // logs, never published as an associated APL telemetry value.
+            val sample = Sample(pid, if (usable) value else null, token, observedAtMs, firstSeen,
                 classified, generation, age, changed, interval, triggerAgeLimit(pid, interval))
             latest[pid] = sample
             if (usable) lastUsable[pid] = sample

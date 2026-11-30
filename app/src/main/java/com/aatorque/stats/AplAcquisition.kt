@@ -6,6 +6,22 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
+/** Keep uninitialized PIDs out of batches; the guard's single-read mode is mandatory. */
+internal object AplReadPolicy {
+    fun groups(ids: List<String>, batchAllowed: Boolean, individuallyVerified: Set<String>): List<List<String>> =
+        if (ids.isEmpty()) emptyList()
+        else if (batchAllowed && ids.all { it in individuallyVerified }) listOf(ids)
+        else ids.map { listOf(it) }
+
+    fun plausible(pid: String, value: Double?, token: Long): Boolean =
+        token > 0L && value != null && value.isFinite() &&
+            kotlin.math.abs(value) < Float.MAX_VALUE.toDouble() &&
+            (pid != AplPidInventory.RPM || value in 0.0..7000.0) &&
+            (pid !in setOf("49,0", "11,0", "04,0") || value in 0.0..100.0)
+
+    fun stable(before: Long, after: Long): Boolean = before > 0L && before == after
+}
+
 /** One supplemental worker, fixed delay, no request backlog and no gauge-thread waits.
  * Recording has its own clock; lifecycle owner supplies an active cache generation. */
 class AplAcquisition(private val torque: TorqueService) {
@@ -32,6 +48,9 @@ class AplAcquisition(private val torque: TorqueService) {
     private var optionalAt = 0L
     private val lastAttempt = HashMap<String, Long>()
     private var metricsAt = SystemClock.elapsedRealtime()
+    private val individuallyVerified = mutableSetOf<String>()
+    private var batchQuarantined = false
+    private val lastRejectedAt = HashMap<String, Long>()
     private fun updateRate(now: Long) {
         if (now - rateAt >= 1000L) {
             recentRate = (requested - rateCount) * 1000.0 / (now - rateAt)
@@ -48,6 +67,9 @@ class AplAcquisition(private val torque: TorqueService) {
         if (generation == session && task != null) return
         stop()
         generation = session
+        individuallyVerified.clear()
+        batchQuarantined = false
+        lastRejectedAt.clear()
         AplPollingGuard.start(SystemClock.elapsedRealtime())
         task = worker.scheduleWithFixedDelay({
             try { cycle(session) }
@@ -118,61 +140,134 @@ class AplAcquisition(private val torque: TorqueService) {
         val selected = due.filter { it in AplPidInventory.triggerIds }.toMutableList()
         val optional = due.filter { it !in AplPidInventory.triggerIds }
             .sortedBy { lastAttempt[it] ?: Long.MIN_VALUE }
-        val optionalPeriod = if (decision.batch) 200L else 1000L
+        val allowBatch = decision.batch && !batchQuarantined
+        val optionalPeriod = if (allowBatch) 200L else 1000L
         if (decision.reason != "baseline" && optional.isNotEmpty() && now - optionalAt >= optionalPeriod) {
-            selected.addAll(optional.take(if (decision.batch) 2 else 1))
+            selected.addAll(optional.take(if (allowBatch) 2 else 1))
             optionalAt = now
         }
         if (selected.isEmpty()) { report(now, "cache"); return }
         selected.removeAll { PidSampleCache.regularPolling(session, it, SystemClock.elapsedRealtime(), TorqueRefresher.SAMPLE_INTERVAL) }
         if (selected.isEmpty()) { report(now, "cache"); return }
-        val ids = selected.toTypedArray()
+        // Group only already proven PIDs. During baseline/backoff recovery and
+        // on first contact with a PID, request each ID by itself.
+        val groups = AplReadPolicy.groups(selected, allowBatch, individuallyVerified)
+        val cycleStarted = SystemClock.elapsedRealtime()
+        for (group in groups) {
+            if (!current(session) || !ts.isConnectedToECU) break
+            val ids = group.filterNot {
+                PidSampleCache.regularPolling(session, it, SystemClock.elapsedRealtime(), TorqueRefresher.SAMPLE_INTERVAL)
+            }.toTypedArray()
+            if (ids.isNotEmpty()) readGroup(ts, session, ids)
+            // Do not let a sequence of singleton reads create a worker backlog.
+            if (SystemClock.elapsedRealtime() - cycleStarted >= 100L) break
+        }
+        val ended = SystemClock.elapsedRealtime()
+        updateRate(ended)
+        report(ended, decision.reason)
+    }
+
+    private fun logRejected(reason: String, ids: Array<String>, values: DoubleArray?,
+                            before: LongArray?, after: LongArray?, now: Long) {
+        // Preserve raw API evidence without flooding diagnostics during startup.
+        val key = reason + ":" + if (ids.size == 1) ids[0] else "batch"
+        if (now - (lastRejectedAt[key] ?: -60_000L) < 10_000L) return
+        lastRejectedAt[key] = now
+        DiagnosticLog.event("APL_PID_RESPONSE_REJECTED",
+            "reason=$reason mode=${if (ids.size > 1) "batch" else "single"}" +
+                " ids=${ids.joinToString(";")} raw=${values?.joinToString(";")}" +
+                " before=${before?.joinToString(";")} after=${after?.joinToString(";")}")
+    }
+
+    private fun readGroup(ts: ITorqueService, session: Long, ids: Array<String>) {
         val started = SystemClock.elapsedRealtime()
         val batch = ids.size > 1
+        fun reject(reason: String, values: DoubleArray?, before: LongArray?, after: LongArray?) {
+            if (!current(session) || !ts.isConnectedToECU) return
+            val now = SystemClock.elapsedRealtime()
+            logRejected(reason, ids, values, before, after, now)
+            if (batch && !batchQuarantined) {
+                // A malformed or contaminated batch cannot safely associate any
+                // of its values with individual PIDs. Use singleton reads until
+                // the next ECU/APL session, without disabling the recorder.
+                batchQuarantined = true
+                DiagnosticLog.event("APL_BATCH_QUARANTINED", "session=$session reason=$reason")
+            }
+            for (i in ids.indices) {
+                individuallyVerified.remove(ids[i])
+                PidSampleCache.publish(session, ids[i], null,
+                    after?.getOrNull(i) ?: 0L, PidValidator.Quality.SUSPECT)
+            }
+        }
         try {
-            if (!current(session)) return
+            if (!current(session) || !ts.isConnectedToECU) return
             for (id in ids) {
                 lastAttempt[id] = started
                 PidSampleCache.request(session, id, "apl", started)
             }
             calls++
             requested += ids.size
-            val before = if (ids.any { it in AplPidInventory.triggerIds }) ts.getPIDUpdateTime(ids) else null
+            // A value and its timestamp are separate Torque API transactions.
+            // Require a stable timestamp on both sides for every PID, not just
+            // the trigger PIDs. A newly arriving value can be read next cycle.
+            val before = ts.getPIDUpdateTime(ids)
             val values = ts.getPIDValuesAsDouble(ids)
             val tokens = ts.getPIDUpdateTime(ids)
-            if (values.size != ids.size || tokens.size != ids.size || (before != null && before.size != ids.size)) {
+            if (!current(session) || !ts.isConnectedToECU) return
+            if (values.size != ids.size || tokens.size != ids.size || before.size != ids.size) {
                 failures++
+                reject("response_size", values, before, tokens)
                 AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
                 return
             }
-            if (!current(session) || !ts.isConnectedToECU) return
+            fun acceptable(i: Int): Boolean {
+                val pid = ids[i]
+                val value = values[i]
+                val bounds = PidValidator.bounds(pid)
+                return AplReadPolicy.plausible(pid, value, tokens[i]) &&
+                    (bounds == null || value >= bounds.minimum - 1.0 && value <= bounds.maximum + 1.0) &&
+                    (!AplReadPolicy.stable(before[i], tokens[i]) ||
+                        !PidSampleCache.conflictingValue(session, pid, value, tokens[i]))
+            }
+            if (batch && ids.indices.any { before[it] <= 0L || !acceptable(it) }) {
+                reject("untrusted_batch", values, before, tokens)
+                return
+            }
             for (i in ids.indices) {
                 val pid = ids[i]
                 val value = values[i]
                 val token = tokens[i]
-                if (pid in AplPidInventory.triggerIds && before != null && before[i] != token) continue
-                val bounds = PidValidator.bounds(pid)
-                val acceptable = value.isFinite() && kotlin.math.abs(value) < Float.MAX_VALUE.toDouble() &&
-                    token > 0L && (bounds == null ||
-                    value >= bounds.minimum - 1.0 && value <= bounds.maximum + 1.0) &&
-                    (pid != AplPidInventory.RPM || value in 0.0..7000.0) &&
-                    (pid !in setOf("49,0", "11,0", "04,0") || value in 0.0..100.0)
-                if (acceptable && pid == AplPidInventory.RPM) EngineState.observe(value, token,
+                if (token <= 0L) {
+                    reject("missing_timestamp", values, before, tokens)
+                    return
+                }
+                if (!AplReadPolicy.stable(before[i], token)) continue
+                if (!acceptable(i)) {
+                    reject("invalid_or_conflicting_value", values, before, tokens)
+                    return
+                }
+                if (!current(session) || !ts.isConnectedToECU) return
+                if (!batch) individuallyVerified.add(pid)
+                if (pid == AplPidInventory.RPM) EngineState.observe(value, token,
                     SystemClock.elapsedRealtime(), System.currentTimeMillis())
-                PidSampleCache.publish(session, pid, value, token,
-                    if (acceptable) PidValidator.Quality.VALID else PidValidator.Quality.SUSPECT)
+                PidSampleCache.publish(session, pid, value, token, PidValidator.Quality.VALID)
             }
         } catch (e: Exception) {
             failures++
-            AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
+            if (current(session)) {
+                if (batch && !batchQuarantined) {
+                    batchQuarantined = true
+                    DiagnosticLog.event("APL_BATCH_QUARANTINED",
+                        "session=$session reason=exception_${e.javaClass.simpleName}")
+                }
+                AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
+            }
         } finally {
             val ended = SystemClock.elapsedRealtime()
             if (current(session)) {
                 ids.forEach { PidSampleCache.completed(session, it, ended - started) }
                 AplPollingGuard.completed(ended, ended - started, batch)
             }
-            updateRate(ended)
-            report(ended, decision.reason)
         }
     }
 

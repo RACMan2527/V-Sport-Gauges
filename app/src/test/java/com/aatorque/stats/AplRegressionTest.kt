@@ -174,6 +174,48 @@ class AplRegressionTest {
         assertEquals(HeaderStatus.Icon.NONE, HeaderStatus.select(false, EngineState.State.RUNNING, false))
     }
 
+    @Test fun aplReadGroupsHonorGuardAndColdPids() {
+        val ids = listOf(AplPidInventory.RPM, "49,0", "04,0")
+        val all = ids.toSet()
+        val singles = ids.map { listOf(it) }
+        assertEquals(singles, AplReadPolicy.groups(ids, false, all))
+        assertEquals(singles, AplReadPolicy.groups(ids, true, emptySet()))
+        assertEquals(singles, AplReadPolicy.groups(ids, true, setOf(ids[0], ids[1])))
+        assertEquals(listOf(ids), AplReadPolicy.groups(ids, true, all))
+    }
+
+    @Test fun rejectsObservedCrossTalkAndUnstableSourceTokens() {
+        val session = PidSampleCache.beginSession()
+        val q = PidValidator.Quality.VALID
+        val rpm = AplPidInventory.RPM
+        val pedal = "49,0"
+        val load = "04,0"
+        try {
+            // Replay the first APL CSV contamination signature.
+            PidSampleCache.publish(session, rpm, 769.75, 1L, q, 100L, 1000L)
+            PidSampleCache.publish(session, pedal, 769.75, 0L, q, 100L, 1000L)
+            PidSampleCache.publish(session, load, 769.75, 0L, q, 100L, 1000L)
+            assertEquals(769.75, PidSampleCache.snapshot(session).getValue(rpm).value!!, 0.0)
+            for (id in listOf(pedal, load)) {
+                val rejected = PidSampleCache.snapshot(session).getValue(id)
+                assertEquals(PidValidator.Quality.SUSPECT, rejected.quality)
+                assertNull(rejected.value)
+            }
+            PidSampleCache.publish(session, pedal, 18.823529, 2L, q, 200L, 1000L)
+            PidSampleCache.publish(session, load, 18.823529, 0L, q, 200L, 1000L)
+            assertNull(PidSampleCache.snapshot(session).getValue(load).value)
+            assertFalse(AplReadPolicy.plausible(pedal, 769.75, 2L))
+            assertFalse(AplReadPolicy.stable(0L, 0L))
+            assertFalse(AplReadPolicy.stable(1L, 2L))
+            assertTrue(AplReadPolicy.stable(2L, 2L))
+            assertTrue(PidSampleCache.conflictingValue(session, pedal, 31.0, 2L))
+            PidSampleCache.publish(session, pedal, 31.0, 2L, q, 300L, 1000L)
+            assertNull(PidSampleCache.snapshot(session).getValue(pedal).value)
+            PidSampleCache.publish(session, pedal, 20.0, 3L, q, 400L, 1000L)
+            assertEquals(20.0, PidSampleCache.snapshot(session).getValue(pedal).value!!, 0.0)
+        } finally { PidSampleCache.endSession(session) }
+    }
+
     @Test fun inventoryRequiresMatchingPedalMetadata() {
         val statuses = AplPidInventory.verify(listOf("49,0"), listOf("Accelerator Pedal D,Pedal,%,100,0"))
         assertEquals("metadata_present", statuses["pedal"])
