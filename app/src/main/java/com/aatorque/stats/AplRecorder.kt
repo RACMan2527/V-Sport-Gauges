@@ -32,6 +32,8 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
     private var firstTick = 0L
     private var readinessReason = "Filling pre-trigger buffer"
     private var lastReadyAt: Long? = null
+    private var testPending = false
+    private var nextTestCheck = 0L
     private var readinessChanges = 0
     private var lastReadinessReport = 0L
     private var loggedReadiness = ""
@@ -97,7 +99,21 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         // slower native update rates (GPS/gear), and is quality-tagged in every CSV row.
         val bufferReady = ring.size == 50 && now - ring.first().elapsedMs >= 9_500L
         val ready = bufferReady && signal != null
-        if (ready) lastReadyAt = now
+        if (ready) {
+            lastReadyAt = now
+            // Folder listing and saving run on the writer, not the recording clock.
+            // Recheck infrequently so deleting all CSVs permits another test.
+            if (!testPending && now >= nextTestCheck) {
+                testPending = true
+                nextTestCheck = now + 60_000L
+                writer.submit(Event(generation, now, row.wallMs, "first_ready_test", ring.toList())) { success ->
+                    synchronized(lock) {
+                        testPending = false
+                        if (!success) nextTestCheck = SystemClock.elapsedRealtime() + 30_000L
+                    }
+                }
+            }
+        }
         val displayReady = bufferReady && triggerVerified(generation) &&
             (ready || lastReadyAt?.let { now - it <= 1000L } == true)
         readinessReason = when {
