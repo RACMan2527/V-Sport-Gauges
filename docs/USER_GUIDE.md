@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.19.23** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.19.24** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -279,7 +279,7 @@ Battery consumption is measured when the phone is not charging and its level has
 
 ![D.01 — APL controls](images/apl-controls.svg)
 
-APL is enabled by default. Open **Quick Controls → APL** to toggle it or inspect status, qualified buffer percentage, valid PID count, recording frequency, acquisition mode and supplemental request rate. Qualified buffer is the percentage of the required 50 rows that contain usable readings from all ten PIDs; raw buffer fullness is not displayed. The graphical qualified buffer bar is yellow below 100%, green at 100%, and gray with a dash when unavailable, disabled or in standby. A valid cached reading within its own age limit qualifies. The first-ready test requires a complete qualified window and current usable data from all ten PIDs; ordinary event triggering retains the three-PID readiness rule.
+APL is enabled by default. Open **Quick Controls → APL** to toggle it or inspect status, qualified buffer percentage, valid PID count, recording frequency, acquisition mode and supplemental request rate. Qualified buffer is the percentage of the required 50 rows that contain usable readings from all ten PIDs; raw buffer fullness is not displayed. The graphical qualified buffer bar appears immediately below its percentage, above the other status metrics, with a visible gray track. It is yellow below 100%, green at 100%, and gray with a dash when unavailable, disabled or in standby. A valid cached reading within its own age limit qualifies. The first-ready test requires a complete qualified window and current usable data from all ten PIDs; ordinary event triggering retains the three-PID readiness rule.
 
 ![D.01a — Recording Stats](images/apl-recording-stats.svg)
 

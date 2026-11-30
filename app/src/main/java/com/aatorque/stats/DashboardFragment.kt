@@ -259,6 +259,7 @@ open class DashboardFragment : AlbumArt() {
     private var diagnosticsValueViews: List<TextView> = emptyList()
     private var aplLiveText: TextView? = null
     private var aplBufferBar: DiagnosticBar? = null
+    private var aplBufferHeading: TextView? = null
     private var expiredBar: DiagnosticBar? = null
     private var suspectBar: DiagnosticBar? = null
     private var diagnosticConnection: TextView? = null
@@ -280,7 +281,7 @@ open class DashboardFragment : AlbumArt() {
             super.onDraw(canvas)
             val w = width.toFloat()
             val h = height.toFloat()
-            paint.color = if (available) Color.rgb(16, 24, 32) else Color.DKGRAY
+            paint.color = if (available) Color.rgb(72, 81, 91) else Color.DKGRAY
             canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
             if (fraction > 0f) {
                 paint.color = tint
@@ -301,7 +302,12 @@ open class DashboardFragment : AlbumArt() {
         value?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—"
     private fun updateAplBar() {
         val value = qualifiedPercent()
-        aplBufferBar?.update(value, if (value == 100.0) Color.rgb(84, 216, 121) else Color.rgb(255, 204, 80))
+        val color = if (value == null) Color.GRAY else if (value == 100.0) Color.rgb(84, 216, 121) else Color.rgb(255, 204, 80)
+        aplBufferBar?.update(value, color)
+        aplBufferHeading?.apply {
+            text = value?.let { "${it.toInt()}%" } ?: "—"
+            setTextColor(color)
+        }
     }
     private fun aplStyledSummary(): CharSequence {
         val summary = if (quickPage == "aplStats") aplRecordingSummary() else aplSummary()
@@ -330,7 +336,6 @@ open class DashboardFragment : AlbumArt() {
         val hz = stats?.hz?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
         val rate = acq?.requestsPerSec?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
         return "Status: $state\n" +
-            "Qualified buffer: ${qualifiedPercent()?.let { "${it.toInt()}%" } ?: "—"}\n" +
             "Valid PIDs: $fresh/10\n" +
             "Recording frequency: $hz Hz\n" +
             "Acquisition mode: ${acq?.mode ?: "—"}\n" +
@@ -1350,6 +1355,7 @@ open class DashboardFragment : AlbumArt() {
         diagnosticsValueViews = emptyList()
         aplLiveText = null
         aplBufferBar = null
+        aplBufferHeading = null
         expiredBar = null
         suspectBar = null
         diagnosticConnection = null
@@ -1370,6 +1376,7 @@ open class DashboardFragment : AlbumArt() {
         diagnosticsValueViews = emptyList()
         aplLiveText = null
         aplBufferBar = null
+        aplBufferHeading = null
         expiredBar = null
         suspectBar = null
         diagnosticConnection = null
@@ -1593,13 +1600,28 @@ open class DashboardFragment : AlbumArt() {
             }
             "apl" -> {
                 row("APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF"), quickIndex == 0) { quickIndex = 0; quickSelect() }
+                val qualification = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(4), dp(10), dp(2))
+                }
+                qualification.addView(TextView(context).apply {
+                    text = "Qualified buffer"
+                    textSize = 19f
+                    setTextColor(Color.rgb(141, 188, 232))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                aplBufferHeading = TextView(context).apply {
+                    textSize = 22f
+                    qualification.addView(this)
+                }
+                panel.addView(qualification)
+                aplBufferBar = DiagnosticBar(context).also { bar ->
+                    panel.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply { setMargins(dp(10), 0, dp(10), dp(6)) })
+                }
+                updateAplBar()
                 val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
                 aplLiveText = stats
                 panel.addView(stats)
-                aplBufferBar = DiagnosticBar(context).also { bar ->
-                    panel.addView(bar, LinearLayout.LayoutParams(-1, dp(10)).apply { setMargins(dp(10), 0, dp(10), dp(6)) })
-                }
-                updateAplBar()
                 row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
                 row("Live PID Diagnostics", quickIndex == 2) { quickIndex = 2; quickSelect() }
                 row("BACK", quickIndex == 3) { quickIndex = 3; quickSelect() }
