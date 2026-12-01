@@ -22,6 +22,7 @@ import timber.log.Timber
 
 class MainCarActivity : CarActivity() {
     private var mCurrentFragmentTag: String? = null
+    private val autoLaunchDisplayToken = Any()
     private val mMenuCallbacks: MenuCallbacks = object : MenuCallbacks {
         override fun onMenuItemClicked(name: String) {
             when (name) {
@@ -231,9 +232,15 @@ class MainCarActivity : CarActivity() {
 
     override fun onResume() {
         super.onResume()
+        AutoLaunchDisplayHistory.activityResumed(applicationContext, autoLaunchDisplayToken)
         inBg = false
         awaitingTheme?.let(this::recreateWithTheme)
         awaitingTheme = null
+    }
+
+    override fun onPause() {
+        AutoLaunchDisplayHistory.activityPaused(applicationContext, autoLaunchDisplayToken)
+        super.onPause()
     }
 
     companion object {

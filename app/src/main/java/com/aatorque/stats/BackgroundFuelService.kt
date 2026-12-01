@@ -29,23 +29,18 @@ class BackgroundFuelService : Service() {
     companion object {
         internal const val LAUNCH_PREFS = "aa_auto_launch"
         internal const val LAUNCH_ENABLED = "enabled"
-        internal const val LAUNCH_DELAY_MS = "delay_ms"
-        internal const val DEFAULT_LAUNCH_DELAY_MS = 3000
-        private const val LEGACY_LAUNCH_DELAY_SECONDS = "delay_seconds"
+        internal const val LAUNCH_RESPECT_LAST = "respect_last_display"
 
-        fun autoLaunchDelayMs(context: android.content.Context): Int {
-            val prefs = context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
-            val legacyMs = prefs.getInt(LEGACY_LAUNCH_DELAY_SECONDS, 3).coerceIn(0, 3) * 1000
-            return prefs.getInt(LAUNCH_DELAY_MS,
-                if (prefs.contains(LEGACY_LAUNCH_DELAY_SECONDS)) legacyMs else DEFAULT_LAUNCH_DELAY_MS
-            ).coerceIn(0, 3000)
-        }
-
-        fun setAutoLaunchDelayMs(context: android.content.Context, milliseconds: Int) {
+        fun autoLaunchRespectLast(context: android.content.Context): Boolean =
             context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
-                .edit().putInt(LAUNCH_DELAY_MS, milliseconds.coerceIn(0, 3000)).apply()
+                .getBoolean(LAUNCH_RESPECT_LAST, true)
+
+        fun setAutoLaunchRespectLast(context: android.content.Context, enabled: Boolean) {
+            context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean(LAUNCH_RESPECT_LAST, enabled).apply()
             AppStateStore.changed(context)
         }
+
         fun autoLaunchEnabled(context: android.content.Context): Boolean =
             context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
                 .getBoolean(LAUNCH_ENABLED, false)
@@ -88,7 +83,8 @@ class BackgroundFuelService : Service() {
     private val launchRequest = Runnable {
         if (autoLaunchEnabled(this) &&
             projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_PROJECTION &&
-            !PerformancePollingOwnership.isForeground()) {
+            !PerformancePollingOwnership.isForeground() &&
+            !AutoLaunchDisplayHistory.isForeground()) {
             launchOnce()
         } else {
             launchLog("skipped; projection ended or dashboard already foreground")
@@ -98,13 +94,19 @@ class BackgroundFuelService : Service() {
         if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_PROJECTION) {
             if (!launchAttempted) {
                 launchAttempted = true
-                if (autoLaunchEnabled(this)) {
-                    val delayMs = autoLaunchDelayMs(this)
-                    launchLog("projection detected; scheduling one launch attempt delayMs=$delayMs")
-                    handler.postDelayed(launchRequest, delayMs.toLong())
+                val previous = AutoLaunchDisplayHistory.projectionStarted(this)
+                if (previous != null && autoLaunchEnabled(this)) {
+                    val respectLast = autoLaunchRespectLast(this)
+                    if (AutoLaunchDisplayHistory.shouldLaunch(respectLast, previous.lastDisplayed)) {
+                        launchLog("projection detected; scheduling one launch attempt delayMs=0 respectLast=$respectLast lastDisplayed=${previous.lastDisplayed ?: "unknown"}")
+                        handler.post(launchRequest)
+                    } else {
+                        launchLog("skipped; Respect Last Display enabled; Gauges were not last displayed")
+                    }
                 }
             }
         } else if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {
+            AutoLaunchDisplayHistory.projectionEnded(this)
             launchAttempted = false
             cancelPendingLaunch()
         }
@@ -267,7 +269,8 @@ class BackgroundFuelService : Service() {
         if (actualUi != systemUi) return "unexpected SystemUi interface=$actualUi; stopped"
         launchLog("SystemUi interface verified")
         if (generation != launchGeneration || !autoLaunchEnabled(this) ||
-            PerformancePollingOwnership.isForeground()) return "cancelled or dashboard already foreground; stopped"
+            PerformancePollingOwnership.isForeground() ||
+            AutoLaunchDisplayHistory.isForeground()) return "cancelled or dashboard already foreground; stopped"
         val launch = Intent(Intent.ACTION_MAIN)
             .addCategory("com.google.android.gms.car.category.CATEGORY_PROJECTION")
             .setComponent(android.content.ComponentName(this, CarService::class.java))

@@ -42,12 +42,12 @@ class SettingsFragment : PreferenceFragmentCompat() {
     lateinit var refreshIntervalPref: SeekBarPreference
     lateinit var pollingIntervalPref: SeekBarPreference
     private lateinit var autoLaunchEnabledPref: CheckBoxPreference
-    private lateinit var autoLaunchDelayPref: SeekBarPreference
+    private lateinit var autoLaunchRespectLastPref: CheckBoxPreference
     private var autoLaunchPrefs: android.content.SharedPreferences? = null
     private val autoLaunchPreferenceListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (isAdded && (key == BackgroundFuelService.LAUNCH_ENABLED ||
-                    key == BackgroundFuelService.LAUNCH_DELAY_MS)) {
+                    key == BackgroundFuelService.LAUNCH_RESPECT_LAST)) {
                 syncAutoLaunchPreferences()
             }
         }
@@ -55,21 +55,21 @@ class SettingsFragment : PreferenceFragmentCompat() {
     private fun syncAutoLaunchPreferences() {
         val context = requireContext()
         autoLaunchEnabledPref.isChecked = BackgroundFuelService.autoLaunchEnabled(context)
-        autoLaunchDelayPref.value = BackgroundFuelService.autoLaunchDelayMs(context)
+        autoLaunchRespectLastPref.isChecked = BackgroundFuelService.autoLaunchRespectLast(context)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferenceManager.sharedPreferencesName = null
         autoLaunchEnabledPref = findPreference("aaAutoLaunchEnabled")!!
-        autoLaunchDelayPref = findPreference("aaAutoLaunchDelayMs")!!
+        autoLaunchRespectLastPref = findPreference("aaAutoLaunchRespectLastDisplay")!!
         syncAutoLaunchPreferences()
         autoLaunchEnabledPref.setOnPreferenceChangeListener { _, value ->
             BackgroundFuelService.setAutoLaunchEnabled(requireContext(), value as Boolean)
             true
         }
-        autoLaunchDelayPref.setOnPreferenceChangeListener { _, value ->
-            BackgroundFuelService.setAutoLaunchDelayMs(requireContext(), value as Int)
+        autoLaunchRespectLastPref.setOnPreferenceChangeListener { _, value ->
+            BackgroundFuelService.setAutoLaunchRespectLast(requireContext(), value as Boolean)
             true
         }
         dashboardsCat = findPreference("dashboardsCat")!!

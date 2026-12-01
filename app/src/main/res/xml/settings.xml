@@ -6,20 +6,16 @@
         <CheckBoxPreference
             android:key="aaAutoLaunchEnabled"
             android:title="Auto-Launch Gauges"
-            android:summary="Automatically open Gauges on the next Android Auto connection"
+            android:summary="Automatically open Gauges when Android Auto connects."
             android:defaultValue="false"
             android:persistent="false" />
-        <SeekBarPreference
-            android:key="aaAutoLaunchDelayMs"
-            android:title="Auto-Launch delay (ms)"
-            android:summary="0–3000 ms (0–3 seconds); applies on the next connection"
-            android:defaultValue="3000"
+        <CheckBoxPreference
+            android:key="aaAutoLaunchRespectLastDisplay"
+            android:title="Respect Last Display"
+            android:summary="Restore Gauges only if they were last displayed during the previous Android Auto session."
+            android:defaultValue="true"
             android:dependency="aaAutoLaunchEnabled"
-            app:min="0"
-            android:max="3000"
-            android:persistent="false"
-            app:seekBarIncrement="1"
-            app:showSeekBarValue="true" />
+            android:persistent="false" />
     </PreferenceCategory>
 
     <PreferenceCategory

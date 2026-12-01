@@ -125,7 +125,8 @@ object AppStateStore {
             .put("batteryStats", BatteryStats.snapshot(context))
             .put("backgroundSoundsEnabled", BackgroundSounds.enabled(context))
             .put("autoLaunchEnabled", BackgroundFuelService.autoLaunchEnabled(context))
-            .put("autoLaunchDelayMs", BackgroundFuelService.autoLaunchDelayMs(context))
+            .put("autoLaunchRespectLastDisplay", BackgroundFuelService.autoLaunchRespectLast(context))
+            .put("autoLaunchLastDisplayed", AutoLaunchDisplayHistory.lastDisplayed(context) ?: JSONObject.NULL)
             .put("aaContentWidthPx", prefs(context, "aa_content_area").getInt("width_px", 0))
             .put("aaContentHeightPx", prefs(context, "aa_content_area").getInt("height_px", 0))
             .put("aaContentDensityDpi", prefs(context, AaViewport.PREFS).getInt("density_dpi", 0))
@@ -242,21 +243,17 @@ object AppStateStore {
                 "Cannot restore Android Auto auto-launch preference"
             }
         }
-        // Prefer milliseconds; recover whole-second backups from 3.20.2 as well.
-        // Missing or malformed values leave the current/default preference intact.
-        val launchDelayMs = if (json.has("autoLaunchDelayMs")) {
-            (json.opt("autoLaunchDelayMs") as? Number)?.toDouble()
-                ?.takeIf { it in 0.0..3000.0 && it == it.toInt().toDouble() }?.toInt()
-        } else {
-            (json.opt("autoLaunchDelaySeconds") as? Number)?.toDouble()
-                ?.takeIf { it in 0.0..3.0 && it == it.toInt().toDouble() }?.toInt()?.times(1000)
-        }
-        launchDelayMs?.let { milliseconds ->
+        (json.opt("autoLaunchRespectLastDisplay") as? Boolean)?.let { enabled ->
             check(prefs(context, BackgroundFuelService.LAUNCH_PREFS).edit()
-                .putInt(BackgroundFuelService.LAUNCH_DELAY_MS, milliseconds).commit()) {
-                "Cannot restore Android Auto auto-launch delay"
+                .putBoolean(BackgroundFuelService.LAUNCH_RESPECT_LAST, enabled).commit()) {
+                "Cannot restore Respect Last Display preference"
             }
         }
+        // Prefer newer private history when present; public state recovers it after reinstall.
+        (json.opt("autoLaunchLastDisplayed") as? Boolean)?.let { displayed ->
+            AutoLaunchDisplayHistory.restoreIfMissing(context, displayed)
+        }
+        // Legacy launch-delay fields are intentionally ignored; launch has no intentional delay.
         BatteryStats.restore(context, json.optJSONObject("batteryStats"))
         val sizes = json.getJSONObject("gaugeSizes")
         val all = sizes.getBoolean("all")
