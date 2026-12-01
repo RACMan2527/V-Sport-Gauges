@@ -10,13 +10,13 @@
             android:defaultValue="false"
             android:persistent="false" />
         <SeekBarPreference
-            android:key="aaAutoLaunchDelaySeconds"
-            android:title="Auto-Launch delay (seconds)"
-            android:summary="0 = no intentional delay; applies on the next connection"
-            android:defaultValue="3"
+            android:key="aaAutoLaunchDelayMs"
+            android:title="Auto-Launch delay (ms)"
+            android:summary="0–3000 ms (0–3 seconds); applies on the next connection"
+            android:defaultValue="3000"
             android:dependency="aaAutoLaunchEnabled"
             app:min="0"
-            android:max="3"
+            android:max="3000"
             android:persistent="false"
             app:seekBarIncrement="1"
             app:showSeekBarValue="true" />

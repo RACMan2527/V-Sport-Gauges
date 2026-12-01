@@ -47,7 +47,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
     private val autoLaunchPreferenceListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (isAdded && (key == BackgroundFuelService.LAUNCH_ENABLED ||
-                    key == BackgroundFuelService.LAUNCH_DELAY_SECONDS)) {
+                    key == BackgroundFuelService.LAUNCH_DELAY_MS)) {
                 syncAutoLaunchPreferences()
             }
         }
@@ -55,21 +55,21 @@ class SettingsFragment : PreferenceFragmentCompat() {
     private fun syncAutoLaunchPreferences() {
         val context = requireContext()
         autoLaunchEnabledPref.isChecked = BackgroundFuelService.autoLaunchEnabled(context)
-        autoLaunchDelayPref.value = BackgroundFuelService.autoLaunchDelaySeconds(context)
+        autoLaunchDelayPref.value = BackgroundFuelService.autoLaunchDelayMs(context)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferenceManager.sharedPreferencesName = null
         autoLaunchEnabledPref = findPreference("aaAutoLaunchEnabled")!!
-        autoLaunchDelayPref = findPreference("aaAutoLaunchDelaySeconds")!!
+        autoLaunchDelayPref = findPreference("aaAutoLaunchDelayMs")!!
         syncAutoLaunchPreferences()
         autoLaunchEnabledPref.setOnPreferenceChangeListener { _, value ->
             BackgroundFuelService.setAutoLaunchEnabled(requireContext(), value as Boolean)
             true
         }
         autoLaunchDelayPref.setOnPreferenceChangeListener { _, value ->
-            BackgroundFuelService.setAutoLaunchDelaySeconds(requireContext(), value as Int)
+            BackgroundFuelService.setAutoLaunchDelayMs(requireContext(), value as Int)
             true
         }
         dashboardsCat = findPreference("dashboardsCat")!!

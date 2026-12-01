@@ -29,16 +29,21 @@ class BackgroundFuelService : Service() {
     companion object {
         internal const val LAUNCH_PREFS = "aa_auto_launch"
         internal const val LAUNCH_ENABLED = "enabled"
-        internal const val LAUNCH_DELAY_SECONDS = "delay_seconds"
-        internal const val DEFAULT_LAUNCH_DELAY_SECONDS = 3
+        internal const val LAUNCH_DELAY_MS = "delay_ms"
+        internal const val DEFAULT_LAUNCH_DELAY_MS = 3000
+        private const val LEGACY_LAUNCH_DELAY_SECONDS = "delay_seconds"
 
-        fun autoLaunchDelaySeconds(context: android.content.Context): Int =
-            context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
-                .getInt(LAUNCH_DELAY_SECONDS, DEFAULT_LAUNCH_DELAY_SECONDS).coerceIn(0, 3)
+        fun autoLaunchDelayMs(context: android.content.Context): Int {
+            val prefs = context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
+            val legacyMs = prefs.getInt(LEGACY_LAUNCH_DELAY_SECONDS, 3).coerceIn(0, 3) * 1000
+            return prefs.getInt(LAUNCH_DELAY_MS,
+                if (prefs.contains(LEGACY_LAUNCH_DELAY_SECONDS)) legacyMs else DEFAULT_LAUNCH_DELAY_MS
+            ).coerceIn(0, 3000)
+        }
 
-        fun setAutoLaunchDelaySeconds(context: android.content.Context, seconds: Int) {
+        fun setAutoLaunchDelayMs(context: android.content.Context, milliseconds: Int) {
             context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
-                .edit().putInt(LAUNCH_DELAY_SECONDS, seconds.coerceIn(0, 3)).apply()
+                .edit().putInt(LAUNCH_DELAY_MS, milliseconds.coerceIn(0, 3000)).apply()
             AppStateStore.changed(context)
         }
         fun autoLaunchEnabled(context: android.content.Context): Boolean =
@@ -94,9 +99,9 @@ class BackgroundFuelService : Service() {
             if (!launchAttempted) {
                 launchAttempted = true
                 if (autoLaunchEnabled(this)) {
-                    val delaySeconds = autoLaunchDelaySeconds(this)
-                    launchLog("projection detected; scheduling one launch attempt delaySeconds=$delaySeconds")
-                    handler.postDelayed(launchRequest, delaySeconds * 1000L)
+                    val delayMs = autoLaunchDelayMs(this)
+                    launchLog("projection detected; scheduling one launch attempt delayMs=$delayMs")
+                    handler.postDelayed(launchRequest, delayMs.toLong())
                 }
             }
         } else if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {
