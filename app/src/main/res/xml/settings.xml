@@ -2,6 +2,26 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <PreferenceCategory android:title="Android Auto">
+        <CheckBoxPreference
+            android:key="aaAutoLaunchEnabled"
+            android:title="Auto-Launch Gauges"
+            android:summary="Automatically open Gauges on the next Android Auto connection"
+            android:defaultValue="false"
+            android:persistent="false" />
+        <SeekBarPreference
+            android:key="aaAutoLaunchDelaySeconds"
+            android:title="Auto-Launch delay (seconds)"
+            android:summary="0 = no intentional delay; applies on the next connection"
+            android:defaultValue="3"
+            android:dependency="aaAutoLaunchEnabled"
+            app:min="0"
+            android:max="3"
+            android:persistent="false"
+            app:seekBarIncrement="1"
+            app:showSeekBarValue="true" />
+    </PreferenceCategory>
+
     <PreferenceCategory
         android:singleLineTitle="false"
         android:title="@string/pref_appearance">

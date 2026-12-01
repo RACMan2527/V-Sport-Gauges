@@ -14,6 +14,7 @@ import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SeekBarPreference
 import com.aatorque.datastore.UserPreference
+import com.aatorque.stats.BackgroundFuelService
 import com.aatorque.stats.NotiService
 import com.aatorque.stats.TorqueRefresher
 import com.aatorque.stats.R
@@ -40,9 +41,37 @@ class SettingsFragment : PreferenceFragmentCompat() {
     lateinit var blurArtPref: SeekBarPreference
     lateinit var refreshIntervalPref: SeekBarPreference
     lateinit var pollingIntervalPref: SeekBarPreference
+    private lateinit var autoLaunchEnabledPref: CheckBoxPreference
+    private lateinit var autoLaunchDelayPref: SeekBarPreference
+    private var autoLaunchPrefs: android.content.SharedPreferences? = null
+    private val autoLaunchPreferenceListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (isAdded && (key == BackgroundFuelService.LAUNCH_ENABLED ||
+                    key == BackgroundFuelService.LAUNCH_DELAY_SECONDS)) {
+                syncAutoLaunchPreferences()
+            }
+        }
+
+    private fun syncAutoLaunchPreferences() {
+        val context = requireContext()
+        autoLaunchEnabledPref.isChecked = BackgroundFuelService.autoLaunchEnabled(context)
+        autoLaunchDelayPref.value = BackgroundFuelService.autoLaunchDelaySeconds(context)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferenceManager.sharedPreferencesName = null
+        autoLaunchEnabledPref = findPreference("aaAutoLaunchEnabled")!!
+        autoLaunchDelayPref = findPreference("aaAutoLaunchDelaySeconds")!!
+        syncAutoLaunchPreferences()
+        autoLaunchEnabledPref.setOnPreferenceChangeListener { _, value ->
+            BackgroundFuelService.setAutoLaunchEnabled(requireContext(), value as Boolean)
+            true
+        }
+        autoLaunchDelayPref.setOnPreferenceChangeListener { _, value ->
+            BackgroundFuelService.setAutoLaunchDelaySeconds(requireContext(), value as Int)
+            true
+        }
         dashboardsCat = findPreference("dashboardsCat")!!
         numScreensPref = findPreference("dashboardCount")!!
         backgroundPref = findPreference("selectedBackground")!!
@@ -264,7 +293,17 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
     override fun onStart() {
         super.onStart()
+        autoLaunchPrefs = requireContext().getSharedPreferences(
+            BackgroundFuelService.LAUNCH_PREFS, android.content.Context.MODE_PRIVATE
+        ).also { it.registerOnSharedPreferenceChangeListener(autoLaunchPreferenceListener) }
+        syncAutoLaunchPreferences()
         (requireActivity() as SettingsActivity).supportActionBar!!.subtitle = null
+    }
+
+    override fun onStop() {
+        autoLaunchPrefs?.unregisterOnSharedPreferenceChangeListener(autoLaunchPreferenceListener)
+        autoLaunchPrefs = null
+        super.onStop()
     }
 
 }

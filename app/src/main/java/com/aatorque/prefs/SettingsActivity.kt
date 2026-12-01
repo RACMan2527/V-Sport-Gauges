@@ -146,20 +146,12 @@ class SettingsActivity : AppCompatActivity(),
         menuInflater.inflate(R.menu.settings_menu, menu)
         menu?.findItem(R.id.action_apl)?.isChecked = com.aatorque.stats.AplStatus.enabled(this)
         menu?.findItem(R.id.action_background_sounds)?.isChecked = com.aatorque.stats.BackgroundSounds.enabled(this)
-        menu?.findItem(R.id.action_aa_auto_launch)?.isChecked = com.aatorque.stats.BackgroundFuelService.autoLaunchEnabled(this)
         return true
     }
 
     override fun onOptionsItemSelected(item: android.view.MenuItem): Boolean {
         // Handle item selection
         return when (item.itemId) {
-            R.id.action_aa_auto_launch -> {
-                val enabled = !com.aatorque.stats.BackgroundFuelService.autoLaunchEnabled(this)
-                com.aatorque.stats.BackgroundFuelService.setAutoLaunchEnabled(this, enabled)
-                item.isChecked = enabled
-                Toast.makeText(this, if (enabled) "Auto-launch enabled for next Android Auto connection" else "Auto-launch disabled", Toast.LENGTH_SHORT).show()
-                true
-            }
             R.id.action_background_sounds -> {
                 val enabled = !com.aatorque.stats.BackgroundSounds.enabled(this)
                 com.aatorque.stats.BackgroundSounds.setEnabled(this, enabled)

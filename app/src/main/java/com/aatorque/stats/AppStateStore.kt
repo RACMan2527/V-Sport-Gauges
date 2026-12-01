@@ -125,6 +125,7 @@ object AppStateStore {
             .put("batteryStats", BatteryStats.snapshot(context))
             .put("backgroundSoundsEnabled", BackgroundSounds.enabled(context))
             .put("autoLaunchEnabled", BackgroundFuelService.autoLaunchEnabled(context))
+            .put("autoLaunchDelaySeconds", BackgroundFuelService.autoLaunchDelaySeconds(context))
             .put("aaContentWidthPx", prefs(context, "aa_content_area").getInt("width_px", 0))
             .put("aaContentHeightPx", prefs(context, "aa_content_area").getInt("height_px", 0))
             .put("aaContentDensityDpi", prefs(context, AaViewport.PREFS).getInt("density_dpi", 0))
@@ -239,6 +240,16 @@ object AppStateStore {
             check(prefs(context, BackgroundFuelService.LAUNCH_PREFS).edit()
                 .putBoolean(BackgroundFuelService.LAUNCH_ENABLED, enabled).commit()) {
                 "Cannot restore Android Auto auto-launch preference"
+            }
+        }
+        // Missing or malformed delay values leave the current/default preference intact.
+        (json.opt("autoLaunchDelaySeconds") as? Number)?.let { value ->
+            val seconds = value.toDouble()
+            if (seconds in 0.0..3.0 && seconds == seconds.toInt().toDouble()) {
+                check(prefs(context, BackgroundFuelService.LAUNCH_PREFS).edit()
+                    .putInt(BackgroundFuelService.LAUNCH_DELAY_SECONDS, seconds.toInt()).commit()) {
+                    "Cannot restore Android Auto auto-launch delay"
+                }
             }
         }
         BatteryStats.restore(context, json.optJSONObject("batteryStats"))

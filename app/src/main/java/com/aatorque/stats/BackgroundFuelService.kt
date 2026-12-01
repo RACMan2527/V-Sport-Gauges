@@ -25,10 +25,22 @@ class BackgroundFuelService : Service() {
     private var lastState: String? = null
     private val watchdog = PidAvailabilityWatchdog()
     private val projection by lazy { androidx.car.app.connection.CarConnection(this).type }
-    // Experimental opt-in. Never attempt on an unverified Android Auto host version.
+    // Opt-in. Never attempt on an unsupported Android Auto host version.
     companion object {
         internal const val LAUNCH_PREFS = "aa_auto_launch"
         internal const val LAUNCH_ENABLED = "enabled"
+        internal const val LAUNCH_DELAY_SECONDS = "delay_seconds"
+        internal const val DEFAULT_LAUNCH_DELAY_SECONDS = 3
+
+        fun autoLaunchDelaySeconds(context: android.content.Context): Int =
+            context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
+                .getInt(LAUNCH_DELAY_SECONDS, DEFAULT_LAUNCH_DELAY_SECONDS).coerceIn(0, 3)
+
+        fun setAutoLaunchDelaySeconds(context: android.content.Context, seconds: Int) {
+            context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putInt(LAUNCH_DELAY_SECONDS, seconds.coerceIn(0, 3)).apply()
+            AppStateStore.changed(context)
+        }
         fun autoLaunchEnabled(context: android.content.Context): Boolean =
             context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
                 .getBoolean(LAUNCH_ENABLED, false)
@@ -82,8 +94,9 @@ class BackgroundFuelService : Service() {
             if (!launchAttempted) {
                 launchAttempted = true
                 if (autoLaunchEnabled(this)) {
-                    launchLog("projection detected; scheduling one launch attempt")
-                    handler.postDelayed(launchRequest, 3000L)
+                    val delaySeconds = autoLaunchDelaySeconds(this)
+                    launchLog("projection detected; scheduling one launch attempt delaySeconds=$delaySeconds")
+                    handler.postDelayed(launchRequest, delaySeconds * 1000L)
                 }
             }
         } else if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {

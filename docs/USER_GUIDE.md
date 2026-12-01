@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.20.1** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.20.2** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -25,7 +25,7 @@ Choosing **Later** postpones folder authorization and can prevent persistent fil
 | --- | --- |
 | `Documents/V-Sport Gauges/Fuel-Tracker.json` | Current tank, daily driving totals, and completed-tank records |
 | `Documents/V-Sport Gauges/Fuel-Up-History.csv` | Fuel-up history |
-| `Documents/V-Sport Gauges/AppState.json` | All-time peaks, current-day records, gauge sizes, phone battery statistics, captured Android Auto display characteristics, and the Auto-Launch selection |
+| `Documents/V-Sport Gauges/AppState.json` | All-time peaks, current-day records, gauge sizes, phone battery statistics, captured Android Auto display characteristics, and the Auto-Launch selection and delay |
 | `Documents/V-Sport Gauges/Exports/` | Exported dashboards |
 | `Documents/V-Sport Gauges/Logs/` | Diagnostic logs |
 | `Documents/V-Sport Gauges/Performance/` | APL performance CSV recordings |
@@ -36,21 +36,21 @@ The fuel tracker also maintains private recovery data. **Do not delete existing 
 
 ### Automatic Android Auto Launch (3.20)
 
-![C.05 — Automatic launch menu and connection sequence](images/aa-auto-launch.svg)
+![C.05 — Automatic launch settings and connection sequence](images/aa-auto-launch.svg)
 
 Auto-Launch requests the V-Sport dashboard on the Android Auto display without requiring a manual selection from the Android Auto app launcher. It does not start Android Auto itself, and does not require Torque or ECU data to be available for the launch request.
 
 **Enable or disable on the phone:**
 
-1. Open V-Sport Gauges on the host Android phone and open its main three-dot menu.
-2. Select the first item, **Auto-Launch Gauges**. A checked item means enabled; an unchecked item means disabled.
+1. Open V-Sport Gauges on the host Android phone. The **Android Auto** section is at the top of the main settings screen.
+2. Check **Auto-Launch Gauges** and adjust **Auto-Launch delay (seconds)** directly below it. The slider offers 0, 1, 2 or 3 seconds (default 3); it is unavailable while Auto-Launch is off. Changes apply to the next projection connection.
 3. Leave the existing V-Sport background monitoring service available. Disconnect Android Auto if already connected, then reconnect to begin a new projection session.
 
-Android Auto initializes normally. In the verified DHU test, Maps appeared first, then V-Sport Gauges opened a few seconds later. The app waits three seconds after detecting projection before making one launch attempt. Switching to Maps or another Android Auto app afterward does not cause repeated automatic takeover. Disconnecting and reconnecting permits a new attempt.
+Android Auto initializes normally. In the verified DHU test, Maps appeared first, then V-Sport Gauges opened a few seconds later. The app waits the selected 0–3 seconds after detecting projection before making one launch attempt. Zero removes the intentional V-Sport delay; Android Auto still needs to initialize. Switching to Maps or another Android Auto app afterward does not cause repeated automatic takeover. Disconnecting and reconnecting permits a new attempt.
 
-**Turning it off:** Uncheck the same menu option. This cancels pending launch work; it does not close a dashboard already displayed or disable background monitoring. If a launch request has already been sent, turning the option off cannot retract that completed request. Enabling during an existing connection is intended for the next connection.
+**Turning it off:** Uncheck **Auto-Launch Gauges** on the main settings screen. This cancels pending launch work; it does not close a dashboard already displayed or disable background monitoring. If a launch request has already been sent, turning the option off cannot retract that completed request. Enabling during an existing connection is intended for the next connection.
 
-**Persistence:** The selection is stored locally and included in `Documents/V-Sport Gauges/AppState.json` as the Boolean field `autoLaunchEnabled`. It is written through the existing automatic AppState journal. After reinstalling, authorize the same Documents folder and allow recovery to finish before connecting to Android Auto; verify the checkbox. An older AppState file without the field preserves the local setting; a fresh installation with no saved selection defaults to OFF.
+**Persistence:** The selection is stored locally and included in `Documents/V-Sport Gauges/AppState.json` as the Boolean field `autoLaunchEnabled` and the whole-second integer field `autoLaunchDelaySeconds`. It is written through the existing automatic AppState journal. After reinstalling, authorize the same Documents folder and allow recovery to finish before connecting to Android Auto; verify the checkbox and slider. An older AppState file without either field preserves the corresponding local setting; a fresh installation with no saved selections defaults to OFF and 3 seconds.
 
 **Compatibility:** Automatic launch supports Android Auto version **18.0.664264-release**. If the host version is unsupported or initialization cannot complete, the attempt stops without repeated retries during that connection. Select V-Sport manually as usual.
 
@@ -359,11 +359,11 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 
 | Symptom | What to check |
 |---|---|
-| Gauges does not open automatically | Confirm the first main-menu item is checked, the V-Sport background service is available, and reconnect Android Auto. |
+| Gauges does not open automatically | Confirm Auto-Launch Gauges at the top of the main settings screen is checked, the V-Sport background service is available, and reconnect Android Auto. |
 | Android Auto recently updated | The tested host version is 18.0.664264-release. An unsupported version intentionally disables the automatic request; use manual launch. |
-| Maps briefly appears before Gauges | Expected in the DHU test: the launch request waits three seconds after projection detection. |
+| Maps briefly appears before Gauges | The launch request waits the selected delay after projection detection. |
 | Auto-Launch was enabled while connected | Disconnect and reconnect to start a new projection session. |
-| Setting lost after reinstall | Reauthorize the same Documents/V-Sport Gauges folder, allow AppState recovery to finish, and check the menu item. |
+| Setting lost after reinstall | Reauthorize the same Documents/V-Sport Gauges folder, allow AppState recovery to finish, and check the Auto-Launch settings. |
 | Launch still fails | Select V-Sport manually. Inspect `AA_AUTO_LAUNCH` entries in the application diagnostic log or, when ADB is available, run `adb logcat -d -s VSportAutoLaunch`. A returned launch request is not by itself proof that the dashboard became visible. |
 
 When switching from DHU to the vehicle, close DHU and stop the Android Auto Head Unit Server on the phone; leave normal Android Auto configuration and V-Sport background monitoring intact.
