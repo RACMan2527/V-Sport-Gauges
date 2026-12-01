@@ -27,14 +27,15 @@ class BackgroundFuelService : Service() {
     private val projection by lazy { androidx.car.app.connection.CarConnection(this).type }
     // Experimental opt-in. Never attempt on an unverified Android Auto host version.
     companion object {
-        private const val LAUNCH_PREFS = "aa_auto_launch"
-        private const val LAUNCH_ENABLED = "enabled"
+        internal const val LAUNCH_PREFS = "aa_auto_launch"
+        internal const val LAUNCH_ENABLED = "enabled"
         fun autoLaunchEnabled(context: android.content.Context): Boolean =
             context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
                 .getBoolean(LAUNCH_ENABLED, false)
         fun setAutoLaunchEnabled(context: android.content.Context, enabled: Boolean) {
             context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
                 .edit().putBoolean(LAUNCH_ENABLED, enabled).apply()
+            AppStateStore.changed(context)
         }
     }
     private val launchPrefs by lazy { getSharedPreferences(LAUNCH_PREFS, MODE_PRIVATE) }
