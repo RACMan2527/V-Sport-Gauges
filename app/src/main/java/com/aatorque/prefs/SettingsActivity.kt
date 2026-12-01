@@ -157,7 +157,7 @@ class SettingsActivity : AppCompatActivity(),
                 val enabled = !com.aatorque.stats.BackgroundFuelService.autoLaunchEnabled(this)
                 com.aatorque.stats.BackgroundFuelService.setAutoLaunchEnabled(this, enabled)
                 item.isChecked = enabled
-                Toast.makeText(this, if (enabled) "Auto-launch enabled for next Android Auto connection (experimental)" else "Auto-launch disabled", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (enabled) "Auto-launch enabled for next Android Auto connection" else "Auto-launch disabled", Toast.LENGTH_SHORT).show()
                 true
             }
             R.id.action_background_sounds -> {

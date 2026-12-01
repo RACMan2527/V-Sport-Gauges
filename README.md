@@ -18,7 +18,7 @@ The result is an Android Auto instrumentation application designed to complement
 
 ## New in 3.20 — Automatic Android Auto Launch
 
-**V-Sport Gauges can now request its own projected dashboard automatically when Android Auto connects.** Enable the opt-in **Auto-Launch Gauges (Experimental)** option at the top of the phone app's main three-dot menu.
+**V-Sport Gauges can now request its own projected dashboard automatically when Android Auto connects.** Enable the opt-in **Auto-Launch Gauges** option at the top of the phone app's main three-dot menu.
 
 Android Auto starts normally; V-Sport requests its dashboard after a three-second initialization delay. Once the request is made, the driver remains free to switch to Maps or another app without recurring takeover attempts during the same connection. A new projection connection permits a new attempt. No root, simulated screen taps, Tasker launch action or modification of Android Auto is required.
 
@@ -563,7 +563,7 @@ The goal of the original CTS-V installation was to have instrumentation ready wi
 
 To investigate this distinction, I connected the actual Samsung S10 to Google's Desktop Head Unit on a Windows computer. Comparing Android service records before and after a manual dashboard launch confirmed that the existing V-Sport background service and Android Auto's application-decoration service could already be available before the gauges were selected. A direct service-start test did not foreground the gauges.
 
-The first experimental implementation detected projection and connected to the host, but its interface check correctly stopped the request. The next revision handled the host's readiness callback, verified the returned interfaces, obtained the primary display region and requested the V-Sport car activity. The December 1 DHU test confirmed that the dashboard appeared automatically. The successful request completed in approximately 3.127 seconds after projection detection, including the intentional three-second delay.
+The first implementation detected projection and connected to the host, but its interface check correctly stopped the request. The next revision handled the host's readiness callback, verified the returned interfaces, obtained the primary display region and requested the V-Sport car activity. The December 1 DHU test confirmed that the dashboard appeared automatically. The successful request completed in approximately 3.127 seconds after projection detection, including the intentional three-second delay.
 
 Further DHU testing confirmed that switching to Maps does not cause V-Sport to reclaim the display, reconnecting triggers another automatic launch, and switching the feature off disables automatic launch. The option was then moved to the first position in the main phone menu and added to the persistent AppState save/recovery mechanism.
 

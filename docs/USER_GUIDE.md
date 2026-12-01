@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.20.0** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.20.1** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -43,7 +43,7 @@ Auto-Launch requests the V-Sport dashboard on the Android Auto display without r
 **Enable or disable on the phone:**
 
 1. Open V-Sport Gauges on the host Android phone and open its main three-dot menu.
-2. Select the first item, **Auto-Launch Gauges (Experimental)**. A checked item means enabled; an unchecked item means disabled.
+2. Select the first item, **Auto-Launch Gauges**. A checked item means enabled; an unchecked item means disabled.
 3. Leave the existing V-Sport background monitoring service available. Disconnect Android Auto if already connected, then reconnect to begin a new projection session.
 
 Android Auto initializes normally. In the verified DHU test, Maps appeared first, then V-Sport Gauges opened a few seconds later. The app waits three seconds after detecting projection before making one launch attempt. Switching to Maps or another Android Auto app afterward does not cause repeated automatic takeover. Disconnecting and reconnecting permits a new attempt.

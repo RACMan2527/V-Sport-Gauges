@@ -11,7 +11,7 @@
         android:title="@string/activity_credits_title"
         app:showAsAction="always"
         android:icon="@drawable/baseline_info_24"/>
-    <item android:id="@+id/action_aa_auto_launch" android:title="Auto-Launch Gauges (Experimental)" android:checkable="true" app:showAsAction="never"/>
+    <item android:id="@+id/action_aa_auto_launch" android:title="Auto-Launch Gauges" android:checkable="true" app:showAsAction="never"/>
     <item android:id="@+id/menu_test_screen" android:title="Test Screen" app:showAsAction="never">
         <menu>
             <item
