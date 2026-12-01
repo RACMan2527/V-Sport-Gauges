@@ -25,7 +25,177 @@ class BackgroundFuelService : Service() {
     private var lastState: String? = null
     private val watchdog = PidAvailabilityWatchdog()
     private val projection by lazy { androidx.car.app.connection.CarConnection(this).type }
-    private val projectionObserver = androidx.lifecycle.Observer<Int> { }
+    // Experimental opt-in. Never attempt on an unverified Android Auto host version.
+    companion object {
+        private const val LAUNCH_PREFS = "aa_auto_launch"
+        private const val LAUNCH_ENABLED = "enabled"
+        fun autoLaunchEnabled(context: android.content.Context): Boolean =
+            context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
+                .getBoolean(LAUNCH_ENABLED, false)
+        fun setAutoLaunchEnabled(context: android.content.Context, enabled: Boolean) {
+            context.getSharedPreferences(LAUNCH_PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean(LAUNCH_ENABLED, enabled).apply()
+        }
+    }
+    private val launchPrefs by lazy { getSharedPreferences(LAUNCH_PREFS, MODE_PRIVATE) }
+    private val launchPreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == LAUNCH_ENABLED && !autoLaunchEnabled(this)) {
+            cancelPendingLaunch()
+        }
+    }
+    private fun cancelPendingLaunch() {
+        launchGeneration++
+        handler.removeCallbacks(launchRequest)
+        handler.removeCallbacks(launchTimeout)
+        releaseLaunchBinding()
+    }
+    private var launchAttempted = false
+    @Volatile private var launchGeneration = 0
+    private var launchBinding: android.content.ServiceConnection? = null
+    private val launchWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private fun launchLog(message: String) {
+        android.util.Log.i("VSportAutoLaunch", message)
+        DiagnosticLog.event("AA_AUTO_LAUNCH", message)
+    }
+    private fun releaseLaunchBinding() {
+        val connection = launchBinding ?: return
+        launchBinding = null
+        runCatching { unbindService(connection) }
+    }
+    private val launchTimeout = Runnable {
+        launchGeneration++
+        releaseLaunchBinding()
+        launchLog("timeout; no retry this session")
+    }
+    private val launchRequest = Runnable {
+        if (autoLaunchEnabled(this) &&
+            projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_PROJECTION &&
+            !PerformancePollingOwnership.isForeground()) {
+            launchOnce()
+        } else {
+            launchLog("skipped; projection ended or dashboard already foreground")
+        }
+    }
+    private val projectionObserver = androidx.lifecycle.Observer<Int> { type ->
+        if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_PROJECTION) {
+            if (!launchAttempted) {
+                launchAttempted = true
+                if (autoLaunchEnabled(this)) {
+                    launchLog("projection detected; scheduling one launch attempt")
+                    handler.postDelayed(launchRequest, 3000L)
+                }
+            }
+        } else if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {
+            launchAttempted = false
+            cancelPendingLaunch()
+        }
+    }
+
+    private fun launchOnce() {
+        val hostVersion = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo("com.google.android.projection.gearhead", 0).versionName
+        } catch (e: Exception) {
+            launchLog("host version unavailable: ${e.javaClass.simpleName}")
+            return
+        }
+        if (hostVersion != "18.0.664264-release") {
+            launchLog("unsupported host version=$hostVersion; stopped")
+            return
+        }
+        val generation = ++launchGeneration
+        val connection = object : android.content.ServiceConnection {
+            override fun onServiceConnected(name: android.content.ComponentName, binder: IBinder) {
+                if (generation != launchGeneration || launchBinding !== this) return
+                launchWorker.execute {
+                    val result = try {
+                        if (generation != launchGeneration) return@execute
+                        requestProjectedLaunch(binder, generation)
+                    } catch (e: Exception) {
+                        "rejected: ${e.javaClass.simpleName}: ${e.message}"
+                    }
+                    handler.post {
+                        if (generation == launchGeneration) {
+                            handler.removeCallbacks(launchTimeout)
+                            releaseLaunchBinding()
+                            launchLog(result)
+                        }
+                    }
+                }
+            }
+            override fun onServiceDisconnected(name: android.content.ComponentName) {
+                if (launchBinding === this) {
+                    launchGeneration++
+                    handler.removeCallbacks(launchTimeout)
+                    releaseLaunchBinding()
+                    launchLog("host disconnected; no retry")
+                }
+            }
+            override fun onNullBinding(name: android.content.ComponentName) {
+                onServiceDisconnected(name)
+            }
+            override fun onBindingDied(name: android.content.ComponentName) {
+                onServiceDisconnected(name)
+            }
+        }
+        val intent = Intent().setComponent(android.content.ComponentName(
+            "com.google.android.projection.gearhead",
+            "com.google.android.gearhead.appdecor.AppDecorService"))
+        try {
+            launchBinding = connection
+            if (bindService(intent, connection, BIND_AUTO_CREATE)) {
+                launchLog("AppDecorService bind requested")
+                handler.postDelayed(launchTimeout, 10000L)
+            } else {
+                launchBinding = null
+                launchLog("AppDecorService bind returned false")
+            }
+        } catch (e: Exception) {
+            launchBinding = null
+            launchLog("bind rejected: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    // Host protocol inspected in installed Android Auto 18.0.664264.
+    // No UID impersonation, permission changes, or alternate region probing.
+    private fun requestProjectedLaunch(host: IBinder, generation: Int): String {
+        val appDecor = "com.google.android.gms.car.IAppDecorService"
+        val systemUi = "com.google.android.gms.car.ISystemUiService"
+        if (host.interfaceDescriptor != appDecor) return "unexpected AppDecor interface; stopped"
+        val data = android.os.Parcel.obtain()
+        val reply = android.os.Parcel.obtain()
+        val ui = try {
+            data.writeInterfaceToken(appDecor)
+            data.writeInt(0) // primary car display from DHU log
+            data.writeInt(0) // primary app region from DHU log
+            if (!host.transact(11, data, reply, 0)) return "region transaction unsupported"
+            reply.readException()
+            reply.readStrongBinder()
+        } finally {
+            data.recycle()
+            reply.recycle()
+        } ?: return "no primary region controller; stopped"
+        if (ui.interfaceDescriptor != systemUi) return "unexpected SystemUi interface; stopped"
+        if (generation != launchGeneration || !autoLaunchEnabled(this) ||
+            PerformancePollingOwnership.isForeground()) return "cancelled or dashboard already foreground; stopped"
+        val launch = Intent(Intent.ACTION_MAIN)
+            .addCategory("com.google.android.gms.car.category.CATEGORY_PROJECTION")
+            .setComponent(android.content.ComponentName(this, CarService::class.java))
+            .putExtra(Intent.EXTRA_PACKAGE_NAME, packageName)
+        val request = android.os.Parcel.obtain()
+        val response = android.os.Parcel.obtain()
+        try {
+            request.writeInterfaceToken(systemUi)
+            request.writeInt(1) // non-null Parcelable
+            launch.writeToParcel(request, 0)
+            if (!ui.transact(1, request, response, 0)) return "startCarActivity transaction unsupported"
+            response.readException()
+            return "startCarActivity request returned; check DHU for actual foreground result"
+        } finally {
+            request.recycle()
+            response.recycle()
+        }
+    }
     private val recoveryWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val recoveryBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var recoveryGeneration = 0L
@@ -147,6 +317,7 @@ class BackgroundFuelService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
+        launchPrefs.registerOnSharedPreferenceChangeListener(launchPreferenceListener)
         projection.observeForever(projectionObserver)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(
@@ -179,6 +350,9 @@ class BackgroundFuelService : Service() {
     }
     override fun onDestroy() {
         projection.removeObserver(projectionObserver)
+        launchPrefs.unregisterOnSharedPreferenceChangeListener(launchPreferenceListener)
+        cancelPendingLaunch()
+        launchWorker.shutdownNow()
         recoveryGeneration++
         recoveryWorker.shutdownNow()
         watchdog.reset()
