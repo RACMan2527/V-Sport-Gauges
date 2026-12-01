@@ -11,6 +11,7 @@
         android:title="@string/activity_credits_title"
         app:showAsAction="always"
         android:icon="@drawable/baseline_info_24"/>
+    <item android:id="@+id/action_aa_auto_launch" android:title="Auto-Launch Gauges (Experimental)" android:checkable="true" app:showAsAction="never"/>
     <item android:id="@+id/menu_test_screen" android:title="Test Screen" app:showAsAction="never">
         <menu>
             <item
@@ -31,7 +32,6 @@
                 android:checkable="true"
                 android:checked="true"
                 app:showAsAction="never" />
-            <item android:id="@+id/action_aa_auto_launch" android:title="Auto-Launch Gauges (Experimental)" android:checkable="true" app:showAsAction="never"/>
             <item android:id="@+id/action_background_sounds" android:title="Enable Background Sounds" android:checkable="true" app:showAsAction="never"/>
             <item android:id="@+id/action_test_operational_sound" android:title="Test Operational Sound" app:showAsAction="never"/>
             <item android:id="@+id/action_test_failure_sound" android:title="Test Failure Sound" app:showAsAction="never"/>
