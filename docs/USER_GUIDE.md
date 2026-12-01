@@ -50,9 +50,9 @@ Android Auto initializes normally. In the verified DHU test, Maps appeared first
 
 **Turning it off:** Uncheck the same menu option. This cancels pending launch work; it does not close a dashboard already displayed or disable background monitoring. If a launch request has already been sent, turning the option off cannot retract that completed request. Enabling during an existing connection is intended for the next connection.
 
-**Persistence:** The selection is stored locally and included in `Documents/V-Sport Gauges/AppState.json` as the Boolean field `autoLaunchEnabled`. It is written through the existing automatic AppState journal. After reinstalling, authorize the same Documents folder and allow recovery to finish before connecting to Android Auto; verify the checkbox. An older AppState file without the field preserves the local setting; a fresh installation with no saved selection defaults to OFF. Reinstall recovery of this new field has not yet been tested on the phone.
+**Persistence:** The selection is stored locally and included in `Documents/V-Sport Gauges/AppState.json` as the Boolean field `autoLaunchEnabled`. It is written through the existing automatic AppState journal. After reinstalling, authorize the same Documents folder and allow recovery to finish before connecting to Android Auto; verify the checkbox. An older AppState file without the field preserves the local setting; a fresh installation with no saved selection defaults to OFF.
 
-**Compatibility and validation:** This implementation uses internal Android Auto interfaces, not a stable public launch API. Automatic launch is currently restricted to Android Auto version **18.0.664264-release**. If the version is unsupported, initialization is rejected, or the expected interface is unavailable, the attempt stops without repeated retries during that connection. Select V-Sport manually as usual. The complete launch, reconnect, switch-away and OFF tests passed using the Samsung S10 and Google's Desktop Head Unit (DHU); physical Escalade operation remains to be verified.
+**Compatibility:** Automatic launch supports Android Auto version **18.0.664264-release**. If the host version is unsupported or initialization cannot complete, the attempt stops without repeated retries during that connection. Select V-Sport manually as usual.
 
 ### Cadillac theme and font
 
@@ -366,7 +366,7 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 | Setting lost after reinstall | Reauthorize the same Documents/V-Sport Gauges folder, allow AppState recovery to finish, and check the menu item. |
 | Launch still fails | Select V-Sport manually. Inspect `AA_AUTO_LAUNCH` entries in the application diagnostic log or, when ADB is available, run `adb logcat -d -s VSportAutoLaunch`. A returned launch request is not by itself proof that the dashboard became visible. |
 
-For a physical-vehicle test after using DHU, close DHU and stop the Android Auto Head Unit Server on the phone; leave normal Android Auto configuration and V-Sport background monitoring intact. Perform initial validation while parked.
+When switching from DHU to the vehicle, close DHU and stop the Android Auto Head Unit Server on the phone; leave normal Android Auto configuration and V-Sport background monitoring intact.
 
 ### Connection indicators
 

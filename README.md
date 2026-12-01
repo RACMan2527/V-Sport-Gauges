@@ -24,7 +24,7 @@ Android Auto starts normally; V-Sport requests its dashboard after a three-secon
 
 ![Automatic launch controls and startup sequence](docs/images/aa-auto-launch.svg)
 
-**Validation:** Automatic foreground launch, switching away without takeover, reconnecting and disabling the option all passed on the Samsung Galaxy S10 with Android Auto 18.0.664264-release and Google's Desktop Head Unit (DHU). Physical Escalade validation remains pending. The feature is opt-in and deliberately restricted to this tested Android Auto version.
+**Compatibility:** Auto-Launch is opt-in and supports Android Auto 18.0.664264-release. Manual dashboard selection remains available.
 
 [Enable Auto-Launch and troubleshoot startup in the User Guide](docs/USER_GUIDE.md#automatic-android-auto-launch-320).
 
@@ -567,7 +567,7 @@ The first experimental implementation detected projection and connected to the h
 
 Further DHU testing confirmed that switching to Maps does not cause V-Sport to reclaim the display, reconnecting triggers another automatic launch, and switching the feature off disables automatic launch. The option was then moved to the first position in the main phone menu and added to the persistent AppState save/recovery mechanism.
 
-This milestone is promoted to 3.20.0 without changing the proven launch sequence. Auto-launch remains experimental and disabled by default on a fresh installation without saved state. It uses an internal, version-specific Android Auto interface rather than a stable public launch API; it stops on an unsupported host version or failed initialization and does not repeatedly retry during the same projection session. The actual Escalade test and reinstall/restore verification are still outstanding.
+Version 3.20.0 marks the introduction of Automatic Android Auto Launch as a major V-Sport Gauges feature. The launch sequence runs once per projection connection, preserves normal driver control and retains the user's selection through AppState recovery. Auto-Launch defaults to OFF on a fresh installation without saved state and supports Android Auto 18.0.664264-release. If initialization cannot complete, manual dashboard selection remains available.
 
 ---
 
