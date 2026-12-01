@@ -25,7 +25,9 @@ android {
         applicationId "com.aatorque.stats"
         minSdkVersion 28
         targetSdkVersion 34
-        versionCode versionMajor * 1000 + versionMinor * 100 + versionPatch * 10
+        // Reserve two decimal digits each for minor and patch versions.
+        // The old formula would downgrade 3.20.0 (5000) from 3.19.30 (5200).
+        versionCode versionMajor * 100000 + versionMinor * 1000 + versionPatch * 10
         versionName "${versionMajor}.${versionMinor}.${versionPatch}"
         vectorDrawables {
             useSupportLibrary true

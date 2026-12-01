@@ -16,9 +16,21 @@ The project has evolved through repeated experimentation, real-world testing, an
 
 The result is an Android Auto instrumentation application designed to complement the vehicle's factory display while retaining the flexibility of Torque Pro.
 
+## New in 3.20 — Automatic Android Auto Launch
+
+**V-Sport Gauges can now request its own projected dashboard automatically when Android Auto connects.** Enable the opt-in **Auto-Launch Gauges (Experimental)** option at the top of the phone app's main three-dot menu.
+
+Android Auto starts normally; V-Sport requests its dashboard after a three-second initialization delay. Once the request is made, the driver remains free to switch to Maps or another app without recurring takeover attempts during the same connection. A new projection connection permits a new attempt. No root, simulated screen taps, Tasker launch action or modification of Android Auto is required.
+
+![Automatic launch controls and startup sequence](docs/images/aa-auto-launch.svg)
+
+**Validation:** Automatic foreground launch, switching away without takeover, reconnecting and disabling the option all passed on the Samsung Galaxy S10 with Android Auto 18.0.664264-release and Google's Desktop Head Unit (DHU). Physical Escalade validation remains pending. The feature is opt-in and deliberately restricted to this tested Android Auto version.
+
+[Enable Auto-Launch and troubleshoot startup in the User Guide](docs/USER_GUIDE.md#automatic-android-auto-launch-320).
+
 ## User Guide — Features & Controls
 
-**[Read the illustrated V-Sport Gauges User Guide](docs/USER_GUIDE.md)** — the operating reference for the current application, with 24 explanatory illustrations and step-by-step instructions.
+**[Read the illustrated V-Sport Gauges User Guide](docs/USER_GUIDE.md)** — the operating reference for the current application, with explanatory illustrations and step-by-step instructions.
 
 ![Illustrated Dashboard 1 overview](docs/images/dashboard-overview.svg)
 
@@ -26,6 +38,7 @@ The result is an Android Auto instrumentation application designed to complement
 
 | Getting started and controls | Monitoring and records |
 |---|---|
+| [Automatic Android Auto launch](docs/USER_GUIDE.md#automatic-android-auto-launch-320) | [Startup and dashboard operation](docs/USER_GUIDE.md#dashboard-navigation-and-startup) |
 | [First-time setup and file recovery](docs/USER_GUIDE.md#1-first-time-setup-and-documents-folder-access) | [Trip 3](docs/USER_GUIDE.md#trip-3--manually-resettable-trip-totals) |
 | [Dashboard 1 overview](docs/USER_GUIDE.md#dashboard-navigation-and-startup) | [Fuel tank tracking](docs/USER_GUIDE.md#trip-and-fuel-tank-tracking) |
 | [Appearance and gauge configuration](docs/USER_GUIDE.md#3-gauge-configuration) | [Background monitoring](docs/USER_GUIDE.md#background-performance-recording) |
@@ -538,6 +551,23 @@ One of the important design considerations was protecting normal gauge responsiv
 In 3.19.22–3.19.23, the APL Status menu separates Recording Stats from readiness and shows qualified buffer percentage as a live bar. A row qualifies only when all ten readings are usable; raw fullness is not a readiness metric. The ordinary event trigger remains independent of full telemetry qualification. [APL controls and recording stats](docs/USER_GUIDE.md#automatic-performance-logging-319).
 
 The 3.19 development series also refined cumulative-fuel accounting, diagnostic freshness reporting, battery monitoring and daily log continuity. These improvements continue the same approach established in earlier phases: preserve meaningful data, understand the behavior of the underlying diagnostic system, and keep the display usable.
+
+---
+
+## Phase 24 — Automatic Android Auto Launch
+### December 2026 | Version 3.20
+
+**Illustrated User Guide:** [Automatic Android Auto launch](docs/USER_GUIDE.md#automatic-android-auto-launch-320).
+
+The goal of the original CTS-V installation was to have instrumentation ready without repeating a series of manual startup steps. Android Auto introduced a different challenge: starting a phone application or a background service is not the same as bringing its projected dashboard to the vehicle display.
+
+To investigate this distinction, I connected the actual Samsung S10 to Google's Desktop Head Unit on a Windows computer. Comparing Android service records before and after a manual dashboard launch confirmed that the existing V-Sport background service and Android Auto's application-decoration service could already be available before the gauges were selected. A direct service-start test did not foreground the gauges.
+
+The first experimental implementation detected projection and connected to the host, but its interface check correctly stopped the request. The next revision handled the host's readiness callback, verified the returned interfaces, obtained the primary display region and requested the V-Sport car activity. The December 1 DHU test confirmed that the dashboard appeared automatically. The successful request completed in approximately 3.127 seconds after projection detection, including the intentional three-second delay.
+
+Further DHU testing confirmed that switching to Maps does not cause V-Sport to reclaim the display, reconnecting triggers another automatic launch, and switching the feature off disables automatic launch. The option was then moved to the first position in the main phone menu and added to the persistent AppState save/recovery mechanism.
+
+This milestone is promoted to 3.20.0 without changing the proven launch sequence. Auto-launch remains experimental and disabled by default on a fresh installation without saved state. It uses an internal, version-specific Android Auto interface rather than a stable public launch API; it stops on an unsupported host version or failed initialization and does not repeatedly retry during the same projection session. The actual Escalade test and reinstall/restore verification are still outstanding.
 
 ---
 
