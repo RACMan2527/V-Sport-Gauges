@@ -103,23 +103,23 @@ class BackgroundFuelService : Service() {
             launchLog("unsupported host version=$hostVersion; stopped")
             return
         }
+        val hostUid = try {
+            @Suppress("DEPRECATION")
+            packageManager.getApplicationInfo("com.google.android.projection.gearhead", 0).uid
+        } catch (e: Exception) {
+            launchLog("host UID unavailable: ${e.javaClass.simpleName}")
+            return
+        }
         val generation = ++launchGeneration
         val connection = object : android.content.ServiceConnection {
             override fun onServiceConnected(name: android.content.ComponentName, binder: IBinder) {
                 if (generation != launchGeneration || launchBinding !== this) return
                 launchWorker.execute {
-                    val result = try {
-                        if (generation != launchGeneration) return@execute
-                        requestProjectedLaunch(binder, generation)
+                    try {
+                        if (generation != launchGeneration || !autoLaunchEnabled(this@BackgroundFuelService)) return@execute
+                        requestAppDecorReady(binder, generation, hostUid)
                     } catch (e: Exception) {
-                        "rejected: ${e.javaClass.simpleName}: ${e.message}"
-                    }
-                    handler.post {
-                        if (generation == launchGeneration) {
-                            handler.removeCallbacks(launchTimeout)
-                            releaseLaunchBinding()
-                            launchLog(result)
-                        }
+                        completeLaunch(generation, "provider rejected: ${e.javaClass.simpleName}: ${e.message}")
                     }
                 }
             }
@@ -156,12 +156,81 @@ class BackgroundFuelService : Service() {
         }
     }
 
+    private fun completeLaunch(generation: Int, result: String) {
+        handler.post {
+            if (generation == launchGeneration) {
+                cancelPendingLaunch()
+                launchLog(result)
+            }
+        }
+    }
+
+    // AppDecorService.onBind returns the provider, not IAppDecorService.
+    // APK's provider and ready callback both use transaction 1, one-way.
+    private fun requestAppDecorReady(provider: IBinder, generation: Int, hostUid: Int) {
+        val providerDescriptor = "com.google.android.gms.car.IAppDecorServiceProvider"
+        val callbackDescriptor = "com.google.android.gms.car.IAppDecorServiceReadyCallback"
+        val actual = provider.interfaceDescriptor
+        launchLog("bound interface=$actual")
+        if (actual != providerDescriptor) {
+            completeLaunch(generation, "unexpected provider interface=$actual; stopped")
+            return
+        }
+        val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val callback = object : android.os.Binder() {
+            init { attachInterface(null, callbackDescriptor) }
+            override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
+                if (code != IBinder.FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
+                data.enforceInterface(callbackDescriptor)
+                if (android.os.Binder.getCallingUid() != hostUid) return false
+                val host = data.readStrongBinder()
+                if (data.dataAvail() != 0) return false
+                if (generation != launchGeneration || !delivered.compareAndSet(false, true)) return true
+                // Move outbound calls off the Binder callback thread; cancellation and
+                // executor shutdown are serialized with service lifecycle on the main thread.
+                handler.post {
+                    if (generation == launchGeneration && autoLaunchEnabled(this@BackgroundFuelService)) {
+                        if (host == null) {
+                            completeLaunch(generation, "provider returned null AppDecorService; stopped")
+                        } else {
+                            launchWorker.execute {
+                                val result = try {
+                                    if (generation != launchGeneration || !autoLaunchEnabled(this@BackgroundFuelService)) return@execute
+                                    launchLog("AppDecorService ready callback received")
+                                    requestProjectedLaunch(host, generation)
+                                } catch (e: Exception) {
+                                    "launch rejected: ${e.javaClass.simpleName}: ${e.message}"
+                                }
+                                completeLaunch(generation, result)
+                            }
+                        }
+                    }
+                }
+                return true
+            }
+        }
+        val request = android.os.Parcel.obtain()
+        try {
+            request.writeInterfaceToken(providerDescriptor)
+            request.writeStrongBinder(callback)
+            if (generation != launchGeneration || !autoLaunchEnabled(this)) return
+            launchLog("requesting AppDecorService ready callback")
+            if (!provider.transact(IBinder.FIRST_CALL_TRANSACTION, request, null, IBinder.FLAG_ONEWAY)) {
+                completeLaunch(generation, "provider callback registration unsupported; stopped")
+            }
+        } finally {
+            request.recycle()
+        }
+    }
+
     // Host protocol inspected in installed Android Auto 18.0.664264.
     // No UID impersonation, permission changes, or alternate region probing.
     private fun requestProjectedLaunch(host: IBinder, generation: Int): String {
         val appDecor = "com.google.android.gms.car.IAppDecorService"
         val systemUi = "com.google.android.gms.car.ISystemUiService"
-        if (host.interfaceDescriptor != appDecor) return "unexpected AppDecor interface; stopped"
+        val actualHost = host.interfaceDescriptor
+        if (actualHost != appDecor) return "unexpected AppDecor interface=$actualHost; stopped"
+        launchLog("AppDecor interface verified; requesting primary region")
         val data = android.os.Parcel.obtain()
         val reply = android.os.Parcel.obtain()
         val ui = try {
@@ -175,7 +244,9 @@ class BackgroundFuelService : Service() {
             data.recycle()
             reply.recycle()
         } ?: return "no primary region controller; stopped"
-        if (ui.interfaceDescriptor != systemUi) return "unexpected SystemUi interface; stopped"
+        val actualUi = ui.interfaceDescriptor
+        if (actualUi != systemUi) return "unexpected SystemUi interface=$actualUi; stopped"
+        launchLog("SystemUi interface verified")
         if (generation != launchGeneration || !autoLaunchEnabled(this) ||
             PerformancePollingOwnership.isForeground()) return "cancelled or dashboard already foreground; stopped"
         val launch = Intent(Intent.ACTION_MAIN)
@@ -188,6 +259,7 @@ class BackgroundFuelService : Service() {
             request.writeInterfaceToken(systemUi)
             request.writeInt(1) // non-null Parcelable
             launch.writeToParcel(request, 0)
+            launchLog("requesting startCarActivity for $packageName")
             if (!ui.transact(1, request, response, 0)) return "startCarActivity transaction unsupported"
             response.readException()
             return "startCarActivity request returned; check DHU for actual foreground result"
