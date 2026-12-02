@@ -182,7 +182,17 @@ class TorqueRefresher {
         activeService = service
         failedPolls.clear()
         commFaultState.value = false
-        var foundValid = false
+        val foundValid = data.values.any { it.pid != null }
+        if (!foundValid) {
+            conWatcher.value = ConnectStatus.SETUP_GAUGE
+            return
+        }
+        if (conWatcher.value == ConnectStatus.SETUP_GAUGE) {
+            conWatcher.value = ConnectStatus.CONNECTING_TORQUE
+        }
+        service.addConnectCallback {
+            conWatcher.compareAndSet(ConnectStatus.CONNECTING_TORQUE, ConnectStatus.CONNECTING_ECU)
+        }
 
         // SAMPLE_INTERVAL is the persisted manual PID polling period.
         // REFRESH_INTERVAL is the separate user-controlled gauge animation duration.
@@ -190,7 +200,6 @@ class TorqueRefresher {
             val period = SAMPLE_INTERVAL
             val refreshOffset = (period / data.size) * index
             if (torqueData.pid != null) {
-                foundValid = true
                 if (torqueData.refreshTimer == null) {
                     Timber.i("Scheduled item in position $index with $refreshOffset delay")
                     // The scheduled task must survive initial connection/API failures.
@@ -206,14 +215,6 @@ class TorqueRefresher {
                 }
             } else {
                 Timber.i("No reason to schedule item in position $index")
-            }
-        }
-        conWatcher.emit(if (foundValid) conWatcher.value else ConnectStatus.SETUP_GAUGE)
-        service.addConnectCallback {
-            if (conWatcher.value == ConnectStatus.CONNECTING_TORQUE) {
-                runBlocking {
-                    conWatcher.emit(ConnectStatus.CONNECTING_ECU)
-                }
             }
         }
     }
@@ -290,9 +291,10 @@ class TorqueRefresher {
                         usable && PidValidator.sourceExpired(pid, checked!!.updateTime))
                 }
             }
+            // A returned PID value is a transport response even when its content fails validation.
+            markPollResult(torqueData, !quality.requestFailed)
             if (quality.quality == PidValidator.Quality.SUSPECT) {
                 clearPeak(torqueData, "suspect")
-                markPollResult(torqueData, false)
                 return@runIfConnected
             }
             if (modifierEnabled && quality.quality != PidValidator.Quality.VALID) {
@@ -308,10 +310,8 @@ class TorqueRefresher {
             if (!torqueData.updateReading(value)) {
                 clearPeak(torqueData, "reading_rejected")
                 DiagnosticLog.event("PID_REJECTED", "${diagnosticPid(torqueData)} raw=$value")
-                markPollResult(torqueData, false)
                 return@runIfConnected
             }
-            markPollResult(torqueData, true)
             torqueData.hasReceivedReading = true
             // All-time PEAK must persist even when no gauge view exists.
             if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete &&

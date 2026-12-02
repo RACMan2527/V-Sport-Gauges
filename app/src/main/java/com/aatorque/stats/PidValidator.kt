@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object PidValidator {
     enum class Quality { VALID, STALE, SUSPECT }
-    data class Result(val quality: Quality, val updateTime: Long)
+    data class Result(val quality: Quality, val updateTime: Long, val requestFailed: Boolean = false)
     data class Snapshot(val valid: Long, val stale: Long, val suspect: Long) {
         val total: Long get() = valid + stale + suspect
     }
@@ -88,6 +88,12 @@ object PidValidator {
 
     fun bounds(pid: String): Bounds? = metadata[pid]
 
+    // Torque's trip timer is cumulative seconds, not a sensor limited to the nominal 100 s dial.
+    internal fun validationRange(pid: String, bounds: Bounds?, minimum: Double, maximum: Double): Pair<Double, Double> =
+        if (pid.equals("ff1266,0", ignoreCase = true)) maxOf(0.0, minimum) to maximum
+        else (bounds?.minimum?.minus(BOUND_TOLERANCE) ?: minimum) to
+            (bounds?.maximum?.plus(BOUND_TOLERANCE) ?: maximum)
+
     /** Metadata is fetched once per Torque connection, off the polling thread. */
     fun loadMetadataAsync(ts: ITorqueService) {
         synchronized(metadataLoadLock) {
@@ -152,8 +158,7 @@ object PidValidator {
         var disconnected = false
         var suspectReason = "unknown"
         val pidBounds = metadata[pid]
-        val lower = pidBounds?.minimum?.minus(BOUND_TOLERANCE) ?: minimum
-        val upper = pidBounds?.maximum?.plus(BOUND_TOLERANCE) ?: maximum
+        val (lower, upper) = validationRange(pid, pidBounds, minimum, maximum)
         val result = try {
             disconnected = !ts.isConnectedToECU
             if (disconnected || value == null || !value.isFinite() ||
@@ -180,7 +185,7 @@ object PidValidator {
             }
         } catch (e: Exception) {
             suspectReason = "exception_${e.javaClass.simpleName}"
-            Result(Quality.SUSPECT, 0L)
+            Result(Quality.SUSPECT, 0L, requestFailed = true)
         }
         // Do not alter Quality, counters, or the existing Suspect Data denominator.
         recordFreshness(pid, result.updateTime, !disconnected && result.quality != Quality.SUSPECT)

@@ -89,12 +89,14 @@ open class DashboardFragment : AlbumArt() {
         val stopped = EngineState.stoppedForDisplay()
         val previewBattery = previewHost()?.startupBatterySession
         val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
-        val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu)
-            else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val connected = currentConnectionStatus == ConnectStatus.CONNECTED
+        val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
+            else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val icon = HeaderStatus.select(broken && !stopped,
             if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()), batteryWaiting)
         if (icon == HeaderStatus.Icon.BATTERY) {
-            if (previewBattery != null) previewBattery.displayed() else HeaderStatus.batteryDisplayed()
+            if (previewBattery != null) previewBattery.displayed(now) else HeaderStatus.batteryDisplayed(now)
         }
         val image = binding.statusIndicator
         val visible = if (icon == HeaderStatus.Icon.NONE) View.GONE else View.VISIBLE
@@ -642,11 +644,6 @@ open class DashboardFragment : AlbumArt() {
                     if (currentConnectionStatus == ConnectStatus.CONNECTED && it != ConnectStatus.CONNECTED) DiagnosticLog.event("GAUGE_DATA_DISCONNECTED", "elapsedMs=$elapsed new=$it")
                 }
                 currentConnectionStatus = it
-                if (it == ConnectStatus.CONNECTED) {
-                    val previewBattery = previewHost()?.startupBatterySession
-                    if (previewBattery != null) previewBattery.ecuConnected()
-                    else if (AutoLaunchDisplayHistory.isForeground()) HeaderStatus.ecuConnected()
-                }
                 if (it != ConnectStatus.CONNECTING_TORQUE) {
                     torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
                     torqueStartupTimedOut = false

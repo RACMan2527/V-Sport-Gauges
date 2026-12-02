@@ -174,54 +174,61 @@ class AplRegressionTest {
         assertEquals(HeaderStatus.Icon.NONE, HeaderStatus.select(false, EngineState.State.RUNNING, false))
     }
 
-    @Test fun startupBatteryShowsOnlyDuringFirstProjectionWait() {
+    @Test fun startupBatteryShowsOnceEvenIfEcuAlreadyConnected() {
         val session = StartupBatterySession()
-        assertFalse(session.waiting(true))
+        assertFalse(session.waiting(true, 0))
         session.start()
-        assertFalse(session.waiting(false))
-        assertTrue(session.waiting(true))
-        session.displayed()
-        session.start() // Duplicate projection callback is not a new session.
-        assertTrue(session.waiting(true))
-        session.ecuConnected()
-        assertFalse(session.waiting(true))
+        assertTrue(session.waiting(false, 100, dashboardConnected = true))
+        session.displayed(100)
+        session.start()
+        assertTrue(session.waiting(false, 1699, dashboardConnected = true))
+        assertFalse(session.waiting(false, 1700, dashboardConnected = true))
+        assertFalse(session.waiting(true, 2000))
         session.end()
         session.start()
-        assertTrue(session.waiting(true))
-        session.displayed()
-        session.displayLeft()
-        assertFalse(session.waiting(true))
-        session.end()
-        session.start()
-        session.ecuConnected() // ECU connected before Gauges opened.
-        assertFalse(session.waiting(true))
+        assertTrue(session.waiting(true, 3000))
+        session.displayed(3000)
+        assertTrue(session.waiting(true, 8000))
+        assertFalse(session.waiting(false, 8001, dashboardConnected = true))
     }
 
     @Test fun startupBatteryDoesNotRepeatAfterWaitingEnds() {
         val session = StartupBatterySession()
         session.start()
-        session.displayLeft() // Leaving before showing does not consume the indicator.
-        assertTrue(session.waiting(true))
-        session.displayed()
-        assertFalse(session.waiting(false))
-        assertFalse(session.waiting(true))
+        session.displayLeft()
+        assertTrue(session.waiting(true, 0))
+        session.displayed(0)
+        assertFalse(session.waiting(false, 200))
+        assertFalse(session.waiting(true, 400))
     }
 
     @Test fun phonePreviewBatterySessionIsIndependentOfProjection() {
         val car = StartupBatterySession()
         val preview = StartupBatterySession().apply { start() }
-        assertTrue(preview.waiting(true))
-        assertFalse(car.waiting(true))
+        assertTrue(preview.waiting(true, 0))
+        assertFalse(car.waiting(true, 0))
         car.start()
-        preview.displayed()
-        preview.ecuConnected()
-        assertFalse(preview.waiting(true))
-        assertTrue(car.waiting(true))
-        car.displayed()
+        preview.displayed(0)
+        preview.displayLeft()
+        assertFalse(preview.waiting(true, 200))
+        assertTrue(car.waiting(true, 200))
+        car.displayed(200)
         car.displayLeft()
         val reopenedPreview = StartupBatterySession().apply { start() }
-        assertTrue(reopenedPreview.waiting(true))
-        assertFalse(car.waiting(true))
+        assertTrue(reopenedPreview.waiting(true, 400))
+        assertFalse(car.waiting(true, 400))
+    }
+
+    @Test fun cumulativeTripTimeIgnoresNominalTorqueDialMaximum() {
+        val bounds = PidValidator.Bounds(0.0, 100.0, "s")
+        val range = PidValidator.validationRange("ff1266,0", bounds, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)
+        assertEquals(0.0, range.first, 0.0)
+        assertTrue(849.15 in range.first..range.second)
+        assertFalse(-1.0 in range.first..range.second)
+        val normal = PidValidator.validationRange("05,0", bounds, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)
+        assertEquals(101.0, normal.second, 0.0)
+        assertFalse(PidValidator.Result(PidValidator.Quality.SUSPECT, 0L).requestFailed)
+        assertTrue(PidValidator.Result(PidValidator.Quality.SUSPECT, 0L, true).requestFailed)
     }
 
     @Test fun batteryHeaderPriorityAndDischargeThreshold() {

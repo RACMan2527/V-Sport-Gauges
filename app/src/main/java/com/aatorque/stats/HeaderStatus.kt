@@ -5,32 +5,45 @@ internal class StartupBatterySession {
     private var active = false
     private var finished = false
     private var shown = false
+    private var shownAt = -1L
 
     fun start() {
         if (active) return
         active = true
         finished = false
         shown = false
+        shownAt = -1L
     }
 
     fun end() {
         active = false
         finished = false
         shown = false
+        shownAt = -1L
     }
 
-    fun ecuConnected() {
-        if (active) finished = true
+    fun waiting(connectingEcu: Boolean, now: Long, dashboardConnected: Boolean = false): Boolean {
+        if (!active || finished) return false
+        // A fast ECU connection must not consume the startup indication before a frame is visible.
+        if (shown && !connectingEcu && !dashboardConnected) {
+            finished = true
+            return false
+        }
+        if (dashboardConnected && shown && now - shownAt >= MIN_VISIBLE_MS) {
+            finished = true
+            return false
+        }
+        return connectingEcu || dashboardConnected
     }
 
-    fun waiting(connectingEcu: Boolean): Boolean {
-        if (active && shown && !connectingEcu) finished = true
-        return active && !finished && connectingEcu
+    fun displayed(now: Long) {
+        if (active && !finished && !shown) {
+            shown = true
+            shownAt = now
+        }
     }
 
-    fun displayed() {
-        if (active && !finished) shown = true
-    }
+    private companion object { const val MIN_VISIBLE_MS = 1600L }
 
     fun displayLeft() {
         if (active && shown) finished = true
@@ -46,9 +59,9 @@ object HeaderStatus {
 
     fun projectionStarted() = startupBattery.start()
     fun projectionEnded() = startupBattery.end()
-    fun ecuConnected() = startupBattery.ecuConnected()
-    fun batteryWaiting(connectingEcu: Boolean) = startupBattery.waiting(connectingEcu)
-    fun batteryDisplayed() = startupBattery.displayed()
+    fun batteryWaiting(connectingEcu: Boolean, now: Long, dashboardConnected: Boolean) =
+        startupBattery.waiting(connectingEcu, now, dashboardConnected)
+    fun batteryDisplayed(now: Long) = startupBattery.displayed(now)
     fun displayLeft() = startupBattery.displayLeft()
 
     fun discharge(rate: Double?): Discharge = when {
