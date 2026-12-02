@@ -18,7 +18,7 @@ The result is an Android Auto instrumentation application designed to complement
 
 ## New in 3.20 — Automatic Android Auto Launch
 
-**V-Sport Gauges can now request its own projected dashboard automatically when Android Auto connects.** Enable **Auto-Launch Gauges** in the Android Auto section immediately after Appearance on the phone app's main settings screen.
+**V-Sport Gauges can now request its own projected dashboard automatically when Android Auto connects.** Enable **Auto-Launch Gauges** in the Android Auto section after Performance on the phone app's main settings screen.
 
 Android Auto starts normally; V-Sport requests its dashboard without an intentional startup delay. With **Respect Last Display** enabled (default), Gauges automatically opens only if it was the last displayed app in the previous projection session. If Gauges was left in the background, Android Auto retains its normal startup screen. A first connection without recorded display history permits automatic launch. Once the request is made, the driver remains free to switch to Maps or another app without recurring takeover attempts during the same connection. A new projection connection permits a new attempt. No root, simulated screen taps, Tasker launch action or modification of Android Auto is required.
 
@@ -565,7 +565,7 @@ To investigate this distinction, I connected the actual Samsung S10 to Google's 
 
 The first implementation detected projection and connected to the host, but its interface check correctly stopped the request. The next revision handled the host's readiness callback, verified the returned interfaces, obtained the primary display region and requested the V-Sport car activity. The December 1 DHU test confirmed that the dashboard appeared automatically. The successful request completed in approximately 3.127 seconds after projection detection, including the intentional three-second delay.
 
-Further DHU testing confirmed that switching to Maps does not cause V-Sport to reclaim the display, reconnecting triggers another automatic launch, and switching the feature off disables automatic launch. The controls are now grouped in the Android Auto section after Appearance on the main phone settings screen, with **Respect Last Display** and no intentional startup delay. Both preferences and the last displayed state are included in the persistent AppState save/recovery mechanism.
+Further DHU testing confirmed that switching to Maps does not cause V-Sport to reclaim the display, reconnecting triggers another automatic launch, and switching the feature off disables automatic launch. The controls are now grouped in the Android Auto section after Performance on the main phone settings screen, with **Respect Last Display** and no intentional startup delay. Both preferences and the last displayed state are included in the persistent AppState save/recovery mechanism.
 
 Version 3.20.0 marks the introduction of Automatic Android Auto Launch as a major V-Sport Gauges feature. The launch sequence runs once per projection connection, preserves normal driver control and retains the user's selection through AppState recovery. Auto-Launch defaults to OFF on a fresh installation without saved state and supports Android Auto 18.0.664264-release. If initialization cannot complete, manual dashboard selection remains available.
 

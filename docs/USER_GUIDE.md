@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.20.6** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.20.7** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -52,7 +52,7 @@ Auto-Launch requests the V-Sport dashboard on the Android Auto display without r
 
 **Enable or disable on the phone:**
 
-1. Open V-Sport Gauges on the host Android phone. The **Android Auto** section follows **Appearance** on the main settings screen, before PID polling.
+1. Open V-Sport Gauges on the host Android phone. The **Android Auto** section follows **Performance** on the main settings screen.
 2. Check **Auto-Launch Gauges**. Directly below it, **Respect Last Display** restores Gauges only if they were last displayed during the previous Android Auto session. It is enabled by default and unavailable while Auto-Launch is off. Changes apply to the next projection connection.
 3. Leave the existing V-Sport background monitoring service available. Disconnect Android Auto if already connected, then reconnect to begin a new projection session.
 
@@ -78,7 +78,7 @@ Switching to another Android Auto app afterward does not cause repeated automati
 
 ![C.02 — Polling versus refresh](images/polling-refresh.svg)
 
-**PID Polling** controls the configured Torque request interval (50–500 ms; default 200 ms). **Screen Refresh** controls gauge animation timing (50–500 ms; default 300 ms), not the PID request rate. Both can also be adjusted through Quick Controls.
+The phone settings group **Gauge refresh interval (ms)** and **PID polling interval (ms)** together under **Performance**, in that order. **PID Polling** controls the configured Torque request interval (50–500 ms; default 200 ms). **Screen Refresh** controls gauge animation timing (50–500 ms; default 300 ms), not the PID request rate. Both can also be adjusted through Quick Controls.
 
 The dashboard export/import feature preserves configured polling and refresh settings. Exported dashboards are stored under **Documents/V-Sport Gauges/Exports**; import uses Android's document picker. These settings are not duplicated in **AppState.json**.
 
@@ -369,7 +369,7 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 
 | Symptom | What to check |
 |---|---|
-| Gauges does not open automatically | Confirm Auto-Launch Gauges in the Android Auto section after Appearance is checked, the V-Sport background service is available, and reconnect Android Auto. |
+| Gauges does not open automatically | Confirm Auto-Launch Gauges in the Android Auto section after Performance is checked, the V-Sport background service is available, and reconnect Android Auto. |
 | Android Auto recently updated | The tested host version is 18.0.664264-release. An unsupported version intentionally disables the automatic request; use manual launch. |
 | Maps remains visible on reconnection | With Respect Last Display enabled, this is normal if Gauges was left in the background. Select Gauges manually or turn Respect Last Display off for unconditional automatic launch. |
 | Auto-Launch was enabled while connected | Disconnect and reconnect to start a new projection session. |
