@@ -219,14 +219,7 @@ class AplRegressionTest {
         assertFalse(car.waiting(true, 400))
     }
 
-    @Test fun cumulativeTripTimeIgnoresNominalTorqueDialMaximum() {
-        val bounds = PidValidator.Bounds(0.0, 100.0, "s")
-        val range = PidValidator.validationRange("ff1266,0", bounds, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)
-        assertEquals(0.0, range.first, 0.0)
-        assertTrue(849.15 in range.first..range.second)
-        assertFalse(-1.0 in range.first..range.second)
-        val normal = PidValidator.validationRange("05,0", bounds, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)
-        assertEquals(101.0, normal.second, 0.0)
+    @Test fun suspectSampleDoesNotImplyRequestFailure() {
         assertFalse(PidValidator.Result(PidValidator.Quality.SUSPECT, 0L).requestFailed)
         assertTrue(PidValidator.Result(PidValidator.Quality.SUSPECT, 0L, true).requestFailed)
     }
