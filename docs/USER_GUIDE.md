@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.20.4** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.20.6** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -34,6 +34,16 @@ The fuel tracker also maintains private recovery data. **Do not delete existing 
 
 ## 2. Global settings and appearance
 
+### Cadillac theme and font
+
+The Cadillac V-Sport theme uses white round-gauge ticks, labels and units; blue horizontal tick marks and frame with white numeric labels; and ice-blue View 1–4 labels with white values and units.
+
+On the Android phone, open **V-Sport Gauges → Settings → Appearance**.
+
+- **Theme → Cadillac V-Sport** selects the Cadillac-named appearance, based on the Audi TT gauge theme.
+- **Font → Cadillac Escalade** selects the Cadillac-named font option, based on Volkswagen Thesis.
+- The header's **V-Series logo** appears with the Cadillac V-Sport theme. Choosing the font alone does not turn the logo on.
+
 ### Automatic Android Auto Launch (3.20)
 
 ![C.05 — Automatic launch settings and connection sequence](images/aa-auto-launch.svg)
@@ -42,7 +52,7 @@ Auto-Launch requests the V-Sport dashboard on the Android Auto display without r
 
 **Enable or disable on the phone:**
 
-1. Open V-Sport Gauges on the host Android phone. The **Android Auto** section is at the top of the main settings screen.
+1. Open V-Sport Gauges on the host Android phone. The **Android Auto** section follows **Appearance** on the main settings screen, before PID polling.
 2. Check **Auto-Launch Gauges**. Directly below it, **Respect Last Display** restores Gauges only if they were last displayed during the previous Android Auto session. It is enabled by default and unavailable while Auto-Launch is off. Changes apply to the next projection connection.
 3. Leave the existing V-Sport background monitoring service available. Disconnect Android Auto if already connected, then reconnect to begin a new projection session.
 
@@ -63,16 +73,6 @@ Switching to another Android Auto app afterward does not cause repeated automati
 **Persistence:** Both preferences and the last known display state are stored locally and included in `Documents/V-Sport Gauges/AppState.json` as `autoLaunchEnabled`, `autoLaunchRespectLastDisplay`, and `autoLaunchLastDisplayed`. The existing automatic AppState journal writes these fields. After reinstalling, authorize the same Documents folder and allow recovery to finish before connecting to Android Auto. Fresh defaults are Auto-Launch OFF and Respect Last Display ON; unknown display history allows the first launch. Older saved launch-delay settings are ignored.
 
 **Compatibility:** Automatic launch supports Android Auto version **18.0.664264-release**. If the host version is unsupported or initialization cannot complete, the attempt stops without repeated retries during that connection. Select V-Sport manually as usual.
-
-### Cadillac theme and font
-
-The Cadillac V-Sport theme uses white round-gauge ticks, labels and units; blue horizontal tick marks and frame with white numeric labels; and ice-blue View 1–4 labels with white values and units.
-
-On the Android phone, open **V-Sport Gauges → Settings → Appearance**.
-
-- **Theme → Cadillac V-Sport** selects the Cadillac-named appearance, based on the Audi TT gauge theme.
-- **Font → Cadillac Escalade** selects the Cadillac-named font option, based on Volkswagen Thesis.
-- The header's **V-Series logo** appears with the Cadillac V-Sport theme. Choosing the font alone does not turn the logo on.
 
 ### Polling, refresh, and dashboard exports
 
@@ -369,7 +369,7 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 
 | Symptom | What to check |
 |---|---|
-| Gauges does not open automatically | Confirm Auto-Launch Gauges at the top of the main settings screen is checked, the V-Sport background service is available, and reconnect Android Auto. |
+| Gauges does not open automatically | Confirm Auto-Launch Gauges in the Android Auto section after Appearance is checked, the V-Sport background service is available, and reconnect Android Auto. |
 | Android Auto recently updated | The tested host version is 18.0.664264-release. An unsupported version intentionally disables the automatic request; use manual launch. |
 | Maps remains visible on reconnection | With Respect Last Display enabled, this is normal if Gauges was left in the background. Select Gauges manually or turn Respect Last Display off for unconditional automatic launch. |
 | Auto-Launch was enabled while connected | Disconnect and reconnect to start a new projection session. |

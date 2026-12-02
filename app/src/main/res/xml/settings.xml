@@ -2,22 +2,6 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <PreferenceCategory android:title="Android Auto">
-        <CheckBoxPreference
-            android:key="aaAutoLaunchEnabled"
-            android:title="Auto-Launch Gauges"
-            android:summary="Automatically open Gauges when Android Auto connects."
-            android:defaultValue="false"
-            android:persistent="false" />
-        <CheckBoxPreference
-            android:key="aaAutoLaunchRespectLastDisplay"
-            android:title="Respect Last Display"
-            android:summary="Restore Gauges only if they were last displayed during the previous Android Auto session."
-            android:defaultValue="true"
-            android:dependency="aaAutoLaunchEnabled"
-            android:persistent="false" />
-    </PreferenceCategory>
-
     <PreferenceCategory
         android:singleLineTitle="false"
         android:title="@string/pref_appearance">
@@ -86,6 +70,22 @@
             app:showSeekBarValue="true" />
 
         
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="Android Auto">
+        <CheckBoxPreference
+            android:key="aaAutoLaunchEnabled"
+            android:title="Auto-Launch Gauges"
+            android:summary="Automatically open Gauges when Android Auto connects."
+            android:defaultValue="false"
+            android:persistent="false" />
+        <CheckBoxPreference
+            android:key="aaAutoLaunchRespectLastDisplay"
+            android:title="Respect Last Display"
+            android:summary="Restore Gauges only if they were last displayed during the previous Android Auto session."
+            android:defaultValue="true"
+            android:dependency="aaAutoLaunchEnabled"
+            android:persistent="false" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="PID polling">
