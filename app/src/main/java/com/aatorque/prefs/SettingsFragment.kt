@@ -14,7 +14,7 @@ import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SeekBarPreference
 import com.aatorque.datastore.UserPreference
-import com.aatorque.stats.BackgroundFuelService
+import com.aatorque.stats.AndroidAutoDisplayController
 import com.aatorque.stats.NotiService
 import com.aatorque.stats.TorqueRefresher
 import com.aatorque.stats.R
@@ -46,16 +46,16 @@ class SettingsFragment : PreferenceFragmentCompat() {
     private var autoLaunchPrefs: android.content.SharedPreferences? = null
     private val autoLaunchPreferenceListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (isAdded && (key == BackgroundFuelService.LAUNCH_ENABLED ||
-                    key == BackgroundFuelService.LAUNCH_RESPECT_LAST)) {
+            if (isAdded && (key == AndroidAutoDisplayController.LAUNCH_ENABLED ||
+                    key == AndroidAutoDisplayController.LAUNCH_RESPECT_LAST)) {
                 syncAutoLaunchPreferences()
             }
         }
 
     private fun syncAutoLaunchPreferences() {
         val context = requireContext()
-        autoLaunchEnabledPref.isChecked = BackgroundFuelService.autoLaunchEnabled(context)
-        autoLaunchRespectLastPref.isChecked = BackgroundFuelService.autoLaunchRespectLast(context)
+        autoLaunchEnabledPref.isChecked = AndroidAutoDisplayController.autoLaunchEnabled(context)
+        autoLaunchRespectLastPref.isChecked = AndroidAutoDisplayController.autoLaunchRespectLast(context)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,11 +65,11 @@ class SettingsFragment : PreferenceFragmentCompat() {
         autoLaunchRespectLastPref = findPreference("aaAutoLaunchRespectLastDisplay")!!
         syncAutoLaunchPreferences()
         autoLaunchEnabledPref.setOnPreferenceChangeListener { _, value ->
-            BackgroundFuelService.setAutoLaunchEnabled(requireContext(), value as Boolean)
+            AndroidAutoDisplayController.setAutoLaunchEnabled(requireContext(), value as Boolean)
             true
         }
         autoLaunchRespectLastPref.setOnPreferenceChangeListener { _, value ->
-            BackgroundFuelService.setAutoLaunchRespectLast(requireContext(), value as Boolean)
+            AndroidAutoDisplayController.setAutoLaunchRespectLast(requireContext(), value as Boolean)
             true
         }
         dashboardsCat = findPreference("dashboardsCat")!!
@@ -294,7 +294,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
     override fun onStart() {
         super.onStart()
         autoLaunchPrefs = requireContext().getSharedPreferences(
-            BackgroundFuelService.LAUNCH_PREFS, android.content.Context.MODE_PRIVATE
+            AndroidAutoDisplayController.LAUNCH_PREFS, android.content.Context.MODE_PRIVATE
         ).also { it.registerOnSharedPreferenceChangeListener(autoLaunchPreferenceListener) }
         syncAutoLaunchPreferences()
         (requireActivity() as SettingsActivity).supportActionBar!!.subtitle = null

@@ -18,7 +18,7 @@ internal object AutoLaunchDisplayHistory {
     internal data class PreviousDisplay(val lastDisplayed: Boolean?)
 
     private fun prefs(context: Context) =
-        context.getSharedPreferences(BackgroundFuelService.LAUNCH_PREFS, Context.MODE_PRIVATE)
+        context.getSharedPreferences(AndroidAutoDisplayController.LAUNCH_PREFS, Context.MODE_PRIVATE)
 
     fun lastDisplayed(context: Context): Boolean? =
         prefs(context).let { if (it.contains(LAST_DISPLAYED)) it.getBoolean(LAST_DISPLAYED, false) else null }

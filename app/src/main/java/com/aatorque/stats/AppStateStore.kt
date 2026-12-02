@@ -124,8 +124,8 @@ object AppStateStore {
                 .put("center", center))
             .put("batteryStats", BatteryStats.snapshot(context))
             .put("backgroundSoundsEnabled", BackgroundSounds.enabled(context))
-            .put("autoLaunchEnabled", BackgroundFuelService.autoLaunchEnabled(context))
-            .put("autoLaunchRespectLastDisplay", BackgroundFuelService.autoLaunchRespectLast(context))
+            .put("autoLaunchEnabled", AndroidAutoDisplayController.autoLaunchEnabled(context))
+            .put("autoLaunchRespectLastDisplay", AndroidAutoDisplayController.autoLaunchRespectLast(context))
             .put("autoLaunchLastDisplayed", AutoLaunchDisplayHistory.lastDisplayed(context) ?: JSONObject.NULL)
             .put("aaContentWidthPx", prefs(context, "aa_content_area").getInt("width_px", 0))
             .put("aaContentHeightPx", prefs(context, "aa_content_area").getInt("height_px", 0))
@@ -238,14 +238,14 @@ object AppStateStore {
         // Preserve the local preference when restoring older files without this field.
         // Restore only an actual JSON boolean; malformed values must not enable auto-launch.
         (json.opt("autoLaunchEnabled") as? Boolean)?.let { enabled ->
-            check(prefs(context, BackgroundFuelService.LAUNCH_PREFS).edit()
-                .putBoolean(BackgroundFuelService.LAUNCH_ENABLED, enabled).commit()) {
+            check(prefs(context, AndroidAutoDisplayController.LAUNCH_PREFS).edit()
+                .putBoolean(AndroidAutoDisplayController.LAUNCH_ENABLED, enabled).commit()) {
                 "Cannot restore Android Auto auto-launch preference"
             }
         }
         (json.opt("autoLaunchRespectLastDisplay") as? Boolean)?.let { enabled ->
-            check(prefs(context, BackgroundFuelService.LAUNCH_PREFS).edit()
-                .putBoolean(BackgroundFuelService.LAUNCH_RESPECT_LAST, enabled).commit()) {
+            check(prefs(context, AndroidAutoDisplayController.LAUNCH_PREFS).edit()
+                .putBoolean(AndroidAutoDisplayController.LAUNCH_RESPECT_LAST, enabled).commit()) {
                 "Cannot restore Respect Last Display preference"
             }
         }
