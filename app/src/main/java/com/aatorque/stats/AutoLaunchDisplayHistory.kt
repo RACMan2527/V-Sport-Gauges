@@ -43,6 +43,7 @@ internal object AutoLaunchDisplayHistory {
         val previous = lastDisplayed(context)
         cancelBackground()
         val alreadyVisible = session.start()
+        HeaderStatus.projectionStarted()
         if (alreadyVisible) remember(context, true, "projection_start_visible")
         DiagnosticLog.event("AA_LAST_DISPLAY", "projection_started previous=${previous ?: "unknown"}")
         return PreviousDisplay(previous)
@@ -51,6 +52,7 @@ internal object AutoLaunchDisplayHistory {
     fun projectionEnded(context: Context) {
         cancelBackground()
         session.end()?.let { remember(context, it, "projection_ended") }
+        HeaderStatus.projectionEnded()
     }
 
     fun activityResumed(context: Context, token: Any) {

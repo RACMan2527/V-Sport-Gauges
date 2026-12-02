@@ -133,6 +133,17 @@ object BatteryStats {
             consumed, rate, remaining, p.getLong("lastStartWall", 0L).takeIf { it > 0L })
     }
 
+    /** Read only the retained, qualified off-time sample; no battery receiver or sampling. */
+    @Synchronized fun qualifiedDischargeRate(context: Context): Double? {
+        val p = prefs(context)
+        val start = p.getInt("lastStart", -1)
+        val end = p.getInt("lastEnd", -1)
+        val elapsed = p.getLong("lastElapsed", -1L)
+        if (elapsed < 4L * HOUR_MS || p.getLong("lastStartWall", 0L) <= 0L ||
+            start !in 0..100 || end !in 0..start) return null
+        return (start - end) * HOUR_MS.toDouble() / elapsed
+    }
+
     fun warning(context: Context): Boolean = prefs(context).getBoolean("warning", false)
 
     @Synchronized fun snapshot(context: Context): JSONObject {

@@ -457,6 +457,8 @@ V-Sport Gauges now displays the **host Android phone's** charge level and chargi
 
 **Battery Stats** in Quick Controls provides direct visibility into those measurements. In 3.19.23, battery level alone gains a graphical bar; the original discharge-rate styling remains, and remaining time is shown in days, hours and minutes. This is monitoring of the Android phone running V-Sport Gauges, **not the Escalade's 12-volt vehicle battery**.
 
+In 3.20.8, the shared header shows a pulsing battery outline during the first ECU connection wait of each Android Auto session. It uses the retained qualified discharge rate: green at or below 0.50%/hour, red above target, gray without qualified data. It disappears for the rest of the projection once the initial wait ends or the driver leaves Gauges after seeing it; it does not return for ECU reconnects or dashboard navigation. No additional battery sampling or polling is needed.
+
 Together, these features make it easier to balance persistent trip monitoring with the phone's available battery life. The [User Guide](docs/USER_GUIDE.md#host-android-phone-battery-monitoring) explains the displayed measurements.
 
 ---

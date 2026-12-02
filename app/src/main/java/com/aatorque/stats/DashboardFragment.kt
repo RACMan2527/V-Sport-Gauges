@@ -87,8 +87,11 @@ open class DashboardFragment : AlbumArt() {
             (currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (communicationFaultActive || (EngineState.connectionKnown() && engine == EngineState.State.DISCONNECTED)))
         val stopped = EngineState.stoppedForDisplay()
+        val batteryWaiting = AutoLaunchDisplayHistory.isForeground() &&
+            HeaderStatus.batteryWaiting(currentConnectionStatus == ConnectStatus.CONNECTING_ECU)
         val icon = HeaderStatus.select(broken && !stopped,
-            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()))
+            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()), batteryWaiting)
+        if (icon == HeaderStatus.Icon.BATTERY) HeaderStatus.batteryDisplayed()
         val image = binding.statusIndicator
         val visible = if (icon == HeaderStatus.Icon.NONE) View.GONE else View.VISIBLE
         binding.connectionIndicatorSlot.visibility = visible
@@ -99,6 +102,7 @@ open class DashboardFragment : AlbumArt() {
             when (icon) {
                 HeaderStatus.Icon.BROKEN_LINK -> image.setImageResource(R.drawable.broken_link)
                 HeaderStatus.Icon.ENGINE_OFF, HeaderStatus.Icon.ENGINE_UNKNOWN -> image.setImageResource(R.drawable.engine_status)
+                HeaderStatus.Icon.BATTERY -> image.setImageResource(R.drawable.battery_status)
                 HeaderStatus.Icon.APL -> image.setImageResource(R.drawable.apl_indicator)
                 HeaderStatus.Icon.NONE -> image.setImageDrawable(null)
             }
@@ -109,11 +113,23 @@ open class DashboardFragment : AlbumArt() {
                 else -> null
             }
         }
-        image.alpha = if (icon == HeaderStatus.Icon.ENGINE_UNKNOWN) {
+        image.alpha = if (icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY) {
             val phase = android.os.SystemClock.elapsedRealtime() % 1600L / 1600.0
             (0.65 + 0.35 * kotlin.math.cos(phase * 2.0 * Math.PI)).toFloat()
         } else 1f
-        if (icon == HeaderStatus.Icon.APL) {
+        if (icon == HeaderStatus.Icon.BATTERY) {
+            val discharge = HeaderStatus.discharge(BatteryStats.qualifiedDischargeRate(requireContext()))
+            image.setColorFilter(when (discharge) {
+                HeaderStatus.Discharge.ON_TARGET -> Color.GREEN
+                HeaderStatus.Discharge.OVER_TARGET -> Color.RED
+                HeaderStatus.Discharge.UNKNOWN -> Color.GRAY
+            })
+            image.contentDescription = when (discharge) {
+                HeaderStatus.Discharge.ON_TARGET -> "Phone battery discharge on target"
+                HeaderStatus.Discharge.OVER_TARGET -> "Phone battery discharge above target"
+                HeaderStatus.Discharge.UNKNOWN -> "Phone battery discharge not yet qualified"
+            }
+        } else if (icon == HeaderStatus.Icon.APL) {
             val state = AplStatus.state()
             image.setColorFilter(when (state) {
                 AplRecorder.State.WAITING -> Color.GRAY
@@ -622,6 +638,7 @@ open class DashboardFragment : AlbumArt() {
                     if (currentConnectionStatus == ConnectStatus.CONNECTED && it != ConnectStatus.CONNECTED) DiagnosticLog.event("GAUGE_DATA_DISCONNECTED", "elapsedMs=$elapsed new=$it")
                 }
                 currentConnectionStatus = it
+                if (it == ConnectStatus.CONNECTED && AutoLaunchDisplayHistory.isForeground()) HeaderStatus.ecuConnected()
                 if (it != ConnectStatus.CONNECTING_TORQUE) {
                     torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
                     torqueStartupTimedOut = false
@@ -1248,6 +1265,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     override fun onPause() {
+        HeaderStatus.displayLeft()
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         tankSummaryHandler.removeCallbacks(tankSummaryCheck)
         tankSummaryOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }

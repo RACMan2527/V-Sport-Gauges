@@ -103,6 +103,7 @@ class BackgroundFuelService : Service() {
             }
             activateFuelIfReady(now)
             monitorEngine(state == "ECU_CONNECTED", now)
+            if (state == "ECU_CONNECTED") HeaderStatus.ecuConnected()
             val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
             if (engineDiagnostic != lastEngineDiagnostic) {
                 DiagnosticLog.event("ENGINE_STATE", engineDiagnostic)

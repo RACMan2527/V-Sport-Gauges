@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.20.7** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.20.8** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -305,7 +305,7 @@ This feature does not require opening Dashboard 1 before a drive, provided the b
 
 Open **Quick Controls → Battery Stats** to see **Battery Level**, **Charging**, **Monitoring Time**, **Starting Battery**, **Battery Consumed**, **Discharge Rate (Average)**, and **Est. Time to 20%**.
 
-Battery consumption is measured when the phone is not charging and its level has not increased. A measurement qualifies after at least four hours. The current implementation does not require ECU disconnection, despite the original off-time monitoring intent. A qualifying cycle can continue across service restarts; a version change resets the active baseline. The last qualified result remains available. The battery-cycle startup sound can occur without ECU connection, subject to phone notification volume, sound settings and verified speaker routing. Battery Level alone has a graphical bar: green above 40%, yellow from 21–40%, red at 20% or below. The original red 22sp Discharge Rate label and white 27sp value are unchanged. Remaining time is formatted as days, hours and minutes. The remaining-time figure is an estimate based on the observed discharge rate, not a guaranteed runtime.
+Battery consumption is measured when the phone is not charging and its level has not increased. A measurement qualifies after at least four hours. The current implementation requires ECU disconnection during off-time sampling. A qualifying cycle can continue across service restarts; a version change resets the active baseline. The last qualified result remains available. The battery-cycle startup sound can occur without ECU connection, subject to phone notification volume, sound settings and verified speaker routing. Battery Level alone has a graphical bar: green above 40%, yellow from 21–40%, red at 20% or below. The original red 22sp Discharge Rate label and white 27sp value are unchanged. Remaining time is formatted as days, hours and minutes. The remaining-time figure is an estimate based on the observed discharge rate, not a guaranteed runtime.
 
 ### Automatic Performance Logging (3.19)
 
@@ -382,7 +382,9 @@ When switching from DHU to the vehicle, close DHU and stop the Android Auto Head
 
 ![C.04 — Shared header status slot](images/header-status-indicators.svg)
 
-The header uses one shared icon slot, with Broken Link taking priority unless engine shutdown is confirmed, followed by engine OFF, engine UNKNOWN, then APL when enabled and applicable. Engine UNKNOWN pulses. A confirmed OFF symbol is an operating status, not a diagnostic trouble code. APL colors are gray waiting, yellow initializing, ice blue armed, red recording and green saved.
+The header uses one shared icon slot, with Broken Link taking priority unless engine shutdown is confirmed, followed by the startup battery outline, engine OFF, engine UNKNOWN, then APL when enabled and applicable. Engine UNKNOWN pulses. A confirmed OFF symbol is an operating status, not a diagnostic trouble code. APL colors are gray waiting, yellow initializing, ice blue armed, red recording and green saved.
+
+During the first ECU connection wait in each Android Auto projection, the outline-only phone battery icon pulses on the existing 1.6-second cycle. Green indicates the last qualified off-time discharge rate is at or below 0.50%/hour; red indicates it exceeds 0.50%/hour; gray means no valid qualified measurement. It is independent of APL and current charge level. Once the ECU connects, the initial wait ends, or the displayed icon is left behind when Gauges closes or goes to the background, the battery icon cannot return until a new projection session. If the ECU has already connected before Gauges opens, it is skipped.
 
 During startup, **Connecting to ECU** appears with a small cyan rotating spinner when Torque is available but ECU communication is not yet established. The spinner and message are centered together and disappear when the existing connection state reports connected.
 

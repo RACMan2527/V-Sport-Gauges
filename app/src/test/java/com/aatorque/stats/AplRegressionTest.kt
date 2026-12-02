@@ -174,6 +174,57 @@ class AplRegressionTest {
         assertEquals(HeaderStatus.Icon.NONE, HeaderStatus.select(false, EngineState.State.RUNNING, false))
     }
 
+    @Test fun startupBatteryShowsOnlyDuringFirstProjectionWait() {
+        val session = StartupBatterySession()
+        assertFalse(session.waiting(true))
+        session.start()
+        assertFalse(session.waiting(false))
+        assertTrue(session.waiting(true))
+        session.displayed()
+        session.start() // Duplicate projection callback is not a new session.
+        assertTrue(session.waiting(true))
+        session.ecuConnected()
+        assertFalse(session.waiting(true))
+        session.end()
+        session.start()
+        assertTrue(session.waiting(true))
+        session.displayed()
+        session.displayLeft()
+        assertFalse(session.waiting(true))
+        session.end()
+        session.start()
+        session.ecuConnected() // ECU connected before Gauges opened.
+        assertFalse(session.waiting(true))
+    }
+
+    @Test fun startupBatteryDoesNotRepeatAfterWaitingEnds() {
+        val session = StartupBatterySession()
+        session.start()
+        session.displayLeft() // Leaving before showing does not consume the indicator.
+        assertTrue(session.waiting(true))
+        session.displayed()
+        assertFalse(session.waiting(false))
+        assertFalse(session.waiting(true))
+    }
+
+    @Test fun batteryHeaderPriorityAndDischargeThreshold() {
+        assertEquals(HeaderStatus.Icon.BROKEN_LINK,
+            HeaderStatus.select(true, EngineState.State.DISCONNECTED, true, true))
+        assertEquals(HeaderStatus.Icon.BATTERY,
+            HeaderStatus.select(false, EngineState.State.DISCONNECTED, false, true))
+        assertEquals(HeaderStatus.Icon.BATTERY,
+            HeaderStatus.select(false, EngineState.State.UNKNOWN, true, true))
+        assertEquals(HeaderStatus.Icon.APL,
+            HeaderStatus.select(false, EngineState.State.RUNNING, true, false))
+        assertEquals(HeaderStatus.Discharge.ON_TARGET, HeaderStatus.discharge(0.0))
+        assertEquals(HeaderStatus.Discharge.ON_TARGET, HeaderStatus.discharge(0.50))
+        assertEquals(HeaderStatus.Discharge.OVER_TARGET, HeaderStatus.discharge(0.50001))
+        assertEquals(HeaderStatus.Discharge.UNKNOWN, HeaderStatus.discharge(null))
+        assertEquals(HeaderStatus.Discharge.UNKNOWN, HeaderStatus.discharge(Double.NaN))
+        assertEquals(HeaderStatus.Discharge.UNKNOWN, HeaderStatus.discharge(Double.POSITIVE_INFINITY))
+        assertEquals(HeaderStatus.Discharge.UNKNOWN, HeaderStatus.discharge(-0.1))
+    }
+
     @Test fun aplReadGroupsHonorGuardAndColdPids() {
         val ids = listOf(AplPidInventory.RPM, "49,0", "04,0")
         val all = ids.toSet()
