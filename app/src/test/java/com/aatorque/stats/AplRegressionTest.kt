@@ -207,6 +207,23 @@ class AplRegressionTest {
         assertFalse(session.waiting(true))
     }
 
+    @Test fun phonePreviewBatterySessionIsIndependentOfProjection() {
+        val car = StartupBatterySession()
+        val preview = StartupBatterySession().apply { start() }
+        assertTrue(preview.waiting(true))
+        assertFalse(car.waiting(true))
+        car.start()
+        preview.displayed()
+        preview.ecuConnected()
+        assertFalse(preview.waiting(true))
+        assertTrue(car.waiting(true))
+        car.displayed()
+        car.displayLeft()
+        val reopenedPreview = StartupBatterySession().apply { start() }
+        assertTrue(reopenedPreview.waiting(true))
+        assertFalse(car.waiting(true))
+    }
+
     @Test fun batteryHeaderPriorityAndDischargeThreshold() {
         assertEquals(HeaderStatus.Icon.BROKEN_LINK,
             HeaderStatus.select(true, EngineState.State.DISCONNECTED, true, true))

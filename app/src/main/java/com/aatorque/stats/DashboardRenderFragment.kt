@@ -12,14 +12,16 @@ import com.aatorque.prefs.DashboardPreviewFragment
  * and programmatic dimensions read through requireContext()/resources.
  */
 abstract class DashboardRenderFragment : Fragment() {
-    protected fun previewRenderContext(): Context? {
+    protected fun previewHost(): DashboardPreviewFragment? {
         var parent = parentFragment
         while (parent != null) {
-            if (parent is DashboardPreviewFragment) return parent.virtualRenderContext
+            if (parent is DashboardPreviewFragment) return parent
             parent = parent.parentFragment
         }
         return null
     }
+
+    protected fun previewRenderContext(): Context? = previewHost()?.virtualRenderContext
 
     override fun getContext(): Context? {
         val host = super.getContext() ?: return null

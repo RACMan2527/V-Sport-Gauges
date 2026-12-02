@@ -87,11 +87,15 @@ open class DashboardFragment : AlbumArt() {
             (currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (communicationFaultActive || (EngineState.connectionKnown() && engine == EngineState.State.DISCONNECTED)))
         val stopped = EngineState.stoppedForDisplay()
-        val batteryWaiting = AutoLaunchDisplayHistory.isForeground() &&
-            HeaderStatus.batteryWaiting(currentConnectionStatus == ConnectStatus.CONNECTING_ECU)
+        val previewBattery = previewHost()?.startupBatterySession
+        val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
+        val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu)
+            else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu)
         val icon = HeaderStatus.select(broken && !stopped,
             if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()), batteryWaiting)
-        if (icon == HeaderStatus.Icon.BATTERY) HeaderStatus.batteryDisplayed()
+        if (icon == HeaderStatus.Icon.BATTERY) {
+            if (previewBattery != null) previewBattery.displayed() else HeaderStatus.batteryDisplayed()
+        }
         val image = binding.statusIndicator
         val visible = if (icon == HeaderStatus.Icon.NONE) View.GONE else View.VISIBLE
         binding.connectionIndicatorSlot.visibility = visible
@@ -638,7 +642,11 @@ open class DashboardFragment : AlbumArt() {
                     if (currentConnectionStatus == ConnectStatus.CONNECTED && it != ConnectStatus.CONNECTED) DiagnosticLog.event("GAUGE_DATA_DISCONNECTED", "elapsedMs=$elapsed new=$it")
                 }
                 currentConnectionStatus = it
-                if (it == ConnectStatus.CONNECTED && AutoLaunchDisplayHistory.isForeground()) HeaderStatus.ecuConnected()
+                if (it == ConnectStatus.CONNECTED) {
+                    val previewBattery = previewHost()?.startupBatterySession
+                    if (previewBattery != null) previewBattery.ecuConnected()
+                    else if (AutoLaunchDisplayHistory.isForeground()) HeaderStatus.ecuConnected()
+                }
                 if (it != ConnectStatus.CONNECTING_TORQUE) {
                     torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
                     torqueStartupTimedOut = false
@@ -1265,7 +1273,8 @@ open class DashboardFragment : AlbumArt() {
     }
 
     override fun onPause() {
-        HeaderStatus.displayLeft()
+        val previewBattery = previewHost()?.startupBatterySession
+        if (previewBattery != null) previewBattery.displayLeft() else HeaderStatus.displayLeft()
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         tankSummaryHandler.removeCallbacks(tankSummaryCheck)
         tankSummaryOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }

@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.20.8** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.20.9** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -384,7 +384,7 @@ When switching from DHU to the vehicle, close DHU and stop the Android Auto Head
 
 The header uses one shared icon slot, with Broken Link taking priority unless engine shutdown is confirmed, followed by the startup battery outline, engine OFF, engine UNKNOWN, then APL when enabled and applicable. Engine UNKNOWN pulses. A confirmed OFF symbol is an operating status, not a diagnostic trouble code. APL colors are gray waiting, yellow initializing, ice blue armed, red recording and green saved.
 
-During the first ECU connection wait in each Android Auto projection, the outline-only phone battery icon pulses on the existing 1.6-second cycle. Green indicates the last qualified off-time discharge rate is at or below 0.50%/hour; red indicates it exceeds 0.50%/hour; gray means no valid qualified measurement. It is independent of APL and current charge level. Once the ECU connects, the initial wait ends, or the displayed icon is left behind when Gauges closes or goes to the background, the battery icon cannot return until a new projection session. If the ECU has already connected before Gauges opens, it is skipped.
+During the first ECU connection wait in each Android Auto projection, the outline-only phone battery icon pulses on the existing 1.6-second cycle. Green indicates the last qualified off-time discharge rate is at or below 0.50%/hour; red indicates it exceeds 0.50%/hour; gray means no valid qualified measurement. It is independent of APL and current charge level. Once the ECU connects, the initial wait ends, or the displayed icon is left behind when Gauges closes or goes to the background, the battery icon cannot return until a new projection session. If the ECU has already connected before Gauges opens, it is skipped. The phone Test Screen and standard preview use the same battery outline and colors, with a separate startup session for each opening; they neither require nor consume an Android Auto projection session.
 
 During startup, **Connecting to ECU** appears with a small cyan rotating spinner when Torque is available but ECU communication is not yet established. The spinner and message are centered together and disappear when the existing connection state reports connected.
 

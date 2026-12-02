@@ -25,6 +25,8 @@ import kotlinx.coroutines.runBlocking
 
 class DashboardPreviewFragment: Fragment() {
     val handler = Handler(Looper.getMainLooper())
+    // Both phone preview layouts share this independent session. Never consume the car session.
+    internal val startupBatterySession = com.aatorque.stats.StartupBatterySession().apply { start() }
     internal var virtualRenderContext: Context? = null
         private set
     companion object {
