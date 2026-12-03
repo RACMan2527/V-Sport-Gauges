@@ -404,11 +404,17 @@ class TorqueGauge : DashboardRenderFragment() {
         ) "%.1f" else "%.0f"
         binding.minMax = Pair(minLimit, maxLimit)
         val locale = Locale.getDefault()
-        binding.tickFormatter = { _, speed ->
+        binding.tickFormatter = { index, speed ->
             if (mClock.usesSelectableScale) {
-                val labels = mClock.scaleCounts.labelsFor(minLimit < 0f && maxLimit > 0f)
-                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels)
-                GaugeScale.formatLabel(GaugeScale.actualValue(speed, minLimit, maxLimit).toDouble(), locale, precision)
+                val scale = mClock.scaleCounts
+                val zero = minLimit < 0f && maxLimit > 0f
+                val labels = scale.labelsFor(zero)
+                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels, scale.ticks)
+                val tickIndex = GaugeScale.labelIndices(scale.ticks, labels, zero).getOrNull(index)
+                val actual = if (tickIndex != null)
+                    GaugeScale.valueAt(tickIndex.toDouble() / (scale.ticks - 1), minLimit.toDouble(), maxLimit.toDouble())
+                else GaugeScale.actualValue(speed, minLimit, maxLimit).toDouble()
+                GaugeScale.formatLabel(actual, locale, precision)
             }
             else format.format(locale, speed)
         }

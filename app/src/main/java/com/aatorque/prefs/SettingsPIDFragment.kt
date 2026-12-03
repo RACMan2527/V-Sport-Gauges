@@ -435,12 +435,8 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             colorPref.colorValue
         )
         if (isClock) {
-            val scale = GaugeScaleSettings.normalize(
-                scaleTicksPref.value?.toIntOrNull() ?: 11,
-                scaleLabelsPref.value?.toIntOrNull() ?: 0,
-                !isHorizontal
-            )
-            display.setScaleTickCount(scale.ticks).setScaleLabelCount(scale.labels)
+            display.setScaleTickCount(scaleTicksPref.value?.toIntOrNull() ?: 11)
+                .setScaleLabelCount(scaleLabelsPref.value?.toIntOrNull() ?: 0)
         }
         if (isHorizontal) {
             display = display.setHorizontalDailyMaxEnabled(display.maxMarksActive == MaxControl.MAX || display.maxMarksActive == MaxControl.BOTH)
@@ -449,6 +445,12 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 // horizontal range overrides from the previously assigned PID.
                 display = display.clearHorizontalMinValue().clearHorizontalMaxValue()
             }
+        }
+        if (isClock) {
+            // Normalize against the final persisted range, including any
+            // retained or cleared horizontal overrides.
+            val scale = GaugeScaleSettings.read(display.build(), round = !isHorizontal)
+            display.setScaleTickCount(scale.ticks).setScaleLabelCount(scale.labels)
         }
         if (imagePref.value != null) {
             display = display.setIcon(imagePref.value)

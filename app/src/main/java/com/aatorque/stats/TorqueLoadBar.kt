@@ -365,12 +365,12 @@ class EngineLoadBarView @JvmOverloads constructor(
         val minorTickBottom = h * (if (horizontalAccentColor != null) 0.46f else 0.58f)
         val crossesZero = minimum < 0f && maximum > 0f
         val labels = scale.labelsFor(crossesZero)
-        val interval = (scale.ticks - 1) / (labels - 1)
-        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels)
+        val labelIndices = GaugeScale.labelIndices(scale.ticks, labels, crossesZero).toSet()
+        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels, scale.ticks)
         for (index in 0 until scale.ticks) {
             val f = index.toDouble() / (scale.ticks - 1)
             val x = horizontalInset + usableWidth * f.toFloat()
-            val major = index % interval == 0
+            val major = index in labelIndices
             if (major) {
                 canvas.drawLine(x, tickTop, x, tickBottom, tickPaint)
                 if (showTicks) {

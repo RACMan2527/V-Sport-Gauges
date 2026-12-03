@@ -6,23 +6,43 @@ internal object GaugeScale {
 
     fun labelCounts(ticks: Int, crossesZero: Boolean = false): List<Int> {
         require(ticks >= 2)
-        return (2..ticks).filter { (ticks - 1) % (it - 1) == 0 &&
-            (!crossesZero || (ticks % 2 == 1 && it % 2 == 1)) }
+        // Crossing scales need a physical midpoint tick and matching labels
+        // on both sides. Labels need not have identical tick gaps when the
+        // number of intervals per half is not evenly divisible.
+        if (crossesZero) {
+            require(ticks >= 3 && ticks % 2 == 1)
+            return (3..ticks step 2).toList()
+        }
+        return (2..ticks).filter { (ticks - 1) % (it - 1) == 0 }
     }
 
     fun labelIndices(ticks: Int, labels: Int, crossesZero: Boolean = false): List<Int> {
         require(labels in labelCounts(ticks, crossesZero))
-        return (0 until ticks step ((ticks - 1) / (labels - 1))).toList()
+        if (!crossesZero)
+            return (0 until ticks step ((ticks - 1) / (labels - 1))).toList()
+        val middle = (ticks - 1) / 2
+        val intervals = (labels - 1) / 2
+        // Round to the nearest physical tick on one half, then mirror it.
+        // Endpoints and the exact zero tick are always included.
+        val left = (0..intervals).map { (it * middle + intervals / 2) / intervals }
+        return left + left.dropLast(1).asReversed().map { ticks - 1 - it }
     }
 
     fun compatibleLabels(ticks: Int, requested: Int, crossesZero: Boolean = false): Int =
-        labelCounts(ticks, crossesZero).minByOrNull { kotlin.math.abs(it.toLong() - requested) }
-            ?: error("No compatible scale labels")
+        labelCounts(ticks, crossesZero).minWithOrNull(
+            compareBy<Int> { kotlin.math.abs(it.toLong() - requested) }
+                .thenBy { if (crossesZero) -it else it }
+        ) ?: error("No compatible scale labels")
 
     /** Use whole numbers normally; add only the precision necessary for small
      *  intervals or fractional endpoints. Formatting never changes geometry. */
-    fun labelPrecision(minimum: Double, maximum: Double, labels: Int): Int {
-        val step = if (minimum < 0.0 && maximum > 0.0)
+    fun labelPrecision(minimum: Double, maximum: Double, labels: Int, ticks: Int? = null): Int {
+        val crossesZero = minimum < 0.0 && maximum > 0.0
+        val step = if (crossesZero && ticks != null) {
+            val indices = labelIndices(ticks, labels, true)
+            val smallestGap = indices.zipWithNext().minOf { (a, b) -> b - a }
+            minOf(-minimum, maximum) * smallestGap / ((ticks - 1) / 2.0)
+        } else if (crossesZero)
             minOf(-minimum, maximum) / ((labels - 1) / 2.0)
         else (maximum - minimum) / (labels - 1)
         var precision = 0

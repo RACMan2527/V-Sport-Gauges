@@ -38,9 +38,40 @@ class GaugeScaleTest {
         assertEquals(listOf(0, 2, 4, 6, 8, 10), GaugeScale.labelIndices(11, 6))
     }
     @Test fun zeroCrossingRequiresOddAlignedLabels() {
-        assertEquals(listOf(3, 11), GaugeScale.labelCounts(11, true))
+        assertEquals(listOf(3, 5, 7, 9, 11), GaugeScale.labelCounts(11, true))
         assertEquals(listOf(0, 5, 10, 15, 20), GaugeScale.labelIndices(21, 5, true))
+        assertEquals(listOf(0, 3, 5, 7, 10), GaugeScale.labelIndices(11, 5, true))
+        assertEquals(listOf(0, 2, 3, 5, 7, 8, 10), GaugeScale.labelIndices(11, 7, true))
+        assertEquals(7, GaugeScale.compatibleLabels(11, 6, true))
     }
+    @Test fun everyCrossingLabelCountIncludesAlignedEndpointsAndZero() {
+        for (ticks in GaugeScale.tickCounts) {
+            for (labels in GaugeScale.labelCounts(ticks, true)) {
+                val indices = GaugeScale.labelIndices(ticks, labels, true)
+                assertEquals(labels, indices.size)
+                assertEquals(indices, indices.distinct().sorted())
+                assertEquals(0, indices.first())
+                assertEquals(ticks - 1, indices.last())
+                assertEquals((ticks - 1) / 2, indices[labels / 2])
+                assertEquals(indices, indices.asReversed().map { ticks - 1 - it })
+                assertEquals(0.0, GaugeScale.valueAt(indices[labels / 2].toDouble() / (ticks - 1), -20.0, 60.0), 0.0)
+            }
+        }
+    }
+
+    @Test fun crossingChoicesSurviveDisplayRoundTrip() {
+        val display = com.aatorque.datastore.Display.newBuilder()
+            .setMinValue(-20).setMaxValue(60)
+            .setScaleTickCount(11).setScaleLabelCount(7).build()
+        val restored = com.aatorque.datastore.Display.parseFrom(display.toByteArray())
+        assertEquals(GaugeScaleSettings.Counts(11, 7), GaugeScaleSettings.read(restored, true))
+        assertEquals(GaugeScaleSettings.Counts(11, 7), GaugeScaleSettings.read(restored, false))
+        val horizontalOverride = restored.toBuilder().setMinValue(0)
+            .setHorizontalMinValue(-0.5).setHorizontalMaxValue(2.0).build()
+        assertEquals(GaugeScaleSettings.Counts(11, 7), GaugeScaleSettings.read(horizontalOverride, false))
+        assertEquals(2, GaugeScale.labelPrecision(-0.5, 2.0, 7, 11))
+    }
+
     @Test fun asymmetricZeroCrossing() {
         assertEquals(0.5, GaugeScale.fraction(0.0, -50.0, 100.0), 1e-9)
         assertEquals(0.25, GaugeScale.fraction(-25.0, -50.0, 100.0), 1e-9)
