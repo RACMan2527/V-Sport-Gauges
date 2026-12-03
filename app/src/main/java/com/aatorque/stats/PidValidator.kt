@@ -146,14 +146,14 @@ object PidValidator {
     fun inspect(ts: ITorqueService, pid: String, value: Double?,
                 minimum: Double = Double.NEGATIVE_INFINITY,
                 maximum: Double = Double.POSITIVE_INFINITY,
-                consumer: String = "gauges"): Result {
+                consumer: String = "gauges", suppliedTimestamp: Long? = null): Result {
         // A disconnected ECU is a connection state, not a data-quality sample.
         // Preserve SUSPECT for callers that reject unusable values, but do not count it.
         var disconnected = false
         var suspectReason = "unknown"
         val pidBounds = metadata[pid]
         val lower = pidBounds?.minimum?.minus(BOUND_TOLERANCE) ?: minimum
-        val upper = pidBounds?.maximum?.plus(BOUND_TOLERANCE) ?: maximum
+        val upper = if (pid == TripSnapshot.TIME) TripSnapshot.TIME_MAX else pidBounds?.maximum?.plus(BOUND_TOLERANCE) ?: maximum
         val result = try {
             disconnected = !ts.isConnectedToECU
             if (disconnected || value == null || !value.isFinite() ||
@@ -167,7 +167,7 @@ object PidValidator {
                 }
                 Result(Quality.SUSPECT, 0L)
             } else {
-                val timestamp = ts.getPIDUpdateTime(arrayOf(pid)).firstOrNull() ?: 0L
+                val timestamp = suppliedTimestamp ?: ts.getPIDUpdateTime(arrayOf(pid)).firstOrNull() ?: 0L
                 if (timestamp <= 0L) {
                     suspectReason = "missing_timestamp"
                     Result(Quality.SUSPECT, timestamp)

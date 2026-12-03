@@ -250,9 +250,12 @@ class TorqueRefresher {
             PidSampleCache.request(aplGeneration, pid, "gauge", requestStarted)
             var requestQuality: PidValidator.Result? = null
             val modifierEnabled = torqueData.display.modifierEnabled && torqueData.display.modifierType in 1..2
+            val shared = if (TripSnapshot.owns(pid) && FuelMonitor.active()) {
+                TripSnapshot.read(ts, pid) ?: return@runIfConnected
+            } else null
             val (value, quality) = try {
                 val raw = try {
-                    ts.getPIDValuesAsDouble(arrayOf(pid))[0]
+                    shared?.value ?: ts.getPIDValuesAsDouble(arrayOf(pid))[0]
                 } catch (e: ArrayIndexOutOfBoundsException) {
                     if (!ts.isConnectedToECU) {
                         suspendPhysicalPolling()
@@ -271,7 +274,8 @@ class TorqueRefresher {
                     return@runIfConnected
                 }
                 val checked = PidValidator.inspect(ts, pid, raw,
-                    consumer = if (modifierEnabled) "modifier-${System.identityHashCode(torqueData)}" else "gauges")
+                    consumer = if (modifierEnabled) "modifier-${System.identityHashCode(torqueData)}" else "gauges",
+                    suppliedTimestamp = shared?.token)
                 if (!ts.isConnectedToECU || !pollingEnabled || activeService !== service) {
                     if (!ts.isConnectedToECU) suspendPhysicalPolling()
                     return@runIfConnected
@@ -284,7 +288,7 @@ class TorqueRefresher {
             } finally {
                 val duration = android.os.SystemClock.elapsedRealtime() - requestStarted
                 PidSampleCache.completed(aplGeneration, pid, duration)
-                if (aplGeneration != null && pollingEnabled && PidSampleCache.generation() == aplGeneration) {
+                if (shared == null && aplGeneration != null && pollingEnabled && PidSampleCache.generation() == aplGeneration) {
                     val checked = requestQuality
                     val usable = checked != null && checked.quality != PidValidator.Quality.SUSPECT
                     AplPollingGuard.observeGauge(owner, duration, usable,
