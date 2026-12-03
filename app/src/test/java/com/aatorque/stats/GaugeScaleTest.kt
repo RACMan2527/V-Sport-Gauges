@@ -69,7 +69,8 @@ class GaugeScaleTest {
         val horizontalOverride = restored.toBuilder().setMinValue(0)
             .setHorizontalMinValue(-0.5).setHorizontalMaxValue(2.0).build()
         assertEquals(GaugeScaleSettings.Counts(11, 7), GaugeScaleSettings.read(horizontalOverride, false))
-        assertEquals(2, GaugeScale.labelPrecision(-0.5, 2.0, 7, 11))
+        assertEquals(1, GaugeScale.labelPrecision(-0.5, 2.0, 7, 11))
+        assertEquals(2, GaugeScale.labelPrecision(-0.05, 2.0, 7, 11))
     }
 
     @Test fun asymmetricZeroCrossing() {
