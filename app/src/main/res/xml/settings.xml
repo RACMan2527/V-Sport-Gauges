@@ -61,6 +61,13 @@
 
     </PreferenceCategory>
 
+    <PreferenceCategory android:title="Gauge scales">
+        <ListPreference android:key="roundTickCount" android:title="Round gauge tick count (Cadillac)" android:persistent="false" />
+        <ListPreference android:key="roundLabelCount" android:title="Round gauge label count (Cadillac)" android:persistent="false" />
+        <ListPreference android:key="horizontalTickCount" android:title="Horizontal gauge tick count" android:persistent="false" />
+        <ListPreference android:key="horizontalLabelCount" android:title="Horizontal gauge label count" android:persistent="false" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="Performance">
         <SeekBarPreference
             android:defaultValue="300"

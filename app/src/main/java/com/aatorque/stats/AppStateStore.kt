@@ -138,6 +138,12 @@ object AppStateStore {
                 out.put("roundTickOffset", settings.getInt("round_tick_offset", 0))
                 out.put("horizontalFont", settings.getInt("horizontal_font", 1))
                 out.put("viewFont", settings.getInt("view_font", 1))
+                val roundScale = GaugeScaleSettings.read(context, round = true)
+                val horizontalScale = GaugeScaleSettings.read(context, round = false)
+                out.put("roundTickCount", roundScale.ticks)
+                out.put("roundLabelCount", roundScale.labels)
+                out.put("horizontalTickCount", horizontalScale.ticks)
+                out.put("horizontalLabelCount", horizontalScale.labels)
             })
     }
 
@@ -196,6 +202,18 @@ object AppStateStore {
             if (typography.has("roundTickOffset")) editor.putInt("round_tick_offset", typography.optInt("roundTickOffset", 0).coerceIn(-25, 25))
             if (typography.has("horizontalFont")) editor.putInt("horizontal_font", typography.optInt("horizontalFont", 1).coerceIn(0, 2))
             if (typography.has("viewFont")) editor.putInt("view_font", typography.optInt("viewFont", 1).coerceIn(0, 2))
+            for (prefix in listOf("round", "horizontal")) {
+                val tickKey = prefix + "TickCount"
+                val labelKey = prefix + "LabelCount"
+                if (typography.has(tickKey) || typography.has(labelKey)) {
+                    val existing = GaugeScaleSettings.read(context, round = prefix == "round")
+                    val requestedTicks = typography.optInt(tickKey, existing.ticks)
+                    val ticks = if (requestedTicks in GaugeScale.tickCounts) requestedTicks else 11
+                    val labels = GaugeScale.compatibleLabels(ticks, typography.optInt(labelKey, existing.labels))
+                    editor.putInt(prefix + "_tick_count", ticks)
+                    editor.putInt(prefix + "_label_count", labels)
+                }
+            }
             check(editor.commit()) { "Cannot restore gauge typography" }
         }
         // Optional, additive fields: older AppState files remain compatible.
