@@ -206,4 +206,6 @@
     <string name="color">Color</string>
     <string name="invalid_settings">Attempted to import invalid settings file.</string>
     <string name="broken_link_description">Communication interrupted</string>
+    <string name="scales_app_name">V-Sport Gauges Scales</string>
+    <string name="scales_settings_title">V-Sport Scales Settings</string>
 </resources>

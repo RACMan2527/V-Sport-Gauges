@@ -22,18 +22,18 @@ android {
     namespace "com.aatorque.stats"
     compileSdk 34
     defaultConfig {
-        applicationId "com.aatorque.stats"
+        applicationId "com.aatorque.stats.scales"
         minSdkVersion 28
         targetSdkVersion 34
         // Reserve two decimal digits each for minor and patch versions.
         // The old formula would downgrade 3.20.0 (5000) from 3.19.30 (5200).
         versionCode versionMajor * 100000 + versionMinor * 1000 + versionPatch * 10
-        versionName "${versionMajor}.${versionMinor}.${versionPatch}"
+        versionName "${versionMajor}.${versionMinor}.${versionPatch}-scales.1"
         vectorDrawables {
             useSupportLibrary true
         }
         buildConfigField "boolean", "SIMULATE_METRICS", "false"
-        resValue "string", "app_version", "${versionMajor}.${versionMinor}.${versionPatch}"
+        resValue "string", "app_version", "${versionMajor}.${versionMinor}.${versionPatch}-scales.1"
         resourceConfigurations += ['en', 'cs', 'de', 'el', 'es', 'fr', 'fr-rCA', 'it', 'nl', 'pl', 'pt', 'pt-rBR', 'ru', 'sl', 'uk', 'zh-rHK']
     }
     applicationVariants.configureEach {
@@ -41,7 +41,7 @@ android {
     }
     buildTypes {
         debug {
-            // Use the production application identity for the installable debug build.
+            // Both debug and release are isolated from the production application.
         }
         release {
             minifyEnabled true
