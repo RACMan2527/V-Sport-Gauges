@@ -64,8 +64,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
         autoLaunchEnabledPref = findPreference("aaAutoLaunchEnabled")!!
         autoLaunchRespectLastPref = findPreference("aaAutoLaunchRespectLastDisplay")!!
         syncAutoLaunchPreferences()
-        configureScalePreferences(round = true)
-        configureScalePreferences(round = false)
         autoLaunchEnabledPref.setOnPreferenceChangeListener { _, value ->
             AndroidAutoDisplayController.setAutoLaunchEnabled(requireContext(), value as Boolean)
             true
@@ -264,43 +262,9 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
     }
 
-    private fun configureScalePreferences(round: Boolean) {
-        val prefix = if (round) "round" else "horizontal"
-        val ticks = findPreference<ListPreference>(prefix + "TickCount")!!
-        val labels = findPreference<ListPreference>(prefix + "LabelCount")!!
-        fun refresh() {
-            val scale = com.aatorque.stats.GaugeScaleSettings.read(requireContext(), round)
-            val options = com.aatorque.stats.GaugeScale.labelCounts(scale.ticks)
-            ticks.value = scale.ticks.toString()
-            labels.entries = options.map { it.toString() }.toTypedArray()
-            labels.entryValues = options.map { it.toString() }.toTypedArray()
-            labels.value = scale.labels.toString()
-            ticks.summary = scale.ticks.toString()
-            labels.summary = "${scale.labels} (zero-crossing ranges use compatible odd counts)"
-        }
-        val options = com.aatorque.stats.GaugeScale.tickCounts.map { it.toString() }.toTypedArray()
-        ticks.entries = options
-        ticks.entryValues = options
-        ticks.setOnPreferenceChangeListener { _, value ->
-            val current = com.aatorque.stats.GaugeScaleSettings.read(requireContext(), round)
-            com.aatorque.stats.GaugeScaleSettings.save(requireContext(), round, (value as String).toInt(), current.labels)
-            refresh()
-            false
-        }
-        labels.setOnPreferenceChangeListener { _, value ->
-            val current = com.aatorque.stats.GaugeScaleSettings.read(requireContext(), round)
-            com.aatorque.stats.GaugeScaleSettings.save(requireContext(), round, current.ticks, (value as String).toInt())
-            refresh()
-            false
-        }
-        refresh()
-    }
-
     override fun onResume() {
         super.onResume()
         if (::pollingIntervalPref.isInitialized) syncPollingIntervalFromStorage()
-        configureScalePreferences(round = true)
-        configureScalePreferences(round = false)
     }
 
     fun syncPollingIntervalFromStorage() {

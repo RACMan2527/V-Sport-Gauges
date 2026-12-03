@@ -19,12 +19,36 @@ internal object GaugeScale {
         labelCounts(ticks, crossesZero).minByOrNull { kotlin.math.abs(it.toLong() - requested) }
             ?: error("No compatible scale labels")
 
-    fun formatLabel(value: Double, locale: java.util.Locale): String {
-        val rounded = kotlin.math.round(value)
-        if (kotlin.math.abs(value - rounded) < 1e-6)
-            return "%.0f".format(locale, if (rounded == 0.0) 0.0 else rounded)
-        val format = java.text.DecimalFormat("0.######", java.text.DecimalFormatSymbols.getInstance(locale))
-        return format.format(value)
+    /** Use whole numbers normally; add only the precision necessary for small
+     *  intervals or fractional endpoints. Formatting never changes geometry. */
+    fun labelPrecision(minimum: Double, maximum: Double, labels: Int): Int {
+        val step = if (minimum < 0.0 && maximum > 0.0)
+            minOf(-minimum, maximum) / ((labels - 1) / 2.0)
+        else (maximum - minimum) / (labels - 1)
+        var precision = 0
+        while (precision < 6 && step * Math.pow(10.0, precision.toDouble()) < 1.0 - 1e-9) precision++
+        // Fractional configured endpoints should not be misleadingly rounded away.
+        for (endpoint in listOf(minimum, maximum)) {
+            var digits = 0
+            while (digits < 6) {
+                val scaled = endpoint * Math.pow(10.0, digits.toDouble())
+                if (kotlin.math.abs(scaled - kotlin.math.round(scaled)) <= 1e-5 * maxOf(1.0, kotlin.math.abs(scaled))) break
+                digits++
+            }
+            precision = maxOf(precision, digits)
+        }
+        return precision
+    }
+
+    fun formatLabel(value: Double, locale: java.util.Locale, precision: Int): String {
+        val digits = precision.coerceIn(0, 6)
+        val format = java.text.DecimalFormat(
+            if (digits == 0) "0" else "0." + "#".repeat(digits),
+            java.text.DecimalFormatSymbols.getInstance(locale)
+        )
+        format.roundingMode = java.math.RoundingMode.HALF_UP
+        val halfUnit = 0.5 / Math.pow(10.0, digits.toDouble())
+        return format.format(if (kotlin.math.abs(value) < halfUnit) 0.0 else value)
     }
 
     // Retain the native range for the library, but remap asymmetric crossing

@@ -21,6 +21,8 @@ import com.aatorque.datastore.Display
 import com.aatorque.datastore.MaxControl
 import com.aatorque.datastore.Screen
 import com.aatorque.stats.R
+import com.aatorque.stats.GaugeScale
+import com.aatorque.stats.GaugeScaleSettings
 import com.aatorque.stats.AllTimePeakStore
 import com.aatorque.stats.TorqueServiceWrapper
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -59,6 +61,8 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
     lateinit var wholeNumberPref: CheckBoxPreference
     lateinit var gaugeSettings: PreferenceCategory
     lateinit var ticksActivePref: CheckBoxPreference
+    private lateinit var scaleTicksPref: ListPreference
+    private lateinit var scaleLabelsPref: ListPreference
     lateinit var maxValuesActivePref: ListPreference
     lateinit var maxMarksActivePref: ListPreference
     lateinit var horizontalDailyMaxPref: CheckBoxPreference
@@ -141,6 +145,28 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         wholeNumberPref = findPreference("wholeNumbers")!!
         gaugeSettings = findPreference("gaugeSettings")!!
         ticksActivePref = findPreference("ticksActive")!!
+        scaleTicksPref = findPreference("scaleTickCount")!!
+        scaleLabelsPref = findPreference("scaleLabelCount")!!
+        scaleTicksPref.isVisible = isClock
+        scaleLabelsPref.isVisible = isClock
+        scaleTicksPref.entries = GaugeScale.tickCounts.map(Int::toString).toTypedArray()
+        scaleTicksPref.entryValues = scaleTicksPref.entries
+        scaleTicksPref.setOnPreferenceChangeListener { _, value ->
+            refreshScaleChoices((value as String).toInt(), scaleLabelsPref.value?.toIntOrNull() ?: 0)
+            false
+        }
+        scaleLabelsPref.setOnPreferenceChangeListener { _, value ->
+            refreshScaleChoices(scaleTicksPref.value?.toIntOrNull() ?: 11, (value as String).toInt())
+            false
+        }
+        minValuePref.setOnPreferenceChangeListener { _, value ->
+            refreshScaleChoices(minimumText = value as String)
+            true
+        }
+        maxValuePref.setOnPreferenceChangeListener { _, value ->
+            refreshScaleChoices(maximumText = value as String)
+            true
+        }
         maxValuesActivePref = findPreference("maxValuesActive")!!
         maxMarksActivePref = findPreference("maxMarksActive")!!
         horizontalDailyMaxPref = findPreference("horizontalDailyMaxEnabled")!!
@@ -231,6 +257,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 }
                 enableItems(true)
                 refreshAllTimePeakPreference(newValue as String)
+                refreshScaleChoices(selectedPid = newValue)
             }
             return@setOnPreferenceChangeListener true
         }
@@ -264,6 +291,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 runcustomScriptPref.isChecked = display.enableScript
                 wholeNumberPref.isChecked = display.wholeNumbers
                 ticksActivePref.isChecked = display.ticksActive
+                refreshScaleChoices(display.scaleTickCount, display.scaleLabelCount)
                 maxValuesActivePref.value = display.maxValuesActive.number.toString()
                 maxMarksActivePref.value = (if (isHorizontal && display.maxMarksActive == MaxControl.OFF && (!display.hasHorizontalDailyMaxEnabled() || display.horizontalDailyMaxEnabled)) MaxControl.MAX else display.maxMarksActive).number.toString()
                 horizontalDailyMaxPref.isChecked = if (display.hasHorizontalDailyMaxEnabled()) display.horizontalDailyMaxEnabled else true
@@ -289,6 +317,31 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }
     }
 
+
+    private fun refreshScaleChoices(
+        ticks: Int = scaleTicksPref.value?.toIntOrNull() ?: 11,
+        labels: Int = scaleLabelsPref.value?.toIntOrNull() ?: 0,
+        minimumText: String? = minValuePref.text,
+        maximumText: String? = maxValuePref.text,
+        selectedPid: String? = pidPref.value
+    ) {
+        if (!isClock) return
+        val minimum = minimumText?.toDoubleOrNull() ?: 0.0
+        val maximum = maximumText?.toDoubleOrNull() ?: 100.0
+        // Existing fractional horizontal overrides are used by the renderer.
+        val keepOverrides = isHorizontal && ::display.isInitialized && selectedPid == display.pid
+        val effectiveMin = if (keepOverrides && display.hasHorizontalMinValue()) display.horizontalMinValue else minimum
+        val effectiveMax = if (keepOverrides && display.hasHorizontalMaxValue()) display.horizontalMaxValue else maximum
+        val crossesZero = minOf(effectiveMin, effectiveMax) < 0.0 && maxOf(effectiveMin, effectiveMax) > 0.0
+        val scale = GaugeScaleSettings.normalize(ticks, labels, !isHorizontal, crossesZero)
+        val options = GaugeScale.labelCounts(scale.ticks, crossesZero).map(Int::toString).toTypedArray()
+        scaleTicksPref.value = scale.ticks.toString()
+        scaleTicksPref.summary = scale.ticks.toString() + if (isHorizontal) "" else " (Cadillac theme in this build)"
+        scaleLabelsPref.entries = options
+        scaleLabelsPref.entryValues = options
+        scaleLabelsPref.value = scale.labels.toString()
+        scaleLabelsPref.summary = scale.labels.toString() + if (crossesZero) " (zero centered)" else ""
+    }
 
     private fun refreshAllTimePeakPreference(pid: String, legacyDisplay: Display? = null) {
         val savedPeak = if (pid.isNotBlank()) {
@@ -381,6 +434,14 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         ).setChartColor(
             colorPref.colorValue
         )
+        if (isClock) {
+            val scale = GaugeScaleSettings.normalize(
+                scaleTicksPref.value?.toIntOrNull() ?: 11,
+                scaleLabelsPref.value?.toIntOrNull() ?: 0,
+                !isHorizontal
+            )
+            display.setScaleTickCount(scale.ticks).setScaleLabelCount(scale.labels)
+        }
         if (isHorizontal) {
             display = display.setHorizontalDailyMaxEnabled(display.maxMarksActive == MaxControl.MAX || display.maxMarksActive == MaxControl.BOTH)
             if (oldPid != display.pid) {

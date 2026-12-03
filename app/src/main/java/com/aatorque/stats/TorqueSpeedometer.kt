@@ -20,6 +20,8 @@ class TorqueSpeedometer @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : ImageSpeedometer(context, attrs, defStyleAttr) {
 
+    internal var scaleCounts = GaugeScaleSettings.Counts(11, 3)
+
     internal val usesSelectableScale: Boolean by lazy {
         val a = context.theme.obtainStyledAttributes(intArrayOf(R.attr.themedDialBackground))
         try { a.getResourceId(0, 0) == R.drawable.dial_background_marks_cadillac }

@@ -76,6 +76,8 @@ class TorqueGauge : DashboardRenderFragment() {
         super.onSaveInstanceState(outState)
         if (!::binding.isInitialized) return
         outState.putBoolean("ticksOn", binding.ticksOn == true)
+        outState.putInt("scaleTicks", mClock.scaleCounts.ticks)
+        outState.putInt("scaleLabels", mClock.scaleCounts.labels)
         outState.putInt("maxMarksOn", binding.showLimitMarked?.number ?: MaxControl.OFF_VALUE)
         outState.putInt("maxOn", binding.showLimitBelow?.number ?: MaxControl.OFF_VALUE)
         outState.putFloat("torqueMin", binding.minMax?.first ?: MIN_MAX_DEFAULT.first)
@@ -129,6 +131,7 @@ class TorqueGauge : DashboardRenderFragment() {
         )
         savedInstanceState?.let {
             state ->
+            mClock.scaleCounts = GaugeScaleSettings.normalize(state.getInt("scaleTicks", 11), state.getInt("scaleLabels", 3), round = true)
             setMinMax(
                 state.getFloat("torqueMin", MIN_MAX_DEFAULT.first).toInt(),
                 state.getFloat("torqueMax", MIN_MAX_DEFAULT.second).toInt()
@@ -246,6 +249,7 @@ class TorqueGauge : DashboardRenderFragment() {
     }
 
     fun setupClock(data: TorqueData) {
+        mClock.scaleCounts = GaugeScaleSettings.read(data.display, round = true)
         binding.visible = data.pid != null
 
 
@@ -401,7 +405,11 @@ class TorqueGauge : DashboardRenderFragment() {
         binding.minMax = Pair(minLimit, maxLimit)
         val locale = Locale.getDefault()
         binding.tickFormatter = { _, speed ->
-            if (mClock.usesSelectableScale) GaugeScale.formatLabel(GaugeScale.actualValue(speed, minLimit, maxLimit).toDouble(), locale)
+            if (mClock.usesSelectableScale) {
+                val labels = mClock.scaleCounts.labelsFor(minLimit < 0f && maxLimit > 0f)
+                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels)
+                GaugeScale.formatLabel(GaugeScale.actualValue(speed, minLimit, maxLimit).toDouble(), locale, precision)
+            }
             else format.format(locale, speed)
         }
     }

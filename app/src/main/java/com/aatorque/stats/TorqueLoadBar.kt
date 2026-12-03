@@ -56,7 +56,6 @@ class TorqueLoadBar : DashboardRenderFragment() {
         if (!::gauge.isInitialized) return
         val prefs = requireContext().getSharedPreferences("gauge_typography", Context.MODE_PRIVATE)
         gauge.setLabelSizeSp(intArrayOf(16, 20, 24)[prefs.getInt("horizontal_font", 1).coerceIn(0, 2)])
-        gauge.setScale(GaugeScaleSettings.read(requireContext(), round = false))
     }
 
     override fun onResume() {
@@ -71,6 +70,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
         useWholeNumbers = wholeNumbers
         displayUnit = data.formattedUnit
         gauge.showTicks = showTicks
+        gauge.setScale(GaugeScaleSettings.read(data.display, round = false))
         allTimeDisplay = data.display
         allTimeEnabled = showPeak
         gauge.showAllTimePeak = showPeak
@@ -366,6 +366,7 @@ class EngineLoadBarView @JvmOverloads constructor(
         val crossesZero = minimum < 0f && maximum > 0f
         val labels = scale.labelsFor(crossesZero)
         val interval = (scale.ticks - 1) / (labels - 1)
+        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels)
         for (index in 0 until scale.ticks) {
             val f = index.toDouble() / (scale.ticks - 1)
             val x = horizontalInset + usableWidth * f.toFloat()
@@ -374,7 +375,7 @@ class EngineLoadBarView @JvmOverloads constructor(
                 canvas.drawLine(x, tickTop, x, tickBottom, tickPaint)
                 if (showTicks) {
                     val value = GaugeScale.valueAt(f, minimum.toDouble(), maximum.toDouble())
-                    canvas.drawText(GaugeScale.formatLabel(value, java.util.Locale.getDefault()), x, labelY, labelPaint)
+                    canvas.drawText(GaugeScale.formatLabel(value, java.util.Locale.getDefault(), precision), x, labelY, labelPaint)
                 }
             } else {
                 canvas.drawLine(x, minorTickTop, x, minorTickBottom, minorTickPaint)

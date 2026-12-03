@@ -46,7 +46,7 @@ fun setConstraintTopToBottomOf(view: View, topBottom: Int?, bottomTop: Int?, rig
 @BindingAdapter("tickNumber")
 fun setBackground(view: ImageSpeedometer, tickNumber: Int) {
     if (view is TorqueSpeedometer && view.usesSelectableScale) {
-        val scale = GaugeScaleSettings.read(view.context, round = true)
+        val scale = view.scaleCounts
         val zero = view.minSpeed < 0f && view.maxSpeed > 0f
         view.tickNumber = if (tickNumber == 0) 0 else scale.labelsFor(zero)
         val base = requireNotNull(view.context.getDrawable(R.drawable.dial_background_tickless_cadillac))
