@@ -10,9 +10,13 @@ internal object GaugeScaleSettings {
     }
 
     fun normalize(ticks: Int, labels: Int, round: Boolean, crossesZero: Boolean = false): Counts {
-        val validTicks = if (ticks in GaugeScale.tickCounts) ticks else 11
+        val validTicks = if (ticks in GaugeScale.tickCountsFor(crossesZero)) ticks else 11
         val requested = if (labels > 0) labels else if (round) 3 else 6
-        return Counts(validTicks, GaugeScale.compatibleLabels(validTicks, requested, crossesZero))
+        if (crossesZero) {
+            val validLabels = GaugeScale.crossingLabels(requested)
+            return Counts(GaugeScale.crossingTicks(validTicks, validLabels), validLabels)
+        }
+        return Counts(validTicks, GaugeScale.compatibleLabels(validTicks, requested))
     }
 
     fun read(display: Display, round: Boolean): Counts {

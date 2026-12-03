@@ -2,30 +2,41 @@ package com.aatorque.stats
 
 /** Pure scale geometry. Both endpoints count as ticks and labels. */
 internal object GaugeScale {
+    // Keep the established choices for non-crossing gauges; crossing gauges
+    // need additional odd tick counts to accommodate evenly spaced labels.
     val tickCounts = listOf(5, 7, 9, 11, 13, 17, 21, 31)
+    val crossingTickCounts = (5..31 step 2).toList()
+    val crossingLabelCounts = (3..31 step 2).toList()
+
+    fun tickCountsFor(crossesZero: Boolean): List<Int> =
+        if (crossesZero) crossingTickCounts else tickCounts
+
+    fun crossingLabels(requested: Int): Int =
+        crossingLabelCounts.minWithOrNull(compareBy<Int> { kotlin.math.abs(it.toLong() - requested) }
+            .thenByDescending { it })!!
+
+    fun crossingTicksForLabels(labels: Int): List<Int> {
+        require(labels in crossingLabelCounts)
+        return crossingTickCounts.filter { it >= labels && (it - 1) % (labels - 1) == 0 }
+    }
+
+    // Prefer the current tick count. If incompatible, change ticks rather
+    // than distort the labels or silently collapse the requested count.
+    fun crossingTicks(requested: Int, labels: Int): Int =
+        crossingTicksForLabels(labels).minWithOrNull(
+            compareBy<Int> { kotlin.math.abs(it.toLong() - requested) }.thenByDescending { it }
+        )!!
 
     fun labelCounts(ticks: Int, crossesZero: Boolean = false): List<Int> {
         require(ticks >= 2)
-        // Crossing scales need a physical midpoint tick and matching labels
-        // on both sides. Labels need not have identical tick gaps when the
-        // number of intervals per half is not evenly divisible.
-        if (crossesZero) {
-            require(ticks >= 3 && ticks % 2 == 1)
-            return (3..ticks step 2).toList()
-        }
-        return (2..ticks).filter { (ticks - 1) % (it - 1) == 0 }
+        if (crossesZero) require(ticks >= 3 && ticks % 2 == 1)
+        return (2..ticks).filter { (ticks - 1) % (it - 1) == 0 &&
+            (!crossesZero || it % 2 == 1) }
     }
 
     fun labelIndices(ticks: Int, labels: Int, crossesZero: Boolean = false): List<Int> {
         require(labels in labelCounts(ticks, crossesZero))
-        if (!crossesZero)
-            return (0 until ticks step ((ticks - 1) / (labels - 1))).toList()
-        val middle = (ticks - 1) / 2
-        val intervals = (labels - 1) / 2
-        // Round to the nearest physical tick on one half, then mirror it.
-        // Endpoints and the exact zero tick are always included.
-        val left = (0..intervals).map { (it * middle + intervals / 2) / intervals }
-        return left + left.dropLast(1).asReversed().map { ticks - 1 - it }
+        return (0 until ticks step ((ticks - 1) / (labels - 1))).toList()
     }
 
     fun compatibleLabels(ticks: Int, requested: Int, crossesZero: Boolean = false): Int =
@@ -34,15 +45,14 @@ internal object GaugeScale {
                 .thenBy { if (crossesZero) -it else it }
         ) ?: error("No compatible scale labels")
 
+    /** Shared normalized label positions, independent of the renderer. */
+    fun labelFractions(ticks: Int, labels: Int, crossesZero: Boolean = false): List<Double> =
+        labelIndices(ticks, labels, crossesZero).map { it.toDouble() / (ticks - 1) }
+
     /** Use whole numbers normally; add only the precision necessary for small
      *  intervals or fractional endpoints. Formatting never changes geometry. */
-    fun labelPrecision(minimum: Double, maximum: Double, labels: Int, ticks: Int? = null): Int {
-        val crossesZero = minimum < 0.0 && maximum > 0.0
-        val step = if (crossesZero && ticks != null) {
-            val indices = labelIndices(ticks, labels, true)
-            val smallestGap = indices.zipWithNext().minOf { (a, b) -> b - a }
-            minOf(-minimum, maximum) * smallestGap / ((ticks - 1) / 2.0)
-        } else if (crossesZero)
+    fun labelPrecision(minimum: Double, maximum: Double, labels: Int): Int {
+        val step = if (minimum < 0.0 && maximum > 0.0)
             minOf(-minimum, maximum) / ((labels - 1) / 2.0)
         else (maximum - minimum) / (labels - 1)
         var precision = 0

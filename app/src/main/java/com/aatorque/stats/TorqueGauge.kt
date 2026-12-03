@@ -131,11 +131,14 @@ class TorqueGauge : DashboardRenderFragment() {
         )
         savedInstanceState?.let {
             state ->
-            mClock.scaleCounts = GaugeScaleSettings.normalize(state.getInt("scaleTicks", 11), state.getInt("scaleLabels", 3), round = true)
-            setMinMax(
-                state.getFloat("torqueMin", MIN_MAX_DEFAULT.first).toInt(),
-                state.getFloat("torqueMax", MIN_MAX_DEFAULT.second).toInt()
+            val savedMin = state.getFloat("torqueMin", MIN_MAX_DEFAULT.first).toInt()
+            val savedMax = state.getFloat("torqueMax", MIN_MAX_DEFAULT.second).toInt()
+            mClock.scaleCounts = GaugeScaleSettings.normalize(
+                state.getInt("scaleTicks", 11), state.getInt("scaleLabels", 3), round = true,
+                crossesZero = minOf(savedMin, savedMax) < 0 && maxOf(savedMin, savedMax) > 0
             )
+            setMinMax(savedMin, savedMax)
+            binding.executePendingBindings()
             turnMinMaxMarksEnabled(
                 MaxControl.forNumber(
                     state.getInt(
@@ -404,16 +407,16 @@ class TorqueGauge : DashboardRenderFragment() {
         ) "%.1f" else "%.0f"
         binding.minMax = Pair(minLimit, maxLimit)
         val locale = Locale.getDefault()
-        binding.tickFormatter = { index, speed ->
+        binding.tickFormatter = { _, speed ->
             if (mClock.usesSelectableScale) {
                 val scale = mClock.scaleCounts
                 val zero = minLimit < 0f && maxLimit > 0f
                 val labels = scale.labelsFor(zero)
-                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels, scale.ticks)
-                val tickIndex = GaugeScale.labelIndices(scale.ticks, labels, zero).getOrNull(index)
-                val actual = if (tickIndex != null)
-                    GaugeScale.valueAt(tickIndex.toDouble() / (scale.ticks - 1), minLimit.toDouble(), maxLimit.toDouble())
-                else GaugeScale.actualValue(speed, minLimit, maxLimit).toDouble()
+                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels)
+                // Use the actual angular position supplied by SpeedView, not
+                // a callback index that may refer to a previous tick list.
+                val position = ((speed.toDouble() - minLimit) / (maxLimit - minLimit)).coerceIn(0.0, 1.0)
+                val actual = GaugeScale.valueAt(position, minLimit.toDouble(), maxLimit.toDouble())
                 GaugeScale.formatLabel(actual, locale, precision)
             }
             else format.format(locale, speed)

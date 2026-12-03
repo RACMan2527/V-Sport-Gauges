@@ -366,7 +366,7 @@ class EngineLoadBarView @JvmOverloads constructor(
         val crossesZero = minimum < 0f && maximum > 0f
         val labels = scale.labelsFor(crossesZero)
         val labelIndices = GaugeScale.labelIndices(scale.ticks, labels, crossesZero).toSet()
-        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels, scale.ticks)
+        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels)
         for (index in 0 until scale.ticks) {
             val f = index.toDouble() / (scale.ticks - 1)
             val x = horizontalInset + usableWidth * f.toFloat()

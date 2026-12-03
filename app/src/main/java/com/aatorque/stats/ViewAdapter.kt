@@ -51,8 +51,7 @@ fun setBackground(view: ImageSpeedometer, tickNumber: Int) {
         // The pinned SpeedView exposes normalized custom tick/label positions.
         // Use the same physical tick indices as the horizontal renderer.
         view.ticks = if (tickNumber == 0) emptyList() else
-            GaugeScale.labelIndices(scale.ticks, scale.labelsFor(zero), zero)
-                .map { it.toFloat() / (scale.ticks - 1) }
+            GaugeScale.labelFractions(scale.ticks, scale.labelsFor(zero), zero).map { it.toFloat() }
         val base = requireNotNull(view.context.getDrawable(R.drawable.dial_background_tickless_cadillac))
         view.background = android.graphics.drawable.LayerDrawable(
             arrayOf(base, RoundGaugeTicks(scale.ticks))

@@ -334,13 +334,25 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         val effectiveMax = if (keepOverrides && display.hasHorizontalMaxValue()) display.horizontalMaxValue else maximum
         val crossesZero = minOf(effectiveMin, effectiveMax) < 0.0 && maxOf(effectiveMin, effectiveMax) > 0.0
         val scale = GaugeScaleSettings.normalize(ticks, labels, !isHorizontal, crossesZero)
-        val options = GaugeScale.labelCounts(scale.ticks, crossesZero).map(Int::toString).toTypedArray()
+        val tickOptions = if (crossesZero) GaugeScale.crossingTicksForLabels(scale.labels)
+            else GaugeScale.tickCounts
+        val labelOptions = if (crossesZero) GaugeScale.crossingLabelCounts
+            else GaugeScale.labelCounts(scale.ticks)
+        scaleTicksPref.entries = tickOptions.map(Int::toString).toTypedArray()
+        scaleTicksPref.entryValues = scaleTicksPref.entries
         scaleTicksPref.value = scale.ticks.toString()
-        scaleTicksPref.summary = scale.ticks.toString() + if (isHorizontal) "" else " (Cadillac theme in this build)"
-        scaleLabelsPref.entries = options
-        scaleLabelsPref.entryValues = options
+        val themeNote = if (isHorizontal) "" else " (Cadillac theme in this build)"
+        scaleTicksPref.summary = scale.ticks.toString() +
+            (if (crossesZero) " (compatible with ${scale.labels} labels)" else "") + themeNote
+        scaleLabelsPref.entries = labelOptions.map { count ->
+            if (crossesZero) {
+                val needed = GaugeScale.crossingTicks(scale.ticks, count)
+                if (needed != scale.ticks) "$count ($needed ticks)" else count.toString()
+            } else count.toString()
+        }.toTypedArray()
+        scaleLabelsPref.entryValues = labelOptions.map(Int::toString).toTypedArray()
         scaleLabelsPref.value = scale.labels.toString()
-        scaleLabelsPref.summary = scale.labels.toString() + if (crossesZero) " (zero centered)" else ""
+        scaleLabelsPref.summary = scale.labels.toString() + if (crossesZero) " (equally spaced, zero centered)" else ""
     }
 
     private fun refreshAllTimePeakPreference(pid: String, legacyDisplay: Display? = null) {
