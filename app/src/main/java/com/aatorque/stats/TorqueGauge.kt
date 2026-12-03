@@ -76,10 +76,12 @@ class TorqueGauge : DashboardRenderFragment() {
         super.onSaveInstanceState(outState)
         if (!::binding.isInitialized) return
         outState.putBoolean("ticksOn", binding.ticksOn == true)
+        outState.putInt("scaleTicks", mClock.scaleCounts.ticks)
+        outState.putInt("scaleLabels", mClock.scaleCounts.labels)
         outState.putInt("maxMarksOn", binding.showLimitMarked?.number ?: MaxControl.OFF_VALUE)
         outState.putInt("maxOn", binding.showLimitBelow?.number ?: MaxControl.OFF_VALUE)
-        outState.putFloat("torqueMin", binding.minValue)
-        outState.putFloat("torqueMax", binding.maxValue)
+        outState.putFloat("torqueMin", binding.minMax?.first ?: MIN_MAX_DEFAULT.first)
+        outState.putFloat("torqueMax", binding.minMax?.second ?: MIN_MAX_DEFAULT.second)
         outState.putBoolean("rayOn", rayOn)
     }
 
@@ -129,10 +131,14 @@ class TorqueGauge : DashboardRenderFragment() {
         )
         savedInstanceState?.let {
             state ->
-            setMinMax(
-                state.getFloat("minValue", MIN_MAX_DEFAULT.first).toInt(),
-                state.getFloat("maxValue", MIN_MAX_DEFAULT.second).toInt()
+            val savedMin = state.getFloat("torqueMin", MIN_MAX_DEFAULT.first).toInt()
+            val savedMax = state.getFloat("torqueMax", MIN_MAX_DEFAULT.second).toInt()
+            mClock.scaleCounts = GaugeScaleSettings.normalize(
+                state.getInt("scaleTicks", 11), state.getInt("scaleLabels", 3), round = true,
+                crossesZero = minOf(savedMin, savedMax) < 0 && maxOf(savedMin, savedMax) > 0
             )
+            setMinMax(savedMin, savedMax)
+            binding.executePendingBindings()
             turnMinMaxMarksEnabled(
                 MaxControl.forNumber(
                     state.getInt(
@@ -169,6 +175,7 @@ class TorqueGauge : DashboardRenderFragment() {
         val attributes = requireContext().theme.obtainStyledAttributes(intArrayOf(com.github.anastr.speedviewlib.R.attr.sv_tickPadding))
         val baseline = try { attributes.getDimension(0, 0f) } finally { attributes.recycle() }
         mClock.tickPadding = baseline + prefs.getInt("round_tick_offset", 0).coerceIn(-25, 25) * resources.displayMetrics.density
+        setBackground(mClock, if (binding.ticksOn == true) NUM_TICKS else 0)
         mClock.invalidate()
     }
 
@@ -192,6 +199,7 @@ class TorqueGauge : DashboardRenderFragment() {
 
     fun turnTickEnabled(enabled: Boolean) {
         binding.ticksOn = enabled
+        setBackground(mClock, if (enabled) NUM_TICKS else 0)
     }
 
     fun turnWholeNumbers(enabled: Boolean) {
@@ -244,6 +252,7 @@ class TorqueGauge : DashboardRenderFragment() {
     }
 
     fun setupClock(data: TorqueData) {
+        mClock.scaleCounts = GaugeScaleSettings.read(data.display, round = true)
         binding.visible = data.pid != null
 
 
@@ -304,7 +313,7 @@ class TorqueGauge : DashboardRenderFragment() {
             val savedPeak = data.display.pid.takeIf { it.isNotBlank() }
                 ?.let { AllTimePeakStore.get(requireContext(), data.display) }
             if (savedPeak != null && savedPeak.isFinite()) {
-                mAllTime.setSpeedAt(savedPeak.toFloat())
+                mAllTime.setSpeedAt(mClock.scalePosition(savedPeak.toFloat()))
                 mAllTime.visibility = View.VISIBLE
                 showAllTimePeakLabel(savedPeak, data.display.wholeNumbers)
             }
@@ -368,12 +377,14 @@ class TorqueGauge : DashboardRenderFragment() {
 
     override fun onResume() {
         super.onResume()
-        if (!::binding.isInitialized || !allTimePeakEnabled) return
+        if (!::binding.isInitialized) return
+        applyGaugeTypography()
+        if (!allTimePeakEnabled) return
         val key = allTimePeakKey ?: return
         val peak = requireContext().getSharedPreferences("all_time_peaks", Context.MODE_PRIVATE)
             .getString(key, null)?.toDoubleOrNull()
         if (peak != null && peak.isFinite()) {
-            mAllTime.setSpeedAt(peak.toFloat())
+            mAllTime.setSpeedAt(mClock.scalePosition(peak.toFloat()))
             mAllTime.visibility = View.VISIBLE
         } else {
             mAllTime.visibility = View.INVISIBLE
@@ -397,7 +408,18 @@ class TorqueGauge : DashboardRenderFragment() {
         binding.minMax = Pair(minLimit, maxLimit)
         val locale = Locale.getDefault()
         binding.tickFormatter = { _, speed ->
-            format.format(locale, speed)
+            if (mClock.usesSelectableScale) {
+                val scale = mClock.scaleCounts
+                val zero = minLimit < 0f && maxLimit > 0f
+                val labels = scale.labelsFor(zero)
+                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels)
+                // Use the actual angular position supplied by SpeedView, not
+                // a callback index that may refer to a previous tick list.
+                val position = ((speed.toDouble() - minLimit) / (maxLimit - minLimit)).coerceIn(0.0, 1.0)
+                val actual = GaugeScale.valueAt(position, minLimit.toDouble(), maxLimit.toDouble())
+                GaugeScale.formatLabel(actual, locale, precision)
+            }
+            else format.format(locale, speed)
         }
     }
 
@@ -408,8 +430,8 @@ class TorqueGauge : DashboardRenderFragment() {
         val dailyMin = if (showMin) DailyPeakStore.get(requireContext(), display, true) else null
         mMax.visibility = if (dailyMax != null) View.VISIBLE else View.INVISIBLE
         mMin.visibility = if (dailyMin != null) View.VISIBLE else View.INVISIBLE
-        dailyMax?.let { mMax.setSpeedAt(it.toFloat()) }
-        dailyMin?.let { mMin.setSpeedAt(it.toFloat()) }
+        dailyMax?.let { mMax.setSpeedAt(mClock.scalePosition(it.toFloat())) }
+        dailyMin?.let { mMin.setSpeedAt(mClock.scalePosition(it.toFloat())) }
         if (display.maxValuesActive == MaxControl.MIN)
             binding.showLimitBelow = if (dailyMin == null) MaxControl.OFF else MaxControl.MIN
     }
@@ -426,15 +448,16 @@ class TorqueGauge : DashboardRenderFragment() {
         if (data.hasReceivedReading && data.lastData.isFinite() && allTimePeakEnabled) {
             val saved = AllTimePeakStore.get(requireContext(), data.display)
             if (saved != null && saved.isFinite()) {
-                mAllTime.setSpeedAt(saved.toFloat())
+                mAllTime.setSpeedAt(mClock.scalePosition(saved.toFloat()))
                 mAllTime.visibility = View.VISIBLE
                 if (data.lastData >= saved) {
                     showAllTimePeakLabel(saved, data.display.wholeNumbers, persistent = true)
                 }
             }
         }
-        mClock.speedTo(fVal, TorqueRefresher.REFRESH_INTERVAL)
-        mRayClock.speedTo(fVal, TorqueRefresher.REFRESH_INTERVAL)
+        val positionValue = mClock.scalePosition(fVal)
+        mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+        mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
         updateDailyMarkers(data.display)
         // A null prior record is the day's initial baseline, not a notification.
         val latestMax = DailyPeakStore.get(requireContext(), data.display)

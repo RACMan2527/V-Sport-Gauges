@@ -58,6 +58,11 @@ class TorqueLoadBar : DashboardRenderFragment() {
         gauge.setLabelSizeSp(intArrayOf(16, 20, 24)[prefs.getInt("horizontal_font", 1).coerceIn(0, 2)])
     }
 
+    override fun onResume() {
+        super.onResume()
+        applyGaugeTypography()
+    }
+
     fun setupBar(data: TorqueData, minValue: Double, maxValue: Double, title: String, showLabel: Boolean, wholeNumbers: Boolean, showTicks: Boolean, showPeak: Boolean, unit: String) {
         minimum = minValue
         maximum = if (maxValue > minValue) maxValue else minValue + 1.0
@@ -65,6 +70,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
         useWholeNumbers = wholeNumbers
         displayUnit = data.formattedUnit
         gauge.showTicks = showTicks
+        gauge.setScale(GaugeScaleSettings.read(data.display, round = false))
         allTimeDisplay = data.display
         allTimeEnabled = showPeak
         gauge.showAllTimePeak = showPeak
@@ -192,6 +198,11 @@ class EngineLoadBarView @JvmOverloads constructor(
     private val cornerRadius = 2f * density
     private val maxMarkerWidth = 13f * density
     private val maxMarkerHeight = 10f * density
+    private var scale = GaugeScaleSettings.Counts(11, 6)
+    internal fun setScale(counts: GaugeScaleSettings.Counts) {
+        scale = counts
+        invalidate()
+    }
     var showTicks = true
     var showDailyMin = false
     private var dailyMinimum = Float.NaN
@@ -257,6 +268,8 @@ class EngineLoadBarView @JvmOverloads constructor(
         invalidate()
     }
 
+    private fun scaleFraction(value: Float): Float = GaugeScale.fraction(value.toDouble(), minimum.toDouble(), maximum.toDouble()).toFloat()
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -272,9 +285,9 @@ class EngineLoadBarView @JvmOverloads constructor(
 
         // For ranges crossing zero (including a maximum of zero), fill outward
         // from zero in either direction. Other ranges retain minimum-origin fill.
-        val fraction = ((reading - minimum) / (maximum - minimum)).coerceIn(0f, 1f)
+        val fraction = scaleFraction(reading)
         if (minimum < 0f && maximum >= 0f) {
-            val zeroFraction = ((0f - minimum) / (maximum - minimum)).coerceIn(0f, 1f)
+            val zeroFraction = scaleFraction(0f)
             val zeroX = horizontalInset + usableWidth * zeroFraction
             val readingX = horizontalInset + usableWidth * fraction
             val left = minOf(zeroX, readingX)
@@ -301,7 +314,7 @@ class EngineLoadBarView @JvmOverloads constructor(
 
         // Mark the highest reading received with a soft glow and a crisp triangle.
         // The progress fill continues to follow the current reading.
-        val peakFraction = (((peak.takeIf { it.isFinite() } ?: reading) - minimum) / (maximum - minimum)).coerceIn(0f, 1f)
+        val peakFraction = scaleFraction(peak.takeIf { it.isFinite() } ?: reading)
         val markerX = horizontalInset + usableWidth * peakFraction
         val markerTop = 1f * density
         val markerBottom = minOf(h - 1f * density, markerTop + maxMarkerHeight)
@@ -316,7 +329,7 @@ class EngineLoadBarView @JvmOverloads constructor(
             canvas.drawPath(markerPath, maxMarkerPaint)
         }
         if (showDailyMin && dailyMinimum.isFinite()) {
-            val minFraction = ((dailyMinimum - minimum) / (maximum - minimum)).coerceIn(0f, 1f)
+            val minFraction = scaleFraction(dailyMinimum)
             val minX = horizontalInset + usableWidth * minFraction
             val minPath = Path().apply {
                 moveTo(minX - maxMarkerWidth / 2f, markerTop)
@@ -331,7 +344,7 @@ class EngineLoadBarView @JvmOverloads constructor(
             canvas.drawPath(minPath, cyanPaint)
         }
         if (showAllTimePeak && allTimePeak.isFinite()) {
-            val allTimeFraction = ((allTimePeak - minimum) / (maximum - minimum)).coerceIn(0f, 1f)
+            val allTimeFraction = scaleFraction(allTimePeak)
             val allTimeX = horizontalInset + usableWidth * allTimeFraction
             val allTimePath = Path().apply {
                 moveTo(allTimeX - maxMarkerWidth / 2f, markerTop)
@@ -350,61 +363,23 @@ class EngineLoadBarView @JvmOverloads constructor(
         val labelY = minOf(h - 2f * density, h * 0.94f)
         val minorTickTop = h * 0.28f
         val minorTickBottom = h * (if (horizontalAccentColor != null) 0.46f else 0.58f)
-        val bidirectional = minimum < 0f && maximum >= 0f
-        if (bidirectional) {
-            // Anchor the tick grid at zero. Use one value step in both directions,
-            // rather than inserting zero into the old six-position grid.
-            val extent = maxOf(-minimum.toDouble(), maximum.toDouble())
-            val desiredStep = extent / 3.0
-            val magnitude = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(desiredStep)))
-            val normalized = desiredStep / magnitude
-            val step = (when {
-                normalized <= 1.0 -> 1.0
-                normalized <= 2.0 -> 2.0
-                normalized <= 5.0 -> 5.0
-                else -> 10.0
-            }) * magnitude
-            val negativeCount = kotlin.math.floor(-minimum.toDouble() / step + 1e-9).toInt()
-            val positiveCount = kotlin.math.floor(maximum.toDouble() / step + 1e-9).toInt()
-            fun xFor(value: Double): Float =
-                horizontalInset + usableWidth * ((value - minimum) / (maximum - minimum)).toFloat()
-            for (index in -negativeCount..positiveCount) {
-                val value = index * step
-                val x = xFor(value)
+        val crossesZero = minimum < 0f && maximum > 0f
+        val labels = scale.labelsFor(crossesZero)
+        val labelIndices = GaugeScale.labelIndices(scale.ticks, labels, crossesZero).toSet()
+        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels)
+        for (index in 0 until scale.ticks) {
+            val f = index.toDouble() / (scale.ticks - 1)
+            val x = horizontalInset + usableWidth * f.toFloat()
+            val major = index in labelIndices
+            if (major) {
+                canvas.drawLine(x, tickTop, x, tickBottom, tickPaint)
                 if (showTicks) {
-                    canvas.drawLine(x, tickTop, x, tickBottom, tickPaint)
-                    val label = formatTick(value.toFloat())
-                    canvas.drawText(label, x, labelY, labelPaint)
+                    val value = GaugeScale.valueAt(f, minimum.toDouble(), maximum.toDouble())
+                    canvas.drawText(GaugeScale.formatLabel(value, java.util.Locale.getDefault(), precision), x, labelY, labelPaint)
                 }
-                if (index < positiveCount) {
-                    for (minor in 1..1) {
-                        val minorX = xFor(value + step / 2.0)
-                        canvas.drawLine(minorX, minorTickTop, minorX, minorTickBottom, minorTickPaint)
-                    }
-                }
-            }
-        } else {
-            // Preserve six major labels with one midpoint minor tick per interval.
-            for (interval in 0 until 5) {
-                for (minor in 1..1) {
-                    val fractionAtTick = (interval + 0.5f) / 5f
-                    val x = horizontalInset + usableWidth * fractionAtTick
-                    canvas.drawLine(x, minorTickTop, x, minorTickBottom, minorTickPaint)
-                }
-            }
-            for (index in 0..5) {
-                val fractionAtTick = index / 5f
-                val x = horizontalInset + usableWidth * fractionAtTick
-                val tickValue = minimum + (maximum - minimum) * fractionAtTick
-                if (showTicks) {
-                    canvas.drawLine(x, tickTop, x, tickBottom, tickPaint)
-                    canvas.drawText(formatTick(tickValue), x, labelY, labelPaint)
-                }
+            } else {
+                canvas.drawLine(x, minorTickTop, x, minorTickBottom, minorTickPaint)
             }
         }
-    }
-
-    private fun formatTick(value: Float): String {
-        return if (value.isFinite()) value.roundToInt().toString() else "--"
     }
 }

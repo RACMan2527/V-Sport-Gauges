@@ -45,20 +45,33 @@ fun setConstraintTopToBottomOf(view: View, topBottom: Int?, bottomTop: Int?, rig
 
 @BindingAdapter("tickNumber")
 fun setBackground(view: ImageSpeedometer, tickNumber: Int) {
+    if (view is TorqueSpeedometer && view.usesSelectableScale) {
+        val scale = view.scaleCounts
+        val zero = view.minSpeed < 0f && view.maxSpeed > 0f
+        // The pinned SpeedView exposes normalized custom tick/label positions.
+        // Use the same physical tick indices as the horizontal renderer.
+        view.ticks = if (tickNumber == 0) emptyList() else
+            GaugeScale.labelFractions(scale.ticks, scale.labelsFor(zero), zero).map { it.toFloat() }
+        val base = requireNotNull(view.context.getDrawable(R.drawable.dial_background_tickless_cadillac))
+        view.background = android.graphics.drawable.LayerDrawable(
+            arrayOf(base, RoundGaugeTicks(scale.ticks))
+        )
+        return
+    }
     view.tickNumber = tickNumber
     val typedArray =
         view.context.theme.obtainStyledAttributes(intArrayOf(
             if (tickNumber == 0) R.attr.themedEmptyDialBackground else R.attr.themedDialBackground
         ))
-    view.setBackgroundResource(typedArray.getResourceId(0, 0))
+    try { view.setBackgroundResource(typedArray.getResourceId(0, 0)) }
+    finally { typedArray.recycle() }
 }
 
 @BindingAdapter("wholeNumbers")
 fun wholeNumbers(view: ImageSpeedometer, wholeNumbers: Boolean) {
-    view.speedTextListener = if (wholeNumbers) {
-        { speed -> speed.roundToInt().toString() }
-    } else {
-        { speed -> "%.1f".format(view.locale, speed) }
+    view.speedTextListener = { speed ->
+        val actual = if (view is TorqueSpeedometer) view.actualValue(speed) else speed
+        if (wholeNumbers) actual.roundToInt().toString() else "%.1f".format(view.locale, actual)
     }
 }
 

@@ -55,6 +55,8 @@ message Display {
   bool modifierEnabled = 31;
   int32 modifierType = 32; // 1 = Trend, 2 = Rolling Average
   int32 modifierWindowSeconds = 33; // 0 in legacy files means 30 seconds
+  int32 scaleTickCount = 34; // 0 in legacy files means 11
+  int32 scaleLabelCount = 35; // 0 means 3 round / 6 horizontal, normalized for the range
 }
 
 message Screen {

@@ -132,6 +132,14 @@
             android:title="@string/pref_ticks"
             android:persistent="false" />
         <ListPreference
+            android:key="scaleTickCount"
+            android:title="Tick count"
+            android:persistent="false" />
+        <ListPreference
+            android:key="scaleLabelCount"
+            android:title="Numeric label count"
+            android:persistent="false" />
+        <ListPreference
             android:defaultValue="0"
             android:key="maxValuesActive"
             android:entries="@array/minmax_enum"
