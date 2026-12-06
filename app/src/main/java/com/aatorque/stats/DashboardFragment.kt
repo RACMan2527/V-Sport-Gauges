@@ -871,9 +871,24 @@ open class DashboardFragment : AlbumArt() {
             return minOf(edges[0], edges[2]) to maxOf(edges[0], edges[2])
         }
 
-        val left = dialEdges(binding.gaugeLeft) ?: return false
+        // The edge pivots keep the containers onscreen, but enlarge their
+        // centered dials inward. Use the actual spare outer space to move the
+        // enlarged side dials outward before centering the four Views.
+        binding.executePendingBindings()
+        val leftMeasured = dialEdges(binding.gaugeLeft) ?: return false
         val middle = dialEdges(binding.gaugeCenter) ?: return false
-        val right = dialEdges(binding.gaugeRight) ?: return false
+        val rightMeasured = dialEdges(binding.gaugeRight) ?: return false
+        val leftGauge = binding.gaugeLeft
+        val rightGauge = binding.gaugeRight
+        val leftBase = leftMeasured.first - leftGauge.translationX
+        val rightBase = rightMeasured.second - rightGauge.translationX
+        val leftShift = if (allRoundGaugesLarge) -leftBase.coerceAtLeast(0f) else 0f
+        val rightShift = if (allRoundGaugesLarge)
+            (container.width - rightBase).coerceAtLeast(0f) else 0f
+        leftGauge.translationX = leftShift
+        rightGauge.translationX = rightShift
+        val left = dialEdges(leftGauge) ?: return false
+        val right = dialEdges(rightGauge) ?: return false
         val leftGapCenter = (left.second + middle.first) / 2f
         val rightGapCenter = (middle.second + right.first) / 2f
 
