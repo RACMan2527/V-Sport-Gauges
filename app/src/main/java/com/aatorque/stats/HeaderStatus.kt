@@ -55,6 +55,12 @@ object HeaderStatus {
     enum class Icon { NONE, BROKEN_LINK, BATTERY, ENGINE_OFF, ENGINE_UNKNOWN, APL }
     enum class Discharge { UNKNOWN, ON_TARGET, OVER_TARGET }
     const val DISCHARGE_TARGET = 0.50
+
+    /** Shared header pulse: 30–100% opacity, 1.6-second period. */
+    fun pulseAlpha(now: Long): Float {
+        val phase = now % 1600L / 1600.0
+        return (0.65 + 0.35 * kotlin.math.cos(phase * 2.0 * Math.PI)).toFloat()
+    }
     private val startupBattery = StartupBatterySession()
 
     fun projectionStarted() = startupBattery.start()

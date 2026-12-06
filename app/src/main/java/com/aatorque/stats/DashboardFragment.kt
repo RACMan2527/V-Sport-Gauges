@@ -77,7 +77,12 @@ open class DashboardFragment : AlbumArt() {
         override fun run() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
             renderHeaderStatus()
-            binding.postedSpeedSign.setLimit(SpeedLimitController.current()?.postedMph)
+            val limit = SpeedLimitController.current()
+            binding.postedSpeedSign.setLimit(limit?.postedMph)
+            val now = android.os.SystemClock.elapsedRealtime()
+            val started = limit?.pulseStartedMs ?: -1L
+            binding.postedSpeedSign.alpha = if (started >= 0L && now - started in 0L until 15000L)
+                HeaderStatus.pulseAlpha(now - started) else 1f
             aplIndicatorHandler.postDelayed(this, 200L)
         }
     }
@@ -121,8 +126,7 @@ open class DashboardFragment : AlbumArt() {
             }
         }
         image.alpha = if (icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY) {
-            val phase = android.os.SystemClock.elapsedRealtime() % 1600L / 1600.0
-            (0.65 + 0.35 * kotlin.math.cos(phase * 2.0 * Math.PI)).toFloat()
+            HeaderStatus.pulseAlpha(now)
         } else 1f
         if (icon == HeaderStatus.Icon.BATTERY) {
             val discharge = HeaderStatus.discharge(BatteryStats.qualifiedDischargeRate(requireContext()))

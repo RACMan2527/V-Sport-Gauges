@@ -59,8 +59,10 @@ object SpeedLimitController {
         DiagnosticLog.event("SPEED_LIMIT_STATE", "reason=$reason postedMph=${limit ?: "-"}")
     }
 
-    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false)
+    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false, val pulseStartedMs: Long = -1L)
     @Volatile private var reading: Reading? = null
+    private var lastPublishedLimit: Int? = null
+    private var pulseStartedMs = -1L
 
     @JvmStatic fun current(): Reading? = reading?.takeIf {
         SystemClock.elapsedRealtime() - it.fixMs in 0L..5000L
@@ -119,6 +121,8 @@ object SpeedLimitController {
         lastFixMs = -1
         lastConfirmedMs = -1L
         unknownCandidateId = null
+        lastPublishedLimit = null
+        pulseStartedMs = -1L
         reading = null
     }
 
@@ -248,7 +252,12 @@ object SpeedLimitController {
                                 confirmed = match
                                 lastConfirmedMs = fix
                                 val limit = match.mph.roundToInt()
-                                reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix)
+                                if (lastPublishedLimit != null && lastPublishedLimit != limit) {
+                                    pulseStartedMs = SystemClock.elapsedRealtime()
+                                    DiagnosticLog.event("SPEED_LIMIT_CHANGE", "from=$lastPublishedLimit to=$limit pulseMs=15000")
+                                }
+                                lastPublishedLimit = limit
+                                reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs)
                                 matchedFixes++
                                 reportState("valid", limit)
                             } else {
