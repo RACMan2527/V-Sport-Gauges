@@ -283,10 +283,10 @@ class EngineLoadBarView @JvmOverloads constructor(
         val track = RectF(horizontalInset, 0f, w - horizontalInset, h)
         canvas.drawRoundRect(track, cornerRadius, cornerRadius, trackPaint)
 
-        // For ranges crossing zero (including a maximum of zero), fill outward
+        // For ranges strictly crossing zero, fill outward
         // from zero in either direction. Other ranges retain minimum-origin fill.
         val fraction = scaleFraction(reading)
-        if (minimum < 0f && maximum >= 0f) {
+        if (minimum < 0f && maximum > 0f) {
             val zeroFraction = scaleFraction(0f)
             val zeroX = horizontalInset + usableWidth * zeroFraction
             val readingX = horizontalInset + usableWidth * fraction
