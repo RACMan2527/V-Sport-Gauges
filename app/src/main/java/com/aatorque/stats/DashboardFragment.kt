@@ -425,7 +425,8 @@ open class DashboardFragment : AlbumArt() {
                 if (snapshot.lastResponseMs >= 0) "${snapshot.lastResponseMs} ms" else "—",
                 age,
                 percentText(expiredPercent),
-                percentText(suspectPercent)
+                percentText(suspectPercent),
+                percentText(percent(quality.stale, total))
             )
             diagnosticsValueViews.forEachIndexed { index, view -> view.text = values[index] }
             expiredBar?.update(expiredPercent, Color.rgb(255, 204, 80))
@@ -1854,6 +1855,7 @@ open class DashboardFragment : AlbumArt() {
                 }
                 expiredBar = qualityRow("Expired Data")
                 suspectBar = qualityRow("Suspect Data")
+                qualityRow("Cached Data")
                 diagnosticsValueViews = valueViews
                 diagnosticStream = TextView(context).apply {
                     textSize = 15f

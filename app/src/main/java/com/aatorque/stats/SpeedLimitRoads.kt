@@ -6,7 +6,7 @@ import kotlin.math.*
 internal object SpeedLimitRoads {
     data class Point(val lat: Double, val lon: Double)
     data class Road(val id: Long, val points: List<Point>, val limit: String?,
-        val forward: String?, val backward: String?, val conditional: Boolean, val oneWay: String?)
+        val forward: String?, val backward: String?, val conditional: Boolean, val oneWay: String?, val layer: Int = 0, val bridge: Boolean = false, val tunnel: Boolean = false)
     data class Match(val id: Long, val mph: Double?)
     private const val METRES = 111195.0
     fun distance(a: Point, b: Point): Double =
@@ -18,10 +18,11 @@ internal object SpeedLimitRoads {
         val mph = if (m.groupValues[2].equals("mph", true)) v else v / 1.609344
         return mph.takeIf { it.isFinite() && it > 0 && it <= 120 }
     }
-    fun match(point: Point, accuracy: Double, bearing: Double?, roads: List<Road>): Match? {
+    fun match(point: Point, accuracy: Double, bearing: Double?, roads: List<Road>, previousId: Long? = null): Match? {
         if (!accuracy.isFinite() || accuracy > 20 || accuracy < 0) return null
         data class Candidate(val id: Long, val distance: Double, val score: Double, val mph: Double?)
         val candidates = mutableListOf<Candidate>()
+        val previous = roads.firstOrNull { it.id == previousId }
         val lonScale = METRES * cos(Math.toRadians(point.lat))
         for (road in roads) {
             var best: Candidate? = null
@@ -48,7 +49,15 @@ internal object SpeedLimitRoads {
                         if (f==back) f else null
                     }
                 }
-                val score=d+(angle?.let { min(it,180-it)/5 } ?: 0.0)
+                // Prefer continuity only when geometry and heading independently qualify.
+                val connected = previous != null && (road.id == previous.id ||
+                    listOf(road.points.first(),road.points.last()).any { end ->
+                        distance(end,previous.points.first()) < 2.0 || distance(end,previous.points.last()) < 2.0
+                    })
+                val layerConflict = previous != null && !connected &&
+                    (road.layer != previous.layer || road.bridge != previous.bridge || road.tunnel != previous.tunnel)
+                val score=d+(angle?.let { min(it,180-it)/5 } ?: 0.0) -
+                    (if (connected) 3.0 else 0.0) + (if (layerConflict) 3.0 else 0.0)
                 val c=Candidate(road.id,d,score,limit)
                 if (best==null || c.score<best.score) best=c
             }

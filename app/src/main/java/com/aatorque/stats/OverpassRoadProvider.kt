@@ -9,7 +9,7 @@ import kotlin.math.cos
 /** Blocking provider; call only on a dedicated network worker. */
 internal class OverpassRoadProvider {
     data class Area(val south: Double, val west: Double, val north: Double, val east: Double,
-                    val roads: List<SpeedLimitRoads.Road>) {
+                    val roads: List<SpeedLimitRoads.Road>, val downloadedAt: Long = System.currentTimeMillis()) {
         fun contains(p: SpeedLimitRoads.Point, margin: Double = 0.0): Boolean {
             val dy=(north-south)*margin/2
             val dx=(east-west)*margin/2
@@ -107,7 +107,7 @@ internal class OverpassRoadProvider {
                         val conditional=tags.keys().asSequence().any { it.startsWith("maxspeed") && (it.contains("conditional") || it.contains("variable")) }
                         val oneWay=tag("oneway") ?: if (tag("highway")=="motorway" || tag("junction")=="roundabout") "yes" else null
                         roads.add(SpeedLimitRoads.Road(item.getLong("id"),points,tag("maxspeed"),
-                            tag("maxspeed:forward"),tag("maxspeed:backward"),conditional,oneWay))
+                            tag("maxspeed:forward"),tag("maxspeed:backward"),conditional,oneWay, tag("layer")?.toIntOrNull() ?: 0, tag("bridge")?.let { it != "no" } == true, tag("tunnel")?.let { it != "no" } == true))
                     }
                     val tagged = roads.count { it.limit != null || it.forward != null || it.backward != null }
                     val usable = roads.count { !it.conditional && listOf(it.limit,it.forward,it.backward).any { tag -> SpeedLimitRoads.parseLimit(tag) != null } }

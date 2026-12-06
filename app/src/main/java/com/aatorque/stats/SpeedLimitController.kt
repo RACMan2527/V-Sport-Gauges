@@ -11,6 +11,22 @@ object SpeedLimitController {
     private val network = Executors.newSingleThreadExecutor()
     private val matcher = Executors.newSingleThreadExecutor()
     private val areas = ArrayList<OverpassRoadProvider.Area>()
+    private var store: RoadCacheStore? = null
+    private var loading = false
+    @Synchronized fun initialize(context: android.content.Context) {
+        if (store != null) return
+        val cache = RoadCacheStore(context.applicationContext)
+        store = cache
+        loading = true
+        network.execute {
+            val restored = cache.load()
+            synchronized(this) {
+                areas.addAll(restored.takeLast(24))
+                loading = false
+                DiagnosticLog.event("SPEED_LIMIT_CACHE_RESTORE", "areas=${areas.size}")
+            }
+        }
+    }
     private var generation = 0L
     private var active = false
     private var projected = false
@@ -144,12 +160,20 @@ object SpeedLimitController {
         previousPoint = p
         previousPointMs = fix
         val epoch = generation
-        if (!fetching && now >= retryAt && areas.none { it.contains(p, 0.20) }) {
+        val wall = System.currentTimeMillis()
+        val removed = areas.removeAll { wall - it.downloadedAt !in 0L..RoadCacheStore.MAX_AGE }
+        if (removed) {
+            DiagnosticLog.event("SPEED_LIMIT_CACHE_EXPIRE", "remaining=${areas.size}")
+            val snapshot = areas.toList()
+            network.execute { store?.save(snapshot) }
+        }
+        val refresh = areas.any { it.contains(p, 0.20) && wall-it.downloadedAt >= RoadCacheStore.REFRESH_AGE }
+        if (!loading && !fetching && now >= retryAt && areas.none { it.contains(p, 0.20) && wall-it.downloadedAt < RoadCacheStore.REFRESH_AGE }) {
             fetching = true
             retryAt = now + 60_000L
             queryCount++
             val id = "$epoch-$queryCount"
-            val reason = if (failures > 0) "retry" else if (areas.isEmpty()) "initial" else "coverage_boundary"
+            val reason = if (failures > 0) "retry" else if (refresh) "refresh" else if (areas.isEmpty()) "initial" else "coverage_boundary"
             DiagnosticLog.event("SPEED_LIMIT_QUERY", "id=$id reason=$reason areas=${areas.size} observedMiles=${distanceMetres/1609.344}")
             network.execute {
                 val result = runCatching { provider.fetch(p,id) {
@@ -159,6 +183,9 @@ object SpeedLimitController {
                     if (active && generation == epoch) {
                         fetching = false
                         result.onSuccess {
+                            // Only a successful complete response replaces stale coverage.
+                            areas.removeAll { old -> old.south >= it.south && old.north <= it.north &&
+                                old.west >= it.west && old.east <= it.east }
                             areas.add(it)
                             // Bound memory on unusually long trips; recent areas stay reusable.
                             if (areas.size > 24) {
@@ -166,6 +193,8 @@ object SpeedLimitController {
                                 evictions++
                                 DiagnosticLog.event("SPEED_LIMIT_CACHE_EVICT", "id=$id roads=${removed.roads.size} areas=${areas.size}")
                             }
+                            val snapshot = areas.toList()
+                            network.execute { store?.save(snapshot) }
                             failures = 0
                             retryAt = maxOf(retryAt, SystemClock.elapsedRealtime() + 30_000L)
                             DiagnosticLog.event("SPEED_LIMIT_CACHE_ADD", "id=$id areas=${areas.size} storedRoadEntries=${areas.sumOf { area -> area.roads.size }} storedPoints=${areas.sumOf { area -> area.roads.sumOf { road -> road.points.size } }}")
@@ -179,7 +208,7 @@ object SpeedLimitController {
                 }
             }
         }
-        val covered = areas.filter { it.contains(p) }
+        val covered = areas.filter { it.contains(p) }.sortedByDescending { it.downloadedAt }
         if (covered.isEmpty()) {
             uncoveredFixes++
             reportState("no_cached_coverage")
@@ -191,11 +220,12 @@ object SpeedLimitController {
         if (matching) return
         matching = true
         val speed = location.speed.toDouble().takeIf { location.hasSpeed() && it.isFinite() && it >= 0 }
-        val bearing = location.bearing.toDouble().takeIf { location.hasBearing() && it.isFinite() && speed != null && speed >= 2 }
+        val bearing = location.bearing.toDouble().takeIf { location.hasBearing() && it.isFinite() && speed != null && speed >= 2 && (!location.hasBearingAccuracy() || location.bearingAccuracyDegrees <= 30f) }
         val accuracy = location.accuracy.toDouble()
+        val previousId = confirmed?.id?.takeIf { fix-lastConfirmedMs in 0L..5000L }
         matcher.execute {
             val match = runCatching {
-                SpeedLimitRoads.match(p, accuracy, bearing, covered.flatMap { it.roads }.distinctBy { it.id })
+                SpeedLimitRoads.match(p, accuracy, bearing, covered.flatMap { it.roads }.distinctBy { it.id }, previousId)
             }.getOrNull()
             synchronized(this) {
                 if (active && generation == epoch) {
