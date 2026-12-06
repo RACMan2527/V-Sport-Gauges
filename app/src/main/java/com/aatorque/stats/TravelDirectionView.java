@@ -16,6 +16,25 @@ import androidx.core.content.ContextCompat;
 public class TravelDirectionView extends AppCompatTextView implements LocationListener {
     private LocationManager locationManager;
     private boolean listening;
+    private boolean nmeaListening;
+    private Location lastLocation;
+    private NmeaElevation.Fix nmeaFix;
+    private long nmeaTime;
+    private long nmeaReceived;
+    private long lastElevationLog;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable expireElevation = () -> {
+        elevation = "--′";
+        updateText();
+    };
+    private final android.location.OnNmeaMessageListener nmeaListener = (message, timestamp) -> {
+        if (!listening || timestamp <= 0) return;
+        if (!NmeaElevation.isGga(message)) return;
+        nmeaFix = NmeaElevation.parse(message);
+        nmeaTime = timestamp;
+        nmeaReceived = android.os.SystemClock.elapsedRealtime();
+        updateElevation();
+    };
     private String direction;
     private String elevation = "--′";
 
@@ -28,6 +47,30 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
 
     private void updateText() {
         setText(" • " + direction + " • " + elevation);
+    }
+
+    private void updateElevation() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        Location fix = lastLocation;
+        long age = fix == null ? Long.MAX_VALUE : now - fix.getElapsedRealtimeNanos() / 1000000L;
+        boolean valid = fix != null && age >= 0 && age <= 3500L
+            && fix.hasVerticalAccuracy() && fix.getVerticalAccuracyMeters() <= 20f
+            && nmeaFix != null && now - nmeaReceived <= 3500L
+            && Math.abs(fix.getTime() - nmeaTime) <= 1500L;
+        handler.removeCallbacks(expireElevation);
+        if (valid) {
+            elevation = Math.round(nmeaFix.getMslMetres() * 3.280839895) + "′";
+            handler.postDelayed(expireElevation, Math.max(1L, Math.min(3500L - age, 3500L - (now - nmeaReceived))));
+            if (lastElevationLog == 0 || now - lastElevationLog >= 30000L) {
+                lastElevationLog = now;
+                DiagnosticLog.INSTANCE.event("ELEVATION_MSL", "mslM=" + nmeaFix.getMslMetres()
+                    + " geoidM=" + nmeaFix.getGeoidMetres() + " ellipsoidM=" + (fix.hasAltitude() ? fix.getAltitude() : Double.NaN)
+                    + " verticalAccuracyM=" + fix.getVerticalAccuracyMeters());
+            }
+        } else {
+            elevation = "--′";
+        }
+        updateText();
     }
 
     @Override protected void onAttachedToWindow() {
@@ -43,9 +86,24 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
         } catch (SecurityException | IllegalArgumentException ignored) {
             listening = false;
         }
+        if (listening) {
+            try {
+                nmeaListening = locationManager.addNmeaListener(nmeaListener, handler);
+                DiagnosticLog.INSTANCE.event("ELEVATION_NMEA", "registered=" + nmeaListening);
+            } catch (SecurityException | IllegalArgumentException ignored) {
+                DiagnosticLog.INSTANCE.event("ELEVATION_NMEA", "registration_failed");
+            }
+        }
     }
 
     @Override protected void onDetachedFromWindow() {
+        handler.removeCallbacks(expireElevation);
+        if (nmeaListening && locationManager != null) {
+            locationManager.removeNmeaListener(nmeaListener);
+            nmeaListening = false;
+        }
+        lastLocation = null;
+        nmeaFix = null;
         if (listening && locationManager != null) {
             locationManager.removeUpdates(this);
             listening = false;
@@ -58,14 +116,10 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
 
     @Override public void onLocationChanged(Location location) {
         SpeedLimitController.observe(location);
-        // GPS ellipsoid altitude is provisional on Android 12; show only qualified fixes.
-        boolean fresh = android.os.SystemClock.elapsedRealtime() - location.getElapsedRealtimeNanos() / 1000000L <= 3500L;
-        if (fresh && location.hasAltitude() && Double.isFinite(location.getAltitude())
-            && location.hasVerticalAccuracy() && location.getVerticalAccuracyMeters() <= 20f) {
-            elevation = Math.round(location.getAltitude() * 3.280839895) + "′";
-        } else {
-            elevation = "--′";
-        }
+        lastLocation = location;
+        long age = android.os.SystemClock.elapsedRealtime() - location.getElapsedRealtimeNanos() / 1000000L;
+        boolean fresh = age >= 0 && age <= 3500L;
+        updateElevation();
         // Course is meaningful only while moving; retain last valid direction at stops.
         if (fresh && location.hasBearing() && location.hasSpeed() && location.getSpeed() >= 2.0f) {
             String[] directions = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
@@ -83,6 +137,9 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
     @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
     @Override public void onProviderEnabled(String provider) {}
     @Override public void onProviderDisabled(String provider) {
+        lastLocation = null;
+        nmeaFix = null;
+        handler.removeCallbacks(expireElevation);
         elevation = "--′";
         updateText();
     }
