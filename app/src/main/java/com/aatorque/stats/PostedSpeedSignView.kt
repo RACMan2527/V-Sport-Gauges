@@ -1,0 +1,53 @@
+package com.aatorque.stats
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.util.AttributeSet
+import android.view.View
+
+/** Compact posted speed sign. Never substitutes an inferred limit for an unknown value. */
+class PostedSpeedSignView @JvmOverloads constructor(
+    context: Context, attrs: AttributeSet? = null
+) : View(context, attrs) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private var limit: Int? = null
+
+    init { contentDescription = "Posted speed limit unavailable" }
+
+    fun setLimit(mph: Int?) {
+        if (limit == mph) return
+        limit = mph
+        contentDescription = if (mph == null) "Posted speed limit unavailable" else "Posted speed limit $mph miles per hour"
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0 || h <= 0) return
+        val edge = w * 0.075f
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        rect.set(0f, 0f, w, h)
+        canvas.drawRoundRect(rect, w * .10f, w * .10f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = w * .035f
+        paint.color = Color.BLACK
+        rect.set(edge, edge, w - edge, h - edge)
+        canvas.drawRoundRect(rect, w * .06f, w * .06f, paint)
+        paint.style = Paint.Style.FILL
+        paint.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = h * .62f
+        val label = limit?.toString() ?: "--"
+        val measured = paint.measureText(label)
+        if (measured > w * .78f) paint.textSize *= w * .78f / measured
+        canvas.drawText(label, w / 2f, h / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
+    }
+}

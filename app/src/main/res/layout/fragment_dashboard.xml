@@ -189,11 +189,10 @@
                 android:id="@+id/connectionIndicatorSlot"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
-                android:translationY="3dp"
                 android:visibility="gone"
-                app:layout_constraintStart_toEndOf="@id/connectionIndicatorSeparator"
-                app:layout_constraintTop_toTopOf="@id/dashboardDirection"
-                app:layout_constraintBottom_toBottomOf="@id/dashboardDirection">
+                app:layout_constraintStart_toStartOf="@id/dashboardClock"
+                app:layout_constraintEnd_toEndOf="@id/dashboardClock"
+                app:layout_constraintBottom_toBottomOf="parent">
 
                 <ImageView
                     android:id="@+id/statusIndicator"
@@ -214,8 +213,8 @@
                 android:gravity="center_vertical"
                 android:visibility="@{lowBattery ? View.VISIBLE : View.GONE}"
                 app:layout_constraintStart_toEndOf="@id/connectionIndicatorSlot"
-                app:layout_constraintTop_toTopOf="@id/dashboardDirection"
-                app:layout_constraintBottom_toBottomOf="@id/dashboardDirection" />
+                app:layout_constraintTop_toTopOf="@id/connectionIndicatorSlot"
+                app:layout_constraintBottom_toBottomOf="@id/connectionIndicatorSlot" />
 
             <ImageView
                 android:id="@+id/cadillacVSeriesBadge"
@@ -246,6 +245,17 @@
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
+
+            <!-- Initial placement contained in the existing header; adjust after real AA capture. -->
+            <com.aatorque.stats.PostedSpeedSignView
+                android:id="@+id/postedSpeedSign"
+                android:layout_width="34dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="3dp"
+                android:layout_marginBottom="1dp"
+                android:importantForAccessibility="yes"
+                app:layout_constraintEnd_toStartOf="@id/cadillacVSeriesBadge"
+                app:layout_constraintBottom_toBottomOf="parent" />
 
             <ImageButton
                 android:id="@+id/chartBtn"

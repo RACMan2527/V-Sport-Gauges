@@ -17,7 +17,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
     private LocationManager locationManager;
     private boolean listening;
     private String direction;
-    private String elevation = "-- ft";
+    private String elevation = "--′";
 
     public TravelDirectionView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -27,12 +27,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
     }
 
     private void updateText() {
-        String prefix = " • " + direction;
-        String text = prefix + "   " + elevation;
-        android.text.SpannableString styled = new android.text.SpannableString(text);
-        styled.setSpan(new android.text.style.RelativeSizeSpan(0.72f),
-            prefix.length(), text.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        setText(styled);
+        setText(" • " + direction + " • " + elevation);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -56,7 +51,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
             listening = false;
             SpeedLimitController.viewDetached();
         }
-        elevation = "-- ft";
+        elevation = "--′";
         updateText();
         super.onDetachedFromWindow();
     }
@@ -67,9 +62,9 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
         boolean fresh = android.os.SystemClock.elapsedRealtime() - location.getElapsedRealtimeNanos() / 1000000L <= 3500L;
         if (fresh && location.hasAltitude() && Double.isFinite(location.getAltitude())
             && location.hasVerticalAccuracy() && location.getVerticalAccuracyMeters() <= 20f) {
-            elevation = Math.round(location.getAltitude() * 3.280839895) + " ft";
+            elevation = Math.round(location.getAltitude() * 3.280839895) + "′";
         } else {
-            elevation = "-- ft";
+            elevation = "--′";
         }
         // Course is meaningful only while moving; retain last valid direction at stops.
         if (fresh && location.hasBearing() && location.hasSpeed() && location.getSpeed() >= 2.0f) {
@@ -88,7 +83,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
     @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
     @Override public void onProviderEnabled(String provider) {}
     @Override public void onProviderDisabled(String provider) {
-        elevation = "-- ft";
+        elevation = "--′";
         updateText();
     }
 }

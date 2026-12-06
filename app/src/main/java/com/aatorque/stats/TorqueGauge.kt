@@ -64,7 +64,7 @@ class TorqueGauge : DashboardRenderFragment() {
 
     private var currentGaugeData: TorqueData? = null
     private var rayOn = false
-    private var gpsSavedIndicator: Indicator? = null
+    private var gpsSavedIndicator: Indicator<*>? = null
 
     private fun setGpsUnavailable(unavailable: Boolean) {
         if (unavailable && !mClock.readingUnavailable) {
