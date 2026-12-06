@@ -17,8 +17,9 @@ internal class OverpassRoadProvider {
         }
     }
     class ThrottledException : java.io.IOException("Overpass rate limited or unavailable")
-    private val endpoints = listOf("https://overpass.private.coffee/api/interpreter",
-        "https://overpass-api.de/api/interpreter")
+    private val primary = "https://overpass.private.coffee/api/interpreter"
+    private val northAmerica = "https://ovp.dresel.systems/api-na/interpreter"
+    private var lastSuccessfulEndpoint: String? = null
     // Keep only a short diagnostic fragment; strip markup and control characters.
     private fun responseExcerpt(body: String): String = body.take(2048)
         .replace(Regex("<[^>]*>"), " ")
@@ -26,27 +27,36 @@ internal class OverpassRoadProvider {
         .replace(Regex("-?\\d{1,3}\\.\\d{4,}"), "[coordinate]")
         .trim().take(240)
     fun fetch(p: SpeedLimitRoads.Point, queryId: String, stillNeeded: () -> Boolean): Area {
-        val dy=4828.032/111195.0
+        val dy=3218.688/111195.0
         val dx=dy/cos(Math.toRadians(p.lat)).coerceAtLeast(0.1)
         val s=p.lat-dy; val w=p.lon-dx; val n=p.lat+dy; val e=p.lon+dx
         val query="[out:json][timeout:15];way[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|track)$\"]($s,$w,$n,$e);out tags geom;"
+        // Regional fallback is deliberately limited to the contiguous United States and Canada.
+        val available = if (s >= 24.0 && n <= 70.0 && w >= -141.0 && e <= -52.0)
+            listOf(primary, northAmerica) else listOf(primary)
+        val endpoints = available.sortedBy { if (it == lastSuccessfulEndpoint) 0 else 1 }
         var failure: Exception? = null
         for (endpoint in endpoints) {
             if (Thread.currentThread().isInterrupted || !stillNeeded()) throw InterruptedException("Speed-limit query no longer needed")
             val started = android.os.SystemClock.elapsedRealtime()
             val server = URL(endpoint).host
             var responseBytes = 0L
-            DiagnosticLog.event("SPEED_LIMIT_QUERY_ATTEMPT", "id=$queryId server=$server")
+            DiagnosticLog.event("SPEED_LIMIT_QUERY_ATTEMPT", "id=$queryId server=$server method=POST radiusMiles=2")
             try {
-                // Explicit GET query avoids loss of a POST body on a redirected legacy endpoint.
-                val c=URL(endpoint+"?data="+URLEncoder.encode(query,"UTF-8")).openConnection() as HttpURLConnection
+                // Form-encoded POST avoids long URL filtering by intermediary networks.
+                val body = ("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray(Charsets.UTF_8)
+                val c=URL(endpoint).openConnection() as HttpURLConnection
                 try {
-                    c.requestMethod="GET"
+                    c.requestMethod="POST"
+                    c.doOutput=true
+                    c.setFixedLengthStreamingMode(body.size)
+                    c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8")
                     c.instanceFollowRedirects=false
                     c.connectTimeout=15000
                     c.readTimeout=15000
                     c.setRequestProperty("Accept","application/json")
                     c.setRequestProperty("User-Agent","V-Sport Gauges (RACMan2527/V-Sport-Gauges)")
+                    c.outputStream.use { it.write(body) }
                     val status = c.responseCode
                     if (status == 429 || status == 503) {
                         DiagnosticLog.event("SPEED_LIMIT_QUERY_THROTTLE", "id=$queryId server=$server status=$status retryAfter=${c.getHeaderField("Retry-After") ?: "-"}")
@@ -102,6 +112,7 @@ internal class OverpassRoadProvider {
                     val tagged = roads.count { it.limit != null || it.forward != null || it.backward != null }
                     val usable = roads.count { !it.conditional && listOf(it.limit,it.forward,it.backward).any { tag -> SpeedLimitRoads.parseLimit(tag) != null } }
                     DiagnosticLog.event("SPEED_LIMIT_QUERY_RESULT", "id=$queryId server=$server ok=true elapsedMs=${android.os.SystemClock.elapsedRealtime()-started} bytes=$responseBytes roads=${roads.size} tagged=$tagged usable=$usable points=${roads.sumOf { it.points.size }}")
+                    lastSuccessfulEndpoint = endpoint
                     return Area(s,w,n,e,roads)
                 } finally { c.disconnect() }
             } catch (e: Exception) {
