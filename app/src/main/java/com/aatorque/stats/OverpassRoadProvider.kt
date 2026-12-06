@@ -17,30 +17,30 @@ internal class OverpassRoadProvider {
         }
     }
     class ThrottledException : java.io.IOException("Overpass rate limited or unavailable")
-    private val endpoints = listOf("https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter")
-    fun fetch(p: SpeedLimitRoads.Point, queryId: String): Area {
+    private val endpoints = listOf("https://overpass.private.coffee/api/interpreter",
+        "https://overpass-api.de/api/interpreter")
+    fun fetch(p: SpeedLimitRoads.Point, queryId: String, stillNeeded: () -> Boolean): Area {
         val dy=4828.032/111195.0
         val dx=dy/cos(Math.toRadians(p.lat)).coerceAtLeast(0.1)
         val s=p.lat-dy; val w=p.lon-dx; val n=p.lat+dy; val e=p.lon+dx
         val query="[out:json][timeout:15];way[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|track)$\"]($s,$w,$n,$e);out tags geom;"
         var failure: Exception? = null
         for (endpoint in endpoints) {
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (Thread.currentThread().isInterrupted || !stillNeeded()) throw InterruptedException("Speed-limit query no longer needed")
             val started = android.os.SystemClock.elapsedRealtime()
             val server = URL(endpoint).host
             var responseBytes = 0L
             DiagnosticLog.event("SPEED_LIMIT_QUERY_ATTEMPT", "id=$queryId server=$server")
             try {
-                val c=URL(endpoint).openConnection() as HttpURLConnection
+                // Explicit GET query avoids loss of a POST body on a redirected legacy endpoint.
+                val c=URL(endpoint+"?data="+URLEncoder.encode(query,"UTF-8")).openConnection() as HttpURLConnection
                 try {
-                    c.requestMethod="POST"
+                    c.requestMethod="GET"
+                    c.instanceFollowRedirects=false
                     c.connectTimeout=15000
                     c.readTimeout=15000
-                    c.doOutput=true
-                    c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8")
+                    c.setRequestProperty("Accept","application/json")
                     c.setRequestProperty("User-Agent","V-Sport Gauges Speed experimental (RACMan2527/V-Sport-Gauges)")
-                    c.outputStream.use { it.write(("data="+URLEncoder.encode(query,"UTF-8")).toByteArray(Charsets.UTF_8)) }
                     val status = c.responseCode
                     if (status == 429 || status == 503) {
                         DiagnosticLog.event("SPEED_LIMIT_QUERY_THROTTLE", "id=$queryId server=$server status=$status retryAfter=${c.getHeaderField("Retry-After") ?: "-"}")
@@ -51,6 +51,7 @@ internal class OverpassRoadProvider {
                         val result=StringBuilder()
                         val buffer=CharArray(8192)
                         while (true) {
+                            if (!stillNeeded()) throw InterruptedException("Speed-limit query no longer needed")
                             val count=reader.read(buffer)
                             if (count<0) break
                             if (result.length+count>16_000_000) error("Overpass response too large")
@@ -59,6 +60,10 @@ internal class OverpassRoadProvider {
                         result.toString()
                     }
                     responseBytes = response.toByteArray(Charsets.UTF_8).size.toLong()
+                    if (!response.trimStart().startsWith("{")) {
+                        val kind = if (response.trimStart().startsWith("<")) "xml_or_html" else "other"
+                        error("Unexpected Overpass response format=$kind contentType=${c.contentType ?: "-"}")
+                    }
                     val json=JSONObject(response)
                     if (json.optString("remark").isNotBlank()) error("Incomplete Overpass response")
                     val elements=json.getJSONArray("elements")
@@ -87,7 +92,7 @@ internal class OverpassRoadProvider {
             } catch (e: Exception) {
                 DiagnosticLog.event("SPEED_LIMIT_QUERY_RESULT", "id=$queryId server=$server ok=false elapsedMs=${android.os.SystemClock.elapsedRealtime()-started} bytes=$responseBytes error=${e.javaClass.simpleName} detail=${e.message ?: "-"}")
                 // Do not evade explicit throttling by immediately querying another server.
-                if (e is ThrottledException) throw e
+                if (e is ThrottledException || e is InterruptedException) throw e
                 failure=e
             }
         }

@@ -27,13 +27,13 @@ android {
         targetSdkVersion 34
         // Reserve two decimal digits each for minor and patch versions.
         // The old formula would downgrade 3.20.0 (5000) from 3.19.30 (5200).
-        versionCode versionMajor * 100000 + versionMinor * 1000 + versionPatch * 10 + 3
-        versionName "${versionMajor}.${versionMinor}.${versionPatch}-speed.3"
+        versionCode versionMajor * 100000 + versionMinor * 1000 + versionPatch * 10 + 4
+        versionName "${versionMajor}.${versionMinor}.${versionPatch}-speed.4"
         vectorDrawables {
             useSupportLibrary true
         }
         buildConfigField "boolean", "SIMULATE_METRICS", "false"
-        resValue "string", "app_version", "${versionMajor}.${versionMinor}.${versionPatch}-speed.3"
+        resValue "string", "app_version", "${versionMajor}.${versionMinor}.${versionPatch}-speed.4"
         resourceConfigurations += ['en', 'cs', 'de', 'el', 'es', 'fr', 'fr-rCA', 'it', 'nl', 'pl', 'pt', 'pt-rBR', 'ru', 'sl', 'uk', 'zh-rHK']
     }
     applicationVariants.configureEach {

@@ -104,8 +104,7 @@ object SpeedLimitController {
         areas.clear()
         fetching = false
         matching = false
-        retryAt = 0
-        failures = 0
+        // Preserve network cooldown across dashboard close/reopen.
         candidate = null
         confirmed = null
         lastFixMs = -1
@@ -144,12 +143,15 @@ object SpeedLimitController {
         val epoch = generation
         if (!fetching && now >= retryAt && areas.none { it.contains(p, 0.20) }) {
             fetching = true
+            retryAt = now + 60_000L
             queryCount++
             val id = "$epoch-$queryCount"
             val reason = if (failures > 0) "retry" else if (areas.isEmpty()) "initial" else "coverage_boundary"
             DiagnosticLog.event("SPEED_LIMIT_QUERY", "id=$id reason=$reason areas=${areas.size} observedMiles=${distanceMetres/1609.344}")
             network.execute {
-                val result = runCatching { provider.fetch(p,id) }
+                val result = runCatching { provider.fetch(p,id) {
+                    synchronized(this) { active && generation == epoch && attachedViews > 0 }
+                } }
                 synchronized(this) {
                     if (active && generation == epoch) {
                         fetching = false
@@ -162,12 +164,12 @@ object SpeedLimitController {
                                 DiagnosticLog.event("SPEED_LIMIT_CACHE_EVICT", "id=$id roads=${removed.roads.size} areas=${areas.size}")
                             }
                             failures = 0
-                            retryAt = 0
+                            retryAt = maxOf(retryAt, SystemClock.elapsedRealtime() + 30_000L)
                             DiagnosticLog.event("SPEED_LIMIT_CACHE_ADD", "id=$id areas=${areas.size} storedRoadEntries=${areas.sumOf { area -> area.roads.size }} storedPoints=${areas.sumOf { area -> area.roads.sumOf { road -> road.points.size } }}")
                         }.onFailure {
-                            failures = (failures + 1).coerceAtMost(6)
-                            val delay = if (it is OverpassRoadProvider.ThrottledException) 15 * 60_000L else (15_000L shl (failures - 1))
-                            retryAt = SystemClock.elapsedRealtime() + delay
+                            if (it !is InterruptedException) failures = (failures + 1).coerceAtMost(6)
+                            val delay = if (it is OverpassRoadProvider.ThrottledException) 15 * 60_000L else (60_000L shl (failures - 1).coerceAtLeast(0))
+                            retryAt = maxOf(retryAt, SystemClock.elapsedRealtime() + delay)
                             DiagnosticLog.event("SPEED_LIMIT_FETCH_ERROR", "id=$id retryMs=$delay error=${it.javaClass.simpleName}")
                         }
                     }
