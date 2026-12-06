@@ -16,9 +16,10 @@ internal class OverpassRoadProvider {
             return p.lat in (south+dy)..(north-dy) && p.lon in (west+dx)..(east-dx)
         }
     }
+    class ThrottledException : java.io.IOException("Overpass rate limited or unavailable")
     private val endpoints = listOf("https://overpass-api.de/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter")
-    fun fetch(p: SpeedLimitRoads.Point): Area {
+    fun fetch(p: SpeedLimitRoads.Point, queryId: String): Area {
         val dy=4828.032/111195.0
         val dx=dy/cos(Math.toRadians(p.lat)).coerceAtLeast(0.1)
         val s=p.lat-dy; val w=p.lon-dx; val n=p.lat+dy; val e=p.lon+dx
@@ -26,6 +27,10 @@ internal class OverpassRoadProvider {
         var failure: Exception? = null
         for (endpoint in endpoints) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val started = android.os.SystemClock.elapsedRealtime()
+            val server = URL(endpoint).host
+            var responseBytes = 0L
+            DiagnosticLog.event("SPEED_LIMIT_QUERY_ATTEMPT", "id=$queryId server=$server")
             try {
                 val c=URL(endpoint).openConnection() as HttpURLConnection
                 try {
@@ -36,7 +41,12 @@ internal class OverpassRoadProvider {
                     c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8")
                     c.setRequestProperty("User-Agent","V-Sport Gauges Speed experimental (RACMan2527/V-Sport-Gauges)")
                     c.outputStream.use { it.write(("data="+URLEncoder.encode(query,"UTF-8")).toByteArray(Charsets.UTF_8)) }
-                    if (c.responseCode != 200) error("Overpass HTTP "+c.responseCode)
+                    val status = c.responseCode
+                    if (status == 429 || status == 503) {
+                        DiagnosticLog.event("SPEED_LIMIT_QUERY_THROTTLE", "id=$queryId server=$server status=$status retryAfter=${c.getHeaderField("Retry-After") ?: "-"}")
+                        throw ThrottledException()
+                    }
+                    if (status != 200) error("Overpass HTTP "+status)
                     val response=c.inputStream.bufferedReader().use { reader ->
                         val result=StringBuilder()
                         val buffer=CharArray(8192)
@@ -48,6 +58,7 @@ internal class OverpassRoadProvider {
                         }
                         result.toString()
                     }
+                    responseBytes = response.toByteArray(Charsets.UTF_8).size.toLong()
                     val json=JSONObject(response)
                     if (json.optString("remark").isNotBlank()) error("Incomplete Overpass response")
                     val elements=json.getJSONArray("elements")
@@ -68,9 +79,17 @@ internal class OverpassRoadProvider {
                         roads.add(SpeedLimitRoads.Road(item.getLong("id"),points,tag("maxspeed"),
                             tag("maxspeed:forward"),tag("maxspeed:backward"),conditional,oneWay))
                     }
+                    val tagged = roads.count { it.limit != null || it.forward != null || it.backward != null }
+                    val usable = roads.count { !it.conditional && listOf(it.limit,it.forward,it.backward).any { tag -> SpeedLimitRoads.parseLimit(tag) != null } }
+                    DiagnosticLog.event("SPEED_LIMIT_QUERY_RESULT", "id=$queryId server=$server ok=true elapsedMs=${android.os.SystemClock.elapsedRealtime()-started} bytes=$responseBytes roads=${roads.size} tagged=$tagged usable=$usable points=${roads.sumOf { it.points.size }}")
                     return Area(s,w,n,e,roads)
                 } finally { c.disconnect() }
-            } catch (e: Exception) { failure=e }
+            } catch (e: Exception) {
+                DiagnosticLog.event("SPEED_LIMIT_QUERY_RESULT", "id=$queryId server=$server ok=false elapsedMs=${android.os.SystemClock.elapsedRealtime()-started} bytes=$responseBytes error=${e.javaClass.simpleName} detail=${e.message ?: "-"}")
+                // Do not evade explicit throttling by immediately querying another server.
+                if (e is ThrottledException) throw e
+                failure=e
+            }
         }
         throw failure ?: IllegalStateException("No Overpass endpoint")
     }

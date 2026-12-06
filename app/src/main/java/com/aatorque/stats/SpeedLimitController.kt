@@ -22,6 +22,24 @@ object SpeedLimitController {
     private var candidate: SpeedLimitRoads.Match? = null
     private var confirmed: SpeedLimitRoads.Match? = null
     private var lastFixMs = -1L
+    private var queryCount = 0L
+    private var coveredFixes = 0L
+    private var uncoveredFixes = 0L
+    private var matchedFixes = 0L
+    private var evictions = 0L
+    private var distanceMetres = 0.0
+    private var previousPoint: SpeedLimitRoads.Point? = null
+    private var previousPointMs = -1L
+    private var sessionStarted = 0L
+    private var lastReason: String? = null
+    private var lastLimit: Int? = null
+
+    private fun reportState(reason: String, limit: Int? = null) {
+        if (lastReason == reason && lastLimit == limit) return
+        lastReason = reason
+        lastLimit = limit
+        DiagnosticLog.event("SPEED_LIMIT_STATE", "reason=$reason postedMph=${limit ?: "-"}")
+    }
 
     data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long)
     @Volatile private var reading: Reading? = null
@@ -38,6 +56,8 @@ object SpeedLimitController {
     @JvmStatic @Synchronized fun viewDetached() {
         attachedViews = (attachedViews - 1).coerceAtLeast(0)
         if (attachedViews == 0) {
+            previousPoint = null
+            previousPointMs = -1L
             candidate = null
             confirmed = null
             reading = null
@@ -62,11 +82,25 @@ object SpeedLimitController {
         if (active) return
         active = true
         generation++
+        sessionStarted = SystemClock.elapsedRealtime()
+        DiagnosticLog.event("SPEED_LIMIT_SESSION_START", "session=$generation")
     }
 
     @JvmStatic @Synchronized fun endSession() {
+        if (active) DiagnosticLog.event("SPEED_LIMIT_SESSION_SUMMARY",
+            "session=$generation elapsedMs=${SystemClock.elapsedRealtime()-sessionStarted} queries=$queryCount cacheHitFixes=$coveredFixes cacheMissFixes=$uncoveredFixes validMatches=$matchedFixes evictions=$evictions observedMiles=${distanceMetres/1609.344} areas=${areas.size}")
         active = false
         generation++
+        queryCount = 0
+        coveredFixes = 0
+        uncoveredFixes = 0
+        matchedFixes = 0
+        evictions = 0
+        distanceMetres = 0.0
+        previousPoint = null
+        previousPointMs = -1L
+        lastReason = null
+        lastLimit = null
         areas.clear()
         fetching = false
         matching = false
@@ -93,28 +127,48 @@ object SpeedLimitController {
             candidate = null
             confirmed = null
             reading = null
+            previousPoint = null
+            previousPointMs = -1L
+            reportState("gps_accuracy")
             return
         }
         val p = SpeedLimitRoads.Point(location.latitude, location.longitude)
+        previousPoint?.let {
+            val dt = fix - previousPointMs
+            val distance = SpeedLimitRoads.distance(it,p)
+            if (dt in 1L..3500L && distance <= 70.0 * dt / 1000.0 &&
+                location.hasSpeed() && location.speed >= 2f) distanceMetres += distance
+        }
+        previousPoint = p
+        previousPointMs = fix
         val epoch = generation
         if (!fetching && now >= retryAt && areas.none { it.contains(p, 0.20) }) {
             fetching = true
+            queryCount++
+            val id = "$epoch-$queryCount"
+            val reason = if (failures > 0) "retry" else if (areas.isEmpty()) "initial" else "coverage_boundary"
+            DiagnosticLog.event("SPEED_LIMIT_QUERY", "id=$id reason=$reason areas=${areas.size} observedMiles=${distanceMetres/1609.344}")
             network.execute {
-                val result = runCatching { provider.fetch(p) }
+                val result = runCatching { provider.fetch(p,id) }
                 synchronized(this) {
                     if (active && generation == epoch) {
                         fetching = false
                         result.onSuccess {
                             areas.add(it)
                             // Bound memory on unusually long trips; recent areas stay reusable.
-                            if (areas.size > 24) areas.removeAt(0)
+                            if (areas.size > 24) {
+                                val removed = areas.removeAt(0)
+                                evictions++
+                                DiagnosticLog.event("SPEED_LIMIT_CACHE_EVICT", "id=$id roads=${removed.roads.size} areas=${areas.size}")
+                            }
                             failures = 0
                             retryAt = 0
-                            DiagnosticLog.event("SPEED_LIMIT_FETCH", "roads=${it.roads.size}")
+                            DiagnosticLog.event("SPEED_LIMIT_CACHE_ADD", "id=$id areas=${areas.size} storedRoadEntries=${areas.sumOf { area -> area.roads.size }} storedPoints=${areas.sumOf { area -> area.roads.sumOf { road -> road.points.size } }}")
                         }.onFailure {
                             failures = (failures + 1).coerceAtMost(6)
-                            retryAt = SystemClock.elapsedRealtime() + (15_000L shl (failures - 1))
-                            DiagnosticLog.event("SPEED_LIMIT_FETCH_ERROR", it.javaClass.simpleName)
+                            val delay = if (it is OverpassRoadProvider.ThrottledException) 15 * 60_000L else (15_000L shl (failures - 1))
+                            retryAt = SystemClock.elapsedRealtime() + delay
+                            DiagnosticLog.event("SPEED_LIMIT_FETCH_ERROR", "id=$id retryMs=$delay error=${it.javaClass.simpleName}")
                         }
                     }
                 }
@@ -122,11 +176,14 @@ object SpeedLimitController {
         }
         val covered = areas.filter { it.contains(p) }
         if (covered.isEmpty()) {
+            uncoveredFixes++
+            reportState("no_cached_coverage")
             candidate = null
             confirmed = null
             reading = null
             return
         }
+        coveredFixes++
         if (matching) return
         matching = true
         val speed = location.speed.toDouble().takeIf { location.hasSpeed() && it.isFinite() && it >= 0 }
@@ -144,12 +201,15 @@ object SpeedLimitController {
                             candidate = null
                             confirmed = null
                             reading = null
+                            reportState(if (match == null) "no_unique_road_match" else "no_usable_limit")
                         } else {
                             if (match == candidate) confirmed = match
                             else if (match != confirmed) confirmed = null
                             candidate = match
                             val limit = confirmed?.mph?.roundToInt()
                             reading = limit?.let { Reading(it, speed?.let { v -> v * 2.2369362920544 - limit }, fix) }
+                            if (limit != null) matchedFixes++
+                            reportState(if (limit == null) "confirming" else "valid", limit)
                         }
                     }
                 }
