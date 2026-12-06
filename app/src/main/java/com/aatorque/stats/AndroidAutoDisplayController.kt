@@ -84,6 +84,7 @@ internal class AndroidAutoDisplayController(
     private val projectionObserver = androidx.lifecycle.Observer<Int> { type ->
         if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_PROJECTION) {
             if (!launchAttempted) {
+                SpeedLimitController.projectionStarted()
                 launchAttempted = true
                 val previous = AutoLaunchDisplayHistory.projectionStarted(service)
                 if (previous != null && autoLaunchEnabled(service)) {
@@ -97,6 +98,7 @@ internal class AndroidAutoDisplayController(
                 }
             }
         } else if (type == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {
+            SpeedLimitController.projectionEnded()
             AutoLaunchDisplayHistory.projectionEnded(service)
             launchAttempted = false
             cancelPendingLaunch()
@@ -289,6 +291,7 @@ internal class AndroidAutoDisplayController(
 
     fun stop() {
         projection.removeObserver(projectionObserver)
+        SpeedLimitController.projectionEnded()
         launchPrefs.unregisterOnSharedPreferenceChangeListener(launchPreferenceListener)
         cancelPendingLaunch()
         launchWorker.shutdownNow()

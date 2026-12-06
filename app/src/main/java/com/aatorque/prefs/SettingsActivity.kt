@@ -100,7 +100,7 @@ class SettingsActivity : AppCompatActivity(),
         // Request GPS permission on the phone, never from the Android Auto projection.
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION), 4102)
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 4102)
         }
         supportActionBar!!.setDisplayUseLogoEnabled(true)
         window.decorView.post {

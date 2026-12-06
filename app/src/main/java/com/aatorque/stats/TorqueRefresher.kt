@@ -170,6 +170,7 @@ class TorqueRefresher {
         cache.getOrPut(screen) {
             HashMap()
         }[pos] = torqueData
+        if (VirtualPid.isSpeedLimitDelta(query.pid)) torqueData.invalidateGpsReading()
         // Cached gauges retain their statistical samples until a fresh source update.
         data[pos] = torqueData
         slotScreens[pos] = screen
@@ -197,7 +198,7 @@ class TorqueRefresher {
         // SAMPLE_INTERVAL is the persisted manual PID polling period.
         // REFRESH_INTERVAL is the separate user-controlled gauge animation duration.
         data.values.forEachIndexed { index, torqueData ->
-            val period = SAMPLE_INTERVAL
+            val period = if (VirtualPid.isSpeedLimitDelta(torqueData.display.pid)) 250L else SAMPLE_INTERVAL
             val refreshOffset = (period / data.size) * index
             if (torqueData.pid != null) {
                 if (torqueData.refreshTimer == null) {
@@ -208,7 +209,10 @@ class TorqueRefresher {
                             doRefresh(service, torqueData)
                         } catch (e: Exception) {
                             Timber.e("Refresh failed in pos $index", e)
-                            if (ecuUnavailable(service)) suspendPhysicalPolling()
+                            if (VirtualPid.isSpeedLimitDelta(torqueData.display.pid)) {
+                                if (torqueData.invalidateGpsReading()) handler.post { torqueData.sendNotifyUpdate() }
+                                DiagnosticLog.event("SPEED_LIMIT_PID_ERROR", e.javaClass.simpleName)
+                            } else if (ecuUnavailable(service)) suspendPhysicalPolling()
                             else markPollResult(torqueData, false)
                         }
                     }, refreshOffset, period, TimeUnit.MILLISECONDS)
@@ -220,9 +224,13 @@ class TorqueRefresher {
     }
 
     fun doRefresh(service: TorqueService, torqueData: TorqueData) {
-        // Native virtual readings come from the existing fuel sampler, never Torque.
+        // GPS and fuel virtual readings never contact Torque.
         val virtual = VirtualPid.find(torqueData.display.pid)
         if (virtual != null) {
+            if (virtual.id == VirtualPid.SPEED_LIMIT_DELTA) {
+                refreshSpeedLimitDelta(torqueData)
+                return
+            }
             val value = (if (virtual.id.startsWith("VS_TRIP3_"))
                 FuelMonitor.trip3Value(virtual.id) else FuelMonitor.dailyValue(virtual.id)) ?: return
             if (torqueData.updateReading(value)) {
@@ -381,6 +389,53 @@ class TorqueRefresher {
             }
         }
         if (!queried) suspendPhysicalPolling()
+    }
+
+    private fun refreshSpeedLimitDelta(gauge: TorqueData) {
+        if (!pollingEnabled) return
+        val reading = SpeedLimitController.current()
+        val value = reading?.deltaMph
+        if (reading == null || value == null || !value.isFinite()) {
+            clearPeak(gauge, "gps_unavailable")
+            if (gauge.invalidateGpsReading()) handler.post { gauge.sendNotifyUpdate() }
+            return
+        }
+        if (gauge.lastGpsFixMs == reading.fixMs) return
+        gauge.lastGpsFixMs = reading.fixMs
+        if (!gauge.updateReading(value)) return
+        gauge.hasReceivedReading = true
+        gauge.hasReceivedNonZero = gauge.hasReceivedNonZero || value != 0.0
+        if (!gauge.modifierWindowIncomplete) {
+            val display = gauge.display
+            val horizontal = data[7] === gauge
+            val mode = display.maxMarksActive
+            val legacyMax = horizontal && mode == MaxControl.OFF &&
+                (!display.hasHorizontalDailyMaxEnabled() || display.horizontalDailyMaxEnabled)
+            if (mode == MaxControl.MAX || mode == MaxControl.BOTH || legacyMax)
+                DailyPeakStore.recordMaximum(appContext, display, gauge.lastData, horizontalBar = horizontal)
+            if (mode == MaxControl.MIN || mode == MaxControl.BOTH)
+                DailyPeakStore.recordMinimum(appContext, display, gauge.lastData, LocalDate.now().toString())
+            // GPS source already requires a confirmed road; still require two distinct
+            // fixes for a new all-time peak, just as for the physical round gauges.
+            if (horizontal || data.entries.any { it.key in 0..2 && it.value === gauge }) {
+                val prior = AllTimePeakStore.get(appContext, display)
+                val candidate = pendingPeaks[gauge]
+                if (prior == null || gauge.lastData > prior) {
+                    if (candidate != null && reading.fixMs - candidate.token in 1L..2500L) {
+                        val confirmed = minOf(candidate.value, gauge.lastData)
+                        pendingPeaks.remove(gauge)
+                        synchronized(AllTimePeakStore) {
+                            val latest = AllTimePeakStore.get(appContext, display)
+                            if (latest == null || confirmed > latest)
+                                AllTimePeakStore.set(appContext, display, confirmed)
+                        }
+                    } else {
+                        pendingPeaks[gauge] = PeakCandidate(gauge.lastData, reading.fixMs, reading.fixMs)
+                    }
+                } else clearPeak(gauge, "not_above_record")
+            }
+        }
+        handler.post { gauge.sendNotifyUpdate() }
     }
 
     /**
@@ -564,6 +619,7 @@ class TorqueRefresher {
         Timber.i("Telling Torque refreshers to stop")
         for (td in data.values) {
             td.pauseModifierHistory()
+            if (VirtualPid.isSpeedLimitDelta(td.display.pid)) td.invalidateGpsReading()
             td.stopRefreshing()
         }
     }

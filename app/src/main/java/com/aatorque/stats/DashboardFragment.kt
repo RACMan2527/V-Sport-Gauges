@@ -77,6 +77,7 @@ open class DashboardFragment : AlbumArt() {
         override fun run() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
             renderHeaderStatus()
+            binding.postedSpeedSign.setLimit(SpeedLimitController.current()?.postedMph)
             aplIndicatorHandler.postDelayed(this, 200L)
         }
     }
@@ -101,7 +102,7 @@ open class DashboardFragment : AlbumArt() {
         val image = binding.statusIndicator
         val visible = if (icon == HeaderStatus.Icon.NONE) View.GONE else View.VISIBLE
         binding.connectionIndicatorSlot.visibility = visible
-        binding.connectionIndicatorSeparator.visibility = visible
+        binding.connectionIndicatorSeparator.visibility = View.GONE
         image.visibility = visible
         if (displayedHeaderIcon != icon) {
             displayedHeaderIcon = icon

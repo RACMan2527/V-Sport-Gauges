@@ -82,21 +82,31 @@ class TorqueLoadBar : DashboardRenderFragment() {
         gauge.showDailyMin = mode == MaxControl.MIN || mode == MaxControl.BOTH
         gauge.setRange(minimum.toFloat(), maximum.toFloat())
         gauge.setProgress(if (data.hasReceivedReading) data.lastData.toFloat() else minimum.toFloat())
+        val gpsUnavailable = speedLimitUnavailable(data)
+        if (gpsUnavailable) gauge.clearProgress()
         gauge.setDailyPeak(DailyPeakStore.get(requireContext(), data.display)?.toFloat())
         gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), data.display, true)?.toFloat())
         recordAllTimePeak(data)
-        valueText.text = if (data.hasReceivedReading) formatReading(data.lastData) else "--"
+        valueText.text = if (gpsUnavailable) unavailableReading() else if (data.hasReceivedReading) formatReading(data.lastData) else "--"
         updateModifierValueColor(data)
         data.notifyUpdate = {
             val value = it.lastData
-            gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
+            val unavailable = speedLimitUnavailable(it)
+            if (unavailable) gauge.clearProgress()
+            else gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
             gauge.setDailyPeak(DailyPeakStore.get(requireContext(), it.display)?.toFloat())
             gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), it.display, true)?.toFloat())
             recordAllTimePeak(it)
-            valueText.text = formatReading(value)
+            valueText.text = if (unavailable) unavailableReading() else formatReading(value)
             updateModifierValueColor(it)
         }
     }
+
+    private fun speedLimitUnavailable(data: TorqueData): Boolean =
+        VirtualPid.isSpeedLimitDelta(data.display.pid) &&
+            (!data.hasReceivedReading || SpeedLimitController.current()?.deltaMph == null)
+
+    private fun unavailableReading(): String = if (displayUnit.isBlank()) "--" else "-- $displayUnit"
 
     private fun updateModifierValueColor(data: TorqueData) {
         valueText.setTextColor(
@@ -108,6 +118,11 @@ class TorqueLoadBar : DashboardRenderFragment() {
     private fun recordAllTimePeak(data: TorqueData) {
         val value = data.lastData
         val display = allTimeDisplay ?: return
+        if (VirtualPid.isSpeedLimitDelta(display.pid)) {
+            // The GPS polling path confirms peaks using distinct fixes.
+            if (allTimeEnabled) gauge.setAllTimePeak(AllTimePeakStore.get(requireContext(), display)?.toFloat())
+            return
+        }
         if (!data.hasReceivedReading || !value.isFinite() || display.pid.isBlank() || data.modifierWindowIncomplete) return
         val saved = AllTimePeakStore.get(requireContext(), display)
         if (saved == null || value > saved) {
@@ -215,6 +230,13 @@ class EngineLoadBarView @JvmOverloads constructor(
         invalidate()
     }
     private var reading = 0f
+    private var readingAvailable = true
+
+    fun clearProgress() {
+        progressAnimator?.cancel()
+        readingAvailable = false
+        invalidate()
+    }
     private var peak = Float.NEGATIVE_INFINITY
     private var minimum = 0f
     private var maximum = 100f
@@ -228,6 +250,7 @@ class EngineLoadBarView @JvmOverloads constructor(
     }
 
     fun setProgress(value: Float) {
+        readingAvailable = true
         reading = if (value.isFinite()) value.coerceIn(minimum, maximum) else minimum
         invalidate()
     }
@@ -241,6 +264,7 @@ class EngineLoadBarView @JvmOverloads constructor(
     fun animateProgress(value: Float, durationMs: Long) {
         if (!value.isFinite()) return
         val target = value.coerceIn(minimum, maximum)
+        if (!readingAvailable) { setProgress(target); return }
         progressAnimator?.cancel()
         if (durationMs <= 0L || reading == target) {
             setProgress(target)
@@ -283,10 +307,12 @@ class EngineLoadBarView @JvmOverloads constructor(
         val track = RectF(horizontalInset, 0f, w - horizontalInset, h)
         canvas.drawRoundRect(track, cornerRadius, cornerRadius, trackPaint)
 
-        // For ranges crossing zero (including a maximum of zero), fill outward
+        // For ranges strictly crossing zero, fill outward
         // from zero in either direction. Other ranges retain minimum-origin fill.
         val fraction = scaleFraction(reading)
-        if (minimum < 0f && maximum >= 0f) {
+        if (!readingAvailable) {
+            // Leave track and historical markers visible, but no live fill.
+        } else if (minimum < 0f && maximum > 0f) {
             val zeroFraction = scaleFraction(0f)
             val zeroX = horizontalInset + usableWidth * zeroFraction
             val readingX = horizontalInset + usableWidth * fraction

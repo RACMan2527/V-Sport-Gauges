@@ -233,7 +233,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 val selected = newValue as String
                 VirtualPid.find(selected)?.let { native ->
                     labelPref.text = native.name
-                    minValuePref.text = "0"
+                    minValuePref.text = native.minimum.toString()
                     maxValuePref.text = native.maximum.toString()
                     unitPref.text = native.unit
                 }
