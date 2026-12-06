@@ -22,6 +22,8 @@ object SpeedLimitController {
     private var candidate: SpeedLimitRoads.Match? = null
     private var confirmed: SpeedLimitRoads.Match? = null
     private var lastFixMs = -1L
+    private var lastConfirmedMs = -1L
+    private var unknownCandidateId: Long? = null
     private var queryCount = 0L
     private var coveredFixes = 0L
     private var uncoveredFixes = 0L
@@ -41,11 +43,11 @@ object SpeedLimitController {
         DiagnosticLog.event("SPEED_LIMIT_STATE", "reason=$reason postedMph=${limit ?: "-"}")
     }
 
-    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long)
+    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false)
     @Volatile private var reading: Reading? = null
 
     @JvmStatic fun current(): Reading? = reading?.takeIf {
-        SystemClock.elapsedRealtime() - it.fixMs in 0L..3500L
+        SystemClock.elapsedRealtime() - it.fixMs in 0L..5000L
     }
 
     @JvmStatic @Synchronized fun viewAttached() {
@@ -55,16 +57,7 @@ object SpeedLimitController {
 
     @JvmStatic @Synchronized fun viewDetached() {
         attachedViews = (attachedViews - 1).coerceAtLeast(0)
-        if (attachedViews == 0) {
-            previousPoint = null
-            previousPointMs = -1L
-            candidate = null
-            confirmed = null
-            reading = null
-            // Discard any in-flight match; preserve downloaded areas during projection.
-            lastFixMs = -1
-            if (!projected) endSession()
-        }
+        if (attachedViews == 0 && !projected) endSession()
     }
 
     @JvmStatic @Synchronized fun projectionStarted() {
@@ -101,31 +94,41 @@ object SpeedLimitController {
         previousPointMs = -1L
         lastReason = null
         lastLimit = null
-        areas.clear()
+        // Keep the bounded in-memory road cache across sessions.
         fetching = false
         matching = false
         // Preserve network cooldown across dashboard close/reopen.
         candidate = null
         confirmed = null
         lastFixMs = -1
+        lastConfirmedMs = -1L
+        unknownCandidateId = null
         reading = null
     }
 
+    private fun retainOrClear(now: Long) {
+        val previous = reading
+        if (previous != null && now - lastConfirmedMs in 0L..5000L) {
+            reading = previous.copy(retained = true)
+        } else {
+            confirmed = null
+            reading = null
+        }
+    }
+
     @JvmStatic @Synchronized fun observe(location: Location) {
-        if (!active || attachedViews == 0) return
+        if (!active || (!projected && attachedViews == 0)) return
         val fix = location.elapsedRealtimeNanos / 1_000_000L
         val now = SystemClock.elapsedRealtime()
         if (fix <= lastFixMs || now - fix !in 0L..3500L) return
         if (lastFixMs >= 0 && fix - lastFixMs > 3500L) {
             candidate = null
-            confirmed = null
-            reading = null
+            retainOrClear(now)
         }
         lastFixMs = fix
         if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy > 20f) {
             candidate = null
-            confirmed = null
-            reading = null
+            retainOrClear(now)
             previousPoint = null
             previousPointMs = -1L
             reportState("gps_accuracy")
@@ -150,7 +153,7 @@ object SpeedLimitController {
             DiagnosticLog.event("SPEED_LIMIT_QUERY", "id=$id reason=$reason areas=${areas.size} observedMiles=${distanceMetres/1609.344}")
             network.execute {
                 val result = runCatching { provider.fetch(p,id) {
-                    synchronized(this) { active && generation == epoch && attachedViews > 0 }
+                    synchronized(this) { active && generation == epoch && (projected || attachedViews > 0) }
                 } }
                 synchronized(this) {
                     if (active && generation == epoch) {
@@ -181,8 +184,7 @@ object SpeedLimitController {
             uncoveredFixes++
             reportState("no_cached_coverage")
             candidate = null
-            confirmed = null
-            reading = null
+            retainOrClear(now)
             return
         }
         coveredFixes++
@@ -198,20 +200,32 @@ object SpeedLimitController {
             synchronized(this) {
                 if (active && generation == epoch) {
                     matching = false
-                    if (attachedViews > 0 && fix == lastFixMs) {
+                    if ((projected || attachedViews > 0) && fix == lastFixMs) {
                         if (match == null || match.mph == null) {
                             candidate = null
-                            confirmed = null
-                            reading = null
+                            if (match != null && unknownCandidateId == match.id) {
+                                confirmed = null
+                                reading = null
+                                lastConfirmedMs = -1L
+                            } else retainOrClear(SystemClock.elapsedRealtime())
+                            unknownCandidateId = match?.id
                             reportState(if (match == null) "no_unique_road_match" else "no_usable_limit")
                         } else {
-                            if (match == candidate) confirmed = match
-                            else if (match != confirmed) confirmed = null
+                            unknownCandidateId = null
+                            // Adjacent ways carrying the same explicit limit do not need to blink.
+                            val sameLimit = confirmed?.mph == match.mph && fix - lastConfirmedMs in 0L..5000L
+                            if (sameLimit || match == candidate) {
+                                confirmed = match
+                                lastConfirmedMs = fix
+                                val limit = match.mph.roundToInt()
+                                reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix)
+                                matchedFixes++
+                                reportState("valid", limit)
+                            } else {
+                                retainOrClear(SystemClock.elapsedRealtime())
+                                reportState("confirming")
+                            }
                             candidate = match
-                            val limit = confirmed?.mph?.roundToInt()
-                            reading = limit?.let { Reading(it, speed?.let { v -> v * 2.2369362920544 - limit }, fix) }
-                            if (limit != null) matchedFixes++
-                            reportState(if (limit == null) "confirming" else "valid", limit)
                         }
                     }
                 }

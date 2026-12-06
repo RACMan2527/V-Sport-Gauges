@@ -228,7 +228,7 @@ class TorqueRefresher {
         val virtual = VirtualPid.find(torqueData.display.pid)
         if (virtual != null) {
             if (virtual.id == VirtualPid.SPEED_LIMIT_DELTA) {
-                refreshSpeedLimitDelta(torqueData)
+                refreshSpeedLimitDelta(service, torqueData)
                 return
             }
             val value = (if (virtual.id.startsWith("VS_TRIP3_"))
@@ -391,21 +391,48 @@ class TorqueRefresher {
         if (!queried) suspendPhysicalPolling()
     }
 
-    private fun refreshSpeedLimitDelta(gauge: TorqueData) {
+    private var lastDeltaComparisonMs = 0L
+    private fun refreshSpeedLimitDelta(service: TorqueService, gauge: TorqueData) {
         if (!pollingEnabled) return
         val reading = SpeedLimitController.current()
-        val value = reading?.deltaMph
+        var obdMph: Double? = null
+        var speedToken = 0L
+        if (reading != null) {
+            service.runIfConnected { ts ->
+                if (!ts.isConnectedToECU) return@runIfConnected
+                val pid = "0d,0"
+                val raw = ts.getPIDValuesAsDouble(arrayOf(pid)).firstOrNull()
+                val checked = PidValidator.inspect(ts, pid, raw, minimum = 0.0, maximum = 255.0,
+                    consumer = "limit_delta")
+                val unit = PidValidator.bounds(pid)?.unit?.trim()?.lowercase(java.util.Locale.US)
+                if (raw != null && raw in 0.0..255.0 && checked.quality != PidValidator.Quality.SUSPECT &&
+                    !PidValidator.sourceExpired(pid, checked.updateTime) && ts.isConnectedToECU) {
+                    obdMph = when (unit) {
+                        "km/h", "kph", "kmh" -> raw / 1.609344
+                        "mph" -> raw
+                        else -> null
+                    }
+                    speedToken = checked.updateTime
+                }
+            }
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (reading != null && now - lastDeltaComparisonMs >= 1000L) {
+            lastDeltaComparisonMs = now
+            DiagnosticLog.event("LIMIT_DELTA_SPEED", "obdMph=$obdMph gpsMph=${reading.deltaMph?.plus(reading.postedMph)} limit=${reading.postedMph} retained=${reading.retained} obdToken=$speedToken")
+        }
+        val value = if (reading != null) obdMph?.minus(reading.postedMph) else null
         if (reading == null || value == null || !value.isFinite()) {
             clearPeak(gauge, "gps_unavailable")
             if (gauge.invalidateGpsReading()) handler.post { gauge.sendNotifyUpdate() }
             return
         }
-        if (gauge.lastGpsFixMs == reading.fixMs) return
-        gauge.lastGpsFixMs = reading.fixMs
+        val newSource = gauge.lastGpsFixMs != reading.fixMs
         if (!gauge.updateReading(value)) return
+        gauge.lastGpsFixMs = reading.fixMs
         gauge.hasReceivedReading = true
         gauge.hasReceivedNonZero = gauge.hasReceivedNonZero || value != 0.0
-        if (!gauge.modifierWindowIncomplete) {
+        if (newSource && !reading.retained && !gauge.modifierWindowIncomplete) {
             val display = gauge.display
             val horizontal = data[7] === gauge
             val mode = display.maxMarksActive
@@ -435,6 +462,7 @@ class TorqueRefresher {
                 } else clearPeak(gauge, "not_above_record")
             }
         }
+        if (reading.retained) clearPeak(gauge, "limit_retained")
         handler.post { gauge.sendNotifyUpdate() }
     }
 

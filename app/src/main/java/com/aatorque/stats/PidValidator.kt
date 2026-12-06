@@ -23,6 +23,8 @@ object PidValidator {
     private data class AgeObservation(val atMs: Long, val expired: Boolean)
     private val sourceAges = ConcurrentHashMap<String, SourceAge>()
     private val recentAges = ArrayDeque<AgeObservation>()
+    private data class QualityObservation(val atMs: Long, val quality: Quality)
+    private val recentQuality = ArrayDeque<QualityObservation>()
     private const val WINDOW_MS = 60_000L
     private fun freshnessLimitMs(pid: String): Long {
         val id = pid.lowercase(java.util.Locale.US).replace(" ", "")
@@ -184,7 +186,14 @@ object PidValidator {
         }
         // Do not alter Quality, counters, or the existing Suspect Data denominator.
         recordFreshness(pid, result.updateTime, !disconnected && result.quality != Quality.SUSPECT)
-        if (!disconnected) PidAvailability.observe(pid, result.updateTime, result.quality != Quality.SUSPECT)
+        if (!disconnected) {
+            PidAvailability.observe(pid, result.updateTime, result.quality != Quality.SUSPECT)
+            val now = android.os.SystemClock.elapsedRealtime()
+            synchronized(recentQuality) {
+                recentQuality.addLast(QualityObservation(now, result.quality))
+                while (recentQuality.isNotEmpty() && now - recentQuality.first().atMs > WINDOW_MS) recentQuality.removeFirst()
+            }
+        }
         when (result.quality) {
             Quality.VALID -> validCount.incrementAndGet()
             Quality.STALE -> staleCount.incrementAndGet()
@@ -197,7 +206,14 @@ object PidValidator {
     }
 
     fun snapshot() = Snapshot(validCount.get(), staleCount.get(), suspectCount.get())
+    fun rollingSnapshot(): Snapshot = synchronized(recentQuality) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        while (recentQuality.isNotEmpty() && now - recentQuality.first().atMs > WINDOW_MS) recentQuality.removeFirst()
+        Snapshot(recentQuality.count { it.quality == Quality.VALID }.toLong(),
+            recentQuality.count { it.quality == Quality.STALE }.toLong(),
+            recentQuality.count { it.quality == Quality.SUSPECT }.toLong())
+    }
 
     // Reset source-update history when the ECU connection is lost or recreated.
-    fun resetSource() { previousUpdates.clear(); sourceAges.clear(); synchronized(recentAges) { recentAges.clear() } }
+    fun resetSource() { previousUpdates.clear(); sourceAges.clear(); synchronized(recentAges) { recentAges.clear() }; synchronized(recentQuality) { recentQuality.clear() } }
 }

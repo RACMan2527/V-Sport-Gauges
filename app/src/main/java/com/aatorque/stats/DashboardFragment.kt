@@ -322,7 +322,7 @@ open class DashboardFragment : AlbumArt() {
     private fun percent(count: Number, total: Number): Double? =
         if (total.toDouble() > 0.0) 100.0 * count.toDouble() / total.toDouble() else null
     private fun percentText(value: Double?): String =
-        value?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—"
+        value?.let { if (it > 0.0 && it < 0.1) "<0.1%" else String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—"
     private fun updateAplBar() {
         val value = qualifiedPercent()
         val color = if (value == null) Color.GRAY else if (value == 100.0) Color.rgb(84, 216, 121) else Color.rgb(255, 204, 80)
@@ -414,7 +414,7 @@ open class DashboardFragment : AlbumArt() {
             diagnosticsLastCount = snapshot.successfulPolls
             diagnosticsLastSampleMs = now
             val age = if (snapshot.lastSuccessAtMs > 0L) "${now - snapshot.lastSuccessAtMs} ms" else "—"
-            val quality = snapshot.quality
+            val quality = PidValidator.rollingSnapshot()
             val expired = PidValidator.expiredSnapshot()
             val total = quality.total
             val expiredPercent = percent(expired.expired, expired.total)

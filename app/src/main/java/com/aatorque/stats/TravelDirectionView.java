@@ -89,6 +89,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
             locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this);
             listening = true;
             SpeedLimitController.viewAttached();
+            SharedRoadGps.INSTANCE.viewAttached(getContext());
         } catch (SecurityException | IllegalArgumentException ignored) {
             listening = false;
         }
@@ -115,6 +116,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
             locationManager.removeUpdates(this);
             listening = false;
             SpeedLimitController.viewDetached();
+            SharedRoadGps.INSTANCE.viewDetached();
         }
         elevation = "--′";
         updateText();
@@ -122,7 +124,6 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
     }
 
     @Override public void onLocationChanged(Location location) {
-        SpeedLimitController.observe(location);
         lastLocation = location;
         long age = android.os.SystemClock.elapsedRealtime() - location.getElapsedRealtimeNanos() / 1000000L;
         boolean fresh = age >= 0 && age <= 3500L;
