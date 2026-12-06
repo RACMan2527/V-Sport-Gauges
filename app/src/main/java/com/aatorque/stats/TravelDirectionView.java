@@ -22,8 +22,10 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
     private long nmeaTime;
     private long nmeaReceived;
     private long lastElevationLog;
+    private final ElevationAverage elevationAverage = new ElevationAverage();
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable expireElevation = () -> {
+        elevationAverage.clear();
         elevation = "--′";
         updateText();
     };
@@ -54,20 +56,24 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
         Location fix = lastLocation;
         long age = fix == null ? Long.MAX_VALUE : now - fix.getElapsedRealtimeNanos() / 1000000L;
         boolean valid = fix != null && age >= 0 && age <= 3500L
-            && fix.hasVerticalAccuracy() && fix.getVerticalAccuracyMeters() <= 20f
+            && fix.hasVerticalAccuracy() && fix.getVerticalAccuracyMeters() >= 0f && fix.getVerticalAccuracyMeters() <= 10f
             && nmeaFix != null && now - nmeaReceived <= 3500L
             && Math.abs(fix.getTime() - nmeaTime) <= 1500L;
         handler.removeCallbacks(expireElevation);
         if (valid) {
-            elevation = Math.round(nmeaFix.getMslMetres() * 3.280839895) + "′";
+            long fixMs = fix.getElapsedRealtimeNanos() / 1000000L;
+            Double average = elevationAverage.add(fixMs, nmeaTime, nmeaFix.getMslMetres(), now);
+            elevation = average == null ? "--′" : Math.round(average * 3.280839895) + "′";
             handler.postDelayed(expireElevation, Math.max(1L, Math.min(3500L - age, 3500L - (now - nmeaReceived))));
             if (lastElevationLog == 0 || now - lastElevationLog >= 30000L) {
                 lastElevationLog = now;
                 DiagnosticLog.INSTANCE.event("ELEVATION_MSL", "mslM=" + nmeaFix.getMslMetres()
                     + " geoidM=" + nmeaFix.getGeoidMetres() + " ellipsoidM=" + (fix.hasAltitude() ? fix.getAltitude() : Double.NaN)
-                    + " verticalAccuracyM=" + fix.getVerticalAccuracyMeters());
+                    + " verticalAccuracyM=" + fix.getVerticalAccuracyMeters()
+                    + " averageM=" + average + " averageSamples=" + elevationAverage.size());
             }
         } else {
+            if (age < 0 || age > 3500L || now - nmeaReceived > 3500L) elevationAverage.clear();
             elevation = "--′";
         }
         updateText();
@@ -104,6 +110,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
         }
         lastLocation = null;
         nmeaFix = null;
+        elevationAverage.clear();
         if (listening && locationManager != null) {
             locationManager.removeUpdates(this);
             listening = false;
@@ -139,6 +146,7 @@ public class TravelDirectionView extends AppCompatTextView implements LocationLi
     @Override public void onProviderDisabled(String provider) {
         lastLocation = null;
         nmeaFix = null;
+        elevationAverage.clear();
         handler.removeCallbacks(expireElevation);
         elevation = "--′";
         updateText();

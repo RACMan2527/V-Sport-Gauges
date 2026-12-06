@@ -19,6 +19,12 @@ internal class OverpassRoadProvider {
     class ThrottledException : java.io.IOException("Overpass rate limited or unavailable")
     private val endpoints = listOf("https://overpass.private.coffee/api/interpreter",
         "https://overpass-api.de/api/interpreter")
+    // Keep only a short diagnostic fragment; strip markup and control characters.
+    private fun responseExcerpt(body: String): String = body.take(2048)
+        .replace(Regex("<[^>]*>"), " ")
+        .replace(Regex("[\\p{Cntrl}\\s]+"), " ")
+        .replace(Regex("-?\\d{1,3}\\.\\d{4,}"), "[coordinate]")
+        .trim().take(240)
     fun fetch(p: SpeedLimitRoads.Point, queryId: String, stillNeeded: () -> Boolean): Area {
         val dy=4828.032/111195.0
         val dx=dy/cos(Math.toRadians(p.lat)).coerceAtLeast(0.1)
@@ -40,13 +46,21 @@ internal class OverpassRoadProvider {
                     c.connectTimeout=15000
                     c.readTimeout=15000
                     c.setRequestProperty("Accept","application/json")
-                    c.setRequestProperty("User-Agent","V-Sport Gauges Speed experimental (RACMan2527/V-Sport-Gauges)")
+                    c.setRequestProperty("User-Agent","V-Sport Gauges (RACMan2527/V-Sport-Gauges)")
                     val status = c.responseCode
                     if (status == 429 || status == 503) {
                         DiagnosticLog.event("SPEED_LIMIT_QUERY_THROTTLE", "id=$queryId server=$server status=$status retryAfter=${c.getHeaderField("Retry-After") ?: "-"}")
                         throw ThrottledException()
                     }
-                    if (status != 200) error("Overpass HTTP "+status)
+                    if (status != 200) {
+                        val excerpt = runCatching { c.errorStream?.bufferedReader()?.use { reader ->
+                            val chars = CharArray(512)
+                            val count = reader.read(chars)
+                            if (count > 0) responseExcerpt(String(chars, 0, count)) else "-"
+                        } }.getOrNull() ?: "-"
+                        DiagnosticLog.event("SPEED_LIMIT_HTTP_ERROR", "id=$queryId server=$server status=$status contentType=${c.contentType ?: "-"} excerpt=$excerpt")
+                        error("Overpass HTTP "+status)
+                    }
                     val response=c.inputStream.bufferedReader().use { reader ->
                         val result=StringBuilder()
                         val buffer=CharArray(8192)
@@ -62,6 +76,7 @@ internal class OverpassRoadProvider {
                     responseBytes = response.toByteArray(Charsets.UTF_8).size.toLong()
                     if (!response.trimStart().startsWith("{")) {
                         val kind = if (response.trimStart().startsWith("<")) "xml_or_html" else "other"
+                        DiagnosticLog.event("SPEED_LIMIT_HTTP_ERROR", "id=$queryId server=$server status=$status contentType=${c.contentType ?: "-"} excerpt=${responseExcerpt(response)}")
                         error("Unexpected Overpass response format=$kind contentType=${c.contentType ?: "-"}")
                     }
                     val json=JSONObject(response)

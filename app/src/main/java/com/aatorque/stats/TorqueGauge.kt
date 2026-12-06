@@ -58,6 +58,7 @@ class TorqueGauge : DashboardRenderFragment() {
     private var dailyMaxSeen: Double? = null
     private var dailyMinSeen: Double? = null
     private var hidePeakLabelRunnable: Runnable? = null
+    private var allTimePeakSeen: Double? = null
     private var allTimePeakEnabled = false
     private var allTimePeakKey: String? = null
     lateinit var settingsViewModel: SettingsViewModel
@@ -322,6 +323,7 @@ class TorqueGauge : DashboardRenderFragment() {
         binding.textAllTimePeak.visibility = View.GONE
         allTimePeakEnabled = data.display.allTimePeakActive
         allTimePeakKey = data.display.pid.takeIf { it.isNotBlank() }?.let { AllTimePeakStore.key(it) }
+        allTimePeakSeen = null
         mAllTime.visibility = View.INVISIBLE
         updateDailyMarkers(data.display)
         if (allTimePeakEnabled) {
@@ -330,6 +332,7 @@ class TorqueGauge : DashboardRenderFragment() {
             if (savedPeak != null && savedPeak.isFinite()) {
                 mAllTime.setSpeedAt(mClock.scalePosition(savedPeak.toFloat()))
                 mAllTime.visibility = View.VISIBLE
+                allTimePeakSeen = savedPeak
                 showAllTimePeakLabel(savedPeak, data.display.wholeNumbers)
             }
         }
@@ -339,12 +342,11 @@ class TorqueGauge : DashboardRenderFragment() {
         data.notifyUpdate = this::onUpdate
     }
 
-    private fun showAllTimePeakLabel(value: Double, wholeNumbers: Boolean, persistent: Boolean = false) {
+    private fun showAllTimePeakLabel(value: Double, wholeNumbers: Boolean) {
         hidePeakLabelRunnable?.let(peakLabelHandler::removeCallbacks)
         val formatter = if (wholeNumbers) TorqueData.intPlaces else TorqueData.twoPlaces
         binding.textAllTimePeak.text = "PEAK: ${formatter.format(value)}"
         binding.textAllTimePeak.visibility = View.VISIBLE
-        if (persistent) return
         val hideLabel = Runnable {
             if (::binding.isInitialized) {
                 binding.textAllTimePeak.visibility = View.GONE
@@ -352,7 +354,7 @@ class TorqueGauge : DashboardRenderFragment() {
             hidePeakLabelRunnable = null
         }
         hidePeakLabelRunnable = hideLabel
-        peakLabelHandler.postDelayed(hideLabel, 3_000L)
+        peakLabelHandler.postDelayed(hideLabel, 15_000L)
     }
 
     private fun stopUnitBlink() {
@@ -472,8 +474,10 @@ class TorqueGauge : DashboardRenderFragment() {
             if (saved != null && saved.isFinite()) {
                 mAllTime.setSpeedAt(mClock.scalePosition(saved.toFloat()))
                 mAllTime.visibility = View.VISIBLE
-                if (data.lastData >= saved) {
-                    showAllTimePeakLabel(saved, data.display.wholeNumbers, persistent = true)
+                val previous = allTimePeakSeen
+                allTimePeakSeen = saved
+                if (previous == null || saved > previous) {
+                    showAllTimePeakLabel(saved, data.display.wholeNumbers)
                 }
             }
         }

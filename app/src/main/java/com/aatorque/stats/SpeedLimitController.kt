@@ -168,7 +168,7 @@ object SpeedLimitController {
                             DiagnosticLog.event("SPEED_LIMIT_CACHE_ADD", "id=$id areas=${areas.size} storedRoadEntries=${areas.sumOf { area -> area.roads.size }} storedPoints=${areas.sumOf { area -> area.roads.sumOf { road -> road.points.size } }}")
                         }.onFailure {
                             if (it !is InterruptedException) failures = (failures + 1).coerceAtMost(6)
-                            val delay = if (it is OverpassRoadProvider.ThrottledException) 15 * 60_000L else (60_000L shl (failures - 1).coerceAtLeast(0))
+                            val delay = if (it is OverpassRoadProvider.ThrottledException) 15 * 60_000L else (60_000L shl (failures - 1).coerceIn(0, 1))
                             retryAt = maxOf(retryAt, SystemClock.elapsedRealtime() + delay)
                             DiagnosticLog.event("SPEED_LIMIT_FETCH_ERROR", "id=$id retryMs=$delay error=${it.javaClass.simpleName}")
                         }
