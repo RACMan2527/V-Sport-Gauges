@@ -13,6 +13,8 @@ object SpeedLimitController {
     private val areas = ArrayList<OverpassRoadProvider.Area>()
     private var generation = 0L
     private var active = false
+    private var projected = false
+    private var attachedViews = 0
     private var fetching = false
     private var matching = false
     private var retryAt = 0L
@@ -26,6 +28,34 @@ object SpeedLimitController {
 
     @JvmStatic fun current(): Reading? = reading?.takeIf {
         SystemClock.elapsedRealtime() - it.fixMs in 0L..3500L
+    }
+
+    @JvmStatic @Synchronized fun viewAttached() {
+        attachedViews++
+        startSession()
+    }
+
+    @JvmStatic @Synchronized fun viewDetached() {
+        attachedViews = (attachedViews - 1).coerceAtLeast(0)
+        if (attachedViews == 0) {
+            candidate = null
+            confirmed = null
+            reading = null
+            // Discard any in-flight match; preserve downloaded areas during projection.
+            lastFixMs = -1
+            if (!projected) endSession()
+        }
+    }
+
+    @JvmStatic @Synchronized fun projectionStarted() {
+        projected = true
+        startSession()
+    }
+
+    @JvmStatic @Synchronized fun projectionEnded() {
+        projected = false
+        endSession()
+        if (attachedViews > 0) startSession()
     }
 
     @JvmStatic @Synchronized fun startSession() {
@@ -49,10 +79,15 @@ object SpeedLimitController {
     }
 
     @JvmStatic @Synchronized fun observe(location: Location) {
-        if (!active) return
+        if (!active || attachedViews == 0) return
         val fix = location.elapsedRealtimeNanos / 1_000_000L
         val now = SystemClock.elapsedRealtime()
         if (fix <= lastFixMs || now - fix !in 0L..3500L) return
+        if (lastFixMs >= 0 && fix - lastFixMs > 3500L) {
+            candidate = null
+            confirmed = null
+            reading = null
+        }
         lastFixMs = fix
         if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy > 20f) {
             candidate = null
@@ -104,7 +139,7 @@ object SpeedLimitController {
             synchronized(this) {
                 if (active && generation == epoch) {
                     matching = false
-                    if (fix == lastFixMs) {
+                    if (attachedViews > 0 && fix == lastFixMs) {
                         if (match == null || match.mph == null) {
                             candidate = null
                             confirmed = null
