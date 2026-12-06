@@ -191,7 +191,6 @@
                 android:layout_height="24dp"
                 android:visibility="gone"
                 app:layout_constraintStart_toStartOf="@id/dashboardClock"
-                app:layout_constraintEnd_toEndOf="@id/dashboardClock"
                 app:layout_constraintBottom_toBottomOf="parent">
 
                 <ImageView
@@ -246,17 +245,6 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
-            <!-- Initial placement contained in the existing header; adjust after real AA capture. -->
-            <com.aatorque.stats.PostedSpeedSignView
-                android:id="@+id/postedSpeedSign"
-                android:layout_width="34dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="3dp"
-                android:layout_marginBottom="1dp"
-                android:importantForAccessibility="yes"
-                app:layout_constraintEnd_toStartOf="@id/cadillacVSeriesBadge"
-                app:layout_constraintBottom_toBottomOf="parent" />
-
             <ImageButton
                 android:id="@+id/chartBtn"
                 android:layout_width="0dp"
@@ -303,6 +291,19 @@
                 app:layout_constraintDimensionRatio="1:1" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <!-- Right edge aligned to V badge. Overlay only in the open upper-right
+             corner; do not change header height or round gauge constraints. -->
+        <com.aatorque.stats.PostedSpeedSignView
+            android:id="@+id/postedSpeedSign"
+            android:layout_width="34dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="18dp"
+            android:layout_marginTop="45dp"
+            android:elevation="2dp"
+            android:importantForAccessibility="yes"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="@id/headers_wrap" />
 
         <RelativeLayout
             android:id="@+id/include_wrap"
