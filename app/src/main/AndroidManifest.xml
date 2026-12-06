@@ -27,9 +27,9 @@
 
     <application
         android:name="com.aatorque.stats.App"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="@string/speed_app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
@@ -40,7 +40,7 @@
         <activity
             android:name="com.aatorque.prefs.SettingsActivity"
             android:exported="true"
-            android:label="@string/activity_settings_title"
+            android:label="@string/speed_settings_title"
             android:icon="@mipmap/ic_launcher"
             android:launchMode="singleTop">
             <intent-filter>
@@ -60,7 +60,7 @@
         <service
             android:name="com.aatorque.stats.CarService"
             android:exported="true"
-            android:label="@string/app_car_service_name"
+            android:label="@string/speed_app_name"
             tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

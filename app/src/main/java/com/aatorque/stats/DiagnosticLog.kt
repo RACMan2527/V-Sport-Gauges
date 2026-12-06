@@ -314,7 +314,7 @@ object DiagnosticLog {
 
     @Suppress("DEPRECATION")
     private fun writeLegacy(context: Context, line: String, day: String) {
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "V-Sport Gauges/Logs")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "V-Sport Gauges Speed/Logs")
         if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Documents unavailable")
         if (currentDay != day || currentFile == null) {
             currentDay = day

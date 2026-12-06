@@ -11,10 +11,21 @@ import java.io.File
 
 /** App-owned public Documents files. MediaStore creates the relative directories on Android 10+. */
 object PublicDocuments {
-    const val ROOT = "Documents/V-Sport Gauges/"
+    const val ROOT = "Documents/V-Sport Gauges Speed/"
     const val LOGS = ROOT + "Logs/"
     const val EXPORTS = ROOT + "Exports/"
     const val PERFORMANCE = ROOT + "Performance/"
+
+    // The experimental application must never obtain write access to the release folder.
+    private const val DOCUMENT_AUTHORITY = "com.android.externalstorage.documents"
+    private val rootDocumentId = "primary:" + ROOT.trimEnd('/')
+
+    fun requireIsolatedDocument(uri: Uri) {
+        require(uri.authority == DOCUMENT_AUTHORITY &&
+            android.provider.DocumentsContract.getDocumentId(uri).startsWith(rootDocumentId + "/")) {
+            "Only files inside " + ROOT + " may be written by the Speed application"
+        }
+    }
 
     private const val FOLDER_PREFS = "persistent_documents_folder"
     private const val FOLDER_URI = "tree_uri"
@@ -23,6 +34,9 @@ object PublicDocuments {
     fun hasFolderAccess(context: Context): Boolean {
         val saved = context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
             .getString(FOLDER_URI, null) ?: return false
+        val uri = Uri.parse(saved)
+        if (uri.authority != DOCUMENT_AUTHORITY ||
+            runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull() != rootDocumentId) return false
         return context.contentResolver.persistedUriPermissions.any {
             it.uri.toString() == saved && it.isReadPermission && it.isWritePermission
         }
@@ -36,17 +50,13 @@ object PublicDocuments {
 
     // Diagnostic logging must not silently switch directories when a grant is lost.
     fun rememberedRoot(context: Context): String {
-        val saved = context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
-            .getString(FOLDER_URI, null) ?: return ROOT
-        return android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(saved))
-            .removePrefix("primary:").trimEnd('/') + "/"
+        return ROOT
     }
 
     fun linkFolder(context: Context, uri: Uri, grantFlags: Int) {
         val id = android.provider.DocumentsContract.getTreeDocumentId(uri)
-        require(uri.authority == "com.android.externalstorage.documents" &&
-            id.startsWith("primary:Documents/") && id.removePrefix("primary:Documents/").isNotBlank()) {
-            "Select an existing folder inside internal storage Documents (not Documents itself)"
+        require(uri.authority == DOCUMENT_AUTHORITY && id == rootDocumentId) {
+            "Select the dedicated Documents/V-Sport Gauges Speed folder, not the production folder"
         }
         val flags = grantFlags and (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
             android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -152,6 +162,7 @@ object PublicDocuments {
 
     fun linkFuelDocument(context: Context, uri: Uri, grantFlags: Int, expectedName: String) {
         require(expectedName in fuelNames)
+        requireIsolatedDocument(uri)
         val resolver = context.contentResolver
         val flags = grantFlags and (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
             android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -282,6 +293,7 @@ object PublicDocuments {
             .getString(name, null)
             ?: throw IllegalStateException("Link $name in phone Settings before writing")
         val uri = Uri.parse(uriText)
+        requireIsolatedDocument(uri)
         require(context.contentResolver.persistedUriPermissions.any {
             it.uri == uri && it.isWritePermission
         }) { "Write permission lost for $name; relink in Settings" }
@@ -292,6 +304,7 @@ object PublicDocuments {
 
     fun write(context: Context, folder: String, name: String, mime: String, bytes: ByteArray): Uri {
         require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        require(folder.startsWith(ROOT)) { "Write outside isolated Speed folder" }
         if (hasFolderAccess(context)) return writeInFolder(context, folder, name, mime, bytes)
         if (name in fuelNames) return writeFuelDocument(context, name, bytes)
         val resolver = context.contentResolver

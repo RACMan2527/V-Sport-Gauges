@@ -320,8 +320,8 @@ class SettingsActivity : AppCompatActivity(),
     }
 
     private fun promptDocumentsFolder() {
-        AlertDialog.Builder(this).setTitle("V-Sport Gauges files")
-            .setMessage("Select your existing V-Sport Gauges data folder inside Documents to reuse logs, fuel history and other files after reinstall. Documents/V-Sport Gauges is the suggested location. Existing files will not be replaced.")
+        AlertDialog.Builder(this).setTitle("V-Sport Gauges Speed files")
+            .setMessage("Create and select Documents/V-Sport Gauges Speed. This experimental app cannot use the production folder.")
             .setPositiveButton("Select folder") { _, _ ->
                 documentsFolderPicker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -330,14 +330,15 @@ class SettingsActivity : AppCompatActivity(),
                     putExtra(DocumentsContract.EXTRA_INITIAL_URI,
                         DocumentsContract.buildDocumentUri(
                             "com.android.externalstorage.documents",
-                            "primary:Documents/V-Sport Gauges"))
+                            "primary:Documents/V-Sport Gauges Speed"))
                 })
             }
-            .setNegativeButton("Later") { _, _ -> promptFuelSetup() }
+            .setNegativeButton("Later", null)
             .show()
     }
 
     private fun promptFuelSetup() {
+        if (!PublicDocuments.hasFolderAccess(this)) return
         val name = listOf("Fuel-Tracker.json", "Fuel-Up-History.csv")
             .firstOrNull { PublicDocuments.fuelAccessError(this, it) != null } ?: run {
                 startBackgroundFuelWhenReady()
@@ -396,6 +397,7 @@ class SettingsActivity : AppCompatActivity(),
         if (result.resultCode == Activity.RESULT_OK && uri != null) {
             try {
                 val bytes = PublicDocuments.initialFuelDocument(creatingFuelName)
+                PublicDocuments.requireIsolatedDocument(uri)
                 contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
                 PublicDocuments.linkFuelDocument(this, uri, result.data?.flags ?: 0, creatingFuelName)
                 Toast.makeText(this, "$creatingFuelName ready", Toast.LENGTH_LONG).show()
@@ -416,6 +418,7 @@ class SettingsActivity : AppCompatActivity(),
                 val bytes = source.readBytes()
                 val json = JSONObject(String(bytes, Charsets.UTF_8))
                 require(json.has("miles") && json.optJSONArray("completed") != null)
+                PublicDocuments.requireIsolatedDocument(uri)
                 contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
                 PublicDocuments.linkFuelDocument(this, uri, result.data?.flags ?: 0, "Fuel-Tracker.json")
                 Toast.makeText(this, "Fuel-Tracker.json saved and linked", Toast.LENGTH_LONG).show()
@@ -494,6 +497,7 @@ class SettingsActivity : AppCompatActivity(),
                             throw IOException("Public Documents export requires Android 10 or later")
                         }
                     } else {
+                        PublicDocuments.requireIsolatedDocument(uri)
                         val outputStream = contentResolver.openOutputStream(uri)
                             ?: throw IOException("Could not open selected export destination")
                         outputStream.use { stream ->
@@ -603,7 +607,7 @@ class SettingsActivity : AppCompatActivity(),
                 type = EXPORT_MIME
                 // Suggest a file name based on the original file name
                 putExtra(Intent.EXTRA_TITLE, "dashboards.pb")
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/V-Sport Gauges/Exports"))
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/V-Sport Gauges Speed/Exports"))
             }
         }
 
@@ -623,7 +627,7 @@ class SettingsActivity : AppCompatActivity(),
             return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = input
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/V-Sport Gauges/Exports"))
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/V-Sport Gauges Speed/Exports"))
             }
         }
 
@@ -692,91 +696,9 @@ class SettingsActivity : AppCompatActivity(),
         return true
     }
 
-    private fun checkUpdate(force: Boolean =false): Boolean {
-        Timber.i("Checking for update")
+    @Suppress("UNUSED_PARAMETER")
+    private fun checkUpdate(force: Boolean = false): Boolean = false // Never download production APKs in Speed.
 
-        var needsUpdate: Boolean? = if (!force) null else true
-        var downloadItem: String? = null
-
-        val url = URL(BuildConfig.RELEASE_URL)
-        val urlConnection = url.openConnection() as HttpsURLConnection
-        urlConnection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-        try {
-            urlConnection.connect()
-        } catch (e: UnknownHostException) {
-            return false
-        } catch (e: ConnectException) {
-            return false
-        } catch (e: SSLException) {
-            return false
-        } catch (e: IOException) {
-            return false
-        }
-        try {
-            if (urlConnection.responseCode == HttpURLConnection.HTTP_OK) {
-                val response = urlConnection.inputStream.bufferedReader().use {
-                    JSONObject(it.readText())
-                }
-                val tagName = response.getString("tag_name").removePrefix("v")
-                val assets = response.getJSONArray("assets")
-                for (index in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(index)
-                    if (asset.getString("name").endsWith(".apk", ignoreCase = true)) {
-                        downloadItem = asset.getString("browser_download_url")
-                        break
-                    }
-                }
-
-                val remoteVersion = tagName.split(".").mapNotNull { it.toIntOrNull() }
-                val installedVersion = BuildConfig.VERSION_NAME.split(".").mapNotNull { it.toIntOrNull() }
-                if (!force && remoteVersion.size == 3 && installedVersion.size == 3) {
-                    needsUpdate = (0..2).firstOrNull { remoteVersion[it] != installedVersion[it] }
-                        ?.let { remoteVersion[it] > installedVersion[it] } ?: false
-                }
-
-            }
-        } catch (e: JSONException) {
-            Timber.e("Failed to parse json on update check")
-        } finally {
-            urlConnection.disconnect()
-        }
-
-
-        if (needsUpdate == true && downloadItem != null) {
-            assert(downloadItem != null)
-            Snackbar.make(
-                findViewById(android.R.id.content),
-                R.string.new_version,
-                Snackbar.LENGTH_LONG
-            )
-                .setDuration(10000)
-                .setActionTextColor(resources.getColor(R.color.snackbarBtnText, theme))
-                .setAction(R.string.download) {
-                    ContextCompat.registerReceiver(
-                        baseContext,
-                        br,
-                        IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-                        ContextCompat.RECEIVER_EXPORTED
-                    )
-                    val downloadRequest = DownloadManager.Request(Uri.parse(downloadItem))
-                    downloadRequest.setDestinationInExternalPublicDir(
-                        Environment.DIRECTORY_DOWNLOADS,
-                        "v-sport-gauges.apk"
-                    )
-                    downloadRequest.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                    dm.enqueue(downloadRequest)
-
-                    Toast.makeText(
-                        baseContext,
-                        R.string.download_instructions,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }.show()
-        }
-
-        return true
-    }
 
     private fun logsToClipboard() {
         val logs = (application as App).logTree.logToString()

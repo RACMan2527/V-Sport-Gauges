@@ -5,6 +5,7 @@ on:
     branches:
       - feature/engine-load-progressive-bar
       - feature/sample-screening-all-time-peak
+      - feature/speed-limit
       - master
   workflow_dispatch:
     inputs:
@@ -44,6 +45,7 @@ jobs:
           echo "" >> ./local.properties
           ./gradlew assembleRelease
           VERSION="$(grep '^majorVersion=' version.properties | cut -d= -f2).$(grep '^minorVersion=' version.properties | cut -d= -f2).$(grep '^patchVersion=' version.properties | cut -d= -f2)"
+          VERSION="$VERSION-speed.1"
           echo "APK_VERSION=$VERSION" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/v-sport-gauges-$VERSION.apk"
 
