@@ -53,6 +53,19 @@ class TorqueData(var display: Display) {
     var refreshTimer: ScheduledFuture<*>? = null
     var hasReceivedNonZero = false
     var hasReceivedReading = false
+    var lastGpsFixMs = -1L
+
+    /** Invalidate the live value without discarding historical peaks. */
+    fun invalidateGpsReading(): Boolean {
+        val changed = hasReceivedReading || lastDataStr != "--"
+        if (changed) {
+            resetStatisticalHistory()
+            lastDataStr = "--"
+            currentAlarm.postValue(null)
+        }
+        lastGpsFixMs = -1L
+        return changed
+    }
     // A modifier must observe a source update after activation before seeding history.
     @Volatile var modifierAwaitingFreshSample = display.modifierEnabled && display.modifierType in 1..2
     var allowInitialZeroUpdates = false

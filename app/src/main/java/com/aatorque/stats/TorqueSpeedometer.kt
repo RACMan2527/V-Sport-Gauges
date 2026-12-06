@@ -67,8 +67,21 @@ class TorqueSpeedometer @JvmOverloads constructor(
         }
     }
 
+    var readingUnavailable = false
+        set(value) { field = value; invalidate() }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (readingUnavailable) {
+            val bounds = getSpeedUnitTextBounds()
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = speedTextSize
+                typeface = speedTextTypeface
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("--", bounds.centerX(), bounds.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
+        }
         drawIcon(canvas)
         // The SpeedView numeric text is animated; keep only the separate unit layer aligned.
         unitOverlay?.invalidate()

@@ -104,7 +104,7 @@ class TorqueDisplay : DashboardRenderFragment() {
     @SuppressLint("SetTextI18n")
     fun onUpdate(data: TorqueData) {
         currentDisplayData = data
-        binding.value = data.lastDataStr + unit
+        binding.value = if (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading) "--" else data.lastDataStr + unit
         binding.valueElement.setTextColor(
             if (data.currentAlarm.value != null) data.currentAlarm.value!!.color else
                 if (data.modifierWindowIncomplete) android.graphics.Color.rgb(0, 223, 255) else android.graphics.Color.WHITE

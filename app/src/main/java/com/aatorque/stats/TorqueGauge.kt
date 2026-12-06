@@ -64,6 +64,20 @@ class TorqueGauge : DashboardRenderFragment() {
 
     private var currentGaugeData: TorqueData? = null
     private var rayOn = false
+    private var gpsSavedIndicator: Indicator? = null
+
+    private fun setGpsUnavailable(unavailable: Boolean) {
+        if (unavailable && !mClock.readingUnavailable) {
+            gpsSavedIndicator = mClock.indicator
+            mClock.setIndicator(Indicator.Indicators.NoIndicator)
+            mRayClock.visibility = View.INVISIBLE
+        } else if (!unavailable && mClock.readingUnavailable) {
+            gpsSavedIndicator?.let { mClock.indicator = it }
+            gpsSavedIndicator = null
+            mRayClock.visibility = if (rayOn) View.VISIBLE else View.INVISIBLE
+        }
+        mClock.readingUnavailable = unavailable
+    }
     private lateinit var binding: FragmentGaugeBinding
 
 
@@ -252,6 +266,7 @@ class TorqueGauge : DashboardRenderFragment() {
     }
 
     fun setupClock(data: TorqueData) {
+        setGpsUnavailable(false)
         mClock.scaleCounts = GaugeScaleSettings.read(data.display, round = true)
         binding.visible = data.pid != null
 
@@ -443,7 +458,14 @@ class TorqueGauge : DashboardRenderFragment() {
 
     private fun onUpdate(data: TorqueData) {
         currentGaugeData = data
+        val unavailable = VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading
+        setGpsUnavailable(unavailable)
         updateModifierValueColor(data)
+        if (unavailable) {
+            mClock.speedTextColor = Color.TRANSPARENT
+            updateDailyMarkers(data.display)
+            return
+        }
         val fVal = data.lastData.toFloat()
         if (data.hasReceivedReading && data.lastData.isFinite() && allTimePeakEnabled) {
             val saved = AllTimePeakStore.get(requireContext(), data.display)
@@ -487,7 +509,7 @@ class TorqueGauge : DashboardRenderFragment() {
         override fun onChanged(value: Coloring?) {
             mClock.setAlarm(value)
             // The alarm overrides the temporary modifier warm-up indicator.
-            mClock.speedTextColor = if (value != null) value.color else
+            mClock.speedTextColor = if (mClock.readingUnavailable) Color.TRANSPARENT else if (value != null) value.color else
                 if (currentGaugeData?.modifierWindowIncomplete == true) Color.rgb(0, 223, 255) else Color.WHITE
         }
     }
