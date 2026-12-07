@@ -595,11 +595,11 @@ I wanted each instrument's numeric labels and tick marks to suit the quantity be
 ---
 
 ## Phase 26 — Road Awareness and Trip Instrumentation
-### December 2026 | Versions 3.22.0–3.22.9
+### December 2026 | Versions 3.22.0–3.22.10
 
 **Illustrated User Guide:** [Road awareness](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline archive](docs/USER_GUIDE.md#offline-road-archive) · [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency).
 
-The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a posted speed-limit sign, while the Speed Limit Delta virtual PID compares the mapped limit with validated OBD vehicle speed. A confirmed change in the posted limit pulses the sign for fifteen seconds. Shared GPS acquisition also supplies direction and a rolling mean-sea-level elevation reading. Actual roadside signs remain authoritative.
+The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a posted speed-limit sign, while the Speed Limit Delta virtual PID compares the mapped limit with validated OBD vehicle speed. A confirmed change in the posted limit pulses the sign for fifteen seconds. Shared GPS acquisition also supplies direction and a rolling mean-sea-level elevation reading. A steady yellow exclamation mark distinguishes unavailable road-data coverage after a failed download from the ordinary white unknown-limit sign. Usable cached limits remain white. Actual roadside signs remain authoritative.
 
 Geographic coverage is cached to support driving without internet access. The archive uses compressed binary storage, capacity-based retention, and the authorized Documents folder for recovery across installations. Coverage becomes due for refresh after 24 hours, but continues to support offline matching until successfully replaced or evicted by capacity. See the User Guide for the archive filename and synchronization options.
 

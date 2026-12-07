@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.22.9** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.22.10** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -230,7 +230,7 @@ For automatic dashboard startup, see [Automatic Android Auto Launch](#automatic-
 
 ![G.02 — Road awareness header and speed comparison](images/road-awareness.svg)
 
-The posted-speed sign uses the phone's GPS position and road geometry from OpenStreetMap, downloaded using Overpass. It is independent of the OBD speed reading. The sign displays a confirmed posted limit in MPH or `--` when no usable limit is available. Road matching uses position, travel direction where available, and road continuity. Interchanges, parallel roads, missing map tags and poor GPS accuracy can prevent a unique match. A previously confirmed limit can be retained briefly (up to five seconds) during uncertainty.
+The posted-speed sign uses the phone's GPS position and road geometry from OpenStreetMap, downloaded using Overpass. It is independent of the OBD speed reading. The sign displays a confirmed posted limit in MPH on white. White `--` retains the normal unknown-limit, uncertain-match or GPS-unavailable indication. A steady yellow `!` specifically indicates a road-data download failure with no cached coverage for the current qualified GPS position. While initial coverage is loading, the sign remains white `--`; a confirmed cached limit stays white even when a download fails. Road matching uses position, travel direction where available, and road continuity. Interchanges, parallel roads, missing map tags and poor GPS accuracy can prevent a unique match. A previously confirmed limit can be retained briefly (up to five seconds) during uncertainty.
 
 When a confirmed limit changes from one valid value to another, the sign pulses for **15 seconds** using the shared header animation (1.6-second period, 30–100% opacity). A subsequent confirmed change restarts the period. Initial acquisition and an unchanged limit do not initiate a pulse.
 

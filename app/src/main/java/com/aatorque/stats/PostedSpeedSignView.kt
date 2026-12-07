@@ -16,13 +16,20 @@ class PostedSpeedSignView @JvmOverloads constructor(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
     private var limit: Int? = null
+    private var dataUnavailable = false
 
     init { contentDescription = "Posted speed limit unavailable" }
 
-    fun setLimit(mph: Int?) {
-        if (limit == mph) return
+    fun setLimit(mph: Int?, unavailable: Boolean = false) {
+        val warning = mph == null && unavailable
+        if (limit == mph && dataUnavailable == warning) return
         limit = mph
-        contentDescription = if (mph == null) "Posted speed limit unavailable" else "Posted speed limit $mph miles per hour"
+        dataUnavailable = warning
+        contentDescription = when {
+            warning -> "Road speed limit data unavailable"
+            mph == null -> "Posted speed limit unknown"
+            else -> "Posted speed limit $mph miles per hour"
+        }
         invalidate()
     }
 
@@ -33,7 +40,7 @@ class PostedSpeedSignView @JvmOverloads constructor(
         if (w <= 0 || h <= 0) return
         val edge = w * 0.075f
         paint.style = Paint.Style.FILL
-        paint.color = Color.WHITE
+        paint.color = if (dataUnavailable) Color.rgb(255, 204, 80) else Color.WHITE
         rect.set(0f, 0f, w, h)
         canvas.drawRoundRect(rect, w * .10f, w * .10f, paint)
         paint.style = Paint.Style.STROKE
@@ -45,7 +52,7 @@ class PostedSpeedSignView @JvmOverloads constructor(
         paint.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = h * .62f
-        val label = limit?.toString() ?: "--"
+        val label = limit?.toString() ?: if (dataUnavailable) "!" else "--"
         val measured = paint.measureText(label)
         if (measured > w * .78f) paint.textSize *= w * .78f / measured
         canvas.drawText(label, w / 2f, h / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
