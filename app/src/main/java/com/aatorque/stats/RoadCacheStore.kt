@@ -9,10 +9,7 @@ import java.util.zip.GZIPOutputStream
 /** Bounded, versioned cache with private atomic journal and public recovery copy. All disk operations on the network worker. */
 internal class RoadCacheStore(private val context: Context) {
     companion object {
-        const val REFRESH_AGE = 24L * 60 * 60 * 1000
-        const val MAX_AGE = 7L * REFRESH_AGE
         private const val VERSION = 1
-        private const val MAX_POINTS = 2_000_000
     }
     private val file = AtomicFile(File(context.noBackupFilesDir,"road-cache.gz"))
     private val name = "road-cache.gz"
@@ -20,9 +17,8 @@ internal class RoadCacheStore(private val context: Context) {
         stream.use { source ->
             DataInputStream(BufferedInputStream(GZIPInputStream(source))).use { input ->
                 require(input.readInt() == VERSION)
-                val count = input.readInt().also { require(it in 0..24) }
+                val count = input.readInt().also { require(it in 0..RoadCachePolicy.MAX_AREAS) }
                 var totalPoints = 0
-                val now = System.currentTimeMillis()
                 val areas = List(count) {
                     val age = input.readLong()
                     val s = input.readDouble(); val w = input.readDouble()
@@ -35,7 +31,7 @@ internal class RoadCacheStore(private val context: Context) {
                         val conditional = input.readBoolean(); val oneWay = tag()
                         val layer = input.readInt(); val bridge = input.readBoolean(); val tunnel = input.readBoolean()
                         val points = List(input.readInt().also {
-                            require(it in 2..100000); totalPoints += it; require(totalPoints <= MAX_POINTS)
+                            require(it in 2..100000); totalPoints += it; require(totalPoints <= RoadCachePolicy.MAX_POINTS)
                         }) {
                             val lat = input.readDouble(); val lon = input.readDouble()
                             require(lat in -90.0..90.0 && lon in -180.0..180.0)
@@ -46,7 +42,7 @@ internal class RoadCacheStore(private val context: Context) {
                     OverpassRoadProvider.Area(s,w,n,e,roads,age)
                 }
                 require(input.read() == -1) // verify gzip trailer
-                areas.filter { now-it.downloadedAt in 0L..MAX_AGE }
+                areas
             }
         }
 
@@ -57,21 +53,10 @@ internal class RoadCacheStore(private val context: Context) {
         val public = if (PublicDocuments.hasFolderAccess(context)) runCatching {
             PublicDocuments.readExisting(context, PublicDocuments.ROOT, name)?.let { decode(it.inputStream()) }.orEmpty()
         }.onFailure { DiagnosticLog.event("SPEED_LIMIT_CACHE_READ_ERROR", "public=" + it.javaClass.simpleName) }.getOrDefault(emptyList()) else emptyList()
-        return bounded((local + public).sortedByDescending { it.downloadedAt }
+        return RoadCachePolicy.bounded((local + public).sortedByDescending { it.downloadedAt }
             .distinctBy { listOf(it.south, it.west, it.north, it.east) }.asReversed())
     }
 
-    private fun bounded(areas: List<OverpassRoadProvider.Area>): List<OverpassRoadProvider.Area> {
-        var points = 0L
-        val now = System.currentTimeMillis()
-        return areas.asReversed().filter { area ->
-            val count = area.roads.sumOf { it.points.size.toLong() }
-            val valid = now - area.downloadedAt in 0L..MAX_AGE && area.roads.size <= 100000 &&
-                area.roads.all { it.points.size in 2..100000 } && points + count <= MAX_POINTS
-            if (valid) points += count
-            valid
-        }.take(24).asReversed()
-    }
     fun save(areas: List<OverpassRoadProvider.Area>) {
         var stream: FileOutputStream? = null
         try {
@@ -80,7 +65,7 @@ internal class RoadCacheStore(private val context: Context) {
             val gzip = GZIPOutputStream(raw)
             val out = DataOutputStream(BufferedOutputStream(gzip))
             out.writeInt(VERSION)
-            val kept = bounded(areas)
+            val kept = RoadCachePolicy.bounded(areas)
             out.writeInt(kept.size)
             for (area in kept) {
                 out.writeLong(area.downloadedAt)

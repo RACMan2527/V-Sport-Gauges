@@ -109,11 +109,13 @@ internal class OverpassRoadProvider {
                         roads.add(SpeedLimitRoads.Road(item.getLong("id"),points,tag("maxspeed"),
                             tag("maxspeed:forward"),tag("maxspeed:backward"),conditional,oneWay, tag("layer")?.toIntOrNull() ?: 0, tag("bridge")?.let { it != "no" } == true, tag("tunnel")?.let { it != "no" } == true))
                     }
+                    val area = Area(s,w,n,e,roads)
+                    require(RoadCachePolicy.validArea(area)) { "Invalid or empty road coverage" }
                     val tagged = roads.count { it.limit != null || it.forward != null || it.backward != null }
                     val usable = roads.count { !it.conditional && listOf(it.limit,it.forward,it.backward).any { tag -> SpeedLimitRoads.parseLimit(tag) != null } }
                     DiagnosticLog.event("SPEED_LIMIT_QUERY_RESULT", "id=$queryId server=$server ok=true elapsedMs=${android.os.SystemClock.elapsedRealtime()-started} bytes=$responseBytes roads=${roads.size} tagged=$tagged usable=$usable points=${roads.sumOf { it.points.size }}")
                     lastSuccessfulEndpoint = endpoint
-                    return Area(s,w,n,e,roads)
+                    return area
                 } finally { c.disconnect() }
             } catch (e: Exception) {
                 DiagnosticLog.event("SPEED_LIMIT_QUERY_RESULT", "id=$queryId server=$server ok=false elapsedMs=${android.os.SystemClock.elapsedRealtime()-started} bytes=$responseBytes error=${e.javaClass.simpleName} detail=${e.message ?: "-"}")

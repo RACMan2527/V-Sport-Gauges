@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.22.8** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.22.9** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -246,7 +246,7 @@ The header displays elevation in feet above mean sea level (MSL), derived from G
 
 ![G.03 — Road cache storage and recovery](images/road-cache-storage.svg)
 
-With Documents folder permission, the compressed file **road-cache.gz** is saved in the authorized V-Sport Gauges folder. A private atomic copy supports ordinary operation. The app reads and validates saved archives on cache initialization, retaining the newest usable area for identical geographic bounds. Downloads refresh when needed for coverage older than 24 hours; data older than seven days is discarded. Up to 24 areas and two million coordinate points are retained in the archive.
+With Documents folder permission, the compressed file **road-cache.gz** is saved in the authorized V-Sport Gauges folder. A private atomic copy supports ordinary operation. The app reads and validates saved archives on cache initialization, retaining the newest usable area for identical geographic bounds. Coverage older than 24 hours is due for refresh, but remains usable indefinitely while waiting for a successful replacement. Internet failures, timeouts and invalid or empty responses do not invalidate existing coverage. The archive is bounded by capacity rather than age; new coverage can evict older areas when capacity is reached. Up to 24 areas and two million coordinate points are retained in the archive.
 
 Internet access is needed to download new coverage; usable cached coverage can operate offline. When reinstalling, authorize the same Documents folder before opening the dashboard or starting projection so the archive can be read at initialization. A missing or unreadable archive does not prevent normal gauge operation; available road coverage can be downloaded again.
 

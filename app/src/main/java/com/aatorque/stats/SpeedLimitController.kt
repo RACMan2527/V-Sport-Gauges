@@ -52,6 +52,7 @@ object SpeedLimitController {
     private var sessionStarted = 0L
     private var lastReason: String? = null
     private var lastLimit: Int? = null
+    private var lastCacheAgeLogMs = -1L
 
     private fun reportState(reason: String, limit: Int? = null) {
         if (lastReason == reason && lastLimit == limit) return
@@ -113,6 +114,7 @@ object SpeedLimitController {
         previousPointMs = -1L
         lastReason = null
         lastLimit = null
+        lastCacheAgeLogMs = -1L
         // Keep the bounded in-memory road cache across sessions.
         fetching = false
         matching = false
@@ -166,14 +168,9 @@ object SpeedLimitController {
         previousPointMs = fix
         val epoch = generation
         val wall = System.currentTimeMillis()
-        val removed = areas.removeAll { wall - it.downloadedAt !in 0L..RoadCacheStore.MAX_AGE }
-        if (removed) {
-            DiagnosticLog.event("SPEED_LIMIT_CACHE_EXPIRE", "remaining=${areas.size}")
-            val snapshot = areas.toList()
-            network.execute { store?.save(snapshot) }
-        }
-        val refresh = areas.any { it.contains(p, 0.20) && wall-it.downloadedAt >= RoadCacheStore.REFRESH_AGE }
-        if (!loading && !fetching && now >= retryAt && areas.none { it.contains(p, 0.20) && wall-it.downloadedAt < RoadCacheStore.REFRESH_AGE }) {
+        // Never expire usable geometry solely because a refresh is due.
+        val refresh = areas.any { it.contains(p, 0.20) && !RoadCachePolicy.isFresh(it.downloadedAt, wall) }
+        if (!loading && !fetching && now >= retryAt && areas.none { it.contains(p, 0.20) && RoadCachePolicy.isFresh(it.downloadedAt, wall) }) {
             fetching = true
             retryAt = now + 60_000L
             queryCount++
@@ -189,14 +186,15 @@ object SpeedLimitController {
                         fetching = false
                         result.onSuccess {
                             // Only a successful complete response replaces stale coverage.
-                            areas.removeAll { old -> old.south >= it.south && old.north <= it.north &&
-                                old.west >= it.west && old.east <= it.east }
-                            areas.add(it)
-                            // Bound memory on unusually long trips; recent areas stay reusable.
-                            if (areas.size > 24) {
-                                val removed = areas.removeAt(0)
+                            val next = RoadCachePolicy.replace(areas, it)
+                            val removed = areas.filter { old -> old !in next &&
+                                !(old.south >= it.south && old.north <= it.north &&
+                                    old.west >= it.west && old.east <= it.east) }
+                            areas.clear()
+                            areas.addAll(next)
+                            for (old in removed) {
                                 evictions++
-                                DiagnosticLog.event("SPEED_LIMIT_CACHE_EVICT", "id=$id roads=${removed.roads.size} areas=${areas.size}")
+                                DiagnosticLog.event("SPEED_LIMIT_CACHE_EVICT", "id=$id roads=${old.roads.size} areas=${areas.size}")
                             }
                             val snapshot = areas.toList()
                             network.execute { store?.save(snapshot) }
@@ -260,6 +258,14 @@ object SpeedLimitController {
                                 lastPublishedLimit = limit
                                 reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs)
                                 matchedFixes++
+                                if (lastCacheAgeLogMs < 0L || now - lastCacheAgeLogMs >= 60_000L) {
+                                    lastCacheAgeLogMs = now
+                                    val source = covered.firstOrNull { area -> area.roads.any { it.id == match.id } }
+                                    if (source != null && !RoadCachePolicy.isFresh(source.downloadedAt, wall)) {
+                                        DiagnosticLog.event("SPEED_LIMIT_CACHE_STALE_USED",
+                                            "ageHours=${(wall-source.downloadedAt)/3600000L} postedMph=$limit")
+                                    }
+                                }
                                 reportState("valid", limit)
                             } else {
                                 retainOrClear(SystemClock.elapsedRealtime())
