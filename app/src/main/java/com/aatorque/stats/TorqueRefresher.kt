@@ -247,7 +247,7 @@ class TorqueRefresher {
                 else -> FuelMonitor.dailyValue(virtual.id)
             }
             if (value == null) {
-                if (VirtualPid.isRollingFuel(virtual.id) && torqueData.invalidateGpsReading())
+                if ((VirtualPid.isRollingFuel(virtual.id) || torqueData.smoothingEnabled) && torqueData.invalidateGpsReading())
                     handler.post { torqueData.sendNotifyUpdate() }
                 return
             }

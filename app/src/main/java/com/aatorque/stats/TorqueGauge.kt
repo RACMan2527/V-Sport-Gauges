@@ -463,7 +463,7 @@ class TorqueGauge : DashboardRenderFragment() {
 
     private fun onUpdate(data: TorqueData) {
         currentGaugeData = data
-        val unavailable = VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading
+        val unavailable = data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading)
         setGpsUnavailable(unavailable)
         updateModifierValueColor(data)
         if (unavailable) {
@@ -471,7 +471,7 @@ class TorqueGauge : DashboardRenderFragment() {
             updateDailyMarkers(data.display)
             return
         }
-        val fVal = data.lastData.toFloat()
+        val fVal = data.presentationValue.toFloat()
         if (data.hasReceivedReading && data.lastData.isFinite() && allTimePeakEnabled) {
             val saved = AllTimePeakStore.get(requireContext(), data.display)
             if (saved != null && saved.isFinite()) {
@@ -485,8 +485,13 @@ class TorqueGauge : DashboardRenderFragment() {
             }
         }
         val positionValue = mClock.scalePosition(fVal)
-        mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
-        mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+        if (data.smoothingEnabled) {
+            mClock.setSpeedAt(positionValue)
+            mRayClock.setSpeedAt(positionValue)
+        } else {
+            mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+            mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+        }
         updateDailyMarkers(data.display)
         // A null prior record is the day's initial baseline, not a notification.
         val latestMax = DailyPeakStore.get(requireContext(), data.display)

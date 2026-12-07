@@ -595,13 +595,15 @@ I wanted each instrument's numeric labels and tick marks to suit the quantity be
 ---
 
 ## Phase 26 — Road Awareness and Trip Instrumentation
-### December 2026 | Versions 3.22.0–3.22.10
+### December 2026 | Versions 3.22.0–3.22.12
 
 **Illustrated User Guide:** [Road awareness](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline archive](docs/USER_GUIDE.md#offline-road-archive) · [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency).
 
 The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a posted speed-limit sign, while the Speed Limit Delta virtual PID compares the mapped limit with validated OBD vehicle speed. A confirmed change in the posted limit pulses the sign for fifteen seconds. Shared GPS acquisition also supplies direction and a rolling mean-sea-level elevation reading. A steady yellow exclamation mark distinguishes unavailable road-data coverage after a failed download from the ordinary white unknown-limit sign. Usable cached limits remain white. Actual roadside signs remain authoritative.
 
 Geographic coverage is cached to support driving without internet access. The archive uses compressed binary storage, capacity-based retention, and the authorized Documents folder for recovery across installations. Coverage becomes due for refresh after 24 hours, but continues to support offline matching until successfully replaced or evicted by capacity. See the User Guide for the archive filename and synchronization options.
+
+A per-display presentation modifier provides adjustable linear smoothing for fuel and trip virtual PIDs, defaulting to two seconds for Rolling MPG, Trip 3 Efficiency Delta, Daily and Trip 3 MPG, and Daily, Trip 3 and Tank Average Speed. It does not alter recorded values or request additional Torque data. [Presentation smoothing](docs/USER_GUIDE.md#presentation-smoothing).
 
 Trip instrumentation extends the existing cumulative accounting with Daily, Trip 3 and Tank average speed, a sixty-second rolling MPG calculation and Trip 3 Efficiency Delta. The latter compares recent economy with the accumulated trip, making changes in driving efficiency easier to see.
 

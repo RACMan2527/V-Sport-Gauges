@@ -82,18 +82,19 @@ class TorqueLoadBar : DashboardRenderFragment() {
         gauge.showPeak = mode == MaxControl.MAX || mode == MaxControl.BOTH || legacyMax
         gauge.showDailyMin = mode == MaxControl.MIN || mode == MaxControl.BOTH
         gauge.setRange(minimum.toFloat(), maximum.toFloat())
-        gauge.setProgress(if (data.hasReceivedReading) data.lastData.toFloat() else minimum.toFloat())
+        gauge.setProgress(if (data.hasReceivedReading) data.presentationValue.toFloat() else minimum.toFloat())
         val gpsUnavailable = speedLimitUnavailable(data)
         if (gpsUnavailable) gauge.clearProgress()
         gauge.setDailyPeak(DailyPeakStore.get(requireContext(), data.display)?.toFloat())
         gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), data.display, true)?.toFloat())
         recordAllTimePeak(data)
-        valueText.text = if (gpsUnavailable) unavailableReading() else if (data.hasReceivedReading) formatReading(data.lastData) else "--"
+        valueText.text = if (gpsUnavailable) unavailableReading() else if (data.hasReceivedReading) formatReading(data.presentationValue) else "--"
         updateModifierValueColor(data)
         data.notifyUpdate = {
-            val value = it.lastData
+            val value = it.presentationValue
             val unavailable = speedLimitUnavailable(it)
             if (unavailable) gauge.clearProgress()
+            else if (it.smoothingEnabled) gauge.setProgress(value.toFloat())
             else gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
             gauge.setDailyPeak(DailyPeakStore.get(requireContext(), it.display)?.toFloat())
             gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), it.display, true)?.toFloat())
@@ -104,8 +105,8 @@ class TorqueLoadBar : DashboardRenderFragment() {
     }
 
     private fun speedLimitUnavailable(data: TorqueData): Boolean =
-        VirtualPid.isSpeedLimitDelta(data.display.pid) &&
-            (!data.hasReceivedReading || SpeedLimitController.current()?.deltaMph == null)
+        data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) &&
+            (!data.hasReceivedReading || SpeedLimitController.current()?.deltaMph == null))
 
     private fun unavailableReading(): String = if (displayUnit.isBlank()) "--" else "-- $displayUnit"
 

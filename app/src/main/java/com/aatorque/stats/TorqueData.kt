@@ -77,6 +77,14 @@ class TorqueData(var display: Display) {
             value?.let { it(this) }
         }
 
+    val smoothingEnabled: Boolean get() = VirtualPidSmoother.seconds(display) > 0
+    private val smoother = VirtualPidSmoother(VirtualPidSmoother.seconds(display) * 1000L)
+    val presentationValue: Double get() = if (smoothingEnabled) smoother.valueAt(SystemClock.elapsedRealtime()) ?: lastData else lastData
+    val presentationString: String get() = if (smoothingEnabled && hasReceivedReading)
+        (if (display.wholeNumbers) intPlaces else twoPlaces).format(presentationValue) else lastDataStr
+    val presentationUnavailable: Boolean get() = !hasReceivedReading &&
+        (smoothingEnabled || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) } == true)
+
     var lastData: Double = 0.0
         private set
 
@@ -232,6 +240,7 @@ class TorqueData(var display: Display) {
     @Synchronized
     fun resetStatisticalHistory() {
         modifierPausedAtMs = null
+        smoother.clear()
         resetTrendHistory()
         modifierAwaitingFreshSample = modifier != StatisticalModifier.NONE
         hasReceivedReading = false
@@ -328,6 +337,7 @@ class TorqueData(var display: Display) {
             }
         }
         lastData = output
+        if (smoothingEnabled) smoother.accept(output, SystemClock.elapsedRealtime())
         lastDataStr = if (modifier != StatisticalModifier.NONE) {
             (if (display.wholeNumbers) intPlaces else twoPlaces).format(output)
         } else converted.second
@@ -419,6 +429,10 @@ class TorqueData(var display: Display) {
     fun stopRefreshing(isDestroying: Boolean = false) {
         refreshTimer?.cancel(true)
         refreshTimer = null
+        if (smoothingEnabled) {
+            smoother.clear()
+            hasReceivedReading = false
+        }
         if (isDestroying) {
             notifyUpdate = null
         }

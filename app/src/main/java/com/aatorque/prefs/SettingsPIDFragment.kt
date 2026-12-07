@@ -56,6 +56,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
     lateinit var modifierEnabledPref: CheckBoxPreference
     lateinit var modifierTypePref: ListPreference
     lateinit var modifierWindowPref: EditTextPreference
+    private lateinit var presentationSmoothingPref: EditTextPreference
     lateinit var runcustomScriptPref: CheckBoxPreference
     lateinit var jsPref: FormulaPreference
     lateinit var wholeNumberPref: CheckBoxPreference
@@ -123,6 +124,16 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         modifierEnabledPref = findPreference("modifierEnabled")!!
         modifierTypePref = findPreference("modifierType")!!
         modifierWindowPref = findPreference("modifierWindow")!!
+        presentationSmoothingPref = findPreference("presentationSmoothing")!!
+        presentationSmoothingPref.summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+        presentationSmoothingPref.setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_NUMBER }
+        presentationSmoothingPref.setOnPreferenceChangeListener { _, value ->
+            val seconds = (value as? String)?.toIntOrNull()
+            if (seconds == null || seconds !in 0..60) {
+                android.widget.Toast.makeText(requireContext(), "Enter 0 to 60 seconds", android.widget.Toast.LENGTH_SHORT).show()
+                false
+            } else true
+        }
         modifierEnabledPref.setOnPreferenceChangeListener { _, newValue ->
             val active = (newValue as Boolean) && !pidPref.value.isNullOrBlank()
             modifierTypePref.isEnabled = active
@@ -236,9 +247,13 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         pidPref.setOnPreferenceChangeListener { _, newValue ->
             if (newValue == "") {
                 enableItems(false)
+                presentationSmoothingPref.isVisible = false
                 refreshAllTimePeakPreference("")
             } else {
                 val selected = newValue as String
+                if (selected != pidPref.value)
+                    presentationSmoothingPref.text = com.aatorque.stats.VirtualPidSmoother.defaultSeconds(selected).toString()
+                presentationSmoothingPref.isVisible = VirtualPid.find(selected) != null && !VirtualPid.isSpeedLimitDelta(selected)
                 VirtualPid.find(selected)?.let { native ->
                     labelPref.text = native.name
                     minValuePref.text = native.minimum.toString()
@@ -293,6 +308,8 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 minValuePref.text = display.minValue.toString()
                 maxValuePref.text = display.maxValue.toString()
                 unitPref.text = display.unit
+                presentationSmoothingPref.text = com.aatorque.stats.VirtualPidSmoother.seconds(display).toString()
+                presentationSmoothingPref.isVisible = VirtualPid.find(display.pid) != null && !VirtualPid.isSpeedLimitDelta(display.pid)
                 modifierEnabledPref.isChecked = display.modifierEnabled
                 modifierTypePref.value = if (display.modifierType == 2) "2" else "1"
                 modifierWindowPref.text = (if (display.modifierWindowSeconds in 1..3600) display.modifierWindowSeconds else 30).toString()
@@ -455,6 +472,10 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         ).setChartColor(
             colorPref.colorValue
         )
+        val smoothingPid = pidPref.value ?: ""
+        if (VirtualPid.find(smoothingPid) != null && !VirtualPid.isSpeedLimitDelta(smoothingPid)) {
+            display.setPresentationSmoothingSeconds((presentationSmoothingPref.text?.toIntOrNull() ?: com.aatorque.stats.VirtualPidSmoother.defaultSeconds(smoothingPid)).coerceIn(0,60))
+        } else display.clearPresentationSmoothingSeconds()
         if (isClock) {
             display.setCenterZero(centerZeroPref.isChecked)
             display.setScaleTickCount(scaleTicksPref.value?.toIntOrNull() ?: 11)
