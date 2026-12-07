@@ -49,7 +49,16 @@ class TorqueRefresher {
     private var activeService: TorqueService? = null
     private lateinit var appContext: Context
     private var conWatcher = MutableStateFlow(ConnectStatus.CONNECTING_TORQUE)
-    val connectStatus = conWatcher.asSharedFlow()
+    val connectStatus = conWatcher.asStateFlow()
+
+    // Background monitoring already checks actual ECU connectivity every second.
+    // Only complete startup here; normal disconnect and fault handling is unchanged.
+    fun reconcileStartupConnection(service: TorqueService) {
+        if (pollingEnabled && activeService === service && service.torqueService != null &&
+            EngineState.connectionKnown() && EngineState.state() != EngineState.State.DISCONNECTED) {
+            conWatcher.compareAndSet(ConnectStatus.CONNECTING_ECU, ConnectStatus.CONNECTED)
+        }
+    }
     private val failedPolls = ConcurrentHashMap<TorqueData, Int>()
     private val commFaultState = MutableStateFlow(false)
     val communicationFault = commFaultState.asStateFlow()

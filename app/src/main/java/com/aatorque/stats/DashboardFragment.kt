@@ -76,6 +76,7 @@ open class DashboardFragment : AlbumArt() {
     private val aplIndicatorCheck = object : Runnable {
         override fun run() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
+            torqueRefresher.reconcileStartupConnection(torqueService)
             renderHeaderStatus()
             val sign = SpeedLimitController.signState()
             val limit = sign.reading
@@ -664,6 +665,8 @@ open class DashboardFragment : AlbumArt() {
                     ConnectStatus.CONNECTED -> 0
                 }
                 updateConnectionIndicators()
+                binding.executePendingBindings()
+                renderHeaderStatus()
             }
         }
         registerWithView {
@@ -1277,6 +1280,8 @@ open class DashboardFragment : AlbumArt() {
         lifecycleScope.launch {
             if (isResumed && PerformancePollingOwnership.isForeground()) {
                 torqueRefresher.makeExecutors(torqueService)
+                torqueRefresher.reconcileStartupConnection(torqueService)
+                binding.executePendingBindings()
             }
         }
     }
