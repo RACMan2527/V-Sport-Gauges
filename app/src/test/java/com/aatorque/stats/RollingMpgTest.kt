@@ -4,13 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RollingMpgTest {
-    @Test fun progressivelyFillsWindowAndUsesDistanceOverFuel() {
+    @Test fun requiresFullWindowAndUsesDistanceOverFuel() {
         val r = RollingMpg()
         for (i in 0..29) r.add(i * 2000L, i / 30.0, i / 600.0)
-        assertEquals(20.0, r.value(58_000L)!!, 0.000001)
+        assertNull(r.value(58_000L))
         r.add(60_000L, 1.0, 0.05)
         assertEquals(20.0, r.value(60_000L)!!, 0.000001)
-        assertEquals(20.0, r.value(71_000L)!!, 0.000001)
+        assertNull(r.value(71_000L))
     }
     @Test fun includesIdleAndRejectsZeroFuel() {
         val r = RollingMpg()
@@ -20,7 +20,7 @@ class RollingMpgTest {
         for (i in 0..30) r.add(i * 2000L, i / 30.0, 0.0)
         assertNull(r.value(60_000L))
     }
-    @Test fun resetsAfterCounterResetButNotTemporaryGap() {
+    @Test fun resetsAfterGapOrCounterReset() {
         val r = RollingMpg()
         for (i in 0..30) r.add(i * 2000L, i / 30.0, i / 600.0)
         r.add(62_000L, 0.0, 0.0)
@@ -28,18 +28,7 @@ class RollingMpgTest {
         for (i in 1..30) r.add(62_000L + i * 2000L, i / 30.0, i / 600.0)
         assertEquals(20.0, r.value(122_000L)!!, 0.000001)
         r.add(140_000L, 2.0, 0.1)
-        assertNotNull(r.value(140_000L))
-    }
-    @Test fun holdsDuringMissingSamplesAndRecoversAtIdle() {
-        val r = RollingMpg()
-        r.add(0, 0.0, 0.0)
-        r.add(2000, 0.1, 0.005)
-        assertEquals(20.0, r.value(2000)!!, 0.000001)
-        assertEquals(20.0, r.value(15000)!!, 0.000001)
-        for (i in 1..30) r.add(2000L + i * 2000L, 0.1, 0.005 + i * 0.001)
-        assertEquals(0.0, r.value(62000)!!, 0.000001)
-        r.clear()
-        assertNull(r.value(64000))
+        assertNull(r.value(140_000L))
     }
     @Test fun interpolatesWindowBoundary() {
         val r = RollingMpg()

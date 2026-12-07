@@ -321,6 +321,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         val oldToken = base.optLong("fuelToken", 0L)
         var acceptedFuel: Double? = null
         var seedOnly = false
+        if (fuel == null) rollingMpg.clear()
         if (fuel != null && fuel.token != oldToken) {
             val gallons = fuel.value
             val delta = if (oldGallons.isFinite()) gallons - oldGallons else 0.0
@@ -336,6 +337,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
                 !fromCurrentSession ||
                     ((!oldGallons.isFinite() || reset) && gallons > allowedFuel(seconds)) ||
                     delta > allowedFuel(budgetSeconds) -> {
+                    rollingMpg.clear()
                     noteFuelReject("implausible_fuel", now,
                         "gallons=$gallons delta=$delta seconds=$seconds budgetSeconds=$budgetSeconds")
                 }
@@ -347,6 +349,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
                     rollingMpg.add(now, miles, gallons)
                 }
                 delta < 0.0 -> {
+                    rollingMpg.clear()
                     noteFuelHold(delta, gallons, oldGallons, now)
                 }
                 else -> {
@@ -773,6 +776,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
             if (fuel == null) noteFuelReject("missing_or_stale_fuel", now, "source=${state.optString("tripFuelSource", "ff1205_derived")}")
             recordTrip(distance, time, fuel, derived, wall, now)
         } else {
+            rollingMpg.clear()
             noteFuelReject("missing_or_stale_trip_counter", now, "distance=${distance?.value} time=${time?.value}")
         }
         if (!flowMetadataChecked) {

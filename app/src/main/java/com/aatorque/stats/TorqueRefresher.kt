@@ -241,8 +241,6 @@ class TorqueRefresher {
                 return
             }
             val value = when {
-                // Display zero until the rolling calculation has a validated value.
-                virtual.id == VirtualPid.ROLLING_MPG -> FuelMonitor.rollingValue(virtual.id) ?: 0.0
                 VirtualPid.isRollingFuel(virtual.id) -> FuelMonitor.rollingValue(virtual.id)
                 virtual.id.startsWith("VS_TRIP3_") -> FuelMonitor.trip3Value(virtual.id)
                 virtual.id.startsWith("VS_TANK_") -> FuelMonitor.tankValue(virtual.id)
