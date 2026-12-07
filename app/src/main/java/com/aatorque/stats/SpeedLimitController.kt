@@ -20,6 +20,7 @@ object SpeedLimitController {
         loading = true
         network.execute {
             val restored = cache.load()
+            if (restored.isNotEmpty() && PublicDocuments.hasFolderAccess(context)) cache.save(restored)
             synchronized(this) {
                 areas.addAll(restored.takeLast(24))
                 loading = false

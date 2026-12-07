@@ -6,8 +6,8 @@ import java.io.*
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-/** Private, bounded, versioned cache. All disk operations on the network worker. */
-internal class RoadCacheStore(context: Context) {
+/** Bounded, versioned cache with private atomic journal and public recovery copy. All disk operations on the network worker. */
+internal class RoadCacheStore(private val context: Context) {
     companion object {
         const val REFRESH_AGE = 24L * 60 * 60 * 1000
         const val MAX_AGE = 7L * REFRESH_AGE
@@ -15,15 +15,15 @@ internal class RoadCacheStore(context: Context) {
         private const val MAX_POINTS = 2_000_000
     }
     private val file = AtomicFile(File(context.noBackupFilesDir,"road-cache.gz"))
-    fun load(): List<OverpassRoadProvider.Area> {
-        if (!file.baseFile.exists()) return emptyList()
-        return runCatching {
-            DataInputStream(BufferedInputStream(GZIPInputStream(file.openRead()))).use { input ->
+    private val name = "road-cache.gz"
+    private fun decode(stream: InputStream): List<OverpassRoadProvider.Area> =
+        stream.use { source ->
+            DataInputStream(BufferedInputStream(GZIPInputStream(source))).use { input ->
                 require(input.readInt() == VERSION)
                 val count = input.readInt().also { require(it in 0..24) }
                 var totalPoints = 0
                 val now = System.currentTimeMillis()
-                List(count) {
+                val areas = List(count) {
                     val age = input.readLong()
                     val s = input.readDouble(); val w = input.readDouble()
                     val n = input.readDouble(); val e = input.readDouble()
@@ -44,9 +44,33 @@ internal class RoadCacheStore(context: Context) {
                         SpeedLimitRoads.Road(id,points,limit,forward,backward,conditional,oneWay,layer,bridge,tunnel)
                     }
                     OverpassRoadProvider.Area(s,w,n,e,roads,age)
-                }.filter { now-it.downloadedAt in 0L..MAX_AGE }
+                }
+                require(input.read() == -1) // verify gzip trailer
+                areas.filter { now-it.downloadedAt in 0L..MAX_AGE }
             }
-        }.onFailure { DiagnosticLog.event("SPEED_LIMIT_CACHE_READ_ERROR", it.javaClass.simpleName) }.getOrDefault(emptyList())
+        }
+
+    fun load(): List<OverpassRoadProvider.Area> {
+        val local = runCatching { decode(file.openRead()) }
+            .onFailure { if (it !is FileNotFoundException) DiagnosticLog.event("SPEED_LIMIT_CACHE_READ_ERROR", "private=" + it.javaClass.simpleName) }
+            .getOrDefault(emptyList())
+        val public = if (PublicDocuments.hasFolderAccess(context)) runCatching {
+            PublicDocuments.readExisting(context, PublicDocuments.ROOT, name)?.let { decode(it.inputStream()) }.orEmpty()
+        }.onFailure { DiagnosticLog.event("SPEED_LIMIT_CACHE_READ_ERROR", "public=" + it.javaClass.simpleName) }.getOrDefault(emptyList()) else emptyList()
+        return bounded((local + public).sortedByDescending { it.downloadedAt }
+            .distinctBy { listOf(it.south, it.west, it.north, it.east) }.asReversed())
+    }
+
+    private fun bounded(areas: List<OverpassRoadProvider.Area>): List<OverpassRoadProvider.Area> {
+        var points = 0L
+        val now = System.currentTimeMillis()
+        return areas.asReversed().filter { area ->
+            val count = area.roads.sumOf { it.points.size.toLong() }
+            val valid = now - area.downloadedAt in 0L..MAX_AGE && area.roads.size <= 100000 &&
+                area.roads.all { it.points.size in 2..100000 } && points + count <= MAX_POINTS
+            if (valid) points += count
+            valid
+        }.take(24).asReversed()
     }
     fun save(areas: List<OverpassRoadProvider.Area>) {
         var stream: FileOutputStream? = null
@@ -56,7 +80,7 @@ internal class RoadCacheStore(context: Context) {
             val gzip = GZIPOutputStream(raw)
             val out = DataOutputStream(BufferedOutputStream(gzip))
             out.writeInt(VERSION)
-            val kept = areas.takeLast(24).filter { System.currentTimeMillis()-it.downloadedAt in 0L..MAX_AGE }
+            val kept = bounded(areas)
             out.writeInt(kept.size)
             for (area in kept) {
                 out.writeLong(area.downloadedAt)
@@ -72,7 +96,13 @@ internal class RoadCacheStore(context: Context) {
                 }
             }
             out.flush(); gzip.finish(); file.finishWrite(raw)
-            DiagnosticLog.event("SPEED_LIMIT_CACHE_SAVED", "areas=${kept.size}")
+            stream = null
+            val bytes = file.openRead().use { it.readBytes() }
+            decode(bytes.inputStream()) // validate complete archive before publishing
+            if (PublicDocuments.hasFolderAccess(context)) {
+                PublicDocuments.write(context, PublicDocuments.ROOT, name, "application/gzip", bytes)
+                DiagnosticLog.event("SPEED_LIMIT_CACHE_SAVED", "areas=${kept.size} bytes=${bytes.size} public=true")
+            } else DiagnosticLog.event("SPEED_LIMIT_CACHE_SAVED", "areas=${kept.size} bytes=${bytes.size} public=false")
         } catch (e: Exception) {
             stream?.let { file.failWrite(it) }
             DiagnosticLog.event("SPEED_LIMIT_CACHE_WRITE_ERROR", e.javaClass.simpleName)
