@@ -6,6 +6,9 @@ package com.aatorque.stats
  */
 object VirtualPid {
     const val PREFIX = "vs_"
+    const val ROLLING_MPG = "VS_ROLLING_MPG"
+    const val TRIP3_MPG_DELTA = "VS_TRIP3_MPG_DELTA"
+    fun isRollingFuel(id: String) = id == ROLLING_MPG || id == TRIP3_MPG_DELTA
     const val SPEED_LIMIT_DELTA = "VS_SPEED_LIMIT_DELTA"
     fun isSpeedLimitDelta(selection: String) = selection == PREFIX + SPEED_LIMIT_DELTA
     data class Definition(val id: String, val name: String, val unit: String, val maximum: Int, val minimum: Int = 0)
@@ -21,6 +24,8 @@ object VirtualPid {
         Definition("VS_DAILY_AVG_SPEED", "Daily Average Speed", "mph", 120),
         Definition("VS_TRIP3_AVG_SPEED", "Trip 3 Average Speed", "mph", 120),
         Definition("VS_TANK_AVG_SPEED", "Tank Average Speed", "mph", 120),
+        Definition(ROLLING_MPG, "Rolling MPG (60s)", "MPG", 40),
+        Definition(TRIP3_MPG_DELTA, "Trip 3 Efficiency Delta", "MPG", 15, -15),
         Definition(SPEED_LIMIT_DELTA, "Speed Limit Delta", "mph", 30, -70)
     )
     fun find(selection: String): Definition? =

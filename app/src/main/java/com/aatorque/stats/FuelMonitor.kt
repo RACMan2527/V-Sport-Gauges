@@ -7,6 +7,7 @@ object FuelMonitor {
     private var tracker: FuelTracker? = null
     @Synchronized fun active(): Boolean = tracker != null
 
+    @Synchronized fun rollingValue(id: String): Double? = tracker?.rollingValue(id)
     @Synchronized fun dailyValue(id: String): Double? = tracker?.dailyValue(id)
     @Synchronized fun trip3Value(id: String): Double? = tracker?.trip3Value(id)
     @Synchronized fun tankValue(id: String): Double? = tracker?.tankValue(id)

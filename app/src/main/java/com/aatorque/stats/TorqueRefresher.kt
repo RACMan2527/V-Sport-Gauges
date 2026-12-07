@@ -232,10 +232,16 @@ class TorqueRefresher {
                 return
             }
             val value = when {
+                VirtualPid.isRollingFuel(virtual.id) -> FuelMonitor.rollingValue(virtual.id)
                 virtual.id.startsWith("VS_TRIP3_") -> FuelMonitor.trip3Value(virtual.id)
                 virtual.id.startsWith("VS_TANK_") -> FuelMonitor.tankValue(virtual.id)
                 else -> FuelMonitor.dailyValue(virtual.id)
-            } ?: return
+            }
+            if (value == null) {
+                if (VirtualPid.isRollingFuel(virtual.id) && torqueData.invalidateGpsReading())
+                    handler.post { torqueData.sendNotifyUpdate() }
+                return
+            }
             if (torqueData.updateReading(value)) {
                 torqueData.hasReceivedReading = true
                 torqueData.hasReceivedNonZero = torqueData.hasReceivedNonZero || value != 0.0

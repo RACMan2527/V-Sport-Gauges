@@ -35,6 +35,17 @@ class FuelTracker(context: Context, private var service: TorqueService) {
     private var task: ScheduledFuture<*>? = null
     private var state = load().also { migrateLegacyFuelAccounting(it); writeHistory(it) }
     private var lastSampleMs = 0L
+    private val rollingMpg = RollingMpg()
+
+    @Synchronized fun rollingValue(id: String): Double? {
+        val recent = rollingMpg.value(SystemClock.elapsedRealtime()) ?: return null
+        if (id == VirtualPid.ROLLING_MPG) return recent
+        val trip = trip3()
+        val gallons = trip.optDouble("gallons", 0.0)
+        val miles = trip.optDouble("mpgMiles", trip.optDouble("miles", 0.0))
+        if (!gallons.isFinite() || gallons <= 0.0 || !miles.isFinite() || miles < 0.0) return null
+        return (recent - miles / gallons).takeIf { it.isFinite() }
+    }
     // Daily totals are independent of the tank and use the phone's local date.
     private fun daily(): JSONObject {
         val today = LocalDate.now().toString()
@@ -243,6 +254,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         val elapsed = (wall - previousEpoch).coerceAtLeast(0L) / 1000.0
         val reset = known && (miles + 0.01 < oldMiles || seconds + 0.5 < oldSeconds)
         if (reset) {
+            rollingMpg.clear()
             val sampleKey = distance.token to time.token
             val candidate = resetCandidate
             if (candidate == null) {
@@ -261,8 +273,10 @@ class FuelTracker(context: Context, private var service: TorqueService) {
             seconds <= elapsed + 30.0
         val milesDelta = if (includeFirst) miles else if (first || reset) 0.0 else (miles - oldMiles).coerceAtLeast(0.0)
         val secondsDelta = if (includeFirst) seconds else if (first || reset) 0.0 else (seconds - oldSeconds).coerceAtLeast(0.0)
+        if (first || reset) rollingMpg.clear()
         if (!first && !reset && (milesDelta > (elapsed + 30.0) * 180.0 / 3600.0 ||
             secondsDelta > elapsed + 30.0)) {
+            rollingMpg.clear()
             DiagnosticLog.event("DAILY_TRIP_SAMPLE_REJECTED",
                 "reason=implausible_delta miles=$milesDelta seconds=$secondsDelta elapsed=$elapsed")
             return
@@ -307,6 +321,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         val oldToken = base.optLong("fuelToken", 0L)
         var acceptedFuel: Double? = null
         var seedOnly = false
+        if (fuel == null) rollingMpg.clear()
         if (fuel != null && fuel.token != oldToken) {
             val gallons = fuel.value
             val delta = if (oldGallons.isFinite()) gallons - oldGallons else 0.0
@@ -322,6 +337,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
                 !fromCurrentSession ||
                     ((!oldGallons.isFinite() || reset) && gallons > allowedFuel(seconds)) ||
                     delta > allowedFuel(budgetSeconds) -> {
+                    rollingMpg.clear()
                     noteFuelReject("implausible_fuel", now,
                         "gallons=$gallons delta=$delta seconds=$seconds budgetSeconds=$budgetSeconds")
                 }
@@ -330,11 +346,16 @@ class FuelTracker(context: Context, private var service: TorqueService) {
                     // without retroactively assigning unknown fuel.
                     setFuelAnchor(base, gallons, miles, seconds, wall, fuel.token)
                     seedOnly = true
+                    rollingMpg.add(now, miles, gallons)
                 }
-                delta < 0.0 -> noteFuelHold(delta, gallons, oldGallons, now)
+                delta < 0.0 -> {
+                    rollingMpg.clear()
+                    noteFuelHold(delta, gallons, oldGallons, now)
+                }
                 else -> {
                     acceptedFuel = delta
                     setFuelAnchor(base, gallons, miles, seconds, wall, fuel.token)
+                    rollingMpg.add(now, miles, gallons)
                 }
             }
         }
@@ -444,6 +465,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         // Old files without a source marker contain the legacy derived baseline.
         val previous = state.optString("tripFuelSource", "ff1205_derived")
         if (source == previous) return
+        rollingMpg.clear()
         val today = daily()
         clearFuelAnchor(accounting())
         clearPendingFuel(state)
@@ -619,6 +641,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
     }
 
     @Synchronized fun stop() {
+        rollingMpg.clear()
         finishComparison()
         TripSnapshot.clear()
         task?.cancel(false)
@@ -687,12 +710,14 @@ class FuelTracker(context: Context, private var service: TorqueService) {
     @Synchronized private fun sample() {
         val now = SystemClock.elapsedRealtime()
         val ts = service.torqueService ?: run {
+            rollingMpg.clear()
             finishComparison()
             TripSnapshot.clear()
             lastSampleMs = 0L
             return
         }
         if (!ts.isConnectedToECU) {
+            rollingMpg.clear()
             finishComparison()
             TripSnapshot.clear()
             lastSampleMs = 0L
@@ -750,7 +775,10 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         if (distance != null && time != null) {
             if (fuel == null) noteFuelReject("missing_or_stale_fuel", now, "source=${state.optString("tripFuelSource", "ff1205_derived")}")
             recordTrip(distance, time, fuel, derived, wall, now)
-        } else noteFuelReject("missing_or_stale_trip_counter", now, "distance=${distance?.value} time=${time?.value}")
+        } else {
+            rollingMpg.clear()
+            noteFuelReject("missing_or_stale_trip_counter", now, "distance=${distance?.value} time=${time?.value}")
+        }
         if (!flowMetadataChecked) {
             flowMetadataChecked = true
             val info = try { ts.getPIDInformation(arrayOf("ff125d,0")).firstOrNull()?.split(",") } catch (_: Exception) { null }
