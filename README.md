@@ -16,6 +16,14 @@ The project has evolved through repeated experimentation, real-world testing, an
 
 The result is an Android Auto instrumentation application designed to complement the vehicle's factory display while retaining the flexibility of Torque Pro.
 
+## New in 3.21–3.22 — Road awareness and configurable instrumentation
+
+![Road awareness header and Limit Delta](docs/images/road-awareness.svg)
+
+The current series introduces selectable gauge scales, optional centered zero, a GPS/map-based posted speed-limit sign, averaged MSL elevation, and a vehicle-speed-minus-limit instrument. Accumulated average speeds and rolling fuel efficiency provide additional trip instrumentation. Geographic road data is retained in a compressed archive in the authorized Documents folder for offline use.
+
+[Gauge scales](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322) · [Road awareness and archive](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Trip metrics](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency) · [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display)
+
 ## New in 3.20 — Automatic Android Auto Launch
 
 **V-Sport Gauges can now request its own projected dashboard automatically when Android Auto connects.** Enable **Auto-Launch Gauges** in the Android Auto section after Performance on the phone app's main settings screen.
@@ -46,6 +54,8 @@ Android Auto starts normally; V-Sport requests its dashboard without an intentio
 | [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display) | [Android Auto Test Screen](docs/USER_GUIDE.md#android-auto-test-screen-318) |
 | [Automatic Performance Logging](docs/USER_GUIDE.md#automatic-performance-logging-319) | [Diagnostic logs](docs/USER_GUIDE.md#persistent-diagnostic-logs) |
 | [Daily statistics](docs/USER_GUIDE.md#torque-session-trips-and-v-sport-daily-statistics) | [Troubleshooting](docs/USER_GUIDE.md#5-troubleshooting) |
+| [Selectable gauge scales](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322) | [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency) |
+| [Posted speed limit and elevation](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) | [Offline road archive](docs/USER_GUIDE.md#offline-road-archive) |
 
 ---
 
@@ -570,6 +580,34 @@ The first implementation detected projection and connected to the host, but its 
 Further DHU testing confirmed that switching to Maps does not cause V-Sport to reclaim the display, reconnecting triggers another automatic launch, and switching the feature off disables automatic launch. The controls are now grouped in the Android Auto section after Performance on the main phone settings screen, with **Respect Last Display** and no intentional startup delay. Both preferences and the last displayed state are included in the persistent AppState save/recovery mechanism.
 
 Version 3.20.0 marks the introduction of Automatic Android Auto Launch as a major V-Sport Gauges feature. The launch sequence runs once per projection connection, preserves normal driver control and retains the user's selection through AppState recovery. Auto-Launch defaults to OFF on a fresh installation without saved state and supports Android Auto 18.0.664264-release. If initialization cannot complete, manual dashboard selection remains available.
+
+---
+
+## Phase 25 — Configurable Gauge Scales
+### December 2026 | Version 3.21
+
+**Illustrated User Guide:** [Selectable scales and Center Zero](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322).
+
+I wanted each instrument's numeric labels and tick marks to suit the quantity being monitored. Selectable scales replace fixed Cadillac round-gauge ticks and provide configurable horizontal scales. The choices belong to each gauge, not a global setting. Negative-to-positive scales accommodate zero at the center; the subsequent 3.22 series adds the choice of a proportional scale.
+
+![Gauge scale options](docs/images/selectable-scales.svg)
+
+---
+
+## Phase 26 — Road Awareness and Trip Instrumentation
+### December 2026 | Versions 3.22.0–3.22.8
+
+**Illustrated User Guide:** [Road awareness](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline archive](docs/USER_GUIDE.md#offline-road-archive) · [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency).
+
+The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a posted speed-limit sign, while the Speed Limit Delta virtual PID compares the mapped limit with validated OBD vehicle speed. A confirmed change in the posted limit pulses the sign for fifteen seconds. Shared GPS acquisition also supplies direction and a rolling mean-sea-level elevation reading. Actual roadside signs remain authoritative.
+
+Geographic coverage is cached to support driving without internet access. The archive uses compressed binary storage, bounded retention, and the authorized Documents folder for recovery across installations. See the User Guide for the archive filename and synchronization options.
+
+Trip instrumentation extends the existing cumulative accounting with Daily, Trip 3 and Tank average speed, a sixty-second rolling MPG calculation and Trip 3 Efficiency Delta. The latter compares recent economy with the accumulated trip, making changes in driving efficiency easier to see.
+
+![Trip instrumentation](docs/images/trip-efficiency.svg)
+
+Live Diagnostics now reports cached, expired and suspect data over rolling windows. The all-time PEAK numeric label uses a fifteen-second display interval; enlarged side gauges retain their outward placement to preserve the four central Views.
 
 ---
 
