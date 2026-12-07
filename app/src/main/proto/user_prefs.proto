@@ -52,7 +52,7 @@ message Display {
   optional double horizontalMaxValue = 28;
   bool allTimePeakActive = 29;
   optional bool horizontalDailyMaxEnabled = 30;
-  optional bool modifierEnabled = 31; // absent permits PID-specific defaults
+  optional bool modifierEnabled = 31; // absent or false means disabled
   int32 modifierType = 32; // 1 = Trend, 2 = Rolling Average, 3 = Smooth Transition
   int32 modifierWindowSeconds = 33; // 0 in legacy files means 30 seconds
   int32 scaleTickCount = 34; // 0 in legacy files means 11

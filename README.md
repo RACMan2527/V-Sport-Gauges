@@ -595,7 +595,7 @@ I wanted each instrument's numeric labels and tick marks to suit the quantity be
 ---
 
 ## Phase 26 — Road Awareness and Trip Instrumentation
-### December 2026 | Versions 3.22.0–3.22.13
+### December 2026 | Versions 3.22.0–3.22.14
 
 **Illustrated User Guide:** [Road awareness](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline archive](docs/USER_GUIDE.md#offline-road-archive) · [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency).
 
@@ -603,7 +603,7 @@ The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a po
 
 Geographic coverage is cached to support driving without internet access. The archive uses compressed binary storage, capacity-based retention, and the authorized Documents folder for recovery across installations. Coverage becomes due for refresh after 24 hours, but continues to support offline matching until successfully replaced or evicted by capacity. See the User Guide for the archive filename and synchronization options.
 
-The existing per-display Modifier Type and Time Window settings offer Smooth Transition, providing adjustable linear smoothing for fuel and trip virtual PIDs, defaulting to two seconds for Rolling MPG, Trip 3 Efficiency Delta, Daily and Trip 3 MPG, and Daily, Trip 3 and Tank Average Speed. It does not alter recorded values or request additional Torque data. [Presentation smoothing](docs/USER_GUIDE.md#presentation-smoothing).
+The existing per-display Modifier Type and Time Window settings offer Smooth Transition, providing adjustable linear smoothing for fuel and trip virtual PIDs, with a suggested two-second transition for Rolling MPG, Trip 3 Efficiency Delta, Daily and Trip 3 MPG, and Daily, Trip 3 and Tank Average Speed. Modifiers are disabled by default and enabled only through the individual display configuration. It does not alter recorded values or request additional Torque data. [Presentation smoothing](docs/USER_GUIDE.md#presentation-smoothing).
 
 Trip instrumentation extends the existing cumulative accounting with Daily, Trip 3 and Tank average speed, a sixty-second rolling MPG calculation and Trip 3 Efficiency Delta. The latter compares recent economy with the accumulated trip, making changes in driving efficiency easier to see.
 

@@ -25,12 +25,30 @@ class VirtualPidSmootherTest {
         s.accept(30.0,2300)
         assertEquals(30.0,s.valueAt(2300)!!,0.00001)
     }
-    @Test fun defaultsAndExplicitOff() {
+    @Test fun noAutomaticActivationForAnyPid() {
+        val ids = VirtualPid.definitions.map { VirtualPid.PREFIX + it.id } +
+            listOf("torque_0c,0", "torque_0d,0", "")
+        for (pid in ids) {
+            val d = com.aatorque.datastore.Display.newBuilder().setPid(pid).build()
+            assertFalse(VirtualPidSmoother.enabled(d))
+            assertEquals(0, VirtualPidSmoother.seconds(d))
+            assertEquals(30, VirtualPidSmoother.window(d))
+        }
+    }
+
+    @Test fun explicitSelectionsAndWindowsArePreserved() {
         val d = com.aatorque.datastore.Display.newBuilder().setPid("vs_VS_ROLLING_MPG")
-        assertEquals(2,VirtualPidSmoother.seconds(d.build()))
-        assertEquals(0,VirtualPidSmoother.seconds(d.setModifierEnabled(false).build()))
-        assertEquals(0,VirtualPidSmoother.defaultSeconds("torque_0c,0"))
-        assertEquals(4,VirtualPidSmoother.seconds(d.setModifierEnabled(true).setModifierType(3).setModifierWindowSeconds(4).build()))
-        assertEquals(0,VirtualPidSmoother.seconds(d.setModifierType(2).build()))
+            .setModifierType(3)
+        assertEquals(0, VirtualPidSmoother.seconds(d.build()))
+        assertEquals(2, VirtualPidSmoother.seconds(d.setModifierEnabled(true).build()))
+        assertEquals(4, VirtualPidSmoother.seconds(d.setModifierWindowSeconds(4).build()))
+        assertEquals(0, VirtualPidSmoother.seconds(d.setModifierEnabled(false).build()))
+        for (type in listOf(1, 2)) {
+            val saved = d.setModifierEnabled(true).setModifierType(type).setModifierWindowSeconds(5).build()
+            assertTrue(VirtualPidSmoother.enabled(saved))
+            assertEquals(type, VirtualPidSmoother.type(saved))
+            assertEquals(5, VirtualPidSmoother.window(saved))
+            assertEquals(0, VirtualPidSmoother.seconds(saved))
+        }
     }
 }

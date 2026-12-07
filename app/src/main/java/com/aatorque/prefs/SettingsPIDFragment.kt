@@ -141,7 +141,10 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }
         modifierChoices("")
         modifierTypePref.setOnPreferenceChangeListener { _, value ->
-            if (value == "3" && modifierTypePref.value != "3") modifierWindowPref.text = "2"
+            if (value != modifierTypePref.value) {
+                val type = (value as? String)?.toIntOrNull() ?: 1
+                modifierWindowPref.text = com.aatorque.stats.VirtualPidSmoother.defaultWindow(type).toString()
+            }
             true
         }
         modifierTypePref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
@@ -247,19 +250,19 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             }
         }
         pidPref.setOnPreferenceChangeListener { _, newValue ->
+            if (newValue != pidPref.value) {
+                // A different PID must never inherit an active modifier or its duration.
+                modifierEnabledPref.isChecked = false
+                modifierTypePref.value = "1"
+                modifierWindowPref.text = "30"
+            }
             if (newValue == "") {
+                modifierChoices("")
                 enableItems(false)
                 refreshAllTimePeakPreference("")
             } else {
                 val selected = newValue as String
                 modifierChoices(selected)
-                if (selected != pidPref.value &&
-                    (!modifierEnabledPref.isChecked || modifierTypePref.value == "3")) {
-                    val defaultSeconds = com.aatorque.stats.VirtualPidSmoother.defaultSeconds(selected)
-                    modifierEnabledPref.isChecked = defaultSeconds > 0
-                    modifierTypePref.value = if (defaultSeconds > 0) "3" else "1"
-                    modifierWindowPref.text = if (defaultSeconds > 0) defaultSeconds.toString() else "30"
-                }
                 VirtualPid.find(selected)?.let { native ->
                     labelPref.text = native.name
                     minValuePref.text = native.minimum.toString()

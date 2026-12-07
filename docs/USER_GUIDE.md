@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.22.13** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.22.14** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -181,7 +181,7 @@ While a statistical modifier's observation window is still filling, the displaye
 
 ![G.05 — Presentation-only smoothing](images/presentation-smoothing.svg)
 
-In the individual gauge or View configuration, enable **Modifier**, select **Smooth Transition** as the **Modifier Type**, and set the existing **Time Window (seconds)** to 1–3600 seconds. Disable **Enable Modifier** to turn it off. The default is 2 seconds for Rolling MPG (60s), Trip 3 Efficiency Delta, Daily MPG, Trip 3 MPG, Daily Average Speed, Trip 3 Average Speed and Tank Average Speed; other fuel/trip virtual PIDs default to off. Speed Limit Delta and physical Torque PIDs retain their normal rendering.
+In the individual gauge or View configuration, enable **Modifier**, select **Smooth Transition** as the **Modifier Type**, and set the existing **Time Window (seconds)** to 1–3600 seconds. Disable **Enable Modifier** to turn it off. Modifiers are off by default for all PIDs. Recommended manual Smooth Transition settings are 2 seconds for Rolling MPG (60s), Trip 3 Efficiency Delta, Daily MPG, Trip 3 MPG, Daily Average Speed, Trip 3 Average Speed and Tank Average Speed. Increase the duration if more damping is desired. Previously saved modifier selections are retained when opening the same PID; choosing a different PID resets the modifier to off. Speed Limit Delta and physical Torque PIDs retain their normal rendering.
 
 Smooth Transition is an alternative to Trend and Rolling Average, not an additional modifier, and travels with the display in dashboard export/import. It applies after conversion. The actual calculated value remains unchanged for validation, alarms and records. Repeated identical readings do not restart the transition. The first valid value is displayed immediately, and unavailable data clears interpolation history. Round needles, horizontal bars and numeric displays read the same interpolation algorithm at the existing dashboard update cadence. No extra Torque requests are made.
 
