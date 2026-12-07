@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.22.12** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.22.13** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -170,20 +170,20 @@ Open the individual round or horizontal gauge in **Settings → Dashboards**. Un
 Each gauge can optionally apply a time-based modifier to its selected PID. **Trend** shows the current reading minus the time-weighted mean over the selected time window; **Rolling Average** displays the arithmetic mean of accepted samples in that window. The modifier operates on the reading after the gauge's configured unit conversion, so the result uses those configured units.
 
 1. On the Android phone, open **Settings → Dashboards**, select the dashboard, then open the desired gauge or numeric display.
-2. Configure the PID and **Units** first. In **Statistical Modifier**, enable **Enable Modifier**.
-3. Open **Modifier Type** and choose **Trend** or **Rolling Average**.
-4. Set **Time Window (seconds)** to a whole number from **1 to 3600**. The default window is **30 seconds**.
+2. Configure the PID and **Units** first. In **Modifier**, enable **Enable Modifier**.
+3. Open **Modifier Type** and choose **Trend**, **Rolling Average**, or **Smooth Transition** (for eligible fuel/trip virtual PIDs).
+4. Set **Time Window (seconds)** to a whole number from **1 to 3600**. The default window is **30 seconds** for statistical modifiers and **2 seconds** for Smooth Transition.
 5. Return to the dashboard. Modifier settings are stored with each display and retained by dashboard export/import. Disable **Enable Modifier** to show the normal reading again.
 
-While a modifier's observation window is still filling, the displayed numeric value is **cyan**; it becomes white after the window is established (unless an alarm changes its color). A new observation window can be needed when monitoring starts or resumes. Trend measures deviation from the rolling average, not the original PID's absolute value; Rolling Average reports the mean of readings within its window. The modified display should not be interpreted as an instantaneous ECU measurement.
+While a statistical modifier's observation window is still filling, the displayed numeric value is **cyan**; it becomes white after the window is established (unless an alarm changes its color). A new observation window can be needed when monitoring starts or resumes. Trend measures deviation from the rolling average, not the original PID's absolute value; Rolling Average reports the mean of readings within its window. The modified display should not be interpreted as an instantaneous ECU measurement.
 
 ### Presentation smoothing
 
 ![G.05 — Presentation-only smoothing](images/presentation-smoothing.svg)
 
-In the individual gauge or View configuration, open **Presentation Modifier → Smooth Transition (seconds)**. Enter 0 to disable or 1–60 seconds to interpolate linearly toward each new accepted value. The default is 2 seconds for Rolling MPG (60s), Trip 3 Efficiency Delta, Daily MPG, Trip 3 MPG, Daily Average Speed, Trip 3 Average Speed and Tank Average Speed; other fuel/trip virtual PIDs default to off. Speed Limit Delta and physical Torque PIDs retain their normal rendering.
+In the individual gauge or View configuration, enable **Modifier**, select **Smooth Transition** as the **Modifier Type**, and set the existing **Time Window (seconds)** to 1–3600 seconds. Disable **Enable Modifier** to turn it off. The default is 2 seconds for Rolling MPG (60s), Trip 3 Efficiency Delta, Daily MPG, Trip 3 MPG, Daily Average Speed, Trip 3 Average Speed and Tank Average Speed; other fuel/trip virtual PIDs default to off. Speed Limit Delta and physical Torque PIDs retain their normal rendering.
 
-This setting is independent of the Trend and Rolling Average statistical modifiers and travels with the display in dashboard export/import. It applies after conversion and any statistical modifier. The actual calculated value remains unchanged for validation, alarms and records. Repeated identical readings do not restart the transition. The first valid value is displayed immediately, and unavailable data clears interpolation history. Round needles, horizontal bars and numeric displays read the same interpolation algorithm at the existing dashboard update cadence. No extra Torque requests are made.
+Smooth Transition is an alternative to Trend and Rolling Average, not an additional modifier, and travels with the display in dashboard export/import. It applies after conversion. The actual calculated value remains unchanged for validation, alarms and records. Repeated identical readings do not restart the transition. The first valid value is displayed immediately, and unavailable data clears interpolation history. Round needles, horizontal bars and numeric displays read the same interpolation algorithm at the existing dashboard update cadence. No extra Torque requests are made.
 
 ### Horizontal gauge — one per dashboard
 

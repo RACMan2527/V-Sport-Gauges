@@ -28,7 +28,9 @@ class VirtualPidSmootherTest {
     @Test fun defaultsAndExplicitOff() {
         val d = com.aatorque.datastore.Display.newBuilder().setPid("vs_VS_ROLLING_MPG")
         assertEquals(2,VirtualPidSmoother.seconds(d.build()))
-        assertEquals(0,VirtualPidSmoother.seconds(d.setPresentationSmoothingSeconds(0).build()))
+        assertEquals(0,VirtualPidSmoother.seconds(d.setModifierEnabled(false).build()))
         assertEquals(0,VirtualPidSmoother.defaultSeconds("torque_0c,0"))
+        assertEquals(4,VirtualPidSmoother.seconds(d.setModifierEnabled(true).setModifierType(3).setModifierWindowSeconds(4).build()))
+        assertEquals(0,VirtualPidSmoother.seconds(d.setModifierType(2).build()))
     }
 }

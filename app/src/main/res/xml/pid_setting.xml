@@ -89,13 +89,10 @@
         android:persistent="false"
         />
     </PreferenceCategory>
-    <PreferenceCategory android:title="Statistical Modifier">
+    <PreferenceCategory android:title="Modifier">
         <CheckBoxPreference android:key="modifierEnabled" android:title="Enable Modifier" android:persistent="false" />
         <ListPreference android:key="modifierType" android:title="Modifier Type" android:dependency="modifierEnabled" android:persistent="false" />
         <EditTextPreference android:key="modifierWindow" android:title="Time Window (seconds)" android:dependency="modifierEnabled" android:persistent="false" />
-    </PreferenceCategory>
-    <PreferenceCategory android:title="Presentation Modifier">
-        <EditTextPreference android:key="presentationSmoothing" android:title="Smooth Transition (seconds)" android:summary="0 = off; does not change recorded PID values" android:persistent="false" />
     </PreferenceCategory>
     <PreferenceCategory
         android:key="gaugeSettings"

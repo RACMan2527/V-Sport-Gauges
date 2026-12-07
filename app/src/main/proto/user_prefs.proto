@@ -52,11 +52,11 @@ message Display {
   optional double horizontalMaxValue = 28;
   bool allTimePeakActive = 29;
   optional bool horizontalDailyMaxEnabled = 30;
-  bool modifierEnabled = 31;
-  int32 modifierType = 32; // 1 = Trend, 2 = Rolling Average
+  optional bool modifierEnabled = 31; // absent permits PID-specific defaults
+  int32 modifierType = 32; // 1 = Trend, 2 = Rolling Average, 3 = Smooth Transition
   int32 modifierWindowSeconds = 33; // 0 in legacy files means 30 seconds
   int32 scaleTickCount = 34; // 0 in legacy files means 11
-  optional int32 presentationSmoothingSeconds = 37; // absent = PID default, 0 = off
+  reserved 37; // retired separate smoothing setting
   optional bool centerZero = 36; // absent means enabled
   int32 scaleLabelCount = 35; // 0 means 3 round / 6 horizontal, normalized for the range
 }
