@@ -18,6 +18,9 @@ object VirtualPid {
         Definition("VS_TRIP3_TIME", "Trip 3 Drive Time", "s", 100000000),
         Definition("VS_TRIP3_MPG", "Trip 3 MPG", "MPG", 100),
         Definition("VS_TRIP3_GALLONS", "Trip 3 Fuel Used", "gal", 100000),
+        Definition("VS_DAILY_AVG_SPEED", "Daily Average Speed", "mph", 120),
+        Definition("VS_TRIP3_AVG_SPEED", "Trip 3 Average Speed", "mph", 120),
+        Definition("VS_TANK_AVG_SPEED", "Tank Average Speed", "mph", 120),
         Definition(SPEED_LIMIT_DELTA, "Speed Limit Delta", "mph", 30, -70)
     )
     fun find(selection: String): Definition? =

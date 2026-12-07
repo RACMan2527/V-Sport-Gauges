@@ -63,6 +63,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
     lateinit var ticksActivePref: CheckBoxPreference
     private lateinit var scaleTicksPref: ListPreference
     private lateinit var scaleLabelsPref: ListPreference
+    private lateinit var centerZeroPref: CheckBoxPreference
     lateinit var maxValuesActivePref: ListPreference
     lateinit var maxMarksActivePref: ListPreference
     lateinit var horizontalDailyMaxPref: CheckBoxPreference
@@ -147,6 +148,13 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         ticksActivePref = findPreference("ticksActive")!!
         scaleTicksPref = findPreference("scaleTickCount")!!
         scaleLabelsPref = findPreference("scaleLabelCount")!!
+        centerZeroPref = findPreference("centerZero")!!
+        centerZeroPref.isVisible = isClock
+        centerZeroPref.setOnPreferenceChangeListener { _, value ->
+            centerZeroPref.isChecked = value as Boolean
+            refreshScaleChoices()
+            false
+        }
         scaleTicksPref.isVisible = isClock
         scaleLabelsPref.isVisible = isClock
         scaleTicksPref.entries = GaugeScale.tickCounts.map(Int::toString).toTypedArray()
@@ -291,6 +299,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 runcustomScriptPref.isChecked = display.enableScript
                 wholeNumberPref.isChecked = display.wholeNumbers
                 ticksActivePref.isChecked = display.ticksActive
+                centerZeroPref.isChecked = !display.hasCenterZero() || display.centerZero
                 refreshScaleChoices(display.scaleTickCount, display.scaleLabelCount)
                 maxValuesActivePref.value = display.maxValuesActive.number.toString()
                 maxMarksActivePref.value = (if (isHorizontal && display.maxMarksActive == MaxControl.OFF && (!display.hasHorizontalDailyMaxEnabled() || display.horizontalDailyMaxEnabled)) MaxControl.MAX else display.maxMarksActive).number.toString()
@@ -332,7 +341,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         val keepOverrides = isHorizontal && ::display.isInitialized && selectedPid == display.pid
         val effectiveMin = if (keepOverrides && display.hasHorizontalMinValue()) display.horizontalMinValue else minimum
         val effectiveMax = if (keepOverrides && display.hasHorizontalMaxValue()) display.horizontalMaxValue else maximum
-        val crossesZero = minOf(effectiveMin, effectiveMax) < 0.0 && maxOf(effectiveMin, effectiveMax) > 0.0
+        val crossesZero = centerZeroPref.isChecked && minOf(effectiveMin, effectiveMax) < 0.0 && maxOf(effectiveMin, effectiveMax) > 0.0
         val scale = GaugeScaleSettings.normalize(ticks, labels, !isHorizontal, crossesZero)
         val tickOptions = if (crossesZero) GaugeScale.crossingTicksForLabels(scale.labels)
             else GaugeScale.tickCounts
@@ -447,6 +456,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             colorPref.colorValue
         )
         if (isClock) {
+            display.setCenterZero(centerZeroPref.isChecked)
             display.setScaleTickCount(scaleTicksPref.value?.toIntOrNull() ?: 11)
                 .setScaleLabelCount(scaleLabelsPref.value?.toIntOrNull() ?: 0)
         }

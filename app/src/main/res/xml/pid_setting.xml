@@ -135,6 +135,12 @@
             android:key="scaleTickCount"
             android:title="Tick count"
             android:persistent="false" />
+        <CheckBoxPreference
+            android:key="centerZero"
+            android:title="Center Zero"
+            android:summary="Center zero on negative-to-positive scales"
+            android:defaultValue="true"
+            android:persistent="false" />
         <ListPreference
             android:key="scaleLabelCount"
             android:title="Numeric label count"

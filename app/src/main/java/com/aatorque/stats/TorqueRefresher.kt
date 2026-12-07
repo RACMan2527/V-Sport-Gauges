@@ -231,8 +231,11 @@ class TorqueRefresher {
                 refreshSpeedLimitDelta(service, torqueData)
                 return
             }
-            val value = (if (virtual.id.startsWith("VS_TRIP3_"))
-                FuelMonitor.trip3Value(virtual.id) else FuelMonitor.dailyValue(virtual.id)) ?: return
+            val value = when {
+                virtual.id.startsWith("VS_TRIP3_") -> FuelMonitor.trip3Value(virtual.id)
+                virtual.id.startsWith("VS_TANK_") -> FuelMonitor.tankValue(virtual.id)
+                else -> FuelMonitor.dailyValue(virtual.id)
+            } ?: return
             if (torqueData.updateReading(value)) {
                 torqueData.hasReceivedReading = true
                 torqueData.hasReceivedNonZero = torqueData.hasReceivedNonZero || value != 0.0

@@ -76,9 +76,19 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         DiagnosticLog.event("TRIP3_RESET", "confirmed")
     }
 
+    private fun averageSpeed(totals: JSONObject): Double {
+        val miles = totals.optDouble("miles", 0.0)
+        val seconds = totals.optDouble("seconds", 0.0)
+        return if (miles.isFinite() && miles >= 0.0 && seconds.isFinite() && seconds > 0.0)
+            miles * 3600.0 / seconds else 0.0
+    }
+    @Synchronized fun tankValue(id: String): Double =
+        if (id == "VS_TANK_AVG_SPEED") averageSpeed(state) else 0.0
+
     @Synchronized fun trip3Value(id: String): Double {
         val trip = trip3()
         return when (id) {
+            "VS_TRIP3_AVG_SPEED" -> averageSpeed(trip)
             "VS_TRIP3_DISTANCE" -> trip.optDouble("miles") / 0.621371192
             "VS_TRIP3_TIME" -> trip.optDouble("seconds")
             "VS_TRIP3_GALLONS" -> trip.optDouble("gallons")
@@ -91,6 +101,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
     @Synchronized fun dailyValue(id: String): Double {
         val today = daily()
         return when (id) {
+            "VS_DAILY_AVG_SPEED" -> averageSpeed(today)
             "VS_DAILY_DISTANCE" -> today.optDouble("miles") / 0.621371192
             "VS_DAILY_TIME" -> today.optDouble("seconds")
             "VS_DAILY_GALLONS" -> today.optDouble("gallons")

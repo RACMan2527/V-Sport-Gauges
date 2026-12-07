@@ -51,8 +51,8 @@ internal object GaugeScale {
 
     /** Use whole numbers normally; add only the precision necessary for small
      *  intervals or fractional endpoints. Formatting never changes geometry. */
-    fun labelPrecision(minimum: Double, maximum: Double, labels: Int): Int {
-        val step = if (minimum < 0.0 && maximum > 0.0)
+    fun labelPrecision(minimum: Double, maximum: Double, labels: Int, centerZero: Boolean = true): Int {
+        val step = if (centerZero && minimum < 0.0 && maximum > 0.0)
             minOf(-minimum, maximum) / ((labels - 1) / 2.0)
         else (maximum - minimum) / (labels - 1)
         var precision = 0
@@ -93,18 +93,18 @@ internal object GaugeScale {
             valueAt((position.toDouble() - minimum) / (maximum - minimum), minimum.toDouble(), maximum.toDouble()).toFloat()
         else position
 
-    fun fraction(value: Double, minimum: Double, maximum: Double): Double {
+    fun fraction(value: Double, minimum: Double, maximum: Double, centerZero: Boolean = true): Double {
         require(minimum.isFinite() && maximum.isFinite() && minimum < maximum && value.isFinite())
         val v = value.coerceIn(minimum, maximum)
-        return if (minimum < 0 && maximum > 0) {
+        return if (centerZero && minimum < 0 && maximum > 0) {
             if (v <= 0) 0.5 * (v - minimum) / -minimum else 0.5 + 0.5 * v / maximum
         } else (v - minimum) / (maximum - minimum)
     }
 
-    fun valueAt(fraction: Double, minimum: Double, maximum: Double): Double {
+    fun valueAt(fraction: Double, minimum: Double, maximum: Double, centerZero: Boolean = true): Double {
         require(minimum.isFinite() && maximum.isFinite() && minimum < maximum && fraction.isFinite())
         val f = fraction.coerceIn(0.0, 1.0)
-        return if (minimum < 0 && maximum > 0) {
+        return if (centerZero && minimum < 0 && maximum > 0) {
             if (f <= 0.5) minimum * (1 - 2 * f) else maximum * (2 * f - 1)
         } else minimum + (maximum - minimum) * f
     }

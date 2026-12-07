@@ -22,7 +22,7 @@ class BackgroundPerformancePoller(
 
     fun isActive(): Boolean = active
 
-    fun start() {
+    fun start(reason: String) {
         if (active || startup != null || !PerformancePollingOwnership.shouldPollDashboardOne()) return
         startup = scope.launch {
             try {
@@ -45,7 +45,7 @@ class BackgroundPerformancePoller(
                 refresher = polling
                 active = true
                 polling.makeExecutors(torque)
-                DiagnosticLog.event("BACKGROUND_PERFORMANCE_START", "dashboard=1 pids=${polling.data.values.count { it.pid != null }}")
+                DiagnosticLog.event("BACKGROUND_PERFORMANCE_START", "reason=$reason dashboard=1 pids=${polling.data.values.count { it.pid != null }}")
             } catch (e: Exception) {
                 refresher?.stopExecutors()
                 refresher = null
@@ -57,10 +57,10 @@ class BackgroundPerformancePoller(
         }
     }
 
-    fun stop() {
+    fun stop(reason: String) {
         startup?.cancel()
         startup = null
-        if (active) DiagnosticLog.event("BACKGROUND_PERFORMANCE_STOP")
+        if (active || startup != null) DiagnosticLog.event("BACKGROUND_PERFORMANCE_STOP", "reason=$reason")
         active = false
         refresher?.stopExecutors()
         refresher = null

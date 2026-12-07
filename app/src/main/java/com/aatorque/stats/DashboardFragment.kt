@@ -289,6 +289,7 @@ open class DashboardFragment : AlbumArt() {
     private var aplBufferHeading: TextView? = null
     private var expiredBar: DiagnosticBar? = null
     private var suspectBar: DiagnosticBar? = null
+    private var cachedBar: DiagnosticBar? = null
     private var diagnosticConnection: TextView? = null
     private var diagnosticStream: TextView? = null
 
@@ -435,6 +436,7 @@ open class DashboardFragment : AlbumArt() {
             diagnosticsValueViews.forEachIndexed { index, view -> view.text = values[index] }
             expiredBar?.update(expiredPercent, Color.rgb(255, 204, 80))
             suspectBar?.update(suspectPercent, Color.rgb(232, 92, 92))
+            cachedBar?.update(percent(quality.stale, total), Color.rgb(141, 188, 232))
             diagnosticConnection?.apply {
                 text = "ECU: " + currentConnectionStatus.name
                 setTextColor(if (currentConnectionStatus == ConnectStatus.CONNECTED) Color.rgb(83, 220, 143) else Color.rgb(255, 204, 80))
@@ -1403,6 +1405,7 @@ open class DashboardFragment : AlbumArt() {
         aplBufferHeading = null
         expiredBar = null
         suspectBar = null
+        cachedBar = null
         diagnosticConnection = null
         diagnosticStream = null
         quickHandler.removeCallbacks(quickTimeout)
@@ -1424,6 +1427,7 @@ open class DashboardFragment : AlbumArt() {
         aplBufferHeading = null
         expiredBar = null
         suspectBar = null
+        cachedBar = null
         diagnosticConnection = null
         diagnosticStream = null
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -1874,7 +1878,7 @@ open class DashboardFragment : AlbumArt() {
                 }
                 expiredBar = qualityRow("Expired Data")
                 suspectBar = qualityRow("Suspect Data")
-                qualityRow("Cached Data")
+                cachedBar = qualityRow("Cached Data")
                 diagnosticsValueViews = valueViews
                 diagnosticStream = TextView(context).apply {
                     textSize = 15f

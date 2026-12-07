@@ -35,7 +35,6 @@ class BackgroundFuelService : Service() {
         val generation = recoveryGeneration
         val api = torque.torqueService ?: run { recoveryBusy.set(false); return }
         DiagnosticLog.event("PID_RECOVERY_ATTEMPT", "attempt=$attempt missing=${missing.joinToString(";")} method=standard_refresh")
-        if (PerformancePollingOwnership.shouldPollDashboardOne()) { performance.stop(); performance.start() }
         recoveryWorker.execute {
             try {
                 if (generation != recoveryGeneration || !api.isConnectedToECU) return@execute
@@ -85,7 +84,7 @@ class BackgroundFuelService : Service() {
         if (listOf("Fuel-Tracker.json", "Fuel-Up-History.csv").any { PublicDocuments.fuelAccessError(this, it) != null }) return
         FuelMonitor.backgroundOpen(this, torque)
         fuelOpened = true
-        PerformancePollingOwnership.registerBackgroundStop { performance.stop() }
+        PerformancePollingOwnership.registerBackgroundStop { performance.stop("foreground_dashboard_one") }
     }
     private val check = object : Runnable {
         override fun run() {
@@ -109,8 +108,8 @@ class BackgroundFuelService : Service() {
                 lastEngineDiagnostic = engineDiagnostic
             }
             apl.update(state == "ECU_CONNECTED")
-            if (fuelOpened && state == "ECU_CONNECTED" && PerformancePollingOwnership.shouldPollDashboardOne()) performance.start()
-            else performance.stop()
+            if (fuelOpened && state == "ECU_CONNECTED" && PerformancePollingOwnership.shouldPollDashboardOne()) performance.start("ecu_connected_background_owner")
+            else performance.stop(if (!fuelOpened) "fuel_not_open" else if (state != "ECU_CONNECTED") "ecu_not_connected" else "foreground_dashboard_one")
             if (performance.isActive()) requiredGaugePids = performance.requiredPids()
             if (fuelOpened && requiredGaugePids.isNotEmpty()) {
                 val engine = EngineState.state(now)
@@ -190,7 +189,7 @@ class BackgroundFuelService : Service() {
         EngineState.connection(false)
         apl.close()
         if (fuelOpened) PerformancePollingOwnership.unregisterBackgroundStop()
-        performance.stop()
+        performance.stop("service_destroyed")
         performanceScope.cancel()
         if (fuelOpened) FuelMonitor.backgroundClosed()
         torque.onDestroy(this)
