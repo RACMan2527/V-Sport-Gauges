@@ -7,7 +7,7 @@ internal object SpeedLimitRoads {
     data class Point(val lat: Double, val lon: Double)
     data class Road(val id: Long, val points: List<Point>, val limit: String?,
         val forward: String?, val backward: String?, val conditional: Boolean, val oneWay: String?, val layer: Int = 0, val bridge: Boolean = false, val tunnel: Boolean = false)
-    data class Match(val id: Long, val mph: Double?)
+    data class Match(val id: Long, val mph: Double?, val snapped: Point? = null, val heading: Double? = null)
     private const val METRES = 111195.0
     fun distance(a: Point, b: Point): Double =
         hypot((a.lat-b.lat)*METRES, (a.lon-b.lon)*METRES*cos(Math.toRadians((a.lat+b.lat)/2)))
@@ -20,7 +20,7 @@ internal object SpeedLimitRoads {
     }
     fun match(point: Point, accuracy: Double, bearing: Double?, roads: List<Road>, previousId: Long? = null): Match? {
         if (!accuracy.isFinite() || accuracy > 20 || accuracy < 0) return null
-        data class Candidate(val id: Long, val distance: Double, val score: Double, val mph: Double?)
+        data class Candidate(val id: Long, val distance: Double, val score: Double, val mph: Double?, val snapped: Point, val heading: Double)
         val candidates = mutableListOf<Candidate>()
         val previous = roads.firstOrNull { it.id == previousId }
         val lonScale = METRES * cos(Math.toRadians(point.lat))
@@ -58,7 +58,8 @@ internal object SpeedLimitRoads {
                     (road.layer != previous.layer || road.bridge != previous.bridge || road.tunnel != previous.tunnel)
                 val score=d+(angle?.let { min(it,180-it)/5 } ?: 0.0) -
                     (if (connected) 3.0 else 0.0) + (if (layerConflict) 3.0 else 0.0)
-                val c=Candidate(road.id,d,score,limit)
+                val c=Candidate(road.id,d,score,limit, Point(point.lat+(ay+t*dy)/METRES,
+                    point.lon+(ax+t*dx)/lonScale), heading)
                 if (best==null || c.score<best.score) best=c
             }
             best?.let { candidates.add(it) }
@@ -67,6 +68,6 @@ internal object SpeedLimitRoads {
         val first=sorted.firstOrNull() ?: return null
         // Nearby alternatives with different or unknown limits make the result unsafe.
         if (sorted.drop(1).any { it.score-first.score < max(5.0,accuracy/2) && it.mph!=first.mph }) return null
-        return Match(first.id,first.mph)
+        return Match(first.id,first.mph,first.snapped,first.heading)
     }
 }

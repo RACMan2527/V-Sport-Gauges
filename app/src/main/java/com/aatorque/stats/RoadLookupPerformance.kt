@@ -11,17 +11,19 @@ internal class RoadLookupPerformance {
     private var lookups = 0L
     private var official = 0L
     private var fallback = 0L
+    private val comparisons = linkedMapOf<String, Long>()
     private var retrieval = 0L
     private var decode = 0L
     private var matching = 0L
     private var maximum = 0L
     private var candidates = 0L
     fun reset(now: Long) {
-        histogram.fill(0); reasons.clear(); lastReport = now
+        histogram.fill(0); reasons.clear(); comparisons.clear(); lastReport = now
         lookups = 0; official = 0; fallback = 0; retrieval = 0
         decode = 0; matching = 0; maximum = 0; candidates = 0
     }
-    fun record(result: OfficialRoadMatcher.Result?, osmMatched: Boolean) {
+    fun record(result: OfficialRoadMatcher.Result?, osmMatched: Boolean, comparison: String) {
+        comparisons[comparison] = (comparisons[comparison] ?: 0L) + 1L
         if (osmMatched) fallback++
         if (result == null) return
         reasons[result.reason] = (reasons[result.reason] ?: 0L) + 1L
@@ -52,6 +54,7 @@ internal class RoadLookupPerformance {
                 "avgRetrievalMs=${ms(retrieval/denominator)} p95UpperMs=$p95 maxRetrievalMs=${ms(maximum)} " +
                 "avgDecodeMs=${ms(decode/denominator)} avgMatchMs=${ms(matching/denominator)} " +
                 "avgCandidates=${String.format(Locale.US, "%.2f", candidates.toDouble()/denominator)} " +
-                "reasons=${reasons.entries.joinToString(",") { "${it.key}:${it.value}" }}")
+                "reasons=${reasons.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
+                "comparisons=${comparisons.entries.joinToString(",") { "${it.key}:${it.value}" }}")
     }
 }

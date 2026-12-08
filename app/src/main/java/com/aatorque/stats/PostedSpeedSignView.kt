@@ -18,20 +18,23 @@ class PostedSpeedSignView @JvmOverloads constructor(
     private var limit: Int? = null
     private var dataUnavailable = false
     private var fallback = false
+    private var disagreement = false
 
     init { contentDescription = "Posted speed limit unavailable" }
 
-    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false) {
+    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false, sourcesDisagree: Boolean = false) {
         val warning = mph == null && unavailable
-        val blue = mph != null && osmFallback
-        if (limit == mph && dataUnavailable == warning && fallback == blue) return
+        val amber = mph != null && sourcesDisagree
+        val blue = mph != null && osmFallback && !amber
+        if (limit == mph && dataUnavailable == warning && fallback == blue && disagreement == amber) return
         limit = mph
         dataUnavailable = warning
         fallback = blue
+        disagreement = amber
         contentDescription = when {
             warning -> "Road speed limit data unavailable"
             mph == null -> "Posted speed limit unknown"
-            else -> "Posted speed limit $mph miles per hour, " + if (fallback) "OSM fallback" else "official state data"
+            else -> "Posted speed limit $mph miles per hour, " + if (disagreement) "sources disagree, lower limit selected" else if (fallback) "OSM only" else "official state data"
         }
         invalidate()
     }
@@ -48,7 +51,11 @@ class PostedSpeedSignView @JvmOverloads constructor(
         canvas.drawRoundRect(rect, w * .10f, w * .10f, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = w * .035f
-        paint.color = if (fallback) Color.rgb(141, 188, 232) else Color.BLACK
+        paint.color = when {
+            disagreement -> Color.rgb(229, 163, 40)
+            fallback -> Color.rgb(141, 188, 232)
+            else -> Color.BLACK
+        }
         rect.set(edge, edge, w - edge, h - edge)
         canvas.drawRoundRect(rect, w * .06f, w * .06f, paint)
         paint.style = Paint.Style.FILL
