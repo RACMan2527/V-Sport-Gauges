@@ -22,6 +22,48 @@ internal object RoadDataManager {
         PennsylvaniaRoadProvider.source to PennsylvaniaRoadProvider::normalizeSpeed)
     private val worker = Executors.newSingleThreadExecutor()
     private val requestLock = Any()
+    private val marylandTestMutable = kotlinx.coroutines.flow.MutableStateFlow("Not tested")
+    val marylandTest: kotlinx.coroutines.flow.StateFlow<String> = marylandTestMutable
+    private var marylandTesting = false
+
+    /** Manual preflight shares the acquisition worker; it cannot publish a road database. */
+    fun testMaryland() {
+        val context = app ?: return
+        synchronized(requestLock) {
+            if (marylandTesting) return
+            marylandTesting = true
+            marylandTestMutable.value = "Queued"
+        }
+        worker.execute {
+            val started = SystemClock.elapsedRealtime()
+            try {
+                check(online(context)) { "Validated internet required" }
+                marylandTestMutable.value = "Testing official Maryland source"
+                val point = SpeedLimitRoads.Point(38.333119, -75.093288)
+                val result = ArcGisRoadDownloader(context).testSource(MarylandRoadProvider.source,
+                    point, MarylandRoadProvider::normalizeSpeed)
+                val mph = result.match?.mph?.toInt()
+                val id = result.match?.id?.ushr(32)
+                val elapsed = SystemClock.elapsedRealtime() - started
+                marylandTestMutable.value = "Statewide posted records: ${result.count}\n" +
+                    "Reference: 38.333119, -75.093288\n" +
+                    "Nearby records: ${result.records} · Geometry parts: ${result.parts}\n" +
+                    "Missing geometry: ${result.missingGeometry}\n" +
+                    "Reference limit: ${mph?.let { "$it mph" } ?: "No unique match"}\n" +
+                    "Record ID: ${id ?: "—"} · ${elapsed / 1000}s\nNo database downloaded or activated"
+                DiagnosticLog.event("ROAD_DATABASE_SOURCE_TEST_END",
+                    "state=MD ok=true count=${result.count} candidates=${result.records} parts=${result.parts} " +
+                        "missingGeometry=${result.missingGeometry} lat=${point.lat} lon=${point.lon} " +
+                        "postedMph=${mph ?: "-"} recordId=${id ?: "-"} elapsedMs=$elapsed")
+            } catch (e: Exception) {
+                marylandTestMutable.value = "Test failed: ${e.message ?: e.javaClass.simpleName}"
+                DiagnosticLog.event("ROAD_DATABASE_SOURCE_TEST_END",
+                    "state=MD ok=false elapsedMs=${SystemClock.elapsedRealtime()-started} error=${e.javaClass.simpleName} detail=${e.message}")
+            } finally {
+                synchronized(requestLock) { marylandTesting = false }
+            }
+        }
+    }
     private var running = false
     private var pending = false
     private val pendingManual = mutableSetOf<String>()

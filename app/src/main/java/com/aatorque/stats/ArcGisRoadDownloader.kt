@@ -160,6 +160,80 @@ internal class ArcGisRoadDownloader(context: Context) {
         return Result(fetched, parts, skipped, missingGeometry)
     }
 
+    data class SourceTest(val count: Int, val records: Int, val parts: Int,
+        val missingGeometry: Int, val match: SpeedLimitRoads.Match?)
+
+    /** Bounded read-only preflight. No archive, no settings changes, no live GPS injection. */
+    fun testSource(source: Source, point: SpeedLimitRoads.Point,
+                   normalizeSpeed: (String?) -> Int?, stillNeeded: () -> Boolean = { true }): SourceTest {
+        val count = query(source, mapOf("f" to "json", "where" to source.where,
+            "returnCountOnly" to "true"), stillNeeded) { reader ->
+            var count = -1
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "count" -> count = reader.nextInt()
+                    "error" -> throw IOException("ArcGIS preflight count query returned an error")
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            require(count in 1..MAX_RECORDS) { "Invalid preflight count: $count" }
+            count
+        }
+        DiagnosticLog.event("ROAD_DATABASE_SOURCE_TEST_COUNT", "state=${source.state} count=$count")
+        val spatial = mapOf("geometry" to "${point.lon},${point.lat}",
+            "geometryType" to "esriGeometryPoint", "inSR" to "4326",
+            "spatialRel" to "esriSpatialRelIntersects", "distance" to "25",
+            "units" to "esriSRUnit_Meter")
+        val ids = query(source, mapOf("f" to "json", "where" to source.where,
+            "returnIdsOnly" to "true") + spatial, stillNeeded) { reader ->
+            val ids = ArrayList<Long>()
+            var seen = false
+            var fieldMatches = false
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "error" -> throw IOException("ArcGIS preflight spatial query returned an error")
+                    "objectIdFieldName" -> fieldMatches = reader.nextString().equals(source.idField, true)
+                    "exceededTransferLimit" -> check(!reader.nextBoolean()) { "Truncated preflight IDs" }
+                    "objectIds" -> {
+                        check(!seen) { "Duplicate preflight ID array" }
+                        seen = true
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            check(ids.size < 64) { "Too many preflight candidates" }
+                            ids.add(reader.nextLong().also { require(it >= 0) })
+                        }
+                        reader.endArray()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            check(seen && fieldMatches && ids.distinct().size == ids.size) { "Invalid preflight IDs" }
+            ids.sorted().toLongArray()
+        }
+        val roads = ArrayList<SpeedLimitRoads.Road>()
+        var missing = 0
+        var bytes = 0L
+        if (ids.isNotEmpty()) readBatch(source, ids, stillNeeded) { feature ->
+            val mph = normalizeSpeed(feature.speed)
+            if (feature.paths.isEmpty()) missing++
+            feature.paths.forEachIndexed { part, path ->
+                bytes += path.bytes.size
+                check(bytes <= 4L * 1024 * 1024 && roads.size < 512) { "Preflight geometry bound exceeded" }
+                val id = (feature.id shl 32) or (part.toLong() and 0xffffffffL)
+                roads.add(SpeedLimitRoads.Road(id, RoadGeometry.decode(path.bytes),
+                    mph?.let { "$it mph" }, null, null, false, null))
+            }
+            DiagnosticLog.event("ROAD_DATABASE_SOURCE_TEST_RECORD",
+                "state=${source.state} recordId=${feature.id} mph=${mph ?: "-"} direction=${feature.direction ?: "-"} parts=${feature.paths.size}")
+        }
+        return SourceTest(count, ids.size, roads.size, missing,
+            SpeedLimitRoads.match(point, 5.0, null, roads))
+    }
+
     private fun readBatch(source: Source, batch: LongArray, stillNeeded: () -> Boolean,
                           consume: (Feature) -> Unit) {
         val fields = listOfNotNull(source.idField, source.speedField, source.directionField, source.updateField)
