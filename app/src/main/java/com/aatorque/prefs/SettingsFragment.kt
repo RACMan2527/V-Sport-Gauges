@@ -18,7 +18,6 @@ import com.aatorque.stats.AndroidAutoDisplayController
 import com.aatorque.stats.NotiService
 import com.aatorque.stats.TorqueRefresher
 import com.aatorque.stats.R
-import com.aatorque.stats.RoadDataStorage
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -266,25 +265,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
     override fun onResume() {
         super.onResume()
         if (::pollingIntervalPref.isInitialized) syncPollingIntervalFromStorage()
-        val roadAccess = findPreference<Preference>("roadStorageAccess") ?: return
-        val context = requireContext().applicationContext
-        roadAccess.isVisible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        roadAccess.summary = if (RoadDataStorage.hasAccess()) "Granted" else "Allow direct access to persistent road databases"
-        roadAccess.setOnPreferenceClickListener {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        android.net.Uri.parse("package:" + context.packageName)))
-                } catch (e: android.content.ActivityNotFoundException) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                }
-            }
-            true
-        }
-        if (RoadDataStorage.hasAccess()) lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { RoadDataStorage.directory(context) }
-                .onFailure { Timber.w(it, "Road Data directory unavailable") }
-        }
+
     }
 
     fun syncPollingIntervalFromStorage() {

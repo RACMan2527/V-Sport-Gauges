@@ -1,0 +1,108 @@
+package com.aatorque.prefs
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.preference.CheckBoxPreference
+import androidx.preference.ListPreference
+import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
+import com.aatorque.stats.RoadDataSettings
+import com.aatorque.stats.RoadDataStatus
+import com.aatorque.stats.RoadDataStorage
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+class RoadDataSettingsFragment : PreferenceFragmentCompat() {
+    private lateinit var storage: Preference
+    private lateinit var status: Preference
+    private lateinit var update: Preference
+
+    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        val context = requireContext()
+        preferenceScreen = preferenceManager.createPreferenceScreen(context)
+        fun add(titleText: String, detail: String = "") = Preference(context).apply {
+            title = titleText; summary = detail; isPersistent = false
+            preferenceScreen.addPreference(this)
+        }
+        storage = add("Road database storage access")
+        storage.setOnPreferenceClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + context.packageName)))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            }
+            true
+        }
+        preferenceScreen.addPreference(CheckBoxPreference(context).apply {
+            title = "Delaware (DelDOT)"
+            isPersistent = false
+            isChecked = RoadDataSettings.enabled(context, "DE")
+            setOnPreferenceChangeListener { _, value ->
+                RoadDataSettings.setEnabled(context, "DE", value as Boolean)
+                true
+            }
+        })
+        add("Pennsylvania (PennDOT)", "Coming in a later implementation step").isEnabled = false
+        preferenceScreen.addPreference(CheckBoxPreference(context).apply {
+            title = "Automatic updates"; isPersistent = false
+            isChecked = RoadDataSettings.auto(context)
+            setOnPreferenceChangeListener { _, value ->
+                RoadDataSettings.setAuto(context, value as Boolean); true
+            }
+        })
+        preferenceScreen.addPreference(ListPreference(context).apply {
+            title = "Update interval"; isPersistent = false
+            entries = arrayOf("1 day", "3 days", "7 days", "14 days", "30 days")
+            entryValues = arrayOf("1", "3", "7", "14", "30")
+            value = RoadDataSettings.intervalDays(context).toString()
+            summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            setOnPreferenceChangeListener { _, newValue ->
+                RoadDataSettings.setIntervalDays(context, (newValue as String).toInt()); true
+            }
+        })
+        status = add("Delaware database")
+        update = add("Update now", "Acquisition will be enabled in the next implementation step")
+        update.isEnabled = false
+    }
+
+    override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RoadDataStatus.states.collect { render(it) }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        storage.summary = if (RoadDataStorage.hasAccess()) "Granted" else "Required for official databases"
+        render(RoadDataStatus.current())
+    }
+
+    private fun render(state: RoadDataStatus.State) {
+        fun date(ms: Long) = if (ms > 0) DateFormat.getDateTimeInstance().format(Date(ms)) else "—"
+        fun size(bytes: Long) = if (bytes < 0) "—" else String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+        status.summary = buildString {
+            append(state.phase)
+            if (state.total > 0) append(" · ${state.fetched}/${state.total} records")
+            append("\nDatabase: ${size(state.bytes)} · Free: ${size(state.availableBytes)}")
+            append("\nLast checked: ${date(state.checked)}")
+            append("\nLast downloaded: ${date(state.downloaded)}")
+            append("\nLast content change: ${date(state.changed)}")
+            if (state.elapsedMs > 0) append("\nElapsed: ${state.elapsedMs / 1000}s")
+            state.error?.let { append("\n").append(it) }
+        }
+    }
+}

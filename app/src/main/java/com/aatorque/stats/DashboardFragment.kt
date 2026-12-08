@@ -101,8 +101,9 @@ open class DashboardFragment : AlbumArt() {
         val connected = currentConnectionStatus == ConnectStatus.CONNECTED
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
+        val roadStatus = RoadDataStatus.indicator(now)
         val icon = HeaderStatus.select(broken && !stopped,
-            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()), batteryWaiting)
+            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()), batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE)
         if (icon == HeaderStatus.Icon.BATTERY) {
             if (previewBattery != null) previewBattery.displayed(now) else HeaderStatus.batteryDisplayed(now)
         }
@@ -118,6 +119,7 @@ open class DashboardFragment : AlbumArt() {
                 HeaderStatus.Icon.ENGINE_OFF, HeaderStatus.Icon.ENGINE_UNKNOWN -> image.setImageResource(R.drawable.engine_status)
                 HeaderStatus.Icon.BATTERY -> image.setImageResource(R.drawable.battery_status)
                 HeaderStatus.Icon.APL -> image.setImageResource(R.drawable.apl_indicator)
+                HeaderStatus.Icon.ROAD_DATABASE -> image.setImageResource(R.drawable.road_database_status)
                 HeaderStatus.Icon.NONE -> image.setImageDrawable(null)
             }
             image.contentDescription = when (icon) {
@@ -127,10 +129,19 @@ open class DashboardFragment : AlbumArt() {
                 else -> null
             }
         }
-        image.alpha = if (icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY) {
+        image.alpha = if (icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY ||
+            (icon == HeaderStatus.Icon.ROAD_DATABASE && roadStatus == RoadDataStatus.Indicator.ACTIVE)) {
             HeaderStatus.pulseAlpha(now)
         } else 1f
-        if (icon == HeaderStatus.Icon.BATTERY) {
+        if (icon == HeaderStatus.Icon.ROAD_DATABASE) {
+            image.setColorFilter(when (roadStatus) {
+                RoadDataStatus.Indicator.ACTIVE -> Color.rgb(141, 188, 232)
+                RoadDataStatus.Indicator.SUCCESS -> Color.GREEN
+                RoadDataStatus.Indicator.FAILURE -> Color.RED
+                RoadDataStatus.Indicator.NONE -> Color.GRAY
+            })
+            image.contentDescription = "Road database: " + roadStatus.name
+        } else if (icon == HeaderStatus.Icon.BATTERY) {
             val discharge = HeaderStatus.discharge(BatteryStats.qualifiedDischargeRate(requireContext()))
             image.setColorFilter(when (discharge) {
                 HeaderStatus.Discharge.ON_TARGET -> Color.GREEN

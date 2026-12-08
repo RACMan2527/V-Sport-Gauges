@@ -52,7 +52,7 @@ internal class StartupBatterySession {
 
 /** Exactly one icon in the existing header slot. */
 object HeaderStatus {
-    enum class Icon { NONE, BROKEN_LINK, BATTERY, ENGINE_OFF, ENGINE_UNKNOWN, APL }
+    enum class Icon { NONE, BROKEN_LINK, BATTERY, ENGINE_OFF, ENGINE_UNKNOWN, APL, ROAD_DATABASE }
     enum class Discharge { UNKNOWN, ON_TARGET, OVER_TARGET }
     const val DISCHARGE_TARGET = 0.50
 
@@ -77,7 +77,8 @@ object HeaderStatus {
     }
 
     fun select(broken: Boolean, engine: EngineState.State, aplEnabled: Boolean,
-               batteryWaiting: Boolean = false): Icon = when {
+               batteryWaiting: Boolean = false, roadDatabaseActive: Boolean = false): Icon = when {
+        roadDatabaseActive -> Icon.ROAD_DATABASE
         broken -> Icon.BROKEN_LINK
         batteryWaiting -> Icon.BATTERY
         engine == EngineState.State.OFF -> Icon.ENGINE_OFF

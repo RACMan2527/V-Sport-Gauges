@@ -98,13 +98,12 @@
             android:persistent="false" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="Road Data">
-        <Preference
-            android:key="roadStorageAccess"
-            android:title="Road database storage access"
-            android:summary="Allow direct access to persistent road databases"
-            android:persistent="false" />
-    </PreferenceCategory>
+    <Preference
+        android:key="roadData"
+        android:title="Road Data"
+        android:summary="Official state speed-limit databases and storage"
+        android:fragment="com.aatorque.prefs.RoadDataSettingsFragment"
+        android:persistent="false" />
 
     <PreferenceCategory android:title="Development / testing">
         <CheckBoxPreference
