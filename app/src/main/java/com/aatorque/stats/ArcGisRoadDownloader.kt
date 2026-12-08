@@ -58,6 +58,7 @@ internal class ArcGisRoadDownloader(context: Context) {
         private const val MAX_FEATURE_POINTS = 100_000
         private const val MIN_FREE_BYTES = 1024L * 1024 * 1024
         private const val COORD_SCALE = 1_000_000.0
+        private const val GEOMETRY_RECHECK_BATCH_SIZE = 50
         private val REQUEST_RETRY_DELAYS_MS = longArrayOf(1000, 3000, 10000)
     }
 
@@ -76,6 +77,9 @@ internal class ArcGisRoadDownloader(context: Context) {
         var fetched = 0
         var skipped = 0
         var missingGeometry = 0
+        var geometryRechecks = 0
+        var geometryRecheckRequests = 0
+        var geometryRecovered = 0
         var lastProgressLog = SystemClock.elapsedRealtime()
         progress(Progress(0, ids.size, 0, 0))
         val parts = store.replace(source.state) { writer ->
@@ -98,10 +102,17 @@ internal class ArcGisRoadDownloader(context: Context) {
                     else if (feature.paths.isEmpty()) missing.add(feature)
                     else consume(feature, mph)
                 }
-                for (original in missing) {
-                    // A single-record query distinguishes a batch omission from a source record
-                    // with no usable geometry. All ID, response and coordinate checks still apply.
-                    readBatch(source, longArrayOf(original.id), stillNeeded) { feature ->
+                // Re-request only missing geometries in smaller groups, independently of
+                // the original batch. readBatch checks every ID, duplicate, count and CRS.
+                // Keep at most one original batch of empty features in memory.
+                for (group in missing.chunked(minOf(source.batchSize, GEOMETRY_RECHECK_BATCH_SIZE))) {
+                    val originals = group.associateBy { it.id }
+                    val retryIds = originals.keys.sorted().toLongArray()
+                    check(retryIds.size == group.size) { "Duplicate missing geometry ID" }
+                    geometryRechecks += retryIds.size
+                    geometryRecheckRequests++
+                    readBatch(source, retryIds, stillNeeded) { feature ->
+                        val original = originals.getValue(feature.id)
                         val mph = normalizeSpeed(feature.speed)
                         check(feature.speed == original.speed && feature.direction == original.direction) {
                             "ArcGIS attributes changed during geometry retry: id=${feature.id}"
@@ -111,13 +122,14 @@ internal class ArcGisRoadDownloader(context: Context) {
                             missingGeometry++
                             skipped++
                             DiagnosticLog.event("ROAD_DATABASE_GEOMETRY_MISSING",
-                                "state=${source.state} objectId=${feature.id} mph=$mph direction=${feature.direction ?: "-"} confirmed=true")
+                                "state=${source.state} objectId=${feature.id} mph=$mph direction=${feature.direction ?: "-"} confirmed=true recheck=batch")
                             // Fail safe on widespread omission rather than publishing a depleted archive.
                             check(missingGeometry <= maxOf(1, ids.size / 100)) {
                                 "Too many records without road geometry: $missingGeometry/${ids.size}"
                             }
                         } else {
                             consume(feature, mph)
+                            geometryRecovered++
                             DiagnosticLog.event("ROAD_DATABASE_GEOMETRY_RECOVERED",
                                 "state=${source.state} objectId=${feature.id}")
                         }
@@ -129,16 +141,17 @@ internal class ArcGisRoadDownloader(context: Context) {
                 if (now - lastProgressLog >= 30_000L || fetched == ids.size) {
                     lastProgressLog = now
                     DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_PROGRESS",
-                        "state=${source.state} fetched=$fetched total=${ids.size} parts=${writer.count} skipped=$skipped missingGeometry=$missingGeometry")
+                        "state=${source.state} fetched=$fetched total=${ids.size} parts=${writer.count} skipped=$skipped missingGeometry=$missingGeometry rechecked=$geometryRechecks recheckRequests=$geometryRecheckRequests recovered=$geometryRecovered")
                 }
             }
             // Detect additions/deletions during transfer; this does not guarantee a transactional
             // snapshot of edits to existing IDs on servers without historicMoment support.
+            check(geometryRechecks == missingGeometry + geometryRecovered) { "Incomplete geometry recheck accounting" }
             check(ids.contentEquals(snapshot(source, stillNeeded, phase, finalCheck = true))) { "ArcGIS object IDs changed during download" }
             checkActive(stillNeeded)
             transferComplete()
         }
-        DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD", "state=${source.state} records=$fetched parts=$parts skipped=$skipped missingGeometry=$missingGeometry")
+        DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD", "state=${source.state} records=$fetched parts=$parts skipped=$skipped missingGeometry=$missingGeometry rechecked=$geometryRechecks recheckRequests=$geometryRecheckRequests recovered=$geometryRecovered")
         return Result(fetched, parts, skipped, missingGeometry)
     }
 
