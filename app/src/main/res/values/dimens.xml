@@ -3,4 +3,5 @@
     <dimen name="progress_bar_height_material_car">16dp</dimen>
     <dimen name="tick_padding">1</dimen>
     <dimen name="zero">0</dimen>
+    <dimen name="header_status_icon_size">36dp</dimen>
 </resources>
