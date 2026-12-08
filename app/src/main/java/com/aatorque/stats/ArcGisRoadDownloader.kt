@@ -11,6 +11,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.SocketTimeoutException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.UnknownHostException
 import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 import kotlin.math.roundToInt
@@ -54,6 +58,7 @@ internal class ArcGisRoadDownloader(context: Context) {
         private const val MAX_FEATURE_POINTS = 100_000
         private const val MIN_FREE_BYTES = 1024L * 1024 * 1024
         private const val COORD_SCALE = 1_000_000.0
+        private val REQUEST_RETRY_DELAYS_MS = longArrayOf(1000, 3000, 10000)
     }
 
     /** Null from normalizeSpeed means an explicitly unposted/invalid limit, not a default speed.
@@ -62,10 +67,12 @@ internal class ArcGisRoadDownloader(context: Context) {
     fun download(source: Source, normalizeSpeed: (String?) -> Int?,
                  stillNeeded: () -> Boolean = { true },
                  progress: (Progress) -> Unit = {},
-                 transferComplete: () -> Unit = {}): Result {
+                 transferComplete: () -> Unit = {},
+                 phase: (String) -> Unit = {}): Result {
         checkActive(stillNeeded)
         check(RoadDataStorage.availableBytes(app) >= MIN_FREE_BYTES) { "Insufficient road database storage" }
-        val ids = snapshot(source, stillNeeded)
+        val ids = snapshot(source, stillNeeded, phase, finalCheck = false)
+        phase("Downloading")
         var fetched = 0
         var skipped = 0
         var missingGeometry = 0
@@ -127,7 +134,7 @@ internal class ArcGisRoadDownloader(context: Context) {
             }
             // Detect additions/deletions during transfer; this does not guarantee a transactional
             // snapshot of edits to existing IDs on servers without historicMoment support.
-            check(ids.contentEquals(snapshot(source, stillNeeded))) { "ArcGIS object IDs changed during download" }
+            check(ids.contentEquals(snapshot(source, stillNeeded, phase, finalCheck = true))) { "ArcGIS object IDs changed during download" }
             checkActive(stillNeeded)
             transferComplete()
         }
@@ -175,7 +182,11 @@ internal class ArcGisRoadDownloader(context: Context) {
         }
     }
 
-    private fun snapshot(source: Source, stillNeeded: () -> Boolean): LongArray {
+    private fun snapshot(source: Source, stillNeeded: () -> Boolean,
+                         phase: (String) -> Unit, finalCheck: Boolean): LongArray {
+        val stage = if (finalCheck) "final" else "initial"
+        phase(if (finalCheck) "Verifying record count" else "Retrieving record count")
+        val countStarted = SystemClock.elapsedRealtime()
         val count = query(source, mapOf("f" to "json", "where" to source.where,
             "returnCountOnly" to "true"), stillNeeded) { reader ->
             var count = -1
@@ -191,6 +202,10 @@ internal class ArcGisRoadDownloader(context: Context) {
             require(count in 1..MAX_RECORDS) { "Invalid or unsupported ArcGIS record count" }
             count
         }
+        DiagnosticLog.event("ROAD_DATABASE_SNAPSHOT_PHASE",
+            "state=${source.state} stage=$stage phase=count count=$count elapsedMs=${SystemClock.elapsedRealtime()-countStarted}")
+        phase(if (finalCheck) "Verifying road IDs" else "Retrieving road IDs")
+        val idsStarted = SystemClock.elapsedRealtime()
         val ids = LongArray(count)
         query(source, mapOf("f" to "json", "where" to source.where,
             "returnIdsOnly" to "true"), stillNeeded) { reader ->
@@ -219,6 +234,8 @@ internal class ArcGisRoadDownloader(context: Context) {
         }
         ids.sort()
         for (i in 1 until ids.size) check(ids[i] > ids[i - 1]) { "Duplicate ArcGIS object ID" }
+        DiagnosticLog.event("ROAD_DATABASE_SNAPSHOT_PHASE",
+            "state=${source.state} stage=$stage phase=ids count=${ids.size} elapsedMs=${SystemClock.elapsedRealtime()-idsStarted}")
         return ids
     }
 
@@ -349,17 +366,11 @@ internal class ArcGisRoadDownloader(context: Context) {
         val args = parameters.entries.joinToString("&") {
             URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8")
         }
-        val connection = URL(source.queryUrl + "?" + args).openConnection() as HttpURLConnection
+        val requestUrl = URL(source.queryUrl + "?" + args)
+        // Retry only before parsing starts: batch parsing inserts into the staging database.
+        // Retrying a partly consumed body without rolling back its writes would duplicate records.
+        val connection = openResponse(source, requestUrl, parameters, stillNeeded)
         try {
-            connection.requestMethod = "GET"
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Accept-Encoding", "gzip")
-            connection.setRequestProperty("User-Agent", "V-Sport Gauges (RACMan2527/V-Sport-Gauges)")
-            val status = connection.responseCode
-            if (status != 200) throw IOException("ArcGIS HTTP $status")
             connection.inputStream.use { raw ->
                 val decoded = when (connection.getHeaderField("Content-Encoding")?.trim()?.lowercase()) {
                     "gzip" -> GZIPInputStream(raw)
@@ -396,4 +407,62 @@ internal class ArcGisRoadDownloader(context: Context) {
             connection.disconnect()
         }
     }
+
+    private fun openResponse(source: Source, url: URL, parameters: Map<String, String>,
+                             stillNeeded: () -> Boolean): HttpURLConnection {
+        val ids = parameters["objectIds"]?.split(",")
+        val request = when {
+            parameters.containsKey("returnCountOnly") -> "count"
+            parameters.containsKey("returnIdsOnly") -> "ids"
+            else -> "geometry ids=${ids?.size ?: 0} first=${ids?.firstOrNull() ?: "-"} last=${ids?.lastOrNull() ?: "-"}"
+        }
+        for (attempt in 0..REQUEST_RETRY_DELAYS_MS.size) {
+            checkActive(stillNeeded)
+            val connection = url.openConnection() as HttpURLConnection
+            var keep = false
+            var reason = ""
+            var retryAfterMs = 0L
+            try {
+                connection.requestMethod = "GET"
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
+                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("Accept-Encoding", "gzip")
+                connection.setRequestProperty("User-Agent", "V-Sport Gauges (RACMan2527/V-Sport-Gauges)")
+                val status = connection.responseCode
+                if (status == 200) {
+                    if (attempt > 0) DiagnosticLog.event("ROAD_DATABASE_REQUEST_RECOVERED",
+                        "state=${source.state} request=$request attempts=${attempt+1}")
+                    keep = true
+                    return connection
+                }
+                reason = "HTTP_$status"
+                if (status !in setOf(404,408,429,500,502,503,504) || attempt == REQUEST_RETRY_DELAYS_MS.size)
+                    throw IOException("ArcGIS HTTP $status ($request)")
+                if (status == 429 || status == 503) {
+                    retryAfterMs = (connection.getHeaderField("Retry-After")?.toLongOrNull() ?: 0L)
+                        .coerceIn(0L, 120L) * 1000L
+                }
+            } catch (e: IOException) {
+                // Certificate errors and permanent HTTP errors are never bypassed or retried here.
+                if (e !is SocketTimeoutException && e !is ConnectException &&
+                    e !is SocketException && e !is UnknownHostException) throw e
+                if (attempt == REQUEST_RETRY_DELAYS_MS.size) throw e
+                reason = e.javaClass.simpleName
+            } finally {
+                if (!keep) connection.disconnect()
+            }
+            val delay = maxOf(REQUEST_RETRY_DELAYS_MS[attempt], retryAfterMs)
+            DiagnosticLog.event("ROAD_DATABASE_REQUEST_RETRY",
+                "state=${source.state} request=$request reason=$reason attempt=${attempt+1} delayMs=$delay")
+            val deadline = SystemClock.elapsedRealtime() + delay
+            while (SystemClock.elapsedRealtime() < deadline) {
+                checkActive(stillNeeded)
+                Thread.sleep((deadline-SystemClock.elapsedRealtime()).coerceIn(1L, 250L))
+            }
+        }
+        throw IOException("ArcGIS retry limit exceeded ($request)")
+    }
+
 }

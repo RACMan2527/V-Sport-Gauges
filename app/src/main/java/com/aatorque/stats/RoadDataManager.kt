@@ -226,7 +226,7 @@ internal object RoadDataManager {
         meta.put("lastChecked", now)
         saveMeta(folder, code, meta)
         RoadDataStatus.publish(state.copy(indicator = RoadDataStatus.Indicator.ACTIVE, indicatorUntil = 0L,
-            phase = "Downloading", fetched = 0, total = 0, parts = 0, skipped = 0, missingGeometry = 0, checked = now, error = null))
+            phase = "Connecting", fetched = 0, total = 0, parts = 0, skipped = 0, missingGeometry = 0, checked = now, error = null))
         DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_START",
             "id=$id state=$code reason=$reason freeBytes=${state.availableBytes} host=${java.net.URL(source.queryUrl).host}")
         try {
@@ -243,7 +243,8 @@ internal object RoadDataManager {
                     val duration = SystemClock.elapsedRealtime() - started
                     DiagnosticLog.event("ROAD_DATABASE_TRANSFER_END", "id=$id state=$code elapsedMs=$duration")
                     RoadDataStatus.publish(RoadDataStatus.current(code).copy(phase = "Validating and indexing"))
-                })
+                },
+                phase = { phase -> RoadDataStatus.publish(RoadDataStatus.current(code).copy(phase = phase)) })
             val end = System.currentTimeMillis()
             val elapsed = SystemClock.elapsedRealtime() - started
             val hash = runCatching { sha256(file) }.getOrNull()
