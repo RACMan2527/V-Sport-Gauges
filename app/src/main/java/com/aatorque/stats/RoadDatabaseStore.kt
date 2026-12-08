@@ -23,7 +23,7 @@ internal class RoadDatabaseStore(context: Context) {
         val direction: String?, val bounds: Bounds, val geometry: ByteArray)
 
     companion object {
-        private const val SCHEMA = 1
+        private const val SCHEMA = 2
         private const val MAX_GEOMETRY_BYTES = 800_000
         private const val MAX_CANDIDATE_BYTES = 4 * 1024 * 1024
         private const val MAX_CANDIDATES = 512
@@ -61,6 +61,16 @@ internal class RoadDatabaseStore(context: Context) {
                 put("west", b.west)
                 put("east", b.east)
             })
+            // Use built-in SQLite B-tree indexes, not the optional R-Tree extension.
+            // Long or unusually wide geometries go in a shared overflow bucket.
+            val cells = RoadSpatialGrid.cells(b.south, b.west, b.north, b.east)
+                ?: longArrayOf(RoadSpatialGrid.OVERFLOW)
+            for (cell in cells) {
+                db.insertOrThrow("road_cells", null, ContentValues().apply {
+                    put("cell", cell)
+                    put("road_id", row)
+                })
+            }
             count++
         }
     }
@@ -81,7 +91,11 @@ internal class RoadDatabaseStore(context: Context) {
                     db.execSQL("CREATE TABLE roads (id INTEGER PRIMARY KEY, record_id INTEGER NOT NULL, " +
                         "part INTEGER NOT NULL, mph INTEGER NOT NULL, direction TEXT, geometry BLOB NOT NULL, " +
                         "UNIQUE(record_id,part))")
-                    db.execSQL("CREATE VIRTUAL TABLE road_bounds USING rtree(id,south,north,west,east)")
+                    db.execSQL("CREATE TABLE road_bounds (id INTEGER PRIMARY KEY, south REAL NOT NULL, " +
+                        "north REAL NOT NULL, west REAL NOT NULL, east REAL NOT NULL)")
+                    db.execSQL("CREATE TABLE road_cells (cell INTEGER NOT NULL, road_id INTEGER NOT NULL, " +
+                        "PRIMARY KEY(cell,road_id)) WITHOUT ROWID")
+                    db.execSQL("CREATE INDEX road_cells_road_id ON road_cells(road_id)")
                     db.version = SCHEMA
                     val writer = Writer(db)
                     db.beginTransaction()
@@ -100,10 +114,7 @@ internal class RoadDatabaseStore(context: Context) {
                     db.rawQuery("PRAGMA integrity_check", null).use {
                         check(it.moveToFirst() && it.getString(0) == "ok" && !it.moveToNext())
                     }
-                    db.rawQuery("SELECT (SELECT COUNT(*) FROM roads), " +
-                        "(SELECT COUNT(*) FROM road_bounds)", null).use {
-                        check(it.moveToFirst() && it.getLong(0) == count && it.getLong(1) == count)
-                    }
+                    check(validateIndex(db) == count) { "Incomplete geographic index" }
                 }
                 check(listOf("-wal", "-shm", "-journal").none { File(temp.path + it).exists() })
                 synchronized(readerLock) {
@@ -127,12 +138,21 @@ internal class RoadDatabaseStore(context: Context) {
             db.rawQuery("PRAGMA quick_check", null).use {
                 check(it.moveToFirst() && it.getString(0) == "ok" && !it.moveToNext())
             }
-            db.rawQuery("SELECT (SELECT COUNT(*) FROM roads),(SELECT COUNT(*) FROM road_bounds)", null).use {
-                check(it.moveToFirst() && it.getLong(0) > 0 && it.getLong(0) == it.getLong(1))
-                it.getLong(0)
-            }
+            validateIndex(db)
         }
     }
+
+    private fun validateIndex(db: SQLiteDatabase): Long =
+        db.rawQuery("SELECT (SELECT COUNT(*) FROM roads), (SELECT COUNT(*) FROM road_bounds), " +
+            "(SELECT COUNT(*) FROM roads r WHERE NOT EXISTS " +
+            "(SELECT 1 FROM road_cells c WHERE c.road_id=r.id) OR NOT EXISTS " +
+            "(SELECT 1 FROM road_bounds b WHERE b.id=r.id)), " +
+            "(SELECT COUNT(*) FROM road_cells c WHERE NOT EXISTS (SELECT 1 FROM roads r WHERE r.id=c.road_id))",
+            null).use {
+            check(it.moveToFirst() && it.getLong(0) > 0 && it.getLong(0) == it.getLong(1) &&
+                it.getLong(2) == 0L && it.getLong(3) == 0L) { "Invalid geographic index" }
+            it.getLong(0)
+        }
 
     /** Null indicates unavailable or too many candidates. Never return a silently truncated set. */
     fun nearby(state: String, box: Bounds): List<Segment>? = synchronized(readerLock) {
@@ -140,11 +160,18 @@ internal class RoadDatabaseStore(context: Context) {
         if (!file.isFile) return@synchronized null
         readOnly(file).use { db ->
             check(db.version == SCHEMA)
+            val cells = RoadSpatialGrid.cells(box.south, box.west, box.north, box.east)
+                ?: return@synchronized null
+            val keys = cells + RoadSpatialGrid.OVERFLOW
+            val placeholders = keys.joinToString(",") { "?" }
+            val args = keys.map { it.toString() } + listOf(box.north.toString(),
+                box.south.toString(), box.east.toString(), box.west.toString(), (MAX_CANDIDATES + 1).toString())
             db.rawQuery("SELECT r.record_id,r.part,r.mph,r.direction,b.south,b.west,b.north,b.east," +
-                "length(r.geometry),r.geometry FROM road_bounds b JOIN roads r ON r.id=b.id " +
+                "length(r.geometry),r.geometry FROM " +
+                "(SELECT DISTINCT road_id FROM road_cells WHERE cell IN ($placeholders)) c " +
+                "JOIN road_bounds b ON b.id=c.road_id JOIN roads r ON r.id=c.road_id " +
                 "WHERE b.south<=? AND b.north>=? AND b.west<=? AND b.east>=? LIMIT ?",
-                arrayOf(box.north.toString(), box.south.toString(), box.east.toString(),
-                    box.west.toString(), (MAX_CANDIDATES + 1).toString())).use { cursor ->
+                args.toTypedArray()).use { cursor ->
                 val candidates = ArrayList<Segment>()
                 var bytes = 0
                 while (cursor.moveToNext()) {
