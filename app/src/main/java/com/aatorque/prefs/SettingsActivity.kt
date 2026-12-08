@@ -355,7 +355,7 @@ class SettingsActivity : AppCompatActivity(),
             "source=setup documents=$folderGranted direct=$directGranted")
         RoadDataManager.refresh()
         if (!folderGranted || directGranted || roadPermissionOffered ||
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !RoadDataSettings.enabled(this, "DE")) {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R || (!RoadDataSettings.enabled(this, "DE") && !RoadDataSettings.enabled(this, "PA"))) {
             promptFuelSetup()
             return
         }

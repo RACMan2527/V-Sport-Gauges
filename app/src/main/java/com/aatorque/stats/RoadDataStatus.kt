@@ -23,13 +23,14 @@ internal object RoadDataStatus {
         val elapsedMs: Long = 0,
         val error: String? = null
     )
-    private val mutable = MutableStateFlow(State())
-    val states: StateFlow<State> = mutable
-    fun current(): State = mutable.value
-    fun publish(state: State) { mutable.value = state }
+    private val mutable = MutableStateFlow(mapOf("DE" to State(state = "DE"), "PA" to State(state = "PA")))
+    val states: StateFlow<Map<String, State>> = mutable
+    fun current(code: String = "DE"): State = mutable.value[code] ?: State(state = code)
+    fun publish(state: State) { mutable.value = mutable.value + (state.state to state) }
     fun indicator(now: Long = SystemClock.elapsedRealtime()): Indicator {
-        val state = current()
-        return if (state.indicator == Indicator.ACTIVE || now < state.indicatorUntil)
-            state.indicator else Indicator.NONE
+        val all = mutable.value.values
+        if (all.any { it.indicator == Indicator.ACTIVE }) return Indicator.ACTIVE
+        return all.filter { now < it.indicatorUntil }.maxByOrNull { it.indicatorUntil }?.indicator
+            ?: Indicator.NONE
     }
 }

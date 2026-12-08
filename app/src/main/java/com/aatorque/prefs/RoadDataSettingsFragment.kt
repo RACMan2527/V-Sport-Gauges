@@ -26,8 +26,8 @@ import java.util.Locale
 
 class RoadDataSettingsFragment : PreferenceFragmentCompat() {
     private lateinit var storage: Preference
-    private lateinit var status: Preference
-    private lateinit var update: Preference
+    private val statuses = mutableMapOf<String, Preference>()
+    private val updates = mutableMapOf<String, Preference>()
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         val context = requireContext()
@@ -59,7 +59,17 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
                 true
             }
         })
-        add("Pennsylvania (PennDOT)", "Coming in a later implementation step").isEnabled = false
+        preferenceScreen.addPreference(CheckBoxPreference(context).apply {
+            title = "Pennsylvania (PennDOT)"
+            summary = "Download official road data; live matching in next step"
+            isPersistent = false
+            isChecked = RoadDataSettings.enabled(context, "PA")
+            setOnPreferenceChangeListener { _, value ->
+                RoadDataSettings.setEnabled(context, "PA", value as Boolean)
+                RoadDataManager.refresh()
+                true
+            }
+        })
         preferenceScreen.addPreference(CheckBoxPreference(context).apply {
             title = "Automatic updates"; isPersistent = false
             isChecked = RoadDataSettings.auto(context)
@@ -77,16 +87,19 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
                 RoadDataSettings.setIntervalDays(context, (newValue as String).toInt()); true
             }
         })
-        status = add("Delaware database")
-        update = add("Update now", "Download Delaware immediately")
-        update.setOnPreferenceClickListener { RoadDataManager.refresh(manual = true); true }
+        for ((code, name) in listOf("DE" to "Delaware", "PA" to "Pennsylvania")) {
+            statuses[code] = add("$name database")
+            updates[code] = add("Update $name now", "Download $name immediately").apply {
+                setOnPreferenceClickListener { RoadDataManager.refresh(manual = true, state = code); true }
+            }
+        }
     }
 
     override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                RoadDataStatus.states.collect { render(it) }
+                RoadDataStatus.states.collect { states -> states.values.forEach { render(it) } }
             }
         }
     }
@@ -95,16 +108,16 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         super.onResume()
         storage.summary = if (RoadDataStorage.hasAccess()) "Granted" else "Tap to grant all files access"
         RoadDataManager.refresh()
-        render(RoadDataStatus.current())
+        RoadDataStatus.states.value.values.forEach { render(it) }
     }
 
     private fun render(state: RoadDataStatus.State) {
         fun date(ms: Long) = if (ms > 0) DateFormat.getDateTimeInstance().format(Date(ms)) else "—"
         fun size(bytes: Long) = if (bytes < 0) "—" else String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
-        update.isEnabled = RoadDataStorage.hasAccess() && PublicDocuments.hasFolderAccess(requireContext()) &&
-            RoadDataSettings.enabled(requireContext(), "DE") &&
+        updates[state.state]?.isEnabled = RoadDataStorage.hasAccess() && PublicDocuments.hasFolderAccess(requireContext()) &&
+            RoadDataSettings.enabled(requireContext(), state.state) &&
             state.indicator != RoadDataStatus.Indicator.ACTIVE
-        status.summary = buildString {
+        statuses[state.state]?.summary = buildString {
             append(state.phase)
             if (state.total > 0) append(" · ${state.fetched}/${state.total} records")
             append("\nDatabase: ${size(state.bytes)} · Free: ${size(state.availableBytes)}")
