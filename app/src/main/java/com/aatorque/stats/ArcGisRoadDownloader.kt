@@ -1,0 +1,355 @@
+package com.aatorque.stats
+
+import android.content.Context
+import android.util.JsonReader
+import android.util.JsonToken
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.zip.GZIPInputStream
+import kotlin.math.roundToInt
+
+/** Common ArcGIS MapServer layer importer. Run on a dedicated background worker.
+ * Only IDs, one small batch's bookkeeping and one feature's geometry are held in memory.
+ * State adapters own field selection and interpretation; this class never guesses a limit.
+ */
+internal class ArcGisRoadDownloader(context: Context) {
+    private val app = context.applicationContext
+    private val store = RoadDatabaseStore(app)
+
+    data class Source(
+        val state: String,
+        val queryUrl: String,
+        val idField: String,
+        val speedField: String,
+        val directionField: String? = null,
+        val where: String = "1=1",
+        val batchSize: Int = 200
+    ) {
+        init {
+            require(state in setOf("DE", "PA", "MD"))
+            val url = URL(queryUrl)
+            require(url.protocol == "https" && url.path.endsWith("/query") &&
+                url.query == null && url.userInfo == null && url.ref == null)
+            require(batchSize in 1..200)
+            require(listOfNotNull(idField, speedField, directionField).all {
+                it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))
+            })
+            require(where.isNotBlank())
+        }
+    }
+
+    data class Progress(val fetched: Int, val total: Int, val storedParts: Long, val skipped: Int)
+    data class Result(val fetched: Int, val storedParts: Long, val skipped: Int)
+
+    companion object {
+        private const val MAX_RECORDS = 1_000_000
+        private const val MAX_RESPONSE_BYTES = 32L * 1024 * 1024
+        private const val MAX_FEATURE_POINTS = 100_000
+        private const val MIN_FREE_BYTES = 1024L * 1024 * 1024
+        private const val COORD_SCALE = 1_000_000.0
+    }
+
+    /** Null from normalizeSpeed means an explicitly unposted/invalid limit, not a default speed.
+     * Direction remains a raw provider value until its state adapter interprets it.
+     */
+    fun download(source: Source, normalizeSpeed: (String?) -> Int?,
+                 stillNeeded: () -> Boolean = { true },
+                 progress: (Progress) -> Unit = {}): Result {
+        checkActive(stillNeeded)
+        check(RoadDataStorage.availableBytes(app) >= MIN_FREE_BYTES) { "Insufficient road database storage" }
+        val ids = snapshot(source, stillNeeded)
+        var fetched = 0
+        var skipped = 0
+        progress(Progress(0, ids.size, 0, 0))
+        val parts = store.replace(source.state) { writer ->
+            while (fetched < ids.size) {
+                checkActive(stillNeeded)
+                check(RoadDataStorage.availableBytes(app) >= MIN_FREE_BYTES) { "Insufficient road database storage" }
+                val end = minOf(fetched + source.batchSize, ids.size)
+                val batch = ids.copyOfRange(fetched, end)
+                val seen = HashSet<Long>(batch.size)
+                val fields = listOfNotNull(source.idField, source.speedField, source.directionField)
+                    .distinct().joinToString(",")
+                query(source, mapOf("f" to "json", "where" to source.where,
+                    "objectIds" to batch.joinToString(","), "outFields" to fields,
+                    "returnGeometry" to "true", "outSR" to "4326",
+                    "returnZ" to "false", "returnM" to "false"), stillNeeded) { reader ->
+                    var featuresSeen = false
+                    var wgs84 = false
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "error" -> throw IOException("ArcGIS feature query returned an error")
+                            "exceededTransferLimit" -> check(!reader.nextBoolean()) { "ArcGIS truncated a batch" }
+                            "geometryType" -> check(reader.nextString() == "esriGeometryPolyline")
+                            "spatialReference" -> wgs84 = readSpatialReference(reader)
+                            "features" -> {
+                                check(!featuresSeen) { "Duplicate features array" }
+                                featuresSeen = true
+                                reader.beginArray()
+                                while (reader.hasNext()) {
+                                    checkActive(stillNeeded)
+                                    val feature = readFeature(reader, source)
+                                    check(batch.binarySearch(feature.id) >= 0 && seen.add(feature.id)) {
+                                        "Unexpected or duplicate ArcGIS object ID"
+                                    }
+                                    val mph = normalizeSpeed(feature.speed)
+                                    if (mph == null) {
+                                        skipped++
+                                    } else {
+                                        require(mph in 1..120)
+                                        check(feature.paths.isNotEmpty()) { "Missing posted road geometry" }
+                                        feature.paths.forEachIndexed { part, path ->
+                                            writer.insert(RoadDatabaseStore.Segment(feature.id, part, mph,
+                                                feature.direction, path.bounds, path.bytes))
+                                        }
+                                    }
+                                }
+                                reader.endArray()
+                            }
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    check(featuresSeen && wgs84 && seen.size == batch.size) { "Incomplete or non-WGS84 ArcGIS batch" }
+                }
+                fetched = end
+                progress(Progress(fetched, ids.size, writer.count, skipped))
+            }
+            // Detect additions/deletions during transfer; this does not guarantee a transactional
+            // snapshot of edits to existing IDs on servers without historicMoment support.
+            check(ids.contentEquals(snapshot(source, stillNeeded))) { "ArcGIS object IDs changed during download" }
+            checkActive(stillNeeded)
+        }
+        DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD", "state=${source.state} records=$fetched parts=$parts skipped=$skipped")
+        return Result(fetched, parts, skipped)
+    }
+
+    private fun snapshot(source: Source, stillNeeded: () -> Boolean): LongArray {
+        val count = query(source, mapOf("f" to "json", "where" to source.where,
+            "returnCountOnly" to "true"), stillNeeded) { reader ->
+            var count = -1
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "count" -> count = reader.nextInt()
+                    "error" -> throw IOException("ArcGIS count query returned an error")
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            require(count in 1..MAX_RECORDS) { "Invalid or unsupported ArcGIS record count" }
+            count
+        }
+        val ids = LongArray(count)
+        query(source, mapOf("f" to "json", "where" to source.where,
+            "returnIdsOnly" to "true"), stillNeeded) { reader ->
+            var index = 0
+            var fieldMatches = false
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "error" -> throw IOException("ArcGIS ID query returned an error")
+                    "objectIdFieldName" -> fieldMatches = reader.nextString().equals(source.idField, true)
+                    "exceededTransferLimit" -> check(!reader.nextBoolean())
+                    "objectIds" -> {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            checkActive(stillNeeded)
+                            check(index < count) { "ArcGIS ID count changed" }
+                            ids[index++] = reader.nextLong().also { require(it >= 0) }
+                        }
+                        reader.endArray()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            check(fieldMatches && index == count) { "ArcGIS ID field or count mismatch" }
+        }
+        ids.sort()
+        for (i in 1 until ids.size) check(ids[i] > ids[i - 1]) { "Duplicate ArcGIS object ID" }
+        return ids
+    }
+
+    private data class EncodedPath(val bounds: RoadDatabaseStore.Bounds, val bytes: ByteArray)
+    private data class Feature(val id: Long, val speed: String?, val direction: String?, val paths: List<EncodedPath>)
+
+    private fun readFeature(reader: JsonReader, source: Source): Feature {
+        var id: Long? = null
+        var speed: String? = null
+        var speedSeen = false
+        var direction: String? = null
+        var directionSeen = source.directionField == null
+        var paths = emptyList<EncodedPath>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "attributes" -> {
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        val name = reader.nextName()
+                        when {
+                            name.equals(source.idField, true) -> id = reader.nextLong()
+                            name.equals(source.speedField, true) -> {
+                                speedSeen = true
+                                speed = readScalar(reader)
+                            }
+                            source.directionField != null && name.equals(source.directionField, true) -> {
+                                directionSeen = true
+                                direction = readScalar(reader)
+                            }
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                }
+                "geometry" -> paths = readGeometry(reader)
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        check(speedSeen && directionSeen) { "Missing ArcGIS attribute" }
+        return Feature(requireNotNull(id), speed, direction, paths)
+    }
+
+    private fun readScalar(reader: JsonReader): String? = when (reader.peek()) {
+        JsonToken.NULL -> { reader.nextNull(); null }
+        JsonToken.NUMBER, JsonToken.STRING -> reader.nextString().also { require(it.length <= 256) }
+        else -> throw IOException("Unexpected ArcGIS attribute type")
+    }
+
+    private fun readSpatialReference(reader: JsonReader): Boolean {
+        var wkid = 0
+        var latest = 0
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "wkid" -> wkid = reader.nextInt()
+                "latestWkid" -> latest = reader.nextInt()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return wkid == 4326 || latest == 4326
+    }
+
+    private fun readGeometry(reader: JsonReader): List<EncodedPath> {
+        if (reader.peek() == JsonToken.NULL) {
+            reader.nextNull()
+            return emptyList()
+        }
+        val paths = ArrayList<EncodedPath>()
+        var totalPoints = 0
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "paths" -> {
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        var south = 90.0
+                        var north = -90.0
+                        var west = 180.0
+                        var east = -180.0
+                        var points = 0
+                        val bytes = ByteArrayOutputStream()
+                        DataOutputStream(bytes).use { out ->
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                reader.beginArray()
+                                val lon = reader.nextDouble()
+                                val lat = reader.nextDouble()
+                                check(!reader.hasNext()) { "Unexpected coordinate dimension" }
+                                reader.endArray()
+                                require(lat in -90.0..90.0 && lon in -180.0..180.0)
+                                check(++totalPoints <= MAX_FEATURE_POINTS) { "ArcGIS geometry exceeds memory bound" }
+                                points++
+                                val x = (lon * COORD_SCALE).roundToInt()
+                                val y = (lat * COORD_SCALE).roundToInt()
+                                out.writeInt(x)
+                                out.writeInt(y)
+                                val qLon = x / COORD_SCALE
+                                val qLat = y / COORD_SCALE
+                                south = minOf(south, qLat); north = maxOf(north, qLat)
+                                west = minOf(west, qLon); east = maxOf(east, qLon)
+                            }
+                            reader.endArray()
+                        }
+                        check(points >= 2) { "Invalid ArcGIS polyline" }
+                        paths.add(EncodedPath(RoadDatabaseStore.Bounds(south, west, north, east), bytes.toByteArray()))
+                    }
+                    reader.endArray()
+                }
+                "curvePaths" -> throw IOException("Unsupported ArcGIS curve geometry")
+                "spatialReference" -> check(readSpatialReference(reader))
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return paths
+    }
+
+    private fun checkActive(stillNeeded: () -> Boolean) {
+        if (Thread.currentThread().isInterrupted || !stillNeeded()) throw InterruptedException("Road download canceled")
+    }
+
+    private fun <T> query(source: Source, parameters: Map<String, String>, stillNeeded: () -> Boolean,
+                          parse: (JsonReader) -> T): T {
+        checkActive(stillNeeded)
+        val args = parameters.entries.joinToString("&") {
+            URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8")
+        }
+        val connection = URL(source.queryUrl + "?" + args).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Accept-Encoding", "gzip")
+            connection.setRequestProperty("User-Agent", "V-Sport Gauges (RACMan2527/V-Sport-Gauges)")
+            val status = connection.responseCode
+            if (status != 200) throw IOException("ArcGIS HTTP $status")
+            connection.inputStream.use { raw ->
+                val decoded = when (connection.getHeaderField("Content-Encoding")?.trim()?.lowercase()) {
+                    "gzip" -> GZIPInputStream(raw)
+                    null, "", "identity" -> raw
+                    else -> throw IOException("Unsupported ArcGIS content encoding")
+                }
+                val bounded = object : FilterInputStream(decoded) {
+                    private var consumed = 0L
+                    private fun account(n: Int): Int {
+                        if (n > 0) {
+                            consumed += n
+                            if (consumed > MAX_RESPONSE_BYTES) throw IOException("ArcGIS response exceeds limit")
+                        }
+                        return n
+                    }
+                    override fun read(): Int {
+                        checkActive(stillNeeded)
+                        val value = super.read()
+                        if (value >= 0) account(1)
+                        return value
+                    }
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        checkActive(stillNeeded)
+                        return account(super.read(b, off, len))
+                    }
+                }
+                JsonReader(bounded.reader(Charsets.UTF_8)).use { reader ->
+                    val result = parse(reader)
+                    check(reader.peek() == JsonToken.END_DOCUMENT) { "Trailing ArcGIS response data" }
+                    return result
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
