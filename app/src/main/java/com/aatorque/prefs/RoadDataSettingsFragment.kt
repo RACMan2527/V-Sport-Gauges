@@ -71,7 +71,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         preferenceScreen.addPreference(CheckBoxPreference(context).apply {
             title = "Pennsylvania (PennDOT)"
             stateOptions["PA"] = this
-            summary = "Download official road data; live matching in next step"
+            summary = "Download and use official road data"
             isPersistent = false
             isChecked = RoadDataSettings.enabled(context, "PA")
             setOnPreferenceChangeListener { _, value ->

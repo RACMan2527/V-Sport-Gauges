@@ -454,7 +454,8 @@ open class DashboardFragment : AlbumArt() {
                 text = "ECU: " + currentConnectionStatus.name
                 setTextColor(if (currentConnectionStatus == ConnectStatus.CONNECTED) Color.rgb(83, 220, 143) else Color.rgb(255, 204, 80))
             }
-            diagnosticStream?.text = "Data Stream: " + if (communicationFaultActive) "Fault" else "Monitoring"
+            diagnosticStream?.text = "Data Stream: " + (if (communicationFaultActive) "Fault" else "Monitoring") +
+                " · Roads agree: " + SpeedLimitController.sourceAgreement()
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }

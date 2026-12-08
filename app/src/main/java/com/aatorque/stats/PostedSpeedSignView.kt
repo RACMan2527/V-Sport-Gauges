@@ -59,6 +59,7 @@ class PostedSpeedSignView @JvmOverloads constructor(
         rect.set(edge, edge, w - edge, h - edge)
         canvas.drawRoundRect(rect, w * .06f, w * .06f, paint)
         paint.style = Paint.Style.FILL
+        paint.color = Color.BLACK
         paint.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = h * .62f

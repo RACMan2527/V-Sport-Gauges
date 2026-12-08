@@ -41,7 +41,8 @@ object SpeedLimitController {
     private var failures = 0
     private var lastFetchFailed = false
     private data class SourcedMatch(val road: SpeedLimitRoads.Match, val source: Source,
-        val disagreement: Boolean = false, val officialId: Long? = null, val osmId: Long? = null) {
+        val disagreement: Boolean = false, val officialId: Long? = null, val osmId: Long? = null,
+        val officialState: String? = null) {
         val id get() = road.id
         val mph get() = road.mph
     }
@@ -82,6 +83,8 @@ object SpeedLimitController {
     @JvmStatic fun current(): Reading? = reading?.takeIf {
         SystemClock.elapsedRealtime() - it.fixMs in 0L..5000L
     }
+
+    @Synchronized fun sourceAgreement(): String = roadPerformance.agreementText()
 
     data class SignState(val reading: Reading?, val dataUnavailable: Boolean)
 
@@ -210,7 +213,7 @@ object SpeedLimitController {
         val officialMatcher = official
         matcher.execute {
             val result = officialMatcher?.lookup(p, accuracy, bearing,
-                previous?.officialId)
+                previous?.officialId, previous?.officialState)
             val officialMatch = result?.match
             val osmMatch = runCatching {
                 SpeedLimitRoads.match(p, accuracy, bearing,
@@ -219,7 +222,7 @@ object SpeedLimitController {
             val decision = RoadLimitSelection.select(officialMatch, osmMatch)
             val match = decision.match?.let { road ->
                 SourcedMatch(road, if (decision.osmSelected) Source.OSM else Source.OFFICIAL,
-                    decision.disagreement, officialMatch?.id, osmMatch?.id)
+                    decision.disagreement, officialMatch?.id, osmMatch?.id, result?.state)
             }
             synchronized(this) {
                 if (active && generation == epoch) {
@@ -229,7 +232,7 @@ object SpeedLimitController {
                         roadPerformance.report(epoch, SystemClock.elapsedRealtime())
                         requestOsm(p, epoch, now, wall)
                         if (covered.isEmpty()) uncoveredFixes++ else coveredFixes++
-                        val comparison = "stateMph=${officialMatch?.mph ?: "-"} osmMph=${osmMatch?.mph ?: "-"} " +
+                        val comparison = "state=${result?.state ?: "-"} stateMph=${officialMatch?.mph ?: "-"} osmMph=${osmMatch?.mph ?: "-"} " +
                             "selectedMph=${match?.mph ?: "-"} source=${match?.source ?: "-"} reason=${decision.reason}"
                         if (comparison != lastComparison) {
                             lastComparison = comparison
@@ -256,7 +259,8 @@ object SpeedLimitController {
                             // Adjacent ways carrying the same explicit limit do not need to blink.
                             val sameLimit = confirmed?.mph == match.mph && fix - lastConfirmedMs in 0L..5000L
                             if (sameLimit || (candidate?.id == match.id && candidate?.mph == match.mph &&
-                                candidate?.source == match.source && candidate?.disagreement == match.disagreement)) {
+                                candidate?.source == match.source && candidate?.disagreement == match.disagreement &&
+                                candidate?.officialState == match.officialState)) {
                                 confirmed = match
                                 lastConfirmedMs = fix
                                 val limit = requireNotNull(match.mph).roundToInt()

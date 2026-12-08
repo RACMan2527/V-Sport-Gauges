@@ -11,17 +11,41 @@ internal class OfficialRoadMatcher(context: Context) {
     private val store = RoadDatabaseStore(app)
     data class Result(val match: SpeedLimitRoads.Match?, val reason: String,
         val retrievalNs: Long = 0, val decodeNs: Long = 0, val matchNs: Long = 0,
-        val candidates: Int = 0, val attempted: Boolean = false)
+        val candidates: Int = 0, val attempted: Boolean = false, val state: String? = null)
 
-    fun lookup(p: SpeedLimitRoads.Point, accuracy: Double, bearing: Double?, previousId: Long?): Result {
-        // Generous Delaware envelope, solely to avoid disk reads far outside the provider area.
-        // Road geometry, not this rectangle, determines whether a match is usable.
-        if (p.lat !in 38.35..39.95 || p.lon !in -75.90..-74.90)
-            return Result(null, "outside_provider_area")
-        if (!RoadDataSettings.enabled(app, "DE")) return Result(null, "disabled")
-        if (!RoadDataStorage.hasAccess() || !PublicDocuments.hasFolderAccess(app) ||
-            RoadDataStatus.current().bytes <= 0) return Result(null, "database_unavailable")
-        return lookupState("DE", p, accuracy, bearing, previousId)
+    fun lookup(p: SpeedLimitRoads.Point, accuracy: Double, bearing: Double?,
+               previousId: Long?, previousState: String? = null): Result {
+        // Envelopes are disk-read gates, not state boundaries. In their overlap,
+        // independently qualify each provider and do not force an ambiguous state choice.
+        val nearbyStates = buildList {
+            if (p.lat in 38.35..39.95 && p.lon in -75.90..-74.90) add("DE")
+            if (p.lat in 39.65..42.55 && p.lon in -80.65..-74.50) add("PA")
+        }
+        if (nearbyStates.isEmpty()) return Result(null, "outside_provider_area")
+        val enabled = nearbyStates.filter { RoadDataSettings.enabled(app, it) }
+        if (enabled.isEmpty()) return Result(null, "disabled")
+        if (!RoadDataStorage.hasAccess() || !PublicDocuments.hasFolderAccess(app))
+            return Result(null, "database_unavailable")
+        val ready = enabled.filter { RoadDataStatus.current(it).bytes > 0 }
+        if (ready.isEmpty()) return Result(null, "database_unavailable")
+        val results = ready.map { code ->
+            lookupState(code, p, accuracy, bearing, previousId.takeIf { previousState == code })
+                .copy(state = code)
+        }
+        if (results.size == 1) return results.first()
+        val matches = results.filter { it.match?.mph != null }
+        val selected = when {
+            matches.size == 1 -> matches.first()
+            matches.size > 1 && matches.all { it.match?.mph == matches.first().match?.mph } ->
+                matches.minByOrNull { it.match?.snapped?.let { snap -> SpeedLimitRoads.distance(p, snap) }
+                    ?: Double.MAX_VALUE }
+            else -> null
+        }
+        return Result(selected?.match, selected?.reason ?: if (matches.size > 1)
+            "state_boundary_ambiguous" else "ambiguous_or_no_match",
+            results.sumOf { it.retrievalNs }, results.sumOf { it.decodeNs },
+            results.sumOf { it.matchNs }, results.sumOf { it.candidates },
+            results.any { it.attempted }, selected?.state ?: ready.joinToString("+"))
     }
 
     /** Shared indexed lookup used by live matching and offline database validation.

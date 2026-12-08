@@ -12,13 +12,14 @@ internal class RoadLookupPerformance {
     private var official = 0L
     private var fallback = 0L
     private val comparisons = linkedMapOf<String, Long>()
+    private val states = linkedSetOf<String>()
     private var retrieval = 0L
     private var decode = 0L
     private var matching = 0L
     private var maximum = 0L
     private var candidates = 0L
     fun reset(now: Long) {
-        histogram.fill(0); reasons.clear(); comparisons.clear(); lastReport = now
+        histogram.fill(0); reasons.clear(); comparisons.clear(); states.clear(); lastReport = now
         lookups = 0; official = 0; fallback = 0; retrieval = 0
         decode = 0; matching = 0; maximum = 0; candidates = 0
     }
@@ -26,6 +27,7 @@ internal class RoadLookupPerformance {
         comparisons[comparison] = (comparisons[comparison] ?: 0L) + 1L
         if (osmMatched) fallback++
         if (result == null) return
+        result.state?.let { states.add(it) }
         reasons[result.reason] = (reasons[result.reason] ?: 0L) + 1L
         if (result.match?.mph != null) official++
         if (!result.attempted) return
@@ -36,8 +38,16 @@ internal class RoadLookupPerformance {
         histogram[ceil(result.retrievalNs / 1_000_000.0).toInt().coerceIn(0,100)]++
         if (result.retrievalNs > 50_000_000L)
             DiagnosticLog.event("ROAD_DATABASE_SLOW_LOOKUP",
-                "state=DE retrievalMs=${ms(result.retrievalNs)} candidates=${result.candidates} reason=${result.reason}")
+                "state=${result.state ?: "-"} retrievalMs=${ms(result.retrievalNs)} candidates=${result.candidates} reason=${result.reason}")
     }
+    fun agreementText(): String {
+        val agree = comparisons["agree"] ?: 0L
+        val disagree = (comparisons["disagree_osm_lower"] ?: 0L) +
+            (comparisons["disagree_state_lower"] ?: 0L)
+        val total = agree + disagree
+        return if (total == 0L) "—" else String.format(Locale.US, "%.0f%% (%d)", 100.0 * agree / total, total)
+    }
+
     private fun ms(ns: Long) = String.format(Locale.US, "%.3f", ns / 1_000_000.0)
     fun report(session: Long, now: Long, final: Boolean = false) {
         if (!final && now-lastReport < 60_000L) return
@@ -50,7 +60,7 @@ internal class RoadLookupPerformance {
             cumulative += histogram[i]; cumulative >= threshold
         }.let { if (it == 100) ">=99" else it.toString() }
         DiagnosticLog.event("ROAD_DATABASE_LOOKUP_SUMMARY",
-            "session=$session final=$final state=DE lookups=$lookups officialMatches=$official osmMatches=$fallback " +
+            "session=$session final=$final state=${states.joinToString(",").ifEmpty { "-" }} lookups=$lookups officialMatches=$official osmMatches=$fallback " +
                 "avgRetrievalMs=${ms(retrieval/denominator)} p95UpperMs=$p95 maxRetrievalMs=${ms(maximum)} " +
                 "avgDecodeMs=${ms(decode/denominator)} avgMatchMs=${ms(matching/denominator)} " +
                 "avgCandidates=${String.format(Locale.US, "%.2f", candidates.toDouble()/denominator)} " +
