@@ -15,7 +15,6 @@ import java.net.SocketTimeoutException
 import java.net.ConnectException
 import java.net.SocketException
 import java.net.UnknownHostException
-import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 import kotlin.math.roundToInt
 
@@ -157,13 +156,27 @@ internal class ArcGisRoadDownloader(context: Context) {
 
     private fun readBatch(source: Source, batch: LongArray, stillNeeded: () -> Boolean,
                           consume: (Feature) -> Unit) {
-        val seen = HashSet<Long>(batch.size)
         val fields = listOfNotNull(source.idField, source.speedField, source.directionField)
             .distinct().joinToString(",")
-        query(source, mapOf("f" to "json", "where" to source.where,
-            "objectIds" to batch.joinToString(","), "outFields" to fields,
-            "returnGeometry" to "true", "outSR" to "4326",
-            "returnZ" to "false", "returnM" to "false"), stillNeeded) { reader ->
+        val parameters = ArcGisQueryLimits.geometryParameters(source.where, fields, batch)
+        val queryBytes = ArcGisQueryLimits.encode(parameters).length // encoded ASCII bytes
+        fun split(reason: String) {
+            check(batch.size > 1) { "Cannot split ArcGIS single-record request: id=${batch.first()}" }
+            val mid = batch.size / 2
+            DiagnosticLog.event("ROAD_DATABASE_REQUEST_SPLIT",
+                "state=${source.state} reason=$reason queryBytes=$queryBytes ids=${batch.size} first=${batch.first()} last=${batch.last()}")
+            readBatch(source, batch.copyOfRange(0, mid), stillNeeded, consume)
+            readBatch(source, batch.copyOfRange(mid, batch.size), stillNeeded, consume)
+        }
+        // Preserve large batches when possible, but bound the actual encoded query length.
+        // Seven-digit object IDs can exceed web-server query-string limits at 200 IDs.
+        if (queryBytes > ArcGisQueryLimits.MAX_QUERY_BYTES) {
+            split("query_length")
+            return
+        }
+        val seen = HashSet<Long>(batch.size)
+        try {
+        query(source, parameters, stillNeeded) { reader ->
             var featuresSeen = false
             var wgs84 = false
             reader.beginObject()
@@ -192,6 +205,13 @@ internal class ArcGisRoadDownloader(context: Context) {
             }
             reader.endObject()
             check(featuresSeen && wgs84 && seen.size == batch.size) { "Incomplete or non-WGS84 ArcGIS batch" }
+        }
+        } catch (e: ArcGisHttpException) {
+            // This typed exception comes only from HTTP status handling before body parsing.
+            // No staging writes can have occurred for the rejected request.
+            if (e.status in setOf(404, 414) && batch.size > 1 && seen.isEmpty()) {
+                split("http_${e.status}")
+            } else throw e
         }
     }
 
@@ -376,9 +396,7 @@ internal class ArcGisRoadDownloader(context: Context) {
     private fun <T> query(source: Source, parameters: Map<String, String>, stillNeeded: () -> Boolean,
                           parse: (JsonReader) -> T): T {
         checkActive(stillNeeded)
-        val args = parameters.entries.joinToString("&") {
-            URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8")
-        }
+        val args = ArcGisQueryLimits.encode(parameters)
         val requestUrl = URL(source.queryUrl + "?" + args)
         // Retry only before parsing starts: batch parsing inserts into the staging database.
         // Retrying a partly consumed body without rolling back its writes would duplicate records.
@@ -421,13 +439,16 @@ internal class ArcGisRoadDownloader(context: Context) {
         }
     }
 
+    private class ArcGisHttpException(val status: Int, request: String) :
+        IOException("ArcGIS HTTP $status ($request)")
+
     private fun openResponse(source: Source, url: URL, parameters: Map<String, String>,
                              stillNeeded: () -> Boolean): HttpURLConnection {
         val ids = parameters["objectIds"]?.split(",")
         val request = when {
             parameters.containsKey("returnCountOnly") -> "count"
             parameters.containsKey("returnIdsOnly") -> "ids"
-            else -> "geometry ids=${ids?.size ?: 0} first=${ids?.firstOrNull() ?: "-"} last=${ids?.lastOrNull() ?: "-"}"
+            else -> "geometry ids=${ids?.size ?: 0} first=${ids?.firstOrNull() ?: "-"} last=${ids?.lastOrNull() ?: "-"} queryBytes=${url.query?.length ?: 0}"
         }
         for (attempt in 0..REQUEST_RETRY_DELAYS_MS.size) {
             checkActive(stillNeeded)
@@ -452,7 +473,7 @@ internal class ArcGisRoadDownloader(context: Context) {
                 }
                 reason = "HTTP_$status"
                 if (status !in setOf(404,408,429,500,502,503,504) || attempt == REQUEST_RETRY_DELAYS_MS.size)
-                    throw IOException("ArcGIS HTTP $status ($request)")
+                    throw ArcGisHttpException(status, request)
                 if (status == 429 || status == 503) {
                     retryAfterMs = (connection.getHeaderField("Retry-After")?.toLongOrNull() ?: 0L)
                         .coerceIn(0L, 120L) * 1000L
