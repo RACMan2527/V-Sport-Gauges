@@ -4,7 +4,7 @@ package com.aatorque.stats
 internal object PennsylvaniaRoadProvider {
     val source = ArcGisRoadDownloader.Source(
         state = "PA",
-        queryUrl = "https://gis.penndot.gov/arcgis/rest/services/opendata/roadwayadmin/MapServer/0/query",
+        queryUrl = "https://gis.penndot.pa.gov/gis/rest/services/opendata/roadwayadmin/MapServer/0/query",
         idField = "OBJECTID", speedField = "SPEED_LIMIT", directionField = "SIDE_IND",
         where = "SPEED_LIMIT >= 1 AND SPEED_LIMIT <= 120"
     )

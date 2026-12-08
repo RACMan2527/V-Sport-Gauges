@@ -227,7 +227,7 @@ internal object RoadDataManager {
         RoadDataStatus.publish(state.copy(indicator = RoadDataStatus.Indicator.ACTIVE, indicatorUntil = 0L,
             phase = "Downloading", fetched = 0, total = 0, parts = 0, checked = now, error = null))
         DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_START",
-            "id=$id state=$code reason=$reason freeBytes=${state.availableBytes}")
+            "id=$id state=$code reason=$reason freeBytes=${state.availableBytes} host=${java.net.URL(source.queryUrl).host}")
         try {
             val result = ArcGisRoadDownloader(context).download(source, normalize,
                 stillNeeded = { RoadDataSettings.enabled(context, code) &&
