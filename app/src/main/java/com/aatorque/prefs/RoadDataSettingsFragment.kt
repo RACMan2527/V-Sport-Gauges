@@ -28,6 +28,9 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
     private lateinit var storage: Preference
     private val statuses = mutableMapOf<String, Preference>()
     private val updates = mutableMapOf<String, Preference>()
+    private val stateOptions = mutableMapOf<String, CheckBoxPreference>()
+    private lateinit var autoOption: CheckBoxPreference
+    private lateinit var intervalOption: ListPreference
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         val context = requireContext()
@@ -51,6 +54,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         }
         preferenceScreen.addPreference(CheckBoxPreference(context).apply {
             title = "Delaware (DelDOT)"
+            stateOptions["DE"] = this
             isPersistent = false
             isChecked = RoadDataSettings.enabled(context, "DE")
             setOnPreferenceChangeListener { _, value ->
@@ -61,6 +65,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         })
         preferenceScreen.addPreference(CheckBoxPreference(context).apply {
             title = "Pennsylvania (PennDOT)"
+            stateOptions["PA"] = this
             summary = "Download official road data; live matching in next step"
             isPersistent = false
             isChecked = RoadDataSettings.enabled(context, "PA")
@@ -72,6 +77,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         })
         preferenceScreen.addPreference(CheckBoxPreference(context).apply {
             title = "Automatic updates"; isPersistent = false
+            autoOption = this
             isChecked = RoadDataSettings.auto(context)
             setOnPreferenceChangeListener { _, value ->
                 RoadDataSettings.setAuto(context, value as Boolean); RoadDataManager.refresh(); true
@@ -79,6 +85,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         })
         preferenceScreen.addPreference(ListPreference(context).apply {
             title = "Update interval"; isPersistent = false
+            intervalOption = this
             entries = arrayOf("1 day", "3 days", "7 days", "14 days", "30 days")
             entryValues = arrayOf("1", "3", "7", "14", "30")
             value = RoadDataSettings.intervalDays(context).toString()
@@ -106,9 +113,17 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
 
     override fun onResume() {
         super.onResume()
+        syncOptionsFromStorage()
         storage.summary = if (RoadDataStorage.hasAccess()) "Granted" else "Tap to grant all files access"
         RoadDataManager.refresh()
         RoadDataStatus.states.value.values.forEach { render(it) }
+    }
+
+    internal fun syncOptionsFromStorage() {
+        val context = context ?: return
+        stateOptions.forEach { (code, option) -> option.isChecked = RoadDataSettings.enabled(context, code) }
+        if (::autoOption.isInitialized) autoOption.isChecked = RoadDataSettings.auto(context)
+        if (::intervalOption.isInitialized) intervalOption.value = RoadDataSettings.intervalDays(context).toString()
     }
 
     private fun render(state: RoadDataStatus.State) {

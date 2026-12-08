@@ -45,6 +45,7 @@ import com.google.protobuf.InvalidProtocolBufferException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 import timber.log.Timber
@@ -552,7 +553,8 @@ class SettingsActivity : AppCompatActivity(),
                         TorqueRefresher.KEY_INTERVAL_MS, TorqueRefresher.DEFAULT_SAMPLE_INTERVAL
                     ).coerceIn(50L, 500L)
                     val exportedData = data.toBuilder()
-                        .setPidPollingIntervalMs(pollingInterval.toInt()).build()
+                        .setPidPollingIntervalMs(pollingInterval.toInt())
+                        .setRoadDatabaseOptions(RoadDataSettings.exportOptions(applicationContext)).build()
                     val protobufBytes = ByteArrayOutputStream().use { buffer ->
                         UserPreferenceSerializer.writeTo(exportedData, buffer)
                         buffer.toByteArray()
@@ -654,6 +656,14 @@ class SettingsActivity : AppCompatActivity(),
                     TorqueRefresher.setGlobalPollingInterval(applicationContext, restoredInterval.toLong())
                     (supportFragmentManager.findFragmentById(R.id.settings_fragment) as? SettingsFragment)
                         ?.syncPollingIntervalFromStorage()
+                    if (importedPrefs.hasRoadDatabaseOptions()) {
+                        withContext(Dispatchers.IO) {
+                            RoadDataSettings.restoreOptions(applicationContext, importedPrefs.roadDatabaseOptions)
+                        }
+                        RoadDataManager.refresh()
+                        (supportFragmentManager.findFragmentById(R.id.settings_fragment) as? RoadDataSettingsFragment)
+                            ?.syncOptionsFromStorage()
+                    }
                     Toast.makeText(baseContext, R.string.file_imported_successfully, Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to import dashboard settings")

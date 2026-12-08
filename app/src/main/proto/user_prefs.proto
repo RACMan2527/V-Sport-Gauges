@@ -68,6 +68,13 @@ message Screen {
   Display horizontalGauge = 8;
 }
 
+// Optional fields preserve explicit false and distinguish older dashboard exports.
+message RoadDatabaseOptions {
+  map<string, bool> enabledStates = 1;
+  optional bool automaticUpdates = 2;
+  optional uint32 updateIntervalDays = 3;
+}
+
 message UserPreference {
   int32 currentScreen = 11;
   bool showChart = 22;
@@ -89,4 +96,5 @@ message UserPreference {
   string horizontalBarMax = 32;
   Display horizontalBarDisplay = 33;
   uint32 pidPollingIntervalMs = 34;
+  RoadDatabaseOptions roadDatabaseOptions = 35;
 }
