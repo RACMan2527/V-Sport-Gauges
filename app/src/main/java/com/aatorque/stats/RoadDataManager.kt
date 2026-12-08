@@ -174,6 +174,7 @@ internal object RoadDataManager {
                 .onFailure { DiagnosticLog.event("ROAD_DATABASE_INVALID", "state=$code error=${it.javaClass.simpleName}") }
                 .getOrNull()
             runtime.inspectedKey = key
+            if (runtime.inspectedParts != null) RoadDatabaseProbe.verify(context, code, "existing_file")
         }
         val meta = readMeta(folder, code)
         val valid = runtime.inspectedParts != null
@@ -248,6 +249,8 @@ internal object RoadDataManager {
             val end = System.currentTimeMillis()
             val elapsed = SystemClock.elapsedRealtime() - started
             val hash = runCatching { sha256(file) }.getOrNull()
+            RoadDatabaseStatus.publish(RoadDataStatus.current(code).copy(phase = "Verifying reference road"))
+            RoadDatabaseProbe.verify(context, code, "downloaded_file")
             val changed = if (hash != null && hash == previousSha)
                 meta.optLong("lastChanged", downloaded).takeIf { it > 0 } ?: end else end
             meta.put("lastDownloaded", end).put("lastChanged", changed)

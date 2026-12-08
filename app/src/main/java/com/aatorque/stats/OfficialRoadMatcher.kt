@@ -21,6 +21,15 @@ internal class OfficialRoadMatcher(context: Context) {
         if (!RoadDataSettings.enabled(app, "DE")) return Result(null, "disabled")
         if (!RoadDataStorage.hasAccess() || !PublicDocuments.hasFolderAccess(app) ||
             RoadDataStatus.current().bytes <= 0) return Result(null, "database_unavailable")
+        return lookupState("DE", p, accuracy, bearing, previousId)
+    }
+
+    /** Shared indexed lookup used by live matching and offline database validation.
+     * Caller chooses state and checks eligibility; the probe must not depend on live GPS,
+     * provider enablement, or a previously published status snapshot.
+     */
+    internal fun lookupState(state: String, p: SpeedLimitRoads.Point, accuracy: Double,
+                             bearing: Double? = null, previousId: Long? = null): Result {
         val radius = max(12.0, accuracy + 5.0) + 1.0
         val dy = radius / 111195.0
         val dx = dy / cos(Math.toRadians(p.lat))
@@ -29,15 +38,15 @@ internal class OfficialRoadMatcher(context: Context) {
         var decode = 0L
         var count = 0
         return try {
-            val segments = store.nearby("DE", RoadDatabaseStore.Bounds(p.lat-dy,p.lon-dx,p.lat+dy,p.lon+dx))
+            val segments = store.nearby(state, RoadDatabaseStore.Bounds(p.lat-dy,p.lon-dx,p.lat+dy,p.lon+dx))
             retrieval = SystemClock.elapsedRealtimeNanos() - start
             if (segments == null) return Result(null, "lookup_unavailable", retrieval, attempted = true)
             count = segments.size
             if (segments.isEmpty()) return Result(null, "no_candidates", retrieval, attempted = true)
             val decoding = SystemClock.elapsedRealtimeNanos()
             val roads = segments.map { segment ->
-                // F/R is an inventory flag; no verified correspondence to geometry orientation
-                // or one-way traffic. Preserve it in the archive, do not infer travel restrictions.
+                // Raw provider direction is preserved; do not infer one-way travel restrictions
+                // without verified provider semantics.
                 val id = (segment.recordId shl 32) or (segment.part.toLong() and 0xffffffffL)
                 SpeedLimitRoads.Road(id, RoadGeometry.decode(segment.geometry),
                     "${segment.mph} mph", null, null, false, null)
