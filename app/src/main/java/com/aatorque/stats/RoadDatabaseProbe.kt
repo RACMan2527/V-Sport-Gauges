@@ -11,7 +11,9 @@ internal object RoadDatabaseProbe {
         "DE" to Reference(38.607842, -75.063681, 50),
         // User-observed 45 mph sign in Street View; imagery date/current limit not independently verified.
         "PA" to Reference(39.873944, -75.567846, 45),
-        "MD" to Reference(38.333119, -75.093288)
+        // Official query returned 35 mph in both records 114299 and 115398;
+        // this is a source baseline, not independent posted-sign verification.
+        "MD" to Reference(38.333119, -75.093288, 35)
     )
 
     enum class Outcome { BASELINE_MATCH, MATCH_UNBASELINED, BASELINE_CHANGED, NO_MATCH }

@@ -26,7 +26,7 @@ internal object RoadDataStatus {
         val error: String? = null,
         val reference: RoadDatabaseProbe.Verification? = null
     )
-    private val mutable = MutableStateFlow(mapOf("DE" to State(state = "DE"), "PA" to State(state = "PA")))
+    private val mutable = MutableStateFlow(mapOf("DE" to State(state = "DE"), "PA" to State(state = "PA"), "MD" to State(state = "MD")))
     val states: StateFlow<Map<String, State>> = mutable
     fun current(code: String = "DE"): State = mutable.value[code] ?: State(state = code)
     fun publish(state: State) { mutable.value = mutable.value + (state.state to state) }

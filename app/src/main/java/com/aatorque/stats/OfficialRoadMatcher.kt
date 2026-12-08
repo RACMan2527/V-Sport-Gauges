@@ -20,6 +20,7 @@ internal class OfficialRoadMatcher(context: Context) {
         val nearbyStates = buildList {
             if (p.lat in 38.35..39.95 && p.lon in -75.90..-74.90) add("DE")
             if (p.lat in 39.65..42.55 && p.lon in -80.65..-74.50) add("PA")
+            if (p.lat in 37.85..39.80 && p.lon in -79.60..-74.90) add("MD")
         }
         if (nearbyStates.isEmpty()) return Result(null, "outside_provider_area")
         val enabled = nearbyStates.filter { RoadDataSettings.enabled(app, it) }

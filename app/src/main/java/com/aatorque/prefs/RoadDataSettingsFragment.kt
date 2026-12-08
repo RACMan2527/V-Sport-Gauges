@@ -31,7 +31,6 @@ import java.util.Locale
 
 class RoadDataSettingsFragment : PreferenceFragmentCompat() {
     private lateinit var storage: Preference
-    private lateinit var mdTest: Preference
     private val statuses = mutableMapOf<String, Preference>()
     private val updates = mutableMapOf<String, Preference>()
     private val stateOptions = mutableMapOf<String, CheckBoxPreference>()
@@ -82,6 +81,18 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             }
         })
         preferenceScreen.addPreference(CheckBoxPreference(context).apply {
+            title = "Maryland (MDOT SHA)"
+            stateOptions["MD"] = this
+            summary = "Download and use official road data"
+            isPersistent = false
+            isChecked = RoadDataSettings.enabled(context, "MD")
+            setOnPreferenceChangeListener { _, value ->
+                RoadDataSettings.setEnabled(context, "MD", value as Boolean)
+                RoadDataManager.refresh()
+                true
+            }
+        })
+        preferenceScreen.addPreference(CheckBoxPreference(context).apply {
             title = "Automatic updates"; isPersistent = false
             autoOption = this
             isChecked = RoadDataSettings.auto(context)
@@ -100,10 +111,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
                 RoadDataSettings.setIntervalDays(context, (newValue as String).toInt()); true
             }
         })
-        mdTest = add("Test Maryland (MDOT SHA)", RoadDataManager.marylandTest.value).apply {
-            setOnPreferenceClickListener { RoadDataManager.testMaryland(); true }
-        }
-        for ((code, name) in listOf("DE" to "Delaware", "PA" to "Pennsylvania")) {
+        for ((code, name) in listOf("DE" to "Delaware", "PA" to "Pennsylvania", "MD" to "Maryland")) {
             statuses[code] = add("$name database")
             updates[code] = add("Update $name now", "Download $name immediately").apply {
                 setOnPreferenceClickListener { RoadDataManager.refresh(manual = true, state = code); true }
@@ -113,11 +121,6 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
 
     override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                RoadDataManager.marylandTest.collect { mdTest.summary = it }
-            }
-        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 RoadDataStatus.states.collect { states -> states.values.forEach { render(it) } }
@@ -176,6 +179,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             if (color != null) summary.setSpan(ForegroundColorSpan(color), start,
                 summary.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             summary.append("\n").append(coordinates)
+            if (state.state == "MD") summary.append("\nBaseline: 35 mph (official source; sign unverified)")
             if (reference != null) {
                 summary.append("\nVerified: ").append(date(reference.checkedAt))
                 val raw = reference.recordUpdated

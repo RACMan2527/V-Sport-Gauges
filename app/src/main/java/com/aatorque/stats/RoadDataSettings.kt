@@ -5,7 +5,7 @@ import com.aatorque.datastore.RoadDatabaseOptions
 
 internal object RoadDataSettings {
     private const val PREFS = "road_data_settings"
-    private val supportedStates = listOf("DE", "PA")
+    private val supportedStates = listOf("DE", "PA", "MD")
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun enabled(context: Context, state: String): Boolean = prefs(context).getBoolean("enabled_$state", state == "DE")
     fun setEnabled(context: Context, state: String, enabled: Boolean) {
@@ -42,7 +42,7 @@ internal object RoadDataSettings {
         }
         check(editor.commit()) { "Cannot restore Road Data settings" }
         DiagnosticLog.event("ROAD_DATABASE_OPTIONS_IMPORTED",
-            "DE=${enabled(context, "DE")} PA=${enabled(context, "PA")} auto=${auto(context)} intervalDays=${intervalDays(context)}")
+            "DE=${enabled(context, "DE")} PA=${enabled(context, "PA")} MD=${enabled(context, "MD")} auto=${auto(context)} intervalDays=${intervalDays(context)}")
     }
 
 }

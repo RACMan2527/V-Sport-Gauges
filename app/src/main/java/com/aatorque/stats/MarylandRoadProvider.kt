@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
-/** Maryland OneSpatial public query layer. Preflight only, not registered for live matching
- * or statewide acquisition until the source has been validated on the device.
+/** Maryland OneSpatial public road speed layer; raw cardinality retained without
+ * inferring travel restrictions. No per-record update date is configured.
  */
 internal object MarylandRoadProvider {
     val source = ArcGisRoadDownloader.Source(
