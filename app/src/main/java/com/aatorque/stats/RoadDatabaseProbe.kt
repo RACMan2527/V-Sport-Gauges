@@ -9,7 +9,8 @@ internal object RoadDatabaseProbe {
     private data class Reference(val lat: Double, val lon: Double, val baselineMph: Int? = null)
     private val references = mapOf(
         "DE" to Reference(38.607842, -75.063681, 50),
-        "PA" to Reference(39.873944, -75.567846),
+        // User-observed 45 mph sign in Street View; imagery date/current limit not independently verified.
+        "PA" to Reference(39.873944, -75.567846, 45),
         "MD" to Reference(38.333119, -75.093288)
     )
 
