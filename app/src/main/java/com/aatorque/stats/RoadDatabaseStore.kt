@@ -31,7 +31,7 @@ internal class RoadDatabaseStore(context: Context) {
         private val readerLock = Any()
     }
 
-    private fun stateFile(state: String): File {
+    internal fun stateFile(state: String): File {
         require(state in setOf("DE", "PA", "MD"))
         return File(RoadDataStorage.directory(app), "road-cache-$state.db")
     }
@@ -117,6 +117,22 @@ internal class RoadDatabaseStore(context: Context) {
                 listOf("-wal", "-shm", "-journal").forEach { File(temp.path + it).delete() }
             }
         }
+
+    /** Validate an existing archive once on startup or when its file identity changes. */
+    fun inspect(state: String): Long? = synchronized(readerLock) {
+        val file = stateFile(state)
+        if (!file.isFile || file.length() <= 0) return@synchronized null
+        readOnly(file).use { db ->
+            check(db.version == SCHEMA)
+            db.rawQuery("PRAGMA quick_check", null).use {
+                check(it.moveToFirst() && it.getString(0) == "ok" && !it.moveToNext())
+            }
+            db.rawQuery("SELECT (SELECT COUNT(*) FROM roads),(SELECT COUNT(*) FROM road_bounds)", null).use {
+                check(it.moveToFirst() && it.getLong(0) > 0 && it.getLong(0) == it.getLong(1))
+                it.getLong(0)
+            }
+        }
+    }
 
     /** Null indicates unavailable or too many candidates. Never return a silently truncated set. */
     fun nearby(state: String, box: Bounds): List<Segment>? = synchronized(readerLock) {

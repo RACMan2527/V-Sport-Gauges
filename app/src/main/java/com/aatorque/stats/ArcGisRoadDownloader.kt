@@ -60,7 +60,8 @@ internal class ArcGisRoadDownloader(context: Context) {
      */
     fun download(source: Source, normalizeSpeed: (String?) -> Int?,
                  stillNeeded: () -> Boolean = { true },
-                 progress: (Progress) -> Unit = {}): Result {
+                 progress: (Progress) -> Unit = {},
+                 transferComplete: () -> Unit = {}): Result {
         checkActive(stillNeeded)
         check(RoadDataStorage.availableBytes(app) >= MIN_FREE_BYTES) { "Insufficient road database storage" }
         val ids = snapshot(source, stillNeeded)
@@ -126,6 +127,7 @@ internal class ArcGisRoadDownloader(context: Context) {
             // snapshot of edits to existing IDs on servers without historicMoment support.
             check(ids.contentEquals(snapshot(source, stillNeeded))) { "ArcGIS object IDs changed during download" }
             checkActive(stillNeeded)
+            transferComplete()
         }
         DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD", "state=${source.state} records=$fetched parts=$parts skipped=$skipped")
         return Result(fetched, parts, skipped)

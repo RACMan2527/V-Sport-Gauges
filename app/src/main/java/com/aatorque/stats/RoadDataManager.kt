@@ -1,0 +1,227 @@
+package com.aatorque.stats
+
+import android.content.Context
+import android.location.Location
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.SystemClock
+import android.util.AtomicFile
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** One acquisition worker, independent of ECU and gauge polling. No scheduled alarms or wake locks. */
+internal object RoadDataManager {
+    private const val DAY_MS = 86_400_000L
+    private const val DRIVE_DELAY_MS = 600_000L
+    private const val RETRY_MS = 900_000L
+    private const val DRIVE_CHECK_MS = 60_000L
+    private const val STATE = "DE"
+    private val worker = Executors.newSingleThreadExecutor()
+    private val queued = AtomicBoolean()
+    @Volatile private var app: Context? = null
+    @Volatile private var nextAttempt = 0L
+    @Volatile private var driveStart = -1L
+    @Volatile private var nextDriveCheck = 0L
+    private var inspectedKey: String? = null
+    private var inspectedParts: Long? = null
+
+    @Synchronized fun initialize(context: Context) {
+        if (app != null) return
+        app = context.applicationContext
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        runCatching {
+            manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) refresh()
+                }
+            })
+        }.onFailure { DiagnosticLog.event("ROAD_DATABASE_NETWORK_CALLBACK_ERROR", it.javaClass.simpleName) }
+        refresh()
+    }
+
+    fun projectionStarted() { driveStart = -1L; nextDriveCheck = 0L }
+    fun projectionEnded() { driveStart = -1L; nextDriveCheck = 0L }
+
+    /** Called from the existing projected GPS stream; never requests another location or ECU PID. */
+    fun observeDrive(location: Location) {
+        if (!location.hasSpeed() || !location.speed.isFinite() || location.speed < 2f ||
+            !location.hasAccuracy() || location.accuracy > 20f) return
+        val now = SystemClock.elapsedRealtime()
+        if (driveStart < 0) driveStart = now
+        if (now < nextDriveCheck) return
+        nextDriveCheck = now + DRIVE_CHECK_MS
+        refresh()
+    }
+
+    private fun online(context: Context): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        return runCatching {
+            manager.getNetworkCapabilities(manager.activeNetwork)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrDefault(false)
+    }
+
+    fun refresh(manual: Boolean = false) {
+        val context = app ?: return
+        if (!queued.compareAndSet(false, true)) return
+        worker.execute {
+            try { evaluate(context, manual) }
+            catch (e: Exception) {
+                DiagnosticLog.event("ROAD_DATABASE_STORAGE_ERROR", e.javaClass.simpleName + " " + e.message)
+                val old = RoadDataStatus.current()
+                RoadDataStatus.publish(old.copy(phase = "Storage unavailable", error = e.message))
+            } finally { queued.set(false) }
+        }
+    }
+
+    private fun statusFile(folder: File) = AtomicFile(File(folder, "Road-Database-Status.json"))
+
+    private fun readMeta(folder: File): JSONObject = runCatching {
+        statusFile(folder).openRead().use { input ->
+            val bytes = input.readBytes()
+            require(bytes.size <= 65536)
+            JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject(STATE) ?: JSONObject()
+        }
+    }.getOrDefault(JSONObject())
+
+    private fun writeMeta(folder: File, meta: JSONObject) {
+        val file = statusFile(folder)
+        val root = runCatching {
+            file.openRead().use { JSONObject(String(it.readBytes(), Charsets.UTF_8)) }
+        }.getOrDefault(JSONObject())
+        root.put("schema", 1).put(STATE, meta)
+        val stream = file.startWrite()
+        try {
+            stream.write(root.toString(2).toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+
+    private fun saveMeta(folder: File, meta: JSONObject) {
+        runCatching { writeMeta(folder, meta) }
+            .onFailure { DiagnosticLog.event("ROAD_DATABASE_METADATA_ERROR", it.javaClass.simpleName + " " + it.message) }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val bytes = ByteArray(65536)
+            while (true) {
+                val n = input.read(bytes)
+                if (n < 0) break
+                digest.update(bytes, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    private fun evaluate(context: Context, manual: Boolean) {
+        val old = RoadDataStatus.current()
+        if (!RoadDataStorage.hasAccess() || !PublicDocuments.hasFolderAccess(context)) {
+            RoadDataStatus.publish(old.copy(phase = "Storage authorization required"))
+            return
+        }
+        val folder = RoadDataStorage.directory(context)
+        val store = RoadDatabaseStore(context)
+        val file = store.stateFile(STATE)
+        val key = "${file.path}:${file.length()}:${file.lastModified()}"
+        if (key != inspectedKey) {
+            inspectedParts = runCatching { store.inspect(STATE) }
+                .onFailure { DiagnosticLog.event("ROAD_DATABASE_INVALID", "state=$STATE error=${it.javaClass.simpleName}") }
+                .getOrNull()
+            inspectedKey = key
+        }
+        val meta = readMeta(folder)
+        val valid = inspectedParts != null
+        val now = System.currentTimeMillis()
+        val monotonic = SystemClock.elapsedRealtime()
+        val downloaded = meta.optLong("lastDownloaded", 0L).takeIf { it in 1..now }
+            ?: file.lastModified().takeIf { valid && it in 1..now } ?: 0L
+        val state = old.copy(phase = if (valid) "Ready" else "Not downloaded",
+            bytes = if (valid) file.length() else 0L, parts = inspectedParts ?: 0L,
+            availableBytes = RoadDataStorage.availableBytes(context),
+            checked = meta.optLong("lastChecked"), downloaded = downloaded,
+            changed = meta.optLong("lastChanged"), elapsedMs = meta.optLong("elapsedMs"),
+            fetched = meta.optInt("records"), total = meta.optInt("records"))
+        if (!RoadDataSettings.enabled(context, STATE)) {
+            RoadDataStatus.publish(state.copy(phase = "Disabled"))
+            return
+        }
+        val routineDue = valid && RoadDataSettings.auto(context) &&
+            now - downloaded >= RoadDataSettings.intervalDays(context) * DAY_MS &&
+            driveStart >= 0 && monotonic - driveStart >= DRIVE_DELAY_MS
+        val needed = manual || !valid || routineDue
+        if (!needed) {
+            if (old.indicator != RoadDataStatus.Indicator.FAILURE || monotonic >= nextAttempt)
+                RoadDataStatus.publish(state.copy(error = null))
+            return
+        }
+        if (!online(context)) {
+            RoadDataStatus.publish(state.copy(phase = if (valid) "Ready · waiting for internet" else "Waiting for internet"))
+            return
+        }
+        if (!manual && monotonic < nextAttempt) return
+        nextAttempt = monotonic + RETRY_MS
+        val reason = if (manual) "manual" else if (!valid) "missing_or_invalid" else "routine"
+        val started = SystemClock.elapsedRealtime()
+        val id = "$STATE-$now"
+        val previousSha = if (valid) runCatching { sha256(file) }.getOrNull() else null
+        meta.put("lastChecked", now)
+        saveMeta(folder, meta)
+        RoadDataStatus.publish(state.copy(indicator = RoadDataStatus.Indicator.ACTIVE, indicatorUntil = 0L,
+            phase = "Downloading", fetched = 0, total = 0, parts = 0, checked = now, error = null))
+        DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_START",
+            "id=$id state=$STATE reason=$reason freeBytes=${state.availableBytes}")
+        try {
+            val result = ArcGisRoadDownloader(context).download(DelawareRoadProvider.source,
+                DelawareRoadProvider::normalizeSpeed,
+                stillNeeded = { RoadDataSettings.enabled(context, STATE) &&
+                    RoadDataStorage.hasAccess() && PublicDocuments.hasFolderAccess(context) },
+                progress = { progress ->
+                    val current = RoadDataStatus.current()
+                    RoadDataStatus.publish(current.copy(fetched = progress.fetched, total = progress.total,
+                        parts = progress.storedParts, phase = "Downloading"))
+                },
+                transferComplete = {
+                    val duration = SystemClock.elapsedRealtime() - started
+                    DiagnosticLog.event("ROAD_DATABASE_TRANSFER_END", "id=$id state=$STATE elapsedMs=$duration")
+                    RoadDataStatus.publish(RoadDataStatus.current().copy(phase = "Validating and indexing"))
+                })
+            val end = System.currentTimeMillis()
+            val elapsed = SystemClock.elapsedRealtime() - started
+            val hash = runCatching { sha256(file) }.getOrNull()
+            val changed = if (hash != null && hash == previousSha)
+                meta.optLong("lastChanged", downloaded).takeIf { it > 0 } ?: end else end
+            meta.put("lastDownloaded", end).put("lastChanged", changed)
+                .put("elapsedMs", elapsed).put("records", result.fetched)
+                .put("parts", result.storedParts).put("skipped", result.skipped)
+                .put("bytes", file.length()).put("sha256", hash ?: JSONObject.NULL)
+            saveMeta(folder, meta)
+            inspectedKey = "${file.path}:${file.length()}:${file.lastModified()}"
+            inspectedParts = result.storedParts
+            RoadDataStatus.publish(RoadDataStatus.current().copy(
+                indicator = RoadDataStatus.Indicator.SUCCESS,
+                indicatorUntil = SystemClock.elapsedRealtime() + 15_000L,
+                phase = "Ready", bytes = file.length(), downloaded = end, changed = changed,
+                elapsedMs = elapsed, availableBytes = runCatching { RoadDataStorage.availableBytes(context) }.getOrDefault(-1L)))
+            DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_END",
+                "id=$id state=$STATE ok=true elapsedMs=$elapsed records=${result.fetched} parts=${result.storedParts} skipped=${result.skipped} dbBytes=${file.length()} sha256=${hash ?: "-"}")
+        } catch (e: Exception) {
+            val elapsed = SystemClock.elapsedRealtime() - started
+            nextAttempt = SystemClock.elapsedRealtime() + RETRY_MS
+            RoadDataStatus.publish(state.copy(indicator = RoadDataStatus.Indicator.FAILURE,
+                indicatorUntil = SystemClock.elapsedRealtime() + 15_000L,
+                phase = if (valid) "Update failed · previous database retained" else "Download failed",
+                checked = now, elapsedMs = elapsed, error = e.message ?: e.javaClass.simpleName))
+            DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_END",
+                "id=$id state=$STATE ok=false elapsedMs=$elapsed retained=$valid error=${e.javaClass.simpleName} detail=${e.message}")
+        }
+    }
+}

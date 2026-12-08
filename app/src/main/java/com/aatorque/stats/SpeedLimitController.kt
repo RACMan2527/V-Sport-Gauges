@@ -95,11 +95,13 @@ object SpeedLimitController {
 
     @JvmStatic @Synchronized fun projectionStarted() {
         projected = true
+        RoadDataManager.projectionStarted()
         startSession()
     }
 
     @JvmStatic @Synchronized fun projectionEnded() {
         projected = false
+        RoadDataManager.projectionEnded()
         endSession()
         if (attachedViews > 0) startSession()
     }
@@ -162,6 +164,7 @@ object SpeedLimitController {
             retainOrClear(now)
         }
         lastFixMs = fix
+        if (projected) RoadDataManager.observeDrive(location)
         if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy > 20f) {
             candidate = null
             retainOrClear(now)

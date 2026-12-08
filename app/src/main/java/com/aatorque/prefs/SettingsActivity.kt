@@ -301,6 +301,7 @@ class SettingsActivity : AppCompatActivity(),
         if (result.resultCode == Activity.RESULT_OK && uri != null) {
             try {
                 PublicDocuments.linkFolder(this, uri, result.data?.flags ?: 0)
+                com.aatorque.stats.RoadDataManager.refresh()
                 if (com.aatorque.stats.AplStatus.enabled(this)) com.aatorque.stats.AplStatus.requestService(this)
                 com.aatorque.stats.DiagnosticLog.event("DOCUMENTS_FOLDER_LINKED")
                 com.aatorque.stats.AppStateStore.onFolderAuthorized(this) { ok, error ->

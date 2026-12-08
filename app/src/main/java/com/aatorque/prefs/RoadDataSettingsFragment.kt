@@ -13,6 +13,8 @@ import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import com.aatorque.stats.RoadDataSettings
+import com.aatorque.stats.RoadDataManager
+import kotlinx.coroutines.flow.collect
 import com.aatorque.stats.RoadDataStatus
 import com.aatorque.stats.RoadDataStorage
 import kotlinx.coroutines.launch
@@ -50,6 +52,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             isChecked = RoadDataSettings.enabled(context, "DE")
             setOnPreferenceChangeListener { _, value ->
                 RoadDataSettings.setEnabled(context, "DE", value as Boolean)
+                RoadDataManager.refresh()
                 true
             }
         })
@@ -58,7 +61,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             title = "Automatic updates"; isPersistent = false
             isChecked = RoadDataSettings.auto(context)
             setOnPreferenceChangeListener { _, value ->
-                RoadDataSettings.setAuto(context, value as Boolean); true
+                RoadDataSettings.setAuto(context, value as Boolean); RoadDataManager.refresh(); true
             }
         })
         preferenceScreen.addPreference(ListPreference(context).apply {
@@ -72,8 +75,8 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             }
         })
         status = add("Delaware database")
-        update = add("Update now", "Acquisition will be enabled in the next implementation step")
-        update.isEnabled = false
+        update = add("Update now", "Download Delaware immediately")
+        update.setOnPreferenceClickListener { RoadDataManager.refresh(manual = true); true }
     }
 
     override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
@@ -88,12 +91,15 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
     override fun onResume() {
         super.onResume()
         storage.summary = if (RoadDataStorage.hasAccess()) "Granted" else "Required for official databases"
+        RoadDataManager.refresh()
         render(RoadDataStatus.current())
     }
 
     private fun render(state: RoadDataStatus.State) {
         fun date(ms: Long) = if (ms > 0) DateFormat.getDateTimeInstance().format(Date(ms)) else "—"
         fun size(bytes: Long) = if (bytes < 0) "—" else String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+        update.isEnabled = RoadDataStorage.hasAccess() && RoadDataSettings.enabled(requireContext(), "DE") &&
+            state.indicator != RoadDataStatus.Indicator.ACTIVE
         status.summary = buildString {
             append(state.phase)
             if (state.total > 0) append(" · ${state.fetched}/${state.total} records")
