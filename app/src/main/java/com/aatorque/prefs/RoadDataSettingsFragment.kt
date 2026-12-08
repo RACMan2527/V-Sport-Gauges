@@ -120,6 +120,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         statuses[state.state]?.summary = buildString {
             append(state.phase)
             if (state.total > 0) append(" · ${state.fetched}/${state.total} records")
+            if (state.skipped > 0) append("\nSkipped: ${state.skipped} · Missing geometry: ${state.missingGeometry}")
             append("\nDatabase: ${size(state.bytes)} · Free: ${size(state.availableBytes)}")
             append("\nLast checked: ${date(state.checked)}")
             append("\nLast downloaded: ${date(state.downloaded)}")

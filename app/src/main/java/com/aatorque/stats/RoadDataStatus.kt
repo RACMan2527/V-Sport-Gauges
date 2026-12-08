@@ -15,6 +15,8 @@ internal object RoadDataStatus {
         val fetched: Int = 0,
         val total: Int = 0,
         val parts: Long = 0,
+        val skipped: Int = 0,
+        val missingGeometry: Int = 0,
         val bytes: Long = 0,
         val availableBytes: Long = -1,
         val checked: Long = 0,

@@ -1,6 +1,7 @@
 package com.aatorque.stats
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.JsonReader
 import android.util.JsonToken
 import java.io.ByteArrayOutputStream
@@ -44,8 +45,8 @@ internal class ArcGisRoadDownloader(context: Context) {
         }
     }
 
-    data class Progress(val fetched: Int, val total: Int, val storedParts: Long, val skipped: Int)
-    data class Result(val fetched: Int, val storedParts: Long, val skipped: Int)
+    data class Progress(val fetched: Int, val total: Int, val storedParts: Long, val skipped: Int, val missingGeometry: Int = 0)
+    data class Result(val fetched: Int, val storedParts: Long, val skipped: Int, val missingGeometry: Int)
 
     companion object {
         private const val MAX_RECORDS = 1_000_000
@@ -67,61 +68,62 @@ internal class ArcGisRoadDownloader(context: Context) {
         val ids = snapshot(source, stillNeeded)
         var fetched = 0
         var skipped = 0
+        var missingGeometry = 0
+        var lastProgressLog = SystemClock.elapsedRealtime()
         progress(Progress(0, ids.size, 0, 0))
         val parts = store.replace(source.state) { writer ->
+            fun consume(feature: Feature, mph: Int) {
+                require(mph in 1..120)
+                feature.paths.forEachIndexed { part, path ->
+                    writer.insert(RoadDatabaseStore.Segment(feature.id, part, mph,
+                        feature.direction, path.bounds, path.bytes))
+                }
+            }
             while (fetched < ids.size) {
                 checkActive(stillNeeded)
                 check(RoadDataStorage.availableBytes(app) >= MIN_FREE_BYTES) { "Insufficient road database storage" }
                 val end = minOf(fetched + source.batchSize, ids.size)
                 val batch = ids.copyOfRange(fetched, end)
-                val seen = HashSet<Long>(batch.size)
-                val fields = listOfNotNull(source.idField, source.speedField, source.directionField)
-                    .distinct().joinToString(",")
-                query(source, mapOf("f" to "json", "where" to source.where,
-                    "objectIds" to batch.joinToString(","), "outFields" to fields,
-                    "returnGeometry" to "true", "outSR" to "4326",
-                    "returnZ" to "false", "returnM" to "false"), stillNeeded) { reader ->
-                    var featuresSeen = false
-                    var wgs84 = false
-                    reader.beginObject()
-                    while (reader.hasNext()) {
-                        when (reader.nextName()) {
-                            "error" -> throw IOException("ArcGIS feature query returned an error")
-                            "exceededTransferLimit" -> check(!reader.nextBoolean()) { "ArcGIS truncated a batch" }
-                            "geometryType" -> check(reader.nextString() == "esriGeometryPolyline")
-                            "spatialReference" -> wgs84 = readSpatialReference(reader)
-                            "features" -> {
-                                check(!featuresSeen) { "Duplicate features array" }
-                                featuresSeen = true
-                                reader.beginArray()
-                                while (reader.hasNext()) {
-                                    checkActive(stillNeeded)
-                                    val feature = readFeature(reader, source)
-                                    check(batch.binarySearch(feature.id) >= 0 && seen.add(feature.id)) {
-                                        "Unexpected or duplicate ArcGIS object ID"
-                                    }
-                                    val mph = normalizeSpeed(feature.speed)
-                                    if (mph == null) {
-                                        skipped++
-                                    } else {
-                                        require(mph in 1..120)
-                                        check(feature.paths.isNotEmpty()) { "Missing posted road geometry" }
-                                        feature.paths.forEachIndexed { part, path ->
-                                            writer.insert(RoadDatabaseStore.Segment(feature.id, part, mph,
-                                                feature.direction, path.bounds, path.bytes))
-                                        }
-                                    }
-                                }
-                                reader.endArray()
+                val missing = ArrayList<Feature>()
+                readBatch(source, batch, stillNeeded) { feature ->
+                    val mph = normalizeSpeed(feature.speed)
+                    if (mph == null) skipped++
+                    else if (feature.paths.isEmpty()) missing.add(feature)
+                    else consume(feature, mph)
+                }
+                for (original in missing) {
+                    // A single-record query distinguishes a batch omission from a source record
+                    // with no usable geometry. All ID, response and coordinate checks still apply.
+                    readBatch(source, longArrayOf(original.id), stillNeeded) { feature ->
+                        val mph = normalizeSpeed(feature.speed)
+                        check(feature.speed == original.speed && feature.direction == original.direction) {
+                            "ArcGIS attributes changed during geometry retry: id=${feature.id}"
+                        }
+                        check(mph != null) { "Posted speed changed during geometry retry" }
+                        if (feature.paths.isEmpty()) {
+                            missingGeometry++
+                            skipped++
+                            DiagnosticLog.event("ROAD_DATABASE_GEOMETRY_MISSING",
+                                "state=${source.state} objectId=${feature.id} mph=$mph direction=${feature.direction ?: "-"} confirmed=true")
+                            // Fail safe on widespread omission rather than publishing a depleted archive.
+                            check(missingGeometry <= maxOf(1, ids.size / 100)) {
+                                "Too many records without road geometry: $missingGeometry/${ids.size}"
                             }
-                            else -> reader.skipValue()
+                        } else {
+                            consume(feature, mph)
+                            DiagnosticLog.event("ROAD_DATABASE_GEOMETRY_RECOVERED",
+                                "state=${source.state} objectId=${feature.id}")
                         }
                     }
-                    reader.endObject()
-                    check(featuresSeen && wgs84 && seen.size == batch.size) { "Incomplete or non-WGS84 ArcGIS batch" }
                 }
                 fetched = end
-                progress(Progress(fetched, ids.size, writer.count, skipped))
+                progress(Progress(fetched, ids.size, writer.count, skipped, missingGeometry))
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastProgressLog >= 30_000L || fetched == ids.size) {
+                    lastProgressLog = now
+                    DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_PROGRESS",
+                        "state=${source.state} fetched=$fetched total=${ids.size} parts=${writer.count} skipped=$skipped missingGeometry=$missingGeometry")
+                }
             }
             // Detect additions/deletions during transfer; this does not guarantee a transactional
             // snapshot of edits to existing IDs on servers without historicMoment support.
@@ -129,8 +131,48 @@ internal class ArcGisRoadDownloader(context: Context) {
             checkActive(stillNeeded)
             transferComplete()
         }
-        DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD", "state=${source.state} records=$fetched parts=$parts skipped=$skipped")
-        return Result(fetched, parts, skipped)
+        DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD", "state=${source.state} records=$fetched parts=$parts skipped=$skipped missingGeometry=$missingGeometry")
+        return Result(fetched, parts, skipped, missingGeometry)
+    }
+
+    private fun readBatch(source: Source, batch: LongArray, stillNeeded: () -> Boolean,
+                          consume: (Feature) -> Unit) {
+        val seen = HashSet<Long>(batch.size)
+        val fields = listOfNotNull(source.idField, source.speedField, source.directionField)
+            .distinct().joinToString(",")
+        query(source, mapOf("f" to "json", "where" to source.where,
+            "objectIds" to batch.joinToString(","), "outFields" to fields,
+            "returnGeometry" to "true", "outSR" to "4326",
+            "returnZ" to "false", "returnM" to "false"), stillNeeded) { reader ->
+            var featuresSeen = false
+            var wgs84 = false
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "error" -> throw IOException("ArcGIS feature query returned an error")
+                    "exceededTransferLimit" -> check(!reader.nextBoolean()) { "ArcGIS truncated a batch" }
+                    "geometryType" -> check(reader.nextString() == "esriGeometryPolyline")
+                    "spatialReference" -> wgs84 = readSpatialReference(reader)
+                    "features" -> {
+                        check(!featuresSeen) { "Duplicate features array" }
+                        featuresSeen = true
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            checkActive(stillNeeded)
+                            val feature = readFeature(reader, source)
+                            check(batch.binarySearch(feature.id) >= 0 && seen.add(feature.id)) {
+                                "Unexpected or duplicate ArcGIS object ID"
+                            }
+                            consume(feature)
+                        }
+                        reader.endArray()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            check(featuresSeen && wgs84 && seen.size == batch.size) { "Incomplete or non-WGS84 ArcGIS batch" }
+        }
     }
 
     private fun snapshot(source: Source, stillNeeded: () -> Boolean): LongArray {

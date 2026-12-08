@@ -186,7 +186,8 @@ internal object RoadDataManager {
             availableBytes = RoadDataStorage.availableBytes(context),
             checked = meta.optLong("lastChecked"), downloaded = downloaded,
             changed = meta.optLong("lastChanged"), elapsedMs = meta.optLong("elapsedMs"),
-            fetched = meta.optInt("records"), total = meta.optInt("records"))
+            fetched = meta.optInt("records"), total = meta.optInt("records"),
+            skipped = meta.optInt("skipped"), missingGeometry = meta.optInt("missingGeometry"))
         if (!RoadDataSettings.enabled(context, code)) {
             gate(code, "disabled")
             RoadDataStatus.publish(state.copy(phase = "Disabled"))
@@ -225,7 +226,7 @@ internal object RoadDataManager {
         meta.put("lastChecked", now)
         saveMeta(folder, code, meta)
         RoadDataStatus.publish(state.copy(indicator = RoadDataStatus.Indicator.ACTIVE, indicatorUntil = 0L,
-            phase = "Downloading", fetched = 0, total = 0, parts = 0, checked = now, error = null))
+            phase = "Downloading", fetched = 0, total = 0, parts = 0, skipped = 0, missingGeometry = 0, checked = now, error = null))
         DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_START",
             "id=$id state=$code reason=$reason freeBytes=${state.availableBytes} host=${java.net.URL(source.queryUrl).host}")
         try {
@@ -235,7 +236,8 @@ internal object RoadDataManager {
                 progress = { progress ->
                     val current = RoadDataStatus.current(code)
                     RoadDataStatus.publish(current.copy(fetched = progress.fetched, total = progress.total,
-                        parts = progress.storedParts, phase = "Downloading"))
+                        parts = progress.storedParts, skipped = progress.skipped,
+                        missingGeometry = progress.missingGeometry, phase = "Downloading"))
                 },
                 transferComplete = {
                     val duration = SystemClock.elapsedRealtime() - started
@@ -250,6 +252,7 @@ internal object RoadDataManager {
             meta.put("lastDownloaded", end).put("lastChanged", changed)
                 .put("elapsedMs", elapsed).put("records", result.fetched)
                 .put("parts", result.storedParts).put("skipped", result.skipped)
+                .put("missingGeometry", result.missingGeometry)
                 .put("bytes", file.length()).put("sha256", hash ?: JSONObject.NULL)
             saveMeta(folder, code, meta)
             runtime.inspectedKey = "${file.path}:${file.length()}:${file.lastModified()}"
@@ -260,16 +263,19 @@ internal object RoadDataManager {
                 phase = "Ready", bytes = file.length(), downloaded = end, changed = changed,
                 elapsedMs = elapsed, availableBytes = runCatching { RoadDataStorage.availableBytes(context) }.getOrDefault(-1L)))
             DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_END",
-                "id=$id state=$code ok=true elapsedMs=$elapsed records=${result.fetched} parts=${result.storedParts} skipped=${result.skipped} dbBytes=${file.length()} sha256=${hash ?: "-"}")
+                "id=$id state=$code ok=true elapsedMs=$elapsed records=${result.fetched} parts=${result.storedParts} skipped=${result.skipped} missingGeometry=${result.missingGeometry} dbBytes=${file.length()} sha256=${hash ?: "-"}")
         } catch (e: Exception) {
             val elapsed = SystemClock.elapsedRealtime() - started
             runtime.nextAttempt = SystemClock.elapsedRealtime() + RETRY_MS
+            val progress = RoadDataStatus.current(code)
             RoadDataStatus.publish(state.copy(indicator = RoadDataStatus.Indicator.FAILURE,
+                fetched = progress.fetched, total = progress.total, skipped = progress.skipped,
+                missingGeometry = progress.missingGeometry,
                 indicatorUntil = SystemClock.elapsedRealtime() + 15_000L,
                 phase = if (valid) "Update failed · previous database retained" else "Download failed",
                 checked = now, elapsedMs = elapsed, error = e.message ?: e.javaClass.simpleName))
             DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_END",
-                "id=$id state=$code ok=false elapsedMs=$elapsed retained=$valid error=${e.javaClass.simpleName} detail=${e.message}")
+                "id=$id state=$code ok=false elapsedMs=$elapsed retained=$valid fetched=${progress.fetched} total=${progress.total} skipped=${progress.skipped} missingGeometry=${progress.missingGeometry} error=${e.javaClass.simpleName} detail=${e.message}")
         }
     }
 }
