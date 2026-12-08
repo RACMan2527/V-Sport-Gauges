@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.22.18** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.23.26** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -17,6 +17,8 @@ V-Sport Gauges builds on AA Torque. Install and configure **Torque Pro** and a c
 5. The app checks for **Fuel-Tracker.json** and **Fuel-Up-History.csv**. If a file is missing, the **Missing fuel file** dialog offers **Create if missing**. Use this only when the file truly does not exist; an existing unreadable file must be repaired or restored rather than overwritten.
 6. On reinstall, keep the Documents folder and select it again when prompted. The permission must be granted again after an uninstall.
 
+Official state databases additionally require Android **All files access** (Android 11 or later). Grant it during setup or through **Settings → Road Data → Road database storage access**. It is separate from Documents authorization and must be granted again after uninstalling. Declining it does not disable normal gauges or the OSM cache.
+
 Choosing **Later** postpones folder authorization and can prevent persistent file recovery or background fuel tracking until the necessary files are accessible.
 
 ![B.01 — Storage authorization and recovery](images/storage-and-recovery.svg)
@@ -26,7 +28,9 @@ Choosing **Later** postpones folder authorization and can prevent persistent fil
 | `Documents/V-Sport Gauges/Fuel-Tracker.json` | Current tank, daily driving totals, and completed-tank records |
 | `Documents/V-Sport Gauges/Fuel-Up-History.csv` | Fuel-up history |
 | `Documents/V-Sport Gauges/AppState.json` | All-time peaks, current-day records, gauge sizes, phone battery statistics, captured Android Auto display characteristics, and Auto-Launch preferences and last display state |
-| `Documents/V-Sport Gauges/road-cache.gz` | Compressed geographic road and speed-limit cache, when folder access is granted |
+| `Documents/V-Sport Gauges/Road Data/road-cache.gz` | Compressed OSM geographic cache |
+| `Documents/V-Sport Gauges/Road Data/road-cache-DE.db`, `road-cache-PA.db`, `road-cache-MD.db` | Indexed official state databases |
+| `Documents/V-Sport Gauges/Road Data/Road-Database-Status.json` | Acquisition metadata and reference results |
 | `Documents/V-Sport Gauges/Exports/` | Exported dashboards |
 | `Documents/V-Sport Gauges/Logs/` | Diagnostic logs |
 | `Documents/V-Sport Gauges/Performance/` | APL performance CSV recordings |
@@ -238,9 +242,25 @@ For automatic dashboard startup, see [Automatic Android Auto Launch](#automatic-
 
 ![G.02 — Road awareness header and speed comparison](images/road-awareness.svg)
 
-The posted-speed sign uses the phone's GPS position and road geometry from OpenStreetMap, downloaded using Overpass. It is independent of the OBD speed reading. The sign displays a confirmed posted limit in MPH on white. White `--` retains the normal unknown-limit, uncertain-match or GPS-unavailable indication. A steady yellow `!` specifically indicates a road-data download failure with no cached coverage for the current qualified GPS position. While initial coverage is loading, the sign remains white `--`; a confirmed cached limit stays white even when a download fails. Road matching uses position, travel direction where available, and road continuity. Interchanges, parallel roads, missing map tags and poor GPS accuracy can prevent a unique match. A previously confirmed limit can be retained briefly (up to five seconds) during uncertainty.
+The posted-speed sign uses phone GPS independently of OBD speed. It matches enabled, ready official state databases and OSM road geometry obtained using Overpass. Both use the same qualified GPS fix and available bearing, with parallel lookup workers. Where state coverage overlaps, eligible state matches are evaluated independently; conflicting state limits can leave OSM as fallback. No speed is invented for an untagged road.
 
-When a confirmed limit changes from one valid value to another, the sign pulses for **15 seconds** using the shared header animation (1.6-second period, 30–100% opacity). A subsequent confirmed change restarts the period. Initial acquisition and an unchanged limit do not initiate a pulse.
+![G.05 — Speed-limit source indicators and disagreement buffer](images/road-source-comparison.svg)
+
+| Appearance | Meaning |
+| --- | --- |
+| White, black inset | Official state, agreement, state preferred when geometry is not comparable, or pending disagreement |
+| White, ice-blue inset | OSM-only usable limit |
+| White, amber inset | Comparable disagreement persists for at least 300 feet of qualified travel and five seconds |
+| White with black `--` | Unknown limit, uncertain match or unavailable GPS |
+| Yellow with black `!` | No usable limit, qualified position outside cached coverage, and failed OSM download after loading ends |
+
+Both sources must independently match and their snapped positions must be within 8 meters, with unoriented headings within 25 degrees, to compare. If rounded MPH differs, the lower limit is selected; equal limits favor the state. Non-comparable geometry favors state without counting disagreement. These checks reduce cross-road comparisons but do not prove both refer to the same carriageway.
+
+The **disagreement buffer** delays amber and statistical classification, not the lower-limit choice. The same state and conflicting MPH pair must persist for both five seconds and 300 feet (91.44 meters) of qualified travel. Standing still cannot accumulate that distance. Agreement, loss of comparable sources, a changed pair/state, GPS continuity loss or a new session resets the buffer. Pending samples are excluded from the agreement percentage. Normal match confirmation still applies to changes in MPH.
+
+Interchanges, parallel roads, poor GPS accuracy, missing tags and coverage gaps may prevent a unique match. A previously confirmed numerical limit can be retained briefly (up to five seconds) during uncertainty.
+
+When a confirmed limit changes from one valid value to another, the sign pulses for **15 seconds** using the shared header animation (1.6-second period, 30–100% opacity). A subsequent confirmed change restarts the period. Initial acquisition, unchanged MPH and border-only changes do not initiate a pulse.
 
 To add a Limit Delta gauge, select **V-Sport — Speed Limit Delta** in the PID selector. The application uses validated OBD vehicle speed (PID 010D) minus the confirmed posted limit; GPS speed is not substituted for OBD speed. For example, 48 MPH in a 45 MPH zone gives +3 MPH. Negative values indicate travel below the mapped limit. Choose a useful range such as −10 to +25 MPH; a zero-crossing scale can use Center Zero. If the necessary reading is unavailable, do not interpret the display as a zero difference.
 
@@ -250,15 +270,41 @@ To add a Limit Delta gauge, select **V-Sport — Speed Limit Delta** in the PID 
 
 The header displays elevation in feet above mean sea level (MSL), derived from GPS NMEA GGA data rather than raw ellipsoid altitude. A 15-second rolling average requires at least five distinct qualified fixes. Vertical accuracy must be within 10 meters, and position and NMEA data must be fresh and time-aligned. The field shows `--′` while unavailable; a 100-foot display threshold is not applied in this version. Direction, elevation and speed-limit matching share the phone's GPS feed. GPS quality is logged periodically and when horizontal accuracy becomes degraded or recovers.
 
+#### Road Data settings
+
+![G.06 — Road Data settings and reference results](images/road-data-settings.svg)
+
+On the host phone, open **V-Sport Gauges → Settings → Road Data**.
+
+1. Confirm **Road database storage access** is granted and the Documents folder is authorized.
+2. Enable desired states: **Delaware (DelDOT)**, **Pennsylvania (PennDOT)** and **Maryland (MDOT SHA)**. Delaware is enabled by default; Pennsylvania and Maryland are opt-in.
+3. **Automatic updates** defaults to on. **Update interval** offers 1, 3, 7, 14 or 30 days (default 7). A routine update of a valid state database becomes eligible after the interval and ten minutes of driving in projection. Missing/invalid databases do not require driving. Downloads require validated internet and both storage permissions.
+4. Tap **Update Delaware now**, **Update Pennsylvania now** or **Update Maryland now** for a manual refresh of an enabled state. Downloads are serialized on a background worker. A disabled state retains its local file but is not matched.
+5. Inspect state status: phase, fetched/total records, skipped/missing geometry, file size, free space, checked/downloaded/content-change dates and elapsed time. At least 1 GiB of free space is required to start acquisition.
+
+The shared header icon pulses ice blue during acquisition; green indicates success and red failure for 15 seconds. Ordinary local lookup does not display this icon. A failed update preserves the previous valid file.
+
+| State | Reference latitude, longitude | Baseline MPH |
+| --- | --- | ---: |
+| Delaware | 38.607842, -75.063681 | 50 |
+| Pennsylvania | 39.873944, -75.567846 | 45 |
+| Maryland | 38.333119, -75.093288 | 35 |
+
+A reference check is diagnostic, not a statewide coverage guarantee or database publication gate. Pennsylvania's baseline was observed in Street View; Maryland's is from the official source, not independent sign confirmation. **Reference passed** means the local result matches the configured baseline. Settings also shows OSM limit, status, timestamp, selected MPH, comparison reason and available record-update metadata. Unknown dates do not prove staleness, and a record date is not necessarily the date a speed limit changed. OSM reference results can be reused for 24 hours and retained with an offline/failure status.
+
+Enabled states, automatic updates and interval are included in dashboard export/import, not archives, metadata or Android permissions. Older exports without a state choice leave the existing choice unchanged.
+
 #### Offline road archive
 
 ![G.03 — Road cache storage and recovery](images/road-cache-storage.svg)
 
-With Documents folder permission, the compressed file **road-cache.gz** is saved in the authorized V-Sport Gauges folder. A private atomic copy supports ordinary operation. The app reads and validates saved archives on cache initialization, retaining the newest usable area for identical geographic bounds. Coverage older than 24 hours is due for refresh, but remains usable indefinitely while waiting for a successful replacement. Internet failures, timeouts and invalid or empty responses do not invalidate existing coverage. The archive is bounded by capacity rather than age; new coverage can evict older areas when capacity is reached. Up to 24 areas and two million coordinate points are retained in the archive.
+The authorized **Documents/V-Sport Gauges/Road Data/** folder contains the compressed OSM archive, indexed state SQLite databases and acquisition metadata. OSM also maintains a private atomic copy. A usable legacy root-level OSM archive may be recovered and copied forward; the original is retained.
 
-Internet access is needed to download new coverage; usable cached coverage can operate offline. When reinstalling, authorize the same Documents folder before opening the dashboard or starting projection so the archive can be read at initialization. A missing or unreadable archive does not prevent normal gauge operation; available road coverage can be downloaded again.
+OSM coverage older than 24 hours is due for refresh but usable until replaced or evicted (capacity: 24 areas and two million coordinate points). State files remain usable until a validated replacement succeeds. The importer checks source counts and IDs, retrieves bounded geometry batches, rechecks missing geometry and validates/indexes a staged database before replacement. Integrity checks do not guarantee that all posted limits are current.
 
-If using FolderSync, optionally exclude the exact filename `road-cache.gz` from routine synchronization. The file stays on the phone and may be copied separately for road-matching analysis. This does not change fuel, dashboard or diagnostic file synchronization.
+New downloads require internet; usable local coverage works offline. Reinstalling requires the same Documents folder and All files access for state files. Missing or inaccessible archives do not prevent ordinary gauges from operating.
+
+For FolderSync, optionally exclude `road-cache.gz`, `road-cache-DE.db`, `road-cache-PA.db` and `road-cache-MD.db` from routine transfers. Keep `Road-Database-Status.json` and logs synchronized for diagnostic verification. Exclusions do not delete local files; copy archives separately for analysis or backup.
 
 ### Quick Controls
 
@@ -299,8 +345,11 @@ Select **Live Diagnostics** from Quick Controls to open the two-column timing pa
 | **Expired Data** | Percentage of eligible source observations exceeding their freshness limit during the last 60 seconds |
 | **Suspect Data** | Percentage of PID validation results in the last 60 seconds that failed validation, including invalid values or invalid timestamps; disconnected ECU is not counted |
 | **Cached Data** | Percentage of PID validation results in the last 60 seconds classified as repeated source timestamps; repetition alone does not mean a reading has expired |
+| **Roads agree** | Percentage and sample count of agreeing versus confirmed-disagreeing comparable state/OSM fixes in the current road session |
 
 Four larger numerical tiles show polling and timing; yellow Expired Data, red Suspect Data and ice-blue Cached Data bars show percentages on a 0–100% scale to one decimal place; positive values below 0.1% display as `<0.1%`. No observations are shown as a dash and gray track, not zero. The redundant Torque Connection row is removed; ECU and Data Stream retain their existing state logic. A **Monitoring** status does not by itself establish fresh ECU data. All three percentages use rolling 60-second windows, with Expired Data based on eligible source-age observations rather than the validation-result denominator used by Suspect and Cached Data. A repeated source timestamp is not automatically expired. The Screen Refresh setting remains available in Quick Controls even though its value is no longer displayed in Live Diagnostics.
+
+**Roads agree** appears alongside Data Stream. For example, 95% (100) means 95 agreeing and five confirmed-disagreeing comparable fixes, not 95% of all roads or driving time. Pending disagreements, state-only, OSM-only, unknown and non-comparable geometry are excluded. A dash means no eligible observations. This statistic is separate from Cached Data and does not use the 60-second PID window. Persistent `SPEED_LIMIT_SOURCE_COMPARISON` logs include raw and buffered reasons; `ROAD_DATABASE_LOOKUP_SUMMARY` reports cumulative comparison counts and lookup timing (average, p95 upper bound, maximum and parallel timing). The serial estimate is not a measured previous sequential run. Use the final or latest cumulative summary per session; do not sum repeated snapshots.
 
 The diagnostics screen deliberately **does not display the application version**. Use the phone's About/Info screen to find the version.
 
@@ -447,7 +496,7 @@ When switching from DHU to the vehicle, close DHU and stop the Android Auto Head
 
 ![C.04 — Shared header status slot](images/header-status-indicators.svg)
 
-The header uses one shared 24 dp icon slot, with the battery, engine and APL outlines enlarged or strengthened to match the visual prominence of Broken Link, with Broken Link taking priority unless engine shutdown is confirmed, followed by the startup battery outline, engine OFF, engine UNKNOWN, then APL when enabled and applicable. Engine UNKNOWN pulses. A confirmed OFF symbol is an operating status, not a diagnostic trouble code. APL colors are gray waiting, yellow initializing, ice blue armed, red recording and green saved.
+The header uses one shared status icon slot. Road database acquisition or its brief result has highest priority, then Broken Link unless engine shutdown is confirmed, startup battery, engine OFF, engine UNKNOWN, and APL when enabled and applicable. Road acquisition pulses ice blue; success is green and failure red for 15 seconds. This icon is separate from the speed-limit sign. Engine UNKNOWN pulses. A confirmed OFF symbol is an operating status, not a diagnostic trouble code. APL colors are gray waiting, yellow initializing, ice blue armed, red recording and green saved.
 
 During the first ECU connection wait in each Android Auto projection, the outline-only phone battery icon pulses on the existing 1.6-second cycle. Green indicates the last qualified off-time discharge rate is at or below 0.50%/hour; red indicates it exceeds 0.50%/hour; gray means no valid qualified measurement. It is independent of APL and current charge level. After the ECU connects and the icon has been visible for at least 1.6 seconds, or when the displayed icon is left behind as Gauges closes or goes to the background, it cannot return until a new projection session. If the ECU has already connected before Gauges opens, the battery status is still shown for one 1.6-second pulse cycle; the connection message is not artificially delayed. The phone Test Screen and standard preview use the same battery outline and colors, with a separate startup session for each opening; they neither require nor consume an Android Auto projection session.
 

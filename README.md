@@ -16,13 +16,19 @@ The project has evolved through repeated experimentation, real-world testing, an
 
 The result is an Android Auto instrumentation application designed to complement the vehicle's factory display while retaining the flexibility of Torque Pro.
 
-## New in 3.21–3.22 — Road awareness and configurable instrumentation
+## Current release — 3.23.26: Official road data and offline speed limits
 
 ![Road awareness header and Limit Delta](docs/images/road-awareness.svg)
 
-The current series introduces selectable gauge scales, optional centered zero, a GPS/map-based posted speed-limit sign, averaged MSL elevation, and a vehicle-speed-minus-limit instrument. Accumulated average speeds and rolling fuel efficiency provide additional trip instrumentation. Geographic road data is retained in a compressed archive in the authorized Documents folder for offline use.
+V-Sport Gauges now compares official road-speed databases for Delaware (DelDOT), Pennsylvania (PennDOT) and Maryland (MDOT SHA) with OpenStreetMap (OSM). Each state can be enabled independently. Indexed state databases work offline; OSM provides fallback wherever usable cached road data exists. State and OSM lookups use the same GPS fix and run in parallel without extra Torque requests.
 
-[Gauge scales](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322) · [Road awareness and archive](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Trip metrics](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency) · [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display)
+![Speed-limit source indicators and disagreement buffer](docs/images/road-source-comparison.svg)
+
+Black inset: state data, agreement, or pending disagreement. Ice-blue inset: OSM-only fallback. Amber inset: a comparable disagreement persists for at least 300 feet and five seconds. The lower comparable limit is selected after normal match confirmation without waiting for the amber buffer. Confirmed numerical limit changes pulse for 15 seconds. Actual road signs always take precedence.
+
+[Road Data setup](docs/USER_GUIDE.md#road-data-settings) · [Speed-limit comparison](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline storage](docs/USER_GUIDE.md#offline-road-archive) · [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display)
+
+The 3.21–3.22 series also introduced selectable gauge scales, optional centered zero, averaged MSL elevation, Limit Delta, accumulated average speeds and rolling fuel efficiency. [Gauge scales](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322) · [Trip metrics](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency)
 
 ## New in 3.20 — Automatic Android Auto Launch
 
@@ -56,6 +62,7 @@ Android Auto starts normally; V-Sport requests its dashboard without an intentio
 | [Daily statistics](docs/USER_GUIDE.md#torque-session-trips-and-v-sport-daily-statistics) | [Troubleshooting](docs/USER_GUIDE.md#5-troubleshooting) |
 | [Selectable gauge scales](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322) | [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency) |
 | [Posted speed limit and elevation](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) | [Offline road archive](docs/USER_GUIDE.md#offline-road-archive) |
+| [Road Data setup and updates](docs/USER_GUIDE.md#road-data-settings) | [Source agreement and diagnostics](docs/USER_GUIDE.md#live-diagnostics-display) |
 
 ---
 
@@ -599,7 +606,7 @@ I wanted each instrument's numeric labels and tick marks to suit the quantity be
 
 **Illustrated User Guide:** [Road awareness](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline archive](docs/USER_GUIDE.md#offline-road-archive) · [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency).
 
-The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a posted speed-limit sign, while the Speed Limit Delta virtual PID compares the mapped limit with validated OBD vehicle speed. A confirmed change in the posted limit pulses the sign for fifteen seconds. Shared GPS acquisition also supplies direction and a rolling mean-sea-level elevation reading. A steady yellow exclamation mark distinguishes unavailable road-data coverage after a failed download from the ordinary white unknown-limit sign. Usable cached limits remain white. Actual roadside signs remain authoritative.
+The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a posted speed-limit sign, while the Speed Limit Delta virtual PID compares the mapped limit with validated OBD vehicle speed. A confirmed change in the posted limit pulses the sign for fifteen seconds. Shared GPS acquisition also supplies direction and a rolling mean-sea-level elevation reading. A steady yellow exclamation mark distinguishes unavailable road-data coverage after a failed download from the ordinary white unknown-limit sign. In 3.22, usable cached limits retained the white sign. The 3.23 series adds source-specific inset colors. Actual roadside signs remain authoritative.
 
 Geographic coverage is cached to support driving without internet access. The archive uses compressed binary storage, capacity-based retention, and the authorized Documents folder for recovery across installations. Coverage becomes due for refresh after 24 hours, but continues to support offline matching until successfully replaced or evicted by capacity. See the User Guide for the archive filename and synchronization options.
 
@@ -610,6 +617,25 @@ Trip instrumentation extends the existing cumulative accounting with Daily, Trip
 ![Trip instrumentation](docs/images/trip-efficiency.svg)
 
 Live Diagnostics now reports cached, expired and suspect data over rolling windows. The all-time PEAK numeric label uses a fifteen-second display interval; enlarged side gauges retain their outward placement to preserve the four central Views.
+
+---
+
+## Phase 27 — Official Road Databases and Source Comparison
+### December 2026 | Versions 3.22.19–3.23.26
+
+**Illustrated User Guide:** [Road Data settings](docs/USER_GUIDE.md#road-data-settings) · [Source comparison](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline storage](docs/USER_GUIDE.md#offline-road-archive).
+
+- 3.22.19–3.23.4: shared download status, SQLite staging, indexed geographic lookup, persistent Road Data folder and Delaware acquisition.
+- 3.23.5–3.23.17: Delaware live matching, Pennsylvania acquisition, bounded retries, missing-geometry rechecks and reference-coordinate checks.
+- 3.23.18–3.23.22: reference results in Settings, state/OSM comparison, lower-limit selection, source-colored insets, Pennsylvania live matching, optional record-update metadata and OSM reference comparisons.
+- 3.23.23–3.23.24: parallel lookup workers, performance summaries and a 300-foot / five-second buffer for amber and agreement statistics.
+- 3.23.25–3.23.26: Maryland source preflight followed by shared acquisition and live matching; the temporary preflight option was removed.
+
+Observed source counts were 16,162 Delaware records, 234,967 eligible Pennsylvania records and 5,807 eligible Maryland records. These are source observations, not fixed download targets or comparable measures of road mileage. The importer checks current counts and IDs and preserves the previous valid database if replacement fails. Maryland's 35 MPH reference is a source baseline, not independently verified against a roadside sign.
+
+![Road Data settings and reference results](docs/images/road-data-settings.svg)
+
+State downloads share one worker. Local matching and OSM matching run in parallel. Live Diagnostics reports comparable-source agreement; persistent logs record acquisition, comparisons, reference results and lookup timing. On-road agreement and performance remain subject to driving validation.
 
 ---
 
