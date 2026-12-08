@@ -80,7 +80,7 @@ open class DashboardFragment : AlbumArt() {
             renderHeaderStatus()
             val sign = SpeedLimitController.signState()
             val limit = sign.reading
-            binding.postedSpeedSign.setLimit(limit?.postedMph, sign.dataUnavailable)
+            binding.postedSpeedSign.setLimit(limit?.postedMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM)
             val now = android.os.SystemClock.elapsedRealtime()
             val started = limit?.pulseStartedMs ?: -1L
             binding.postedSpeedSign.alpha = if (started >= 0L && now - started in 0L until 15000L)

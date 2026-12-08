@@ -1,0 +1,57 @@
+package com.aatorque.stats
+
+import java.util.Locale
+import kotlin.math.ceil
+
+/** Bounded histogram; mutated only under the controller lock. No timers or per-fix log spam. */
+internal class RoadLookupPerformance {
+    private val histogram = LongArray(101)
+    private val reasons = linkedMapOf<String, Long>()
+    private var lastReport = 0L
+    private var lookups = 0L
+    private var official = 0L
+    private var fallback = 0L
+    private var retrieval = 0L
+    private var decode = 0L
+    private var matching = 0L
+    private var maximum = 0L
+    private var candidates = 0L
+    fun reset(now: Long) {
+        histogram.fill(0); reasons.clear(); lastReport = now
+        lookups = 0; official = 0; fallback = 0; retrieval = 0
+        decode = 0; matching = 0; maximum = 0; candidates = 0
+    }
+    fun record(result: OfficialRoadMatcher.Result?, osmMatched: Boolean) {
+        if (osmMatched) fallback++
+        if (result == null) return
+        reasons[result.reason] = (reasons[result.reason] ?: 0L) + 1L
+        if (result.match?.mph != null) official++
+        if (!result.attempted) return
+        lookups++
+        retrieval += result.retrievalNs; decode += result.decodeNs; matching += result.matchNs
+        maximum = maxOf(maximum, result.retrievalNs)
+        candidates += result.candidates
+        histogram[ceil(result.retrievalNs / 1_000_000.0).toInt().coerceIn(0,100)]++
+        if (result.retrievalNs > 50_000_000L)
+            DiagnosticLog.event("ROAD_DATABASE_SLOW_LOOKUP",
+                "state=DE retrievalMs=${ms(result.retrievalNs)} candidates=${result.candidates} reason=${result.reason}")
+    }
+    private fun ms(ns: Long) = String.format(Locale.US, "%.3f", ns / 1_000_000.0)
+    fun report(session: Long, now: Long, final: Boolean = false) {
+        if (!final && now-lastReport < 60_000L) return
+        lastReport = now
+        if (reasons.isEmpty() && fallback == 0L) return
+        val denominator = lookups.coerceAtLeast(1L)
+        val threshold = ceil(lookups * .95).toLong()
+        var cumulative = 0L
+        val p95 = if (lookups == 0L) "-" else histogram.indices.first { i ->
+            cumulative += histogram[i]; cumulative >= threshold
+        }.let { if (it == 100) ">=99" else it.toString() }
+        DiagnosticLog.event("ROAD_DATABASE_LOOKUP_SUMMARY",
+            "session=$session final=$final state=DE lookups=$lookups officialMatches=$official osmMatches=$fallback " +
+                "avgRetrievalMs=${ms(retrieval/denominator)} p95UpperMs=$p95 maxRetrievalMs=${ms(maximum)} " +
+                "avgDecodeMs=${ms(decode/denominator)} avgMatchMs=${ms(matching/denominator)} " +
+                "avgCandidates=${String.format(Locale.US, "%.2f", candidates.toDouble()/denominator)} " +
+                "reasons=${reasons.entries.joinToString(",") { "${it.key}:${it.value}" }}")
+    }
+}

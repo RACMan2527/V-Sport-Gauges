@@ -12,11 +12,14 @@ object SpeedLimitController {
     private val matcher = Executors.newSingleThreadExecutor()
     private val areas = ArrayList<OverpassRoadProvider.Area>()
     private var store: RoadCacheStore? = null
+    private var official: OfficialRoadMatcher? = null
+    private val roadPerformance = RoadLookupPerformance()
     private var loading = false
     @Synchronized fun initialize(context: android.content.Context) {
         if (store != null) return
         val cache = RoadCacheStore(context.applicationContext)
         store = cache
+        official = OfficialRoadMatcher(context.applicationContext)
         loading = true
         network.execute {
             val restored = cache.load()
@@ -37,11 +40,17 @@ object SpeedLimitController {
     private var retryAt = 0L
     private var failures = 0
     private var lastFetchFailed = false
-    private var candidate: SpeedLimitRoads.Match? = null
-    private var confirmed: SpeedLimitRoads.Match? = null
+    private data class SourcedMatch(val road: SpeedLimitRoads.Match, val source: Source) {
+        val id get() = road.id
+        val mph get() = road.mph
+    }
+    enum class Source { OFFICIAL, OSM }
+    private var candidate: SourcedMatch? = null
+    private var confirmed: SourcedMatch? = null
     private var lastFixMs = -1L
     private var lastConfirmedMs = -1L
     private var unknownCandidateId: Long? = null
+    private var lastSource: Source? = null
     private var queryCount = 0L
     private var coveredFixes = 0L
     private var uncoveredFixes = 0L
@@ -55,14 +64,15 @@ object SpeedLimitController {
     private var lastLimit: Int? = null
     private var lastCacheAgeLogMs = -1L
 
-    private fun reportState(reason: String, limit: Int? = null) {
-        if (lastReason == reason && lastLimit == limit) return
+    private fun reportState(reason: String, limit: Int? = null, source: Source? = null) {
+        if (lastReason == reason && lastLimit == limit && lastSource == source) return
         lastReason = reason
         lastLimit = limit
-        DiagnosticLog.event("SPEED_LIMIT_STATE", "reason=$reason postedMph=${limit ?: "-"}")
+        lastSource = source
+        DiagnosticLog.event("SPEED_LIMIT_STATE", "reason=$reason postedMph=${limit ?: "-"} source=${source ?: "-"}")
     }
 
-    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false, val pulseStartedMs: Long = -1L)
+    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false, val pulseStartedMs: Long = -1L, val source: Source = Source.OSM)
     @Volatile private var reading: Reading? = null
     private var lastPublishedLimit: Int? = null
     private var pulseStartedMs = -1L
@@ -111,12 +121,14 @@ object SpeedLimitController {
         active = true
         generation++
         sessionStarted = SystemClock.elapsedRealtime()
+        roadPerformance.reset(sessionStarted)
         DiagnosticLog.event("SPEED_LIMIT_SESSION_START", "session=$generation")
     }
 
     @JvmStatic @Synchronized fun endSession() {
         if (active) DiagnosticLog.event("SPEED_LIMIT_SESSION_SUMMARY",
             "session=$generation elapsedMs=${SystemClock.elapsedRealtime()-sessionStarted} queries=$queryCount cacheHitFixes=$coveredFixes cacheMissFixes=$uncoveredFixes validMatches=$matchedFixes evictions=$evictions observedMiles=${distanceMetres/1609.344} areas=${areas.size}")
+        if (active) roadPerformance.report(generation, SystemClock.elapsedRealtime(), final = true)
         active = false
         generation++
         queryCount = 0
@@ -129,6 +141,7 @@ object SpeedLimitController {
         previousPointMs = -1L
         lastReason = null
         lastLimit = null
+        lastSource = null
         lastCacheAgeLogMs = -1L
         // Keep the bounded in-memory road cache across sessions.
         fetching = false
@@ -184,6 +197,88 @@ object SpeedLimitController {
         previousPointMs = fix
         val epoch = generation
         val wall = System.currentTimeMillis()
+        val covered = areas.filter { it.contains(p) }.sortedByDescending { it.downloadedAt }
+        if (matching) return
+        matching = true
+        val speed = location.speed.toDouble().takeIf { location.hasSpeed() && it.isFinite() && it >= 0 }
+        val bearing = location.bearing.toDouble().takeIf { location.hasBearing() && it.isFinite() && speed != null && speed >= 2 && (!location.hasBearingAccuracy() || location.bearingAccuracyDegrees <= 30f) }
+        val accuracy = location.accuracy.toDouble()
+        val previous = confirmed?.takeIf { fix-lastConfirmedMs in 0L..5000L }
+        val officialMatcher = official
+        matcher.execute {
+            val result = officialMatcher?.lookup(p, accuracy, bearing,
+                previous?.takeIf { it.source == Source.OFFICIAL }?.id)
+            val officialMatch = result?.match
+            val match = if (officialMatch?.mph != null) SourcedMatch(officialMatch, Source.OFFICIAL)
+                else runCatching {
+                    SpeedLimitRoads.match(p, accuracy, bearing,
+                        covered.flatMap { it.roads }.distinctBy { it.id },
+                        previous?.takeIf { it.source == Source.OSM }?.id)
+                }.getOrNull()?.let { SourcedMatch(it, Source.OSM) }
+            synchronized(this) {
+                if (active && generation == epoch) {
+                    matching = false
+                    if ((projected || attachedViews > 0) && fix == lastFixMs) {
+                        roadPerformance.record(result, match?.source == Source.OSM && match.mph != null)
+                        roadPerformance.report(epoch, SystemClock.elapsedRealtime())
+                        if (officialMatch?.mph == null) {
+                            requestOsm(p, epoch, now, wall)
+                            if (covered.isEmpty()) {
+                                uncoveredFixes++
+                                reportState("no_cached_coverage")
+                                candidate = null
+                                retainOrClear(SystemClock.elapsedRealtime())
+                                return@synchronized
+                            }
+                            coveredFixes++
+                        }
+                        if (match == null || match.mph == null) {
+                            candidate = null
+                            if (match != null && unknownCandidateId == match.id) {
+                                confirmed = null
+                                reading = null
+                                lastConfirmedMs = -1L
+                            } else retainOrClear(SystemClock.elapsedRealtime())
+                            unknownCandidateId = match?.id
+                            reportState(if (match == null) "no_unique_road_match" else "no_usable_limit")
+                        } else {
+                            unknownCandidateId = null
+                            // Adjacent ways carrying the same explicit limit do not need to blink.
+                            val sameLimit = confirmed?.mph == match.mph && fix - lastConfirmedMs in 0L..5000L
+                            if (sameLimit || match == candidate) {
+                                confirmed = match
+                                lastConfirmedMs = fix
+                                val limit = requireNotNull(match.mph).roundToInt()
+                                if (lastPublishedLimit != null && lastPublishedLimit != limit) {
+                                    pulseStartedMs = SystemClock.elapsedRealtime()
+                                    DiagnosticLog.event("SPEED_LIMIT_CHANGE", "from=$lastPublishedLimit to=$limit pulseMs=15000")
+                                }
+                                lastPublishedLimit = limit
+                                reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs, source = match.source)
+                                matchedFixes++
+                                if (lastCacheAgeLogMs < 0L || now - lastCacheAgeLogMs >= 60_000L) {
+                                    lastCacheAgeLogMs = now
+                                    val source = if (match.source == Source.OSM) covered.firstOrNull { area -> area.roads.any { it.id == match.id } } else null
+                                    if (source != null && !RoadCachePolicy.isFresh(source.downloadedAt, wall)) {
+                                        DiagnosticLog.event("SPEED_LIMIT_CACHE_STALE_USED",
+                                            "ageHours=${(wall-source.downloadedAt)/3600000L} postedMph=$limit")
+                                    }
+                                }
+                                reportState("valid", limit, match.source)
+                            } else {
+                                retainOrClear(SystemClock.elapsedRealtime())
+                                reportState("confirming", source = match.source)
+                            }
+                            candidate = match
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Called under the controller lock only when official matching did not supply a limit. */
+    private fun requestOsm(p: SpeedLimitRoads.Point, epoch: Long, now: Long, wall: Long) {
         // Never expire usable geometry solely because a refresh is due.
         val refresh = areas.any { it.contains(p, 0.20) && !RoadCachePolicy.isFresh(it.downloadedAt, wall) }
         if (!loading && !fetching && now >= retryAt && areas.none { it.contains(p, 0.20) && RoadCachePolicy.isFresh(it.downloadedAt, wall) }) {
@@ -231,71 +326,6 @@ object SpeedLimitController {
                 }
             }
         }
-        val covered = areas.filter { it.contains(p) }.sortedByDescending { it.downloadedAt }
-        if (covered.isEmpty()) {
-            uncoveredFixes++
-            reportState("no_cached_coverage")
-            candidate = null
-            retainOrClear(now)
-            return
-        }
-        coveredFixes++
-        if (matching) return
-        matching = true
-        val speed = location.speed.toDouble().takeIf { location.hasSpeed() && it.isFinite() && it >= 0 }
-        val bearing = location.bearing.toDouble().takeIf { location.hasBearing() && it.isFinite() && speed != null && speed >= 2 && (!location.hasBearingAccuracy() || location.bearingAccuracyDegrees <= 30f) }
-        val accuracy = location.accuracy.toDouble()
-        val previousId = confirmed?.id?.takeIf { fix-lastConfirmedMs in 0L..5000L }
-        matcher.execute {
-            val match = runCatching {
-                SpeedLimitRoads.match(p, accuracy, bearing, covered.flatMap { it.roads }.distinctBy { it.id }, previousId)
-            }.getOrNull()
-            synchronized(this) {
-                if (active && generation == epoch) {
-                    matching = false
-                    if ((projected || attachedViews > 0) && fix == lastFixMs) {
-                        if (match == null || match.mph == null) {
-                            candidate = null
-                            if (match != null && unknownCandidateId == match.id) {
-                                confirmed = null
-                                reading = null
-                                lastConfirmedMs = -1L
-                            } else retainOrClear(SystemClock.elapsedRealtime())
-                            unknownCandidateId = match?.id
-                            reportState(if (match == null) "no_unique_road_match" else "no_usable_limit")
-                        } else {
-                            unknownCandidateId = null
-                            // Adjacent ways carrying the same explicit limit do not need to blink.
-                            val sameLimit = confirmed?.mph == match.mph && fix - lastConfirmedMs in 0L..5000L
-                            if (sameLimit || match == candidate) {
-                                confirmed = match
-                                lastConfirmedMs = fix
-                                val limit = match.mph.roundToInt()
-                                if (lastPublishedLimit != null && lastPublishedLimit != limit) {
-                                    pulseStartedMs = SystemClock.elapsedRealtime()
-                                    DiagnosticLog.event("SPEED_LIMIT_CHANGE", "from=$lastPublishedLimit to=$limit pulseMs=15000")
-                                }
-                                lastPublishedLimit = limit
-                                reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs)
-                                matchedFixes++
-                                if (lastCacheAgeLogMs < 0L || now - lastCacheAgeLogMs >= 60_000L) {
-                                    lastCacheAgeLogMs = now
-                                    val source = covered.firstOrNull { area -> area.roads.any { it.id == match.id } }
-                                    if (source != null && !RoadCachePolicy.isFresh(source.downloadedAt, wall)) {
-                                        DiagnosticLog.event("SPEED_LIMIT_CACHE_STALE_USED",
-                                            "ageHours=${(wall-source.downloadedAt)/3600000L} postedMph=$limit")
-                                    }
-                                }
-                                reportState("valid", limit)
-                            } else {
-                                retainOrClear(SystemClock.elapsedRealtime())
-                                reportState("confirming")
-                            }
-                            candidate = match
-                        }
-                    }
-                }
-            }
-        }
     }
+
 }
