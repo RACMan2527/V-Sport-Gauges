@@ -34,7 +34,8 @@ internal class ArcGisRoadDownloader(context: Context) {
         val directionField: String? = null,
         val where: String = "1=1",
         val batchSize: Int = 200,
-        val maxMissingGeometryPercent: Int = 1
+        val maxMissingGeometryPercent: Int = 1,
+        val updateField: String? = null
     ) {
         init {
             require(state in setOf("DE", "PA", "MD"))
@@ -43,7 +44,7 @@ internal class ArcGisRoadDownloader(context: Context) {
                 url.query == null && url.userInfo == null && url.ref == null)
             require(batchSize in 1..200)
             require(maxMissingGeometryPercent in 1..100)
-            require(listOfNotNull(idField, speedField, directionField).all {
+            require(listOfNotNull(idField, speedField, directionField, updateField).all {
                 it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))
             })
             require(where.isNotBlank())
@@ -89,7 +90,7 @@ internal class ArcGisRoadDownloader(context: Context) {
                 require(mph in 1..120)
                 feature.paths.forEachIndexed { part, path ->
                     writer.insert(RoadDatabaseStore.Segment(feature.id, part, mph,
-                        feature.direction, path.bounds, path.bytes))
+                        feature.direction, path.bounds, path.bytes, feature.updated))
                 }
             }
             while (fetched < ids.size) {
@@ -116,7 +117,7 @@ internal class ArcGisRoadDownloader(context: Context) {
                     readBatch(source, retryIds, stillNeeded) { feature ->
                         val original = originals.getValue(feature.id)
                         val mph = normalizeSpeed(feature.speed)
-                        check(feature.speed == original.speed && feature.direction == original.direction) {
+                        check(feature.speed == original.speed && feature.direction == original.direction && feature.updated == original.updated) {
                             "ArcGIS attributes changed during geometry retry: id=${feature.id}"
                         }
                         check(mph != null) { "Posted speed changed during geometry retry" }
@@ -161,7 +162,7 @@ internal class ArcGisRoadDownloader(context: Context) {
 
     private fun readBatch(source: Source, batch: LongArray, stillNeeded: () -> Boolean,
                           consume: (Feature) -> Unit) {
-        val fields = listOfNotNull(source.idField, source.speedField, source.directionField)
+        val fields = listOfNotNull(source.idField, source.speedField, source.directionField, source.updateField)
             .distinct().joinToString(",")
         val parameters = ArcGisQueryLimits.geometryParameters(source.where, fields, batch)
         val queryBytes = ArcGisQueryLimits.encode(parameters).length // encoded ASCII bytes
@@ -278,7 +279,7 @@ internal class ArcGisRoadDownloader(context: Context) {
     }
 
     private data class EncodedPath(val bounds: RoadDatabaseStore.Bounds, val bytes: ByteArray)
-    private data class Feature(val id: Long, val speed: String?, val direction: String?, val paths: List<EncodedPath>)
+    private data class Feature(val id: Long, val speed: String?, val direction: String?, val paths: List<EncodedPath>, val updated: String?)
 
     private fun readFeature(reader: JsonReader, source: Source): Feature {
         var id: Long? = null
@@ -286,6 +287,8 @@ internal class ArcGisRoadDownloader(context: Context) {
         var speedSeen = false
         var direction: String? = null
         var directionSeen = source.directionField == null
+        var updated: String? = null
+        var updateSeen = source.updateField == null
         var paths = emptyList<EncodedPath>()
         reader.beginObject()
         while (reader.hasNext()) {
@@ -304,6 +307,10 @@ internal class ArcGisRoadDownloader(context: Context) {
                                 directionSeen = true
                                 direction = readScalar(reader)
                             }
+                            source.updateField != null && name.equals(source.updateField, true) -> {
+                                updateSeen = true
+                                updated = readScalar(reader)
+                            }
                             else -> reader.skipValue()
                         }
                     }
@@ -314,8 +321,8 @@ internal class ArcGisRoadDownloader(context: Context) {
             }
         }
         reader.endObject()
-        check(speedSeen && directionSeen) { "Missing ArcGIS attribute" }
-        return Feature(requireNotNull(id), speed, direction, paths)
+        check(speedSeen && directionSeen && updateSeen) { "Missing ArcGIS attribute" }
+        return Feature(requireNotNull(id), speed, direction, paths, updated)
     }
 
     private fun readScalar(reader: JsonReader): String? = when (reader.peek()) {

@@ -18,12 +18,23 @@ internal class RoadLookupPerformance {
     private var matching = 0L
     private var maximum = 0L
     private var candidates = 0L
+    private var osmLookups = 0L
+    private var osmTotalNs = 0L
+    private var osmMaxNs = 0L
+    private val osmHistogram = LongArray(101)
     fun reset(now: Long) {
         histogram.fill(0); reasons.clear(); comparisons.clear(); states.clear(); lastReport = now
         lookups = 0; official = 0; fallback = 0; retrieval = 0
         decode = 0; matching = 0; maximum = 0; candidates = 0
+        osmLookups = 0; osmTotalNs = 0; osmMaxNs = 0; osmHistogram.fill(0)
     }
-    fun record(result: OfficialRoadMatcher.Result?, osmMatched: Boolean, comparison: String) {
+    fun record(result: OfficialRoadMatcher.Result?, osmMatched: Boolean, comparison: String, osmNs: Long, osmCovered: Boolean) {
+        if (osmCovered) {
+            osmLookups++
+            osmTotalNs += osmNs
+            osmMaxNs = maxOf(osmMaxNs, osmNs)
+            osmHistogram[ceil(osmNs / 1_000_000.0).toInt().coerceIn(0,100)]++
+        }
         comparisons[comparison] = (comparisons[comparison] ?: 0L) + 1L
         if (osmMatched) fallback++
         if (result == null) return
@@ -59,12 +70,19 @@ internal class RoadLookupPerformance {
         val p95 = if (lookups == 0L) "-" else histogram.indices.first { i ->
             cumulative += histogram[i]; cumulative >= threshold
         }.let { if (it == 100) ">=99" else it.toString() }
+        var osmCumulative = 0L
+        val osmThreshold = ceil(osmLookups * .95).toLong()
+        val osmP95 = if (osmLookups == 0L) "-" else osmHistogram.indices.first { i ->
+            osmCumulative += osmHistogram[i]; osmCumulative >= osmThreshold
+        }.let { if (it == 100) ">=99" else it.toString() }
         DiagnosticLog.event("ROAD_DATABASE_LOOKUP_SUMMARY",
             "session=$session final=$final state=${states.joinToString(",").ifEmpty { "-" }} lookups=$lookups officialMatches=$official osmMatches=$fallback " +
                 "avgRetrievalMs=${ms(retrieval/denominator)} p95UpperMs=$p95 maxRetrievalMs=${ms(maximum)} " +
                 "avgDecodeMs=${ms(decode/denominator)} avgMatchMs=${ms(matching/denominator)} " +
                 "avgCandidates=${String.format(Locale.US, "%.2f", candidates.toDouble()/denominator)} " +
                 "reasons=${reasons.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
-                "comparisons=${comparisons.entries.joinToString(",") { "${it.key}:${it.value}" }}")
+                "comparisons=${comparisons.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
+                "osmLookups=$osmLookups osmAvgMs=${ms(osmTotalNs/osmLookups.coerceAtLeast(1L))} " +
+                "osmP95UpperMs=$osmP95 osmMaxMs=${ms(osmMaxNs)}")
     }
 }

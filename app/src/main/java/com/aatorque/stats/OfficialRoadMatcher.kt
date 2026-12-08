@@ -11,7 +11,7 @@ internal class OfficialRoadMatcher(context: Context) {
     private val store = RoadDatabaseStore(app)
     data class Result(val match: SpeedLimitRoads.Match?, val reason: String,
         val retrievalNs: Long = 0, val decodeNs: Long = 0, val matchNs: Long = 0,
-        val candidates: Int = 0, val attempted: Boolean = false, val state: String? = null)
+        val candidates: Int = 0, val attempted: Boolean = false, val state: String? = null, val recordUpdated: String? = null)
 
     fun lookup(p: SpeedLimitRoads.Point, accuracy: Double, bearing: Double?,
                previousId: Long?, previousState: String? = null): Result {
@@ -45,7 +45,7 @@ internal class OfficialRoadMatcher(context: Context) {
             "state_boundary_ambiguous" else "ambiguous_or_no_match",
             results.sumOf { it.retrievalNs }, results.sumOf { it.decodeNs },
             results.sumOf { it.matchNs }, results.sumOf { it.candidates },
-            results.any { it.attempted }, selected?.state ?: ready.joinToString("+"))
+            results.any { it.attempted }, selected?.state ?: ready.joinToString("+"), selected?.recordUpdated)
     }
 
     /** Shared indexed lookup used by live matching and offline database validation.
@@ -79,7 +79,10 @@ internal class OfficialRoadMatcher(context: Context) {
             val matching = SystemClock.elapsedRealtimeNanos()
             val match = SpeedLimitRoads.match(p, accuracy, bearing, roads, previousId)
             Result(match, if (match?.mph != null) "official_match" else "ambiguous_or_no_match",
-                retrieval, decode, SystemClock.elapsedRealtimeNanos()-matching, count, true)
+                retrieval, decode, SystemClock.elapsedRealtimeNanos()-matching, count, true,
+                state, segments.firstOrNull { segment ->
+                    ((segment.recordId shl 32) or (segment.part.toLong() and 0xffffffffL)) == match?.id
+                }?.updated)
         } catch (e: Exception) {
             Result(null, "error_${e.javaClass.simpleName}",
                 if (retrieval > 0) retrieval else SystemClock.elapsedRealtimeNanos()-start,

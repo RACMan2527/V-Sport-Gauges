@@ -170,6 +170,7 @@ internal object RoadDataManager {
         val store = RoadDatabaseStore(context)
         val file = store.stateFile(code)
         val key = "${file.path}:${file.length()}:${file.lastModified()}"
+        val meta = readMeta(folder, code)
         val newlyInspected = key != runtime.inspectedKey
         if (newlyInspected) {
             runtime.inspectedParts = runCatching { store.inspect(code) }
@@ -177,9 +178,8 @@ internal object RoadDataManager {
                 .getOrNull()
             runtime.inspectedKey = key
             runtime.reference = if (runtime.inspectedParts != null)
-                RoadDatabaseProbe.verify(context, code, "existing_file") else null
+                RoadDatabaseProbe.verify(context, code, "existing_file", meta.optJSONObject("referenceLookup"), online(context)) else null
         }
-        val meta = readMeta(folder, code)
         if (newlyInspected) {
             if (runtime.reference != null) {
                 meta.put("referenceLookup", runtime.reference!!.toJson())
@@ -263,7 +263,8 @@ internal object RoadDataManager {
             val elapsed = SystemClock.elapsedRealtime() - started
             val hash = runCatching { sha256(file) }.getOrNull()
             RoadDataStatus.publish(RoadDataStatus.current(code).copy(phase = "Verifying reference road"))
-            val reference = RoadDatabaseProbe.verify(context, code, "downloaded_file")
+            val reference = RoadDatabaseProbe.verify(context, code, "downloaded_file",
+                meta.optJSONObject("referenceLookup"), online(context))
             val changed = if (hash != null && hash == previousSha)
                 meta.optLong("lastChanged", downloaded).takeIf { it > 0 } ?: end else end
             meta.put("lastDownloaded", end).put("lastChanged", changed)

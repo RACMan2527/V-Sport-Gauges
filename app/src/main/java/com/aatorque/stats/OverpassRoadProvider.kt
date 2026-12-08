@@ -26,8 +26,10 @@ internal class OverpassRoadProvider {
         .replace(Regex("[\\p{Cntrl}\\s]+"), " ")
         .replace(Regex("-?\\d{1,3}\\.\\d{4,}"), "[coordinate]")
         .trim().take(240)
-    fun fetch(p: SpeedLimitRoads.Point, queryId: String, stillNeeded: () -> Boolean): Area {
-        val dy=3218.688/111195.0
+    fun fetch(p: SpeedLimitRoads.Point, queryId: String, radiusMetres: Double = 3218.688,
+              stillNeeded: () -> Boolean): Area {
+        require(radiusMetres in 100.0..3218.688)
+        val dy=radiusMetres/111195.0
         val dx=dy/cos(Math.toRadians(p.lat)).coerceAtLeast(0.1)
         val s=p.lat-dy; val w=p.lon-dx; val n=p.lat+dy; val e=p.lon+dx
         val query="[out:json][timeout:15];way[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|track)$\"]($s,$w,$n,$e);out tags geom;"
@@ -41,7 +43,7 @@ internal class OverpassRoadProvider {
             val started = android.os.SystemClock.elapsedRealtime()
             val server = URL(endpoint).host
             var responseBytes = 0L
-            DiagnosticLog.event("SPEED_LIMIT_QUERY_ATTEMPT", "id=$queryId server=$server method=POST radiusMiles=2")
+            DiagnosticLog.event("SPEED_LIMIT_QUERY_ATTEMPT", "id=$queryId server=$server method=POST radiusMetres=$radiusMetres")
             try {
                 // Form-encoded POST avoids long URL filtering by intermediary networks.
                 val body = ("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray(Charsets.UTF_8)

@@ -167,7 +167,17 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             if (color != null) summary.setSpan(ForegroundColorSpan(color), start,
                 summary.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             summary.append("\n").append(coordinates)
-            if (reference != null) summary.append("\nVerified: ").append(date(reference.checkedAt))
+            if (reference != null) {
+                summary.append("\nVerified: ").append(date(reference.checkedAt))
+                val raw = reference.recordUpdated
+                val updated = if (state.state == "DE") raw?.toLongOrNull()?.takeIf { it > 0 }?.let { date(it) } else raw
+                summary.append("\nRecord updated: ").append(updated ?: "Unknown")
+                summary.append("\nOSM: ").append(reference.osm.match?.mph?.let { "${kotlin.math.round(it).toInt()} mph" } ?: "—")
+                    .append(" · ").append(reference.osm.status.replace('_', ' '))
+                if (reference.osm.checkedAt > 0) summary.append(" · ").append(date(reference.osm.checkedAt))
+                summary.append("\nSelected: ").append(reference.selectedMph?.let { "$it mph" } ?: "—")
+                    .append(" · ").append(reference.comparison.replace('_',' '))
+            }
         }
         statuses[state.state]?.summary = summary
     }

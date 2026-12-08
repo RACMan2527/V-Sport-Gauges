@@ -215,10 +215,12 @@ object SpeedLimitController {
             val result = officialMatcher?.lookup(p, accuracy, bearing,
                 previous?.officialId, previous?.officialState)
             val officialMatch = result?.match
+            val osmStarted = SystemClock.elapsedRealtimeNanos()
             val osmMatch = runCatching {
                 SpeedLimitRoads.match(p, accuracy, bearing,
                     covered.flatMap { it.roads }.distinctBy { it.id }, previous?.osmId)
             }.getOrNull()
+            val osmNs = SystemClock.elapsedRealtimeNanos() - osmStarted
             val decision = RoadLimitSelection.select(officialMatch, osmMatch)
             val match = decision.match?.let { road ->
                 SourcedMatch(road, if (decision.osmSelected) Source.OSM else Source.OFFICIAL,
@@ -228,7 +230,7 @@ object SpeedLimitController {
                 if (active && generation == epoch) {
                     matching = false
                     if ((projected || attachedViews > 0) && fix == lastFixMs) {
-                        roadPerformance.record(result, osmMatch?.mph != null, decision.reason)
+                        roadPerformance.record(result, osmMatch?.mph != null, decision.reason, osmNs, covered.isNotEmpty())
                         roadPerformance.report(epoch, SystemClock.elapsedRealtime())
                         requestOsm(p, epoch, now, wall)
                         if (covered.isEmpty()) uncoveredFixes++ else coveredFixes++
@@ -237,7 +239,7 @@ object SpeedLimitController {
                         if (comparison != lastComparison) {
                             lastComparison = comparison
                             DiagnosticLog.event("SPEED_LIMIT_SOURCE_COMPARISON",
-                                "$comparison stateId=${officialMatch?.id ?: "-"} osmId=${osmMatch?.id ?: "-"}")
+                                "$comparison stateId=${officialMatch?.id ?: "-"} osmId=${osmMatch?.id ?: "-"} recordUpdated=${result?.recordUpdated ?: "-"}")
                         }
                         if (covered.isEmpty() && officialMatch?.mph == null) {
                             reportState("no_cached_coverage")

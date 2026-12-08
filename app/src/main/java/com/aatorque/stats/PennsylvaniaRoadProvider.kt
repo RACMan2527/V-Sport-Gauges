@@ -9,7 +9,7 @@ internal object PennsylvaniaRoadProvider {
         where = "SPEED_LIMIT >= 1 AND SPEED_LIMIT <= 120",
         // Observed 2,350 confirmed geometry omissions in 234,967 records (3.23.16).
         // Allow up to 2% confirmed omissions; never invent geometry or relax ID checks.
-        maxMissingGeometryPercent = 2
+        maxMissingGeometryPercent = 2, updateField = "RECORD_UPDATE"
     )
 
     fun normalizeSpeed(raw: String?): Int? {

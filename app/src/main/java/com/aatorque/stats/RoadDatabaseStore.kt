@@ -20,10 +20,11 @@ internal class RoadDatabaseStore(context: Context) {
     }
 
     data class Segment(val recordId: Long, val part: Int, val mph: Int,
-        val direction: String?, val bounds: Bounds, val geometry: ByteArray)
+        val direction: String?, val bounds: Bounds, val geometry: ByteArray,
+        val updated: String? = null)
 
     companion object {
-        private const val SCHEMA = 2
+        private const val SCHEMA = 3
         private const val MAX_GEOMETRY_BYTES = 800_000
         private const val MAX_CANDIDATE_BYTES = 4 * 1024 * 1024
         private const val MAX_CANDIDATES = 512
@@ -52,6 +53,7 @@ internal class RoadDatabaseStore(context: Context) {
                 put("mph", segment.mph)
                 put("direction", segment.direction)
                 put("geometry", segment.geometry)
+                put("record_updated", segment.updated)
             })
             val b = segment.bounds
             db.insertOrThrow("road_bounds", null, ContentValues().apply {
@@ -89,7 +91,7 @@ internal class RoadDatabaseStore(context: Context) {
                         check(it.moveToFirst() && it.getString(0).equals("delete", true))
                     }
                     db.execSQL("CREATE TABLE roads (id INTEGER PRIMARY KEY, record_id INTEGER NOT NULL, " +
-                        "part INTEGER NOT NULL, mph INTEGER NOT NULL, direction TEXT, geometry BLOB NOT NULL, " +
+                        "part INTEGER NOT NULL, mph INTEGER NOT NULL, direction TEXT, geometry BLOB NOT NULL, record_updated TEXT, " +
                         "UNIQUE(record_id,part))")
                     db.execSQL("CREATE TABLE road_bounds (id INTEGER PRIMARY KEY, south REAL NOT NULL, " +
                         "north REAL NOT NULL, west REAL NOT NULL, east REAL NOT NULL)")
@@ -134,7 +136,7 @@ internal class RoadDatabaseStore(context: Context) {
         val file = stateFile(state)
         if (!file.isFile || file.length() <= 0) return@synchronized null
         readOnly(file).use { db ->
-            check(db.version == SCHEMA)
+            check(db.version in 2..SCHEMA)
             db.rawQuery("PRAGMA quick_check", null).use {
                 check(it.moveToFirst() && it.getString(0) == "ok" && !it.moveToNext())
             }
@@ -159,7 +161,7 @@ internal class RoadDatabaseStore(context: Context) {
         val file = stateFile(state)
         if (!file.isFile) return@synchronized null
         readOnly(file).use { db ->
-            check(db.version == SCHEMA)
+            check(db.version in 2..SCHEMA)
             val cells = RoadSpatialGrid.cells(box.south, box.west, box.north, box.east)
                 ?: return@synchronized null
             val keys = cells + RoadSpatialGrid.OVERFLOW
@@ -167,7 +169,7 @@ internal class RoadDatabaseStore(context: Context) {
             val args = keys.map { it.toString() } + listOf(box.north.toString(),
                 box.south.toString(), box.east.toString(), box.west.toString(), (MAX_CANDIDATES + 1).toString())
             db.rawQuery("SELECT r.record_id,r.part,r.mph,r.direction,b.south,b.west,b.north,b.east," +
-                "length(r.geometry),r.geometry FROM " +
+                "length(r.geometry),r.geometry," + (if (db.version >= 3) "r.record_updated" else "NULL") + " FROM " +
                 "(SELECT DISTINCT road_id FROM road_cells WHERE cell IN ($placeholders)) c " +
                 "JOIN road_bounds b ON b.id=c.road_id JOIN roads r ON r.id=c.road_id " +
                 "WHERE b.south<=? AND b.north>=? AND b.west<=? AND b.east>=? LIMIT ?",
@@ -183,7 +185,7 @@ internal class RoadDatabaseStore(context: Context) {
                         if (cursor.isNull(3)) null else cursor.getString(3),
                         Bounds(cursor.getDouble(4).coerceAtLeast(-90.0), cursor.getDouble(5).coerceAtLeast(-180.0),
                             cursor.getDouble(6).coerceAtMost(90.0), cursor.getDouble(7).coerceAtMost(180.0)),
-                        cursor.getBlob(9)))
+                        cursor.getBlob(9), if (cursor.isNull(10)) null else cursor.getString(10)))
                 }
                 candidates
             }
