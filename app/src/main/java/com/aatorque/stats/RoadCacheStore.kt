@@ -50,11 +50,20 @@ internal class RoadCacheStore(private val context: Context) {
         val local = runCatching { decode(file.openRead()) }
             .onFailure { if (it !is FileNotFoundException) DiagnosticLog.event("SPEED_LIMIT_CACHE_READ_ERROR", "private=" + it.javaClass.simpleName) }
             .getOrDefault(emptyList())
-        val public = if (PublicDocuments.hasFolderAccess(context)) runCatching {
-            PublicDocuments.readExisting(context, PublicDocuments.ROOT, name)?.let { decode(it.inputStream()) }.orEmpty()
-        }.onFailure { DiagnosticLog.event("SPEED_LIMIT_CACHE_READ_ERROR", "public=" + it.javaClass.simpleName) }.getOrDefault(emptyList()) else emptyList()
-        return RoadCachePolicy.bounded((local + public).sortedByDescending { it.downloadedAt }
+        fun readPublic(folder: String): List<OverpassRoadProvider.Area>? =
+            runCatching {
+                PublicDocuments.readExisting(context, folder, name)?.let { decode(it.inputStream()) }
+            }.onFailure { DiagnosticLog.event("SPEED_LIMIT_CACHE_READ_ERROR", "public=" + it.javaClass.simpleName) }
+                .getOrNull()
+        val authorized = PublicDocuments.hasFolderAccess(context)
+        val current = if (authorized) readPublic(PublicDocuments.ROAD_DATA) else null
+        val legacy = if (authorized && current == null) readPublic(PublicDocuments.ROOT) else null
+        val merged = RoadCachePolicy.bounded((local + (current ?: legacy).orEmpty())
+            .sortedByDescending { it.downloadedAt }
             .distinctBy { listOf(it.south, it.west, it.north, it.east) }.asReversed())
+        // Copy the recovered cache forward, retaining the legacy file for rollback.
+        if (legacy != null) save(merged)
+        return merged
     }
 
     fun save(areas: List<OverpassRoadProvider.Area>) {
@@ -85,7 +94,7 @@ internal class RoadCacheStore(private val context: Context) {
             val bytes = file.openRead().use { it.readBytes() }
             decode(bytes.inputStream()) // validate complete archive before publishing
             if (PublicDocuments.hasFolderAccess(context)) {
-                PublicDocuments.write(context, PublicDocuments.ROOT, name, "application/gzip", bytes)
+                PublicDocuments.write(context, PublicDocuments.ROAD_DATA, name, "application/gzip", bytes)
                 DiagnosticLog.event("SPEED_LIMIT_CACHE_SAVED", "areas=${kept.size} bytes=${bytes.size} public=true")
             } else DiagnosticLog.event("SPEED_LIMIT_CACHE_SAVED", "areas=${kept.size} bytes=${bytes.size} public=false")
         } catch (e: Exception) {

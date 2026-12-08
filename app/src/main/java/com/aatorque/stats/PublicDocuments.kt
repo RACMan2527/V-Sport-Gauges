@@ -15,6 +15,7 @@ object PublicDocuments {
     const val LOGS = ROOT + "Logs/"
     const val EXPORTS = ROOT + "Exports/"
     const val PERFORMANCE = ROOT + "Performance/"
+    const val ROAD_DATA = ROOT + "Road Data/"
 
     private const val FOLDER_PREFS = "persistent_documents_folder"
     private const val FOLDER_URI = "tree_uri"
