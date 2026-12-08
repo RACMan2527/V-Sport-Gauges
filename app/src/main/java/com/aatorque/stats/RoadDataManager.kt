@@ -29,7 +29,8 @@ internal object RoadDataManager {
     @Volatile private var app: Context? = null
     @Volatile private var driveStart = -1L
     @Volatile private var nextDriveCheck = 0L
-    private class Runtime(var nextAttempt: Long = 0, var inspectedKey: String? = null, var inspectedParts: Long? = null)
+    private class Runtime(var nextAttempt: Long = 0, var inspectedKey: String? = null,
+        var inspectedParts: Long? = null, var reference: RoadDatabaseProbe.Verification? = null)
     private val runtimes = mutableMapOf<String, Runtime>()
 
     @Synchronized fun initialize(context: Context) {
@@ -162,21 +163,32 @@ internal object RoadDataManager {
         if (!direct || !documents) {
             gate(code, "permission_required", "documents=$documents direct=$direct")
             RoadDataStatus.publish(old.copy(phase = if (!documents) "Documents folder authorization required"
-                else "All files access required", error = null))
+                else "All files access required", error = null, reference = null))
             return
         }
         val folder = RoadDataStorage.directory(context)
         val store = RoadDatabaseStore(context)
         val file = store.stateFile(code)
         val key = "${file.path}:${file.length()}:${file.lastModified()}"
-        if (key != runtime.inspectedKey) {
+        val newlyInspected = key != runtime.inspectedKey
+        if (newlyInspected) {
             runtime.inspectedParts = runCatching { store.inspect(code) }
                 .onFailure { DiagnosticLog.event("ROAD_DATABASE_INVALID", "state=$code error=${it.javaClass.simpleName}") }
                 .getOrNull()
             runtime.inspectedKey = key
-            if (runtime.inspectedParts != null) RoadDatabaseProbe.verify(context, code, "existing_file")
+            runtime.reference = if (runtime.inspectedParts != null)
+                RoadDatabaseProbe.verify(context, code, "existing_file") else null
         }
         val meta = readMeta(folder, code)
+        if (newlyInspected) {
+            if (runtime.reference != null) {
+                meta.put("referenceLookup", runtime.reference!!.toJson())
+                saveMeta(folder, code, meta)
+            } else if (meta.has("referenceLookup")) {
+                meta.remove("referenceLookup")
+                saveMeta(folder, code, meta)
+            }
+        }
         val valid = runtime.inspectedParts != null
         val now = System.currentTimeMillis()
         val monotonic = SystemClock.elapsedRealtime()
@@ -188,7 +200,8 @@ internal object RoadDataManager {
             checked = meta.optLong("lastChecked"), downloaded = downloaded,
             changed = meta.optLong("lastChanged"), elapsedMs = meta.optLong("elapsedMs"),
             fetched = meta.optInt("records"), total = meta.optInt("records"),
-            skipped = meta.optInt("skipped"), missingGeometry = meta.optInt("missingGeometry"))
+            skipped = meta.optInt("skipped"), missingGeometry = meta.optInt("missingGeometry"),
+            reference = if (valid) runtime.reference else null)
         if (!RoadDataSettings.enabled(context, code)) {
             gate(code, "disabled")
             RoadDataStatus.publish(state.copy(phase = "Disabled"))
@@ -250,7 +263,7 @@ internal object RoadDataManager {
             val elapsed = SystemClock.elapsedRealtime() - started
             val hash = runCatching { sha256(file) }.getOrNull()
             RoadDataStatus.publish(RoadDataStatus.current(code).copy(phase = "Verifying reference road"))
-            RoadDatabaseProbe.verify(context, code, "downloaded_file")
+            val reference = RoadDatabaseProbe.verify(context, code, "downloaded_file")
             val changed = if (hash != null && hash == previousSha)
                 meta.optLong("lastChanged", downloaded).takeIf { it > 0 } ?: end else end
             meta.put("lastDownloaded", end).put("lastChanged", changed)
@@ -258,13 +271,17 @@ internal object RoadDataManager {
                 .put("parts", result.storedParts).put("skipped", result.skipped)
                 .put("missingGeometry", result.missingGeometry)
                 .put("bytes", file.length()).put("sha256", hash ?: JSONObject.NULL)
+            if (reference != null) meta.put("referenceLookup", reference.toJson())
+            else meta.remove("referenceLookup")
             saveMeta(folder, code, meta)
             runtime.inspectedKey = "${file.path}:${file.length()}:${file.lastModified()}"
             runtime.inspectedParts = result.storedParts
+            runtime.reference = reference
             RoadDataStatus.publish(RoadDataStatus.current(code).copy(
                 indicator = RoadDataStatus.Indicator.SUCCESS,
                 indicatorUntil = SystemClock.elapsedRealtime() + 15_000L,
                 phase = "Ready", bytes = file.length(), downloaded = end, changed = changed,
+                reference = reference,
                 elapsedMs = elapsed, availableBytes = runCatching { RoadDataStorage.availableBytes(context) }.getOrDefault(-1L)))
             DiagnosticLog.event("ROAD_DATABASE_DOWNLOAD_END",
                 "id=$id state=$code ok=true elapsedMs=$elapsed records=${result.fetched} parts=${result.storedParts} skipped=${result.skipped} missingGeometry=${result.missingGeometry} dbBytes=${file.length()} sha256=${hash ?: "-"}")

@@ -1,6 +1,10 @@
 package com.aatorque.prefs
 
 import android.content.Intent
+import android.graphics.Color
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +20,7 @@ import com.aatorque.stats.RoadDataSettings
 import com.aatorque.stats.RoadDataManager
 import kotlinx.coroutines.flow.collect
 import com.aatorque.stats.RoadDataStatus
+import com.aatorque.stats.RoadDatabaseProbe
 import com.aatorque.stats.RoadDataStorage
 import com.aatorque.stats.PublicDocuments
 import com.aatorque.stats.DiagnosticLog
@@ -132,7 +137,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         updates[state.state]?.isEnabled = RoadDataStorage.hasAccess() && PublicDocuments.hasFolderAccess(requireContext()) &&
             RoadDataSettings.enabled(requireContext(), state.state) &&
             state.indicator != RoadDataStatus.Indicator.ACTIVE
-        statuses[state.state]?.summary = buildString {
+        val summary = SpannableStringBuilder(buildString {
             append(state.phase)
             if (state.total > 0) append(" · ${state.fetched}/${state.total} records")
             if (state.skipped > 0) append("\nSkipped: ${state.skipped} · Missing geometry: ${state.missingGeometry}")
@@ -142,6 +147,28 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             append("\nLast content change: ${date(state.changed)}")
             if (state.elapsedMs > 0) append("\nElapsed: ${state.elapsedMs / 1000}s")
             state.error?.let { append("\n").append(it) }
+        })
+        RoadDatabaseProbe.coordinates(state.state)?.let { coordinates ->
+            val reference = state.reference
+            val (label, color) = when (reference?.outcome) {
+                RoadDatabaseProbe.Outcome.BASELINE_MATCH ->
+                    "Reference passed · ${reference.mph} mph" to Color.rgb(102, 187, 106)
+                RoadDatabaseProbe.Outcome.MATCH_UNBASELINED ->
+                    "Reference lookup OK · ${reference.mph} mph (unconfirmed)" to Color.rgb(255, 193, 7)
+                RoadDatabaseProbe.Outcome.BASELINE_CHANGED ->
+                    "Reference changed · ${reference.mph} mph (expected ${reference.baselineMph})" to Color.rgb(255, 193, 7)
+                RoadDatabaseProbe.Outcome.NO_MATCH ->
+                    "Reference lookup failed" to Color.rgb(239, 83, 80)
+                null -> "Reference verification pending" to null
+            }
+            summary.append("\n")
+            val start = summary.length
+            summary.append(label)
+            if (color != null) summary.setSpan(ForegroundColorSpan(color), start,
+                summary.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            summary.append("\n").append(coordinates)
+            if (reference != null) summary.append("\nVerified: ").append(date(reference.checkedAt))
         }
+        statuses[state.state]?.summary = summary
     }
 }

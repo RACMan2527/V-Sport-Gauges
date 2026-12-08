@@ -23,7 +23,8 @@ internal object RoadDataStatus {
         val downloaded: Long = 0,
         val changed: Long = 0,
         val elapsedMs: Long = 0,
-        val error: String? = null
+        val error: String? = null,
+        val reference: RoadDatabaseProbe.Verification? = null
     )
     private val mutable = MutableStateFlow(mapOf("DE" to State(state = "DE"), "PA" to State(state = "PA")))
     val states: StateFlow<Map<String, State>> = mutable
