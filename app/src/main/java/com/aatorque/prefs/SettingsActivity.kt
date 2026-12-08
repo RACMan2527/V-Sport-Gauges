@@ -36,6 +36,10 @@ import com.aatorque.stats.CreditsFragment
 import com.aatorque.stats.R
 import com.aatorque.stats.TorqueRefresher
 import com.aatorque.stats.PublicDocuments
+import com.aatorque.stats.RoadDataStorage
+import com.aatorque.stats.RoadDataSettings
+import com.aatorque.stats.RoadDataManager
+import com.aatorque.stats.DiagnosticLog
 import com.google.android.material.snackbar.Snackbar
 import com.google.protobuf.InvalidProtocolBufferException
 import kotlinx.coroutines.Dispatchers
@@ -103,9 +107,12 @@ class SettingsActivity : AppCompatActivity(),
             requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 4102)
         }
         supportActionBar!!.setDisplayUseLogoEnabled(true)
+        roadPermissionPending = savedInstanceState?.getBoolean("roadPermissionPending") ?: false
         window.decorView.post {
-            if (PublicDocuments.hasFolderAccess(this)) promptFuelSetup()
-            else promptDocumentsFolder()
+            if (!roadPermissionPending) {
+                if (PublicDocuments.hasFolderAccess(this)) promptRoadStorageThenFuel()
+                else promptDocumentsFolder()
+            }
         }
         if (savedInstanceState == null) {
             supportFragmentManager
@@ -305,7 +312,7 @@ class SettingsActivity : AppCompatActivity(),
                 if (com.aatorque.stats.AplStatus.enabled(this)) com.aatorque.stats.AplStatus.requestService(this)
                 com.aatorque.stats.DiagnosticLog.event("DOCUMENTS_FOLDER_LINKED")
                 com.aatorque.stats.AppStateStore.onFolderAuthorized(this) { ok, error ->
-                    if (ok) promptFuelSetup()
+                    if (ok) promptRoadStorageThenFuel()
                     else AlertDialog.Builder(this)
                         .setTitle("Application state recovery")
                         .setMessage("Existing AppState.json could not be recovered: " + error +
@@ -318,6 +325,69 @@ class SettingsActivity : AppCompatActivity(),
                 promptDocumentsFolder()
             }
         }
+    }
+
+    private var roadPermissionPending = false
+    private var roadPermissionOffered = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("roadPermissionPending", roadPermissionPending)
+        super.onSaveInstanceState(outState)
+    }
+
+    private val roadStoragePicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        roadPermissionPending = false
+        val granted = RoadDataStorage.hasAccess()
+        DiagnosticLog.event("ROAD_DATABASE_PERMISSION_RESULT", "granted=$granted source=setup")
+        RoadDataManager.refresh()
+        // Android's special access screen does not reliably return RESULT_OK.
+        // Inspect the actual grant and continue setup even when permission was declined.
+        if (!isFinishing && !isDestroyed) promptFuelSetup()
+    }
+
+    private fun promptRoadStorageThenFuel() {
+        if (isFinishing || isDestroyed || roadPermissionPending) return
+        val folderGranted = PublicDocuments.hasFolderAccess(this)
+        val directGranted = RoadDataStorage.hasAccess()
+        DiagnosticLog.event("ROAD_DATABASE_AUTHORIZATION",
+            "source=setup documents=$folderGranted direct=$directGranted")
+        RoadDataManager.refresh()
+        if (!folderGranted || directGranted || roadPermissionOffered ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !RoadDataSettings.enabled(this, "DE")) {
+            promptFuelSetup()
+            return
+        }
+        roadPermissionOffered = true
+        AlertDialog.Builder(this)
+            .setTitle("Road database storage")
+            .setMessage("Allow all files access so V-Sport Gauges can store and read the persistent offline SQLite road database in your approved Documents folder. The normal folder permission alone cannot provide direct SQLite access. You can choose Later and continue using existing gauges.")
+            .setPositiveButton("Grant access") { _, _ ->
+                roadPermissionPending = true
+                DiagnosticLog.event("ROAD_DATABASE_PERMISSION_REQUEST", "source=setup")
+                try {
+                    roadStoragePicker.launch(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + packageName)))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    try {
+                        roadStoragePicker.launch(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    } catch (e: Exception) {
+                        roadPermissionPending = false
+                        DiagnosticLog.event("ROAD_DATABASE_PERMISSION_ERROR", e.javaClass.simpleName)
+                        promptFuelSetup()
+                    }
+                }
+            }
+            .setNegativeButton("Later") { _, _ ->
+                DiagnosticLog.event("ROAD_DATABASE_PERMISSION_RESULT", "granted=false source=setup deferred=true")
+                promptFuelSetup()
+            }
+            .setOnCancelListener {
+                DiagnosticLog.event("ROAD_DATABASE_PERMISSION_RESULT", "granted=false source=setup canceled=true")
+                promptFuelSetup()
+            }
+            .show()
     }
 
     private fun promptDocumentsFolder() {
@@ -645,6 +715,7 @@ class SettingsActivity : AppCompatActivity(),
 
     override fun onResume() {
         super.onResume()
+        RoadDataManager.refresh()
         if (com.aatorque.stats.AplStatus.enabled(this) && PublicDocuments.hasFolderAccess(this)) com.aatorque.stats.AplStatus.requestService(this)
         val permissionsToRequest: MutableList<String> = ArrayList()
         if (ContextCompat.checkSelfPermission(this, PERMISSION_CAR_VENDOR_EXTENSION)

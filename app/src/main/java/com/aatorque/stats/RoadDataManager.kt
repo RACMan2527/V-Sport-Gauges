@@ -11,7 +11,6 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** One acquisition worker, independent of ECU and gauge polling. No scheduled alarms or wake locks. */
 internal object RoadDataManager {
@@ -21,7 +20,11 @@ internal object RoadDataManager {
     private const val DRIVE_CHECK_MS = 60_000L
     private const val STATE = "DE"
     private val worker = Executors.newSingleThreadExecutor()
-    private val queued = AtomicBoolean()
+    private val requestLock = Any()
+    private var running = false
+    private var pending = false
+    private var pendingManual = false
+    private var lastGate: String? = null
     @Volatile private var app: Context? = null
     @Volatile private var nextAttempt = 0L
     @Volatile private var driveStart = -1L
@@ -67,15 +70,39 @@ internal object RoadDataManager {
 
     fun refresh(manual: Boolean = false) {
         val context = app ?: return
-        if (!queued.compareAndSet(false, true)) return
-        worker.execute {
-            try { evaluate(context, manual) }
-            catch (e: Exception) {
-                DiagnosticLog.event("ROAD_DATABASE_STORAGE_ERROR", e.javaClass.simpleName + " " + e.message)
-                val old = RoadDataStatus.current()
-                RoadDataStatus.publish(old.copy(phase = "Storage unavailable", error = e.message))
-            } finally { queued.set(false) }
+        synchronized(requestLock) {
+            pending = true
+            pendingManual = pendingManual || (manual &&
+                RoadDataStatus.current().indicator != RoadDataStatus.Indicator.ACTIVE)
+            if (running) return
+            running = true
         }
+        worker.execute {
+            while (true) {
+                val force = synchronized(requestLock) {
+                    if (!pending) {
+                        running = false
+                        return@execute
+                    }
+                    pending = false
+                    pendingManual.also { pendingManual = false }
+                }
+                try { evaluate(context, force) }
+                catch (e: Exception) {
+                    DiagnosticLog.event("ROAD_DATABASE_STORAGE_ERROR", e.javaClass.simpleName + " " + e.message)
+                    val old = RoadDataStatus.current()
+                    RoadDataStatus.publish(old.copy(phase = "Storage unavailable", error = e.message))
+                }
+            }
+        }
+    }
+
+    /** Log eligibility transitions, not each recurring GPS or network callback. */
+    private fun gate(reason: String, detail: String = "") {
+        val key = "$reason $detail"
+        if (lastGate == key) return
+        lastGate = key
+        DiagnosticLog.event("ROAD_DATABASE_ELIGIBILITY", "state=$STATE reason=$key")
     }
 
     private fun statusFile(folder: File) = AtomicFile(File(folder, "Road-Database-Status.json"))
@@ -124,8 +151,12 @@ internal object RoadDataManager {
 
     private fun evaluate(context: Context, manual: Boolean) {
         val old = RoadDataStatus.current()
-        if (!RoadDataStorage.hasAccess() || !PublicDocuments.hasFolderAccess(context)) {
-            RoadDataStatus.publish(old.copy(phase = "Storage authorization required"))
+        val direct = RoadDataStorage.hasAccess()
+        val documents = PublicDocuments.hasFolderAccess(context)
+        if (!direct || !documents) {
+            gate("permission_required", "documents=$documents direct=$direct")
+            RoadDataStatus.publish(old.copy(phase = if (!documents) "Documents folder authorization required"
+                else "All files access required", error = null))
             return
         }
         val folder = RoadDataStorage.directory(context)
@@ -151,6 +182,7 @@ internal object RoadDataManager {
             changed = meta.optLong("lastChanged"), elapsedMs = meta.optLong("elapsedMs"),
             fetched = meta.optInt("records"), total = meta.optInt("records"))
         if (!RoadDataSettings.enabled(context, STATE)) {
+            gate("disabled")
             RoadDataStatus.publish(state.copy(phase = "Disabled"))
             return
         }
@@ -159,15 +191,26 @@ internal object RoadDataManager {
             driveStart >= 0 && monotonic - driveStart >= DRIVE_DELAY_MS
         val needed = manual || !valid || routineDue
         if (!needed) {
+            gate("valid_database", "routineDue=false")
             if (old.indicator != RoadDataStatus.Indicator.FAILURE || monotonic >= nextAttempt)
                 RoadDataStatus.publish(state.copy(error = null))
             return
         }
         if (!online(context)) {
+            gate("waiting_for_validated_internet")
             RoadDataStatus.publish(state.copy(phase = if (valid) "Ready · waiting for internet" else "Waiting for internet"))
             return
         }
-        if (!manual && monotonic < nextAttempt) return
+        if (!manual && monotonic < nextAttempt) {
+            gate("retry_cooldown")
+            return
+        }
+        if (state.availableBytes < 1024L * 1024 * 1024) {
+            gate("insufficient_storage")
+            RoadDataStatus.publish(state.copy(phase = "Insufficient storage (1 GB reserve)"))
+            return
+        }
+        gate("download_eligible", "documents=true direct=true internet=true")
         nextAttempt = monotonic + RETRY_MS
         val reason = if (manual) "manual" else if (!valid) "missing_or_invalid" else "routine"
         val started = SystemClock.elapsedRealtime()

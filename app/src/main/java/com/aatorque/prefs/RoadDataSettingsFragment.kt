@@ -17,6 +17,8 @@ import com.aatorque.stats.RoadDataManager
 import kotlinx.coroutines.flow.collect
 import com.aatorque.stats.RoadDataStatus
 import com.aatorque.stats.RoadDataStorage
+import com.aatorque.stats.PublicDocuments
+import com.aatorque.stats.DiagnosticLog
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -37,6 +39,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
         storage = add("Road database storage access")
         storage.setOnPreferenceClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                DiagnosticLog.event("ROAD_DATABASE_PERMISSION_REQUEST", "source=settings")
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:" + context.packageName)))
@@ -90,7 +93,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
 
     override fun onResume() {
         super.onResume()
-        storage.summary = if (RoadDataStorage.hasAccess()) "Granted" else "Required for official databases"
+        storage.summary = if (RoadDataStorage.hasAccess()) "Granted" else "Tap to grant all files access"
         RoadDataManager.refresh()
         render(RoadDataStatus.current())
     }
@@ -98,7 +101,8 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
     private fun render(state: RoadDataStatus.State) {
         fun date(ms: Long) = if (ms > 0) DateFormat.getDateTimeInstance().format(Date(ms)) else "—"
         fun size(bytes: Long) = if (bytes < 0) "—" else String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
-        update.isEnabled = RoadDataStorage.hasAccess() && RoadDataSettings.enabled(requireContext(), "DE") &&
+        update.isEnabled = RoadDataStorage.hasAccess() && PublicDocuments.hasFolderAccess(requireContext()) &&
+            RoadDataSettings.enabled(requireContext(), "DE") &&
             state.indicator != RoadDataStatus.Indicator.ACTIVE
         status.summary = buildString {
             append(state.phase)
