@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!-- PennDOT's published 2026 certificate chains to Sectigo R46.
+         Retain Android system trust and supplement only the exact acquisition hostname.
+         Self-signed public root SHA-256:
+         7BB647A62AEEAC88BF257AA522D01FFEA395E0AB45C73F93F65654EC38F25A06
+         Source: system Mozilla CA bundle; fingerprint independently checked against CCADB/Radar.
+         No trust-all manager, hostname override, intermediate or leaf trust anchor. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">gis.penndot.pa.gov</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/sectigo_server_root_r46" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
