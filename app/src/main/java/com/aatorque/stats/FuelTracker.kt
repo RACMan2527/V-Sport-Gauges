@@ -254,7 +254,6 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         val elapsed = (wall - previousEpoch).coerceAtLeast(0L) / 1000.0
         val reset = known && (miles + 0.01 < oldMiles || seconds + 0.5 < oldSeconds)
         if (reset) {
-            rollingMpg.clear()
             val sampleKey = distance.token to time.token
             val candidate = resetCandidate
             if (candidate == null) {
@@ -273,10 +272,8 @@ class FuelTracker(context: Context, private var service: TorqueService) {
             seconds <= elapsed + 30.0
         val milesDelta = if (includeFirst) miles else if (first || reset) 0.0 else (miles - oldMiles).coerceAtLeast(0.0)
         val secondsDelta = if (includeFirst) seconds else if (first || reset) 0.0 else (seconds - oldSeconds).coerceAtLeast(0.0)
-        if (first || reset) rollingMpg.clear()
         if (!first && !reset && (milesDelta > (elapsed + 30.0) * 180.0 / 3600.0 ||
             secondsDelta > elapsed + 30.0)) {
-            rollingMpg.clear()
             DiagnosticLog.event("DAILY_TRIP_SAMPLE_REJECTED",
                 "reason=implausible_delta miles=$milesDelta seconds=$secondsDelta elapsed=$elapsed")
             return
@@ -321,7 +318,6 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         val oldToken = base.optLong("fuelToken", 0L)
         var acceptedFuel: Double? = null
         var seedOnly = false
-        if (fuel == null) rollingMpg.clear()
         if (fuel != null && fuel.token != oldToken) {
             val gallons = fuel.value
             val delta = if (oldGallons.isFinite()) gallons - oldGallons else 0.0
@@ -337,7 +333,6 @@ class FuelTracker(context: Context, private var service: TorqueService) {
                 !fromCurrentSession ||
                     ((!oldGallons.isFinite() || reset) && gallons > allowedFuel(seconds)) ||
                     delta > allowedFuel(budgetSeconds) -> {
-                    rollingMpg.clear()
                     noteFuelReject("implausible_fuel", now,
                         "gallons=$gallons delta=$delta seconds=$seconds budgetSeconds=$budgetSeconds")
                 }
@@ -346,16 +341,13 @@ class FuelTracker(context: Context, private var service: TorqueService) {
                     // without retroactively assigning unknown fuel.
                     setFuelAnchor(base, gallons, miles, seconds, wall, fuel.token)
                     seedOnly = true
-                    rollingMpg.add(now, miles, gallons)
                 }
                 delta < 0.0 -> {
-                    rollingMpg.clear()
                     noteFuelHold(delta, gallons, oldGallons, now)
                 }
                 else -> {
                     acceptedFuel = delta
                     setFuelAnchor(base, gallons, miles, seconds, wall, fuel.token)
-                    rollingMpg.add(now, miles, gallons)
                 }
             }
         }
@@ -465,7 +457,6 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         // Old files without a source marker contain the legacy derived baseline.
         val previous = state.optString("tripFuelSource", "ff1205_derived")
         if (source == previous) return
-        rollingMpg.clear()
         val today = daily()
         clearFuelAnchor(accounting())
         clearPendingFuel(state)
@@ -772,11 +763,25 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         val derived = if (distance != null && mpg != null)
             TripReading(distance.value / mpg.value, mpg.token) else null
         val fuel = if (direct) directReading else null
+        // Rolling MPG uses the same batch but not the persisted trip-time gate.
+        // A stationary distance token can be unchanged while fuel remains live.
+        val rawDistance = values.getOrNull(0)?.takeIf {
+            it.isFinite() && it in 0.0..TripSnapshot.maximum("ff1204,0") &&
+                (tokens.getOrNull(0) ?: 0L) > 0L
+        }?.times(0.621371192)
+        val obdStationary = PidValidator.rollingStationary(ts)
+        val gpsStationary = if (obdStationary == null) SharedRoadGps.rollingStationary() else null
+        val stationary = (obdStationary ?: gpsStationary) == true
+        rollingMpg.observe(now, rawDistance, distance != null, directReading?.value,
+            stationary, time?.value)
+        if (compare) DiagnosticLog.event("ROLLING_MPG_SAMPLE",
+            "mpg=${rollingMpg.value(now)} distanceFresh=${distance != null} rawMiles=$rawDistance " +
+                "gallons=${directReading?.value} stationary=$stationary " +
+                "motionSource=${if (obdStationary != null) "obd" else if (gpsStationary != null) "gps" else "none"}")
         if (distance != null && time != null) {
             if (fuel == null) noteFuelReject("missing_or_stale_fuel", now, "source=${state.optString("tripFuelSource", "ff1205_derived")}")
             recordTrip(distance, time, fuel, derived, wall, now)
         } else {
-            rollingMpg.clear()
             noteFuelReject("missing_or_stale_trip_counter", now, "distance=${distance?.value} time=${time?.value}")
         }
         if (!flowMetadataChecked) {
@@ -830,6 +835,7 @@ class FuelTracker(context: Context, private var service: TorqueService) {
                 rpmQuality.updateTime != lastRpmToken) {
                 lastRpmToken = rpmQuality.updateTime
                 if (rpm < 300.0) {
+                    rollingMpg.clear()
                     observedEngineOff = true
                     engineStartedMs = 0L
                 } else if (observedEngineOff) {

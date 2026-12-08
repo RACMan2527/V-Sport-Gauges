@@ -90,6 +90,17 @@ object PidValidator {
 
     fun bounds(pid: String): Bounds? = metadata[pid]
 
+    // Passive observation of already validated OBD speed; no new Torque calls.
+    private data class RollingSpeed(val binder: android.os.IBinder, val token: Long,
+                                    val value: Double)
+    @Volatile private var rollingSpeed: RollingSpeed? = null
+    fun rollingStationary(ts: ITorqueService): Boolean? {
+        val s = rollingSpeed ?: return null
+        if (s.binder != ts.asBinder() || s.token < 1_000_000_000_000L ||
+            System.currentTimeMillis() - s.token !in 0L..2000L) return null
+        return s.value == 0.0
+    }
+
     /** Metadata is fetched once per Torque connection, off the polling thread. */
     fun loadMetadataAsync(ts: ITorqueService) {
         synchronized(metadataLoadLock) {
@@ -186,6 +197,13 @@ object PidValidator {
         }
         // Do not alter Quality, counters, or the existing Suspect Data denominator.
         recordFreshness(pid, result.updateTime, !disconnected && result.quality != Quality.SUSPECT)
+        if (pid == "0d,0") {
+            val stamp = result.updateTime
+            val usable = !disconnected && result.quality != Quality.SUSPECT &&
+                value != null && value in 0.0..255.0 && stamp >= 1_000_000_000_000L &&
+                System.currentTimeMillis() - stamp in 0L..2000L
+            rollingSpeed = if (usable && value != null) RollingSpeed(ts.asBinder(), stamp, value) else null
+        }
         if (!disconnected) {
             PidAvailability.observe(pid, result.updateTime, result.quality != Quality.SUSPECT)
             val now = android.os.SystemClock.elapsedRealtime()
@@ -215,5 +233,5 @@ object PidValidator {
     }
 
     // Reset source-update history when the ECU connection is lost or recreated.
-    fun resetSource() { previousUpdates.clear(); sourceAges.clear(); synchronized(recentAges) { recentAges.clear() }; synchronized(recentQuality) { recentQuality.clear() } }
+    fun resetSource() { rollingSpeed = null; previousUpdates.clear(); sourceAges.clear(); synchronized(recentAges) { recentAges.clear() }; synchronized(recentQuality) { recentQuality.clear() } }
 }

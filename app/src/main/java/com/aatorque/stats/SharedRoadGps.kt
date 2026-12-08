@@ -22,7 +22,17 @@ object SharedRoadGps : LocationListener {
     private var context: Context? = null
     private var nmeaRegistered = false
     private var satelliteRegistered = false
-    private var location: Location? = null
+    @Volatile private var location: Location? = null
+    // Fallback when no existing OBD speed observation is available. Require a
+    // fresh, precise zero-speed fix; never request a second GPS listener.
+    fun rollingStationary(): Boolean? {
+        val fix = location ?: return null
+        if (SystemClock.elapsedRealtime() - fix.elapsedRealtimeNanos / 1_000_000L !in 0L..2500L ||
+            !fix.hasAccuracy() || fix.accuracy !in 0f..20f ||
+            !fix.hasSpeed() || !fix.speed.isFinite() || fix.speed < 0f ||
+            !fix.hasSpeedAccuracy() || fix.speedAccuracyMetersPerSecond !in 0f..0.5f) return null
+        return fix.speed == 0f
+    }
     private var nmea: NmeaElevation.Fix? = null
     private var nmeaTime = 0L
     private var nmeaReceived = 0L

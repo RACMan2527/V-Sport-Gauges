@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.22.14** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.22.18** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory diagrams based on current V-Sport Gauges source code, not photographs of the Android Auto screen.
 
@@ -331,10 +331,10 @@ Select these application-owned metrics from the normal gauge PID selector. They 
 | Daily Average Speed | `vs_VS_DAILY_AVG_SPEED` | Daily accumulated miles ÷ daily accumulated hours; resets at local midnight |
 | Trip 3 Average Speed | `vs_VS_TRIP3_AVG_SPEED` | Trip 3 miles ÷ Trip 3 hours; resets with Trip 3 |
 | Tank Average Speed | `vs_VS_TANK_AVG_SPEED` | Current tank miles ÷ tank hours; resets on confirmed refill |
-| Rolling MPG (60s) | `vs_VS_ROLLING_MPG` | Distance traveled ÷ fuel consumed over the latest qualified 60-second window |
+| Rolling MPG (60s) | `vs_VS_ROLLING_MPG` | Distance traveled ÷ fuel consumed over the latest qualified window, up to 60 seconds |
 | Trip 3 Efficiency Delta | `vs_VS_TRIP3_MPG_DELTA` | Rolling MPG minus accumulated Trip 3 MPG |
 
-Average speeds are already in MPH; do not apply the kilometers-to-miles conversion. Before accumulated drive time is available they return zero. The rolling economy uses accepted cumulative fuel and distance, not an arithmetic average of instantaneous MPG. It requires a complete 60-second window with positive fuel consumption and no sample gap longer than ten seconds. Missing or invalid data and counter resets can restart the window. Efficiency Delta also requires a valid Trip 3 MPG. A positive delta indicates better recent economy than the accumulated trip; a negative delta indicates worse. Example: rolling 22 MPG minus Trip 3 19 MPG gives +3 MPG.
+Average speeds are already in MPH; do not apply the kilometers-to-miles conversion. Before accumulated drive time is available they return zero. The rolling economy uses accepted cumulative fuel and distance, not an arithmetic average of instantaneous MPG. The window progressively fills up to 60 seconds. A fresh stationary observation allows an unchanged distance counter while valid cumulative fuel continues to arrive; existing OBD speed takes priority, with precise fresh GPS speed as a fallback. Confirmed stationary startup can show zero. Missing or invalid data shows unavailable; gaps longer than ten seconds and counter resets can restart the window. Efficiency Delta also requires a valid Trip 3 MPG. A positive delta indicates better recent economy than the accumulated trip; a negative delta indicates worse. Example: rolling 22 MPG minus Trip 3 19 MPG gives +3 MPG.
 
 ### Trip and fuel tank tracking
 
