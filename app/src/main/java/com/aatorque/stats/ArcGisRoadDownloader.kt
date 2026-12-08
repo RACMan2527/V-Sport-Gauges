@@ -33,7 +33,8 @@ internal class ArcGisRoadDownloader(context: Context) {
         val speedField: String,
         val directionField: String? = null,
         val where: String = "1=1",
-        val batchSize: Int = 200
+        val batchSize: Int = 200,
+        val maxMissingGeometryPercent: Int = 1
     ) {
         init {
             require(state in setOf("DE", "PA", "MD"))
@@ -41,6 +42,7 @@ internal class ArcGisRoadDownloader(context: Context) {
             require(url.protocol == "https" && url.path.endsWith("/query") &&
                 url.query == null && url.userInfo == null && url.ref == null)
             require(batchSize in 1..200)
+            require(maxMissingGeometryPercent in 1..100)
             require(listOfNotNull(idField, speedField, directionField).all {
                 it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))
             })
@@ -73,6 +75,7 @@ internal class ArcGisRoadDownloader(context: Context) {
         check(RoadDataStorage.availableBytes(app) >= MIN_FREE_BYTES) { "Insufficient road database storage" }
         val ids = snapshot(source, stillNeeded, phase, finalCheck = false)
         phase("Downloading")
+        val missingGeometryLimit = ids.size.toLong() * source.maxMissingGeometryPercent / 100L
         var fetched = 0
         var skipped = 0
         var missingGeometry = 0
@@ -122,10 +125,6 @@ internal class ArcGisRoadDownloader(context: Context) {
                             skipped++
                             DiagnosticLog.event("ROAD_DATABASE_GEOMETRY_MISSING",
                                 "state=${source.state} objectId=${feature.id} mph=$mph direction=${feature.direction ?: "-"} confirmed=true recheck=batch")
-                            // Fail safe on widespread omission rather than publishing a depleted archive.
-                            check(missingGeometry <= maxOf(1, ids.size / 100)) {
-                                "Too many records without road geometry: $missingGeometry/${ids.size}"
-                            }
                         } else {
                             consume(feature, mph)
                             geometryRecovered++
@@ -136,6 +135,12 @@ internal class ArcGisRoadDownloader(context: Context) {
                 }
                 fetched = end
                 progress(Progress(fetched, ids.size, writer.count, skipped, missingGeometry))
+                // Publish exact completed-batch accounting before enforcing the provider's
+                // confirmed geometry-omission ceiling. Missing IDs and malformed responses
+                // are still rejected independently by readBatch.
+                check(missingGeometry.toLong() <= missingGeometryLimit) {
+                    "Too many records without road geometry: $missingGeometry/${ids.size} (limit ${source.maxMissingGeometryPercent}%)"
+                }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastProgressLog >= 30_000L || fetched == ids.size) {
                     lastProgressLog = now

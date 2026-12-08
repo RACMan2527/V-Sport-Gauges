@@ -6,7 +6,10 @@ internal object PennsylvaniaRoadProvider {
         state = "PA",
         queryUrl = "https://gis.penndot.pa.gov/gis/rest/services/opendata/roadwayadmin/MapServer/0/query",
         idField = "OBJECTID", speedField = "SPEED_LIMIT", directionField = "SIDE_IND",
-        where = "SPEED_LIMIT >= 1 AND SPEED_LIMIT <= 120"
+        where = "SPEED_LIMIT >= 1 AND SPEED_LIMIT <= 120",
+        // Observed 2,350 confirmed geometry omissions in 234,967 records (3.23.16).
+        // Allow up to 2% confirmed omissions; never invent geometry or relax ID checks.
+        maxMissingGeometryPercent = 2
     )
 
     fun normalizeSpeed(raw: String?): Int? {
