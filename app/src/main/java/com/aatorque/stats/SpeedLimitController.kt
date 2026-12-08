@@ -3,13 +3,18 @@ package com.aatorque.stats
 import android.location.Location
 import android.os.SystemClock
 import java.util.concurrent.Executors
+import java.util.concurrent.Callable
 import kotlin.math.roundToInt
 
 /** Shared GPS consumer. Network and matching never run on the gauge/UI thread. */
 object SpeedLimitController {
     private val provider = OverpassRoadProvider()
     private val network = Executors.newSingleThreadExecutor()
+    // One coordinator also performs the state lookup; one reusable OSM worker.
+    // Only the coordinator publishes results. Neither worker takes the controller lock while joining.
     private val matcher = Executors.newSingleThreadExecutor()
+    private val osmMatcher = Executors.newSingleThreadExecutor()
+    private data class TimedOsm(val match: SpeedLimitRoads.Match?, val elapsedNs: Long)
     private val areas = ArrayList<OverpassRoadProvider.Area>()
     private var store: RoadCacheStore? = null
     private var official: OfficialRoadMatcher? = null
@@ -212,16 +217,28 @@ object SpeedLimitController {
         val previous = confirmed?.takeIf { fix-lastConfirmedMs in 0L..5000L }
         val officialMatcher = official
         matcher.execute {
-            val result = officialMatcher?.lookup(p, accuracy, bearing,
-                previous?.officialId, previous?.officialState)
-            val officialMatch = result?.match
-            val osmStarted = SystemClock.elapsedRealtimeNanos()
-            val osmMatch = runCatching {
-                SpeedLimitRoads.match(p, accuracy, bearing,
-                    covered.flatMap { it.roads }.distinctBy { it.id }, previous?.osmId)
+            val parallelStarted = SystemClock.elapsedRealtimeNanos()
+            // Both workers capture the same immutable fix, previous IDs and cache snapshot.
+            // The coordinator joins the OSM result before publishing a single decision.
+            val osmFuture = if (covered.isNotEmpty()) osmMatcher.submit(Callable {
+                val started = SystemClock.elapsedRealtimeNanos()
+                val match = runCatching {
+                    SpeedLimitRoads.match(p, accuracy, bearing,
+                        covered.flatMap { it.roads }.distinctBy { it.id }, previous?.osmId)
+                }.getOrNull()
+                TimedOsm(match, SystemClock.elapsedRealtimeNanos() - started)
+            }) else null
+            val stateStarted = SystemClock.elapsedRealtimeNanos()
+            val result = runCatching {
+                officialMatcher?.lookup(p, accuracy, bearing, previous?.officialId, previous?.officialState)
             }.getOrNull()
-            val osmNs = SystemClock.elapsedRealtimeNanos() - osmStarted
+            val stateNs = SystemClock.elapsedRealtimeNanos() - stateStarted
+            val officialMatch = result?.match
+            val osm = runCatching { osmFuture?.get() }.getOrNull()
+            val osmMatch = osm?.match
+            val osmNs = osm?.elapsedNs ?: 0L
             val decision = RoadLimitSelection.select(officialMatch, osmMatch)
+            val parallelNs = SystemClock.elapsedRealtimeNanos() - parallelStarted
             val match = decision.match?.let { road ->
                 SourcedMatch(road, if (decision.osmSelected) Source.OSM else Source.OFFICIAL,
                     decision.disagreement, officialMatch?.id, osmMatch?.id, result?.state)
@@ -230,7 +247,8 @@ object SpeedLimitController {
                 if (active && generation == epoch) {
                     matching = false
                     if ((projected || attachedViews > 0) && fix == lastFixMs) {
-                        roadPerformance.record(result, osmMatch?.mph != null, decision.reason, osmNs, covered.isNotEmpty())
+                        roadPerformance.record(result, osmMatch?.mph != null, decision.reason, osmNs,
+                            osm != null, stateNs, parallelNs)
                         roadPerformance.report(epoch, SystemClock.elapsedRealtime())
                         requestOsm(p, epoch, now, wall)
                         if (covered.isEmpty()) uncoveredFixes++ else coveredFixes++
