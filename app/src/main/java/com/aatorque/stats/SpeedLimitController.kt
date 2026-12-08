@@ -19,6 +19,7 @@ object SpeedLimitController {
     private var store: RoadCacheStore? = null
     private var official: OfficialRoadMatcher? = null
     private val roadPerformance = RoadLookupPerformance()
+    private val disagreementBuffer = RoadDisagreementBuffer()
     private var loading = false
     @Synchronized fun initialize(context: android.content.Context) {
         if (store != null) return
@@ -80,7 +81,8 @@ object SpeedLimitController {
         DiagnosticLog.event("SPEED_LIMIT_STATE", "reason=$reason postedMph=${limit ?: "-"} source=${source ?: "-"}")
     }
 
-    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false, val pulseStartedMs: Long = -1L, val source: Source = Source.OSM, val disagreement: Boolean = false)
+    data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false, val pulseStartedMs: Long = -1L, val source: Source = Source.OSM, val disagreement: Boolean = false,
+        val disagreementPending: Boolean = false)
     @Volatile private var reading: Reading? = null
     private var lastPublishedLimit: Int? = null
     private var pulseStartedMs = -1L
@@ -132,6 +134,7 @@ object SpeedLimitController {
         generation++
         sessionStarted = SystemClock.elapsedRealtime()
         roadPerformance.reset(sessionStarted)
+        disagreementBuffer.reset()
         DiagnosticLog.event("SPEED_LIMIT_SESSION_START", "session=$generation")
     }
 
@@ -153,6 +156,7 @@ object SpeedLimitController {
         lastLimit = null
         lastSource = null
         lastComparison = null
+        disagreementBuffer.reset()
         lastCacheAgeLogMs = -1L
         // Keep the bounded in-memory road cache across sessions.
         fetching = false
@@ -184,12 +188,16 @@ object SpeedLimitController {
         val now = SystemClock.elapsedRealtime()
         if (fix <= lastFixMs || now - fix !in 0L..3500L) return
         if (lastFixMs >= 0 && fix - lastFixMs > 3500L) {
+            disagreementBuffer.reset()
+            reading = reading?.copy(disagreement = false, disagreementPending = false)
             candidate = null
             retainOrClear(now)
         }
         lastFixMs = fix
         if (projected) RoadDataManager.observeDrive(location)
         if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy > 20f) {
+            disagreementBuffer.reset()
+            reading = reading?.copy(disagreement = false, disagreementPending = false)
             candidate = null
             retainOrClear(now)
             previousPoint = null
@@ -207,6 +215,7 @@ object SpeedLimitController {
         previousPoint = p
         previousPointMs = fix
         val epoch = generation
+        val travelledAtFix = distanceMetres
         val wall = System.currentTimeMillis()
         val covered = areas.filter { it.contains(p) }.sortedByDescending { it.downloadedAt }
         if (matching) return
@@ -247,17 +256,28 @@ object SpeedLimitController {
                 if (active && generation == epoch) {
                     matching = false
                     if ((projected || attachedViews > 0) && fix == lastFixMs) {
-                        roadPerformance.record(result, osmMatch?.mph != null, decision.reason, osmNs,
+                        val key = if (decision.disagreement) RoadDisagreementBuffer.Key(
+                            result?.state, requireNotNull(officialMatch?.mph).roundToInt(),
+                            requireNotNull(osmMatch?.mph).roundToInt()) else null
+                        val buffer = disagreementBuffer.observe(key, fix, travelledAtFix)
+                        val pending = decision.disagreement && !buffer.confirmed
+                        val comparisonReason = if (pending) "transition_pending" else decision.reason
+                        // A new comparison can clear the amber indicator even while the
+                        // numerical reading still awaits its existing match confirmation.
+                        if (!buffer.confirmed) reading = reading?.copy(
+                            disagreement = false, disagreementPending = pending)
+                        roadPerformance.record(result, osmMatch?.mph != null, comparisonReason, osmNs,
                             osm != null, stateNs, parallelNs)
                         roadPerformance.report(epoch, SystemClock.elapsedRealtime())
                         requestOsm(p, epoch, now, wall)
                         if (covered.isEmpty()) uncoveredFixes++ else coveredFixes++
                         val comparison = "state=${result?.state ?: "-"} stateMph=${officialMatch?.mph ?: "-"} osmMph=${osmMatch?.mph ?: "-"} " +
-                            "selectedMph=${match?.mph ?: "-"} source=${match?.source ?: "-"} reason=${decision.reason}"
+                            "selectedMph=${match?.mph ?: "-"} source=${match?.source ?: "-"} reason=$comparisonReason"
                         if (comparison != lastComparison) {
                             lastComparison = comparison
                             DiagnosticLog.event("SPEED_LIMIT_SOURCE_COMPARISON",
-                                "$comparison stateId=${officialMatch?.id ?: "-"} osmId=${osmMatch?.id ?: "-"} recordUpdated=${result?.recordUpdated ?: "-"}")
+                                "$comparison stateId=${officialMatch?.id ?: "-"} osmId=${osmMatch?.id ?: "-"} recordUpdated=${result?.recordUpdated ?: "-"} rawReason=${decision.reason} " +
+                                    "bufferDistanceM=${buffer.distanceMetres.roundToInt()} bufferElapsedMs=${buffer.elapsedMs}")
                         }
                         if (covered.isEmpty() && officialMatch?.mph == null) {
                             reportState("no_cached_coverage")
@@ -289,7 +309,8 @@ object SpeedLimitController {
                                     DiagnosticLog.event("SPEED_LIMIT_CHANGE", "from=$lastPublishedLimit to=$limit pulseMs=15000")
                                 }
                                 lastPublishedLimit = limit
-                                reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs, source = match.source, disagreement = match.disagreement)
+                                reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs, source = match.source, disagreement = buffer.confirmed,
+                                    disagreementPending = pending)
                                 matchedFixes++
                                 if (lastCacheAgeLogMs < 0L || now - lastCacheAgeLogMs >= 60_000L) {
                                     lastCacheAgeLogMs = now
