@@ -19,20 +19,32 @@ class RollingMpgTest {
         assertNull(r.value(71_000L))
     }
 
-    @Test fun stationaryStaleDistanceContinuesAndDrivingResumes() {
+    @Test fun stationaryClearsDrivingWindowAndResumesFromLatestAnchor() {
         val r = RollingMpg()
         for (i in 0..30) r.add(i * 2000L, i / 30.0, i / 600.0)
-        var prior = r.value(60_000L)!!
-        for (i in 1..30) {
+        assertEquals(20.0, r.value(60_000L)!!, 0.000001)
+        r.add(62_000L, 1.0, 0.0504, stationary = true, fresh = false)
+        assertEquals(0.0, r.value(62_000L)!!, 0.0)
+        for (i in 2..30) {
             val now = 60_000L + i * 2000L
             r.add(now, 1.0, 0.05 + i * 0.0004, stationary = true, fresh = false)
-            val current = r.value(now)!!
-            assertTrue(current < prior)
-            prior = current
+            assertEquals(0.0, r.value(now)!!, 0.0)
         }
-        assertEquals(0.0, prior, 0.000001)
         r.add(122_000L, 1.02, 0.063)
-        assertTrue(r.value(122_000L)!! > 0.0)
+        assertEquals(20.0, r.value(122_000L)!!, 0.000001)
+        r.add(124_000L, 1.05, 0.064)
+        assertEquals(25.0, r.value(124_000L)!!, 0.000001)
+    }
+
+    @Test fun shortStopAlsoDiscardsPreviousDrivingEconomy() {
+        val r = RollingMpg()
+        r.add(0, 0.0, 0.0, stationary = true)
+        r.add(2000, 0.02, 0.002)
+        assertEquals(10.0, r.value(2000)!!, 0.000001)
+        r.add(4000, 0.02, 0.003, stationary = true, fresh = false)
+        assertEquals(0.0, r.value(4000)!!, 0.0)
+        r.add(6000, 0.05, 0.004)
+        assertEquals(30.0, r.value(6000)!!, 0.000001)
     }
 
     @Test fun startupIdleWithPriorTripDistanceRebasesOnFirstMovement() {
@@ -40,7 +52,7 @@ class RollingMpgTest {
         for (i in 0..30) r.add(i * 2000L, 20.0, i * 0.0004, stationary = true, fresh = false)
         assertEquals(0.0, r.value(60_000L)!!, 0.0)
         r.observe(62_000L, 0.01, true, 0.013, false, 2.0)
-        assertEquals(0.01 / (0.013 - 0.0004), r.value(62_000L)!!, 0.000001)
+        assertEquals(0.01 / (0.013 - 0.012), r.value(62_000L)!!, 0.000001)
     }
 
     @Test fun staleDistanceWhileMovingOrMissingFuelIsUnavailable() {
@@ -53,7 +65,7 @@ class RollingMpgTest {
         r.observe(6000, 0.02, false, null, true)
         assertNull(r.value(6000))
         r.add(8000, 0.02, 0.003, stationary = true, fresh = false)
-        assertEquals(0.02 / 0.003, r.value(8000)!!, 0.000001)
+        assertEquals(0.0, r.value(8000)!!, 0.0)
     }
 
     @Test fun rejectsChangedStaleDistanceAndImplausibleFuel() {

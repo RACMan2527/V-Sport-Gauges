@@ -62,6 +62,13 @@ internal class RollingMpg {
             return
         }
 
+        // Confirmed zero speed ends the previous driving window. Keep only
+        // the latest qualified stationary distance/fuel anchor so the first
+        // moving sample can calculate MPG without pre-stop or idle history.
+        if (stationary) {
+            samples.clear()
+            increment = 0.0
+        }
         val miles = (samples.peekLast()?.miles ?: 0.0) + increment
         samples.addLast(Sample(now, miles, gallons, stationary))
         lastRawMiles = rawMiles

@@ -1900,7 +1900,7 @@ open class DashboardFragment : AlbumArt() {
                 fun qualityRow(label: String): DiagnosticBar {
                     val line = LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL
-                        setPadding(dp(10), dp(4), dp(10), dp(2))
+                        setPadding(dp(10), 0, dp(10), 0)
                     }
                     line.addView(TextView(context).apply {
                         text = label
@@ -1916,7 +1916,7 @@ open class DashboardFragment : AlbumArt() {
                     line.addView(value)
                     panel.addView(line)
                     return DiagnosticBar(context).also { bar ->
-                        panel.addView(bar, LinearLayout.LayoutParams(-1, dp(8)).apply { setMargins(dp(10), 0, dp(10), dp(4)) })
+                        panel.addView(bar, LinearLayout.LayoutParams(-1, dp(5)).apply { setMargins(dp(10), 0, dp(10), dp(1)) })
                     }
                 }
                 expiredBar = qualityRow("Expired Data")
@@ -1926,7 +1926,7 @@ open class DashboardFragment : AlbumArt() {
                 diagnosticStream = TextView(context).apply {
                     textSize = 15f
                     setTextColor(Color.WHITE)
-                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    setPadding(dp(10), dp(2), dp(10), dp(2))
                     panel.addView(this)
                 }
                 row("BACK", true) { quickSelect() }
