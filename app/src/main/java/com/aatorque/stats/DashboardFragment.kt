@@ -448,9 +448,11 @@ open class DashboardFragment : AlbumArt() {
             val snapshot = torqueRefresher.diagnosticsSnapshot()
             val now = android.os.SystemClock.elapsedRealtime()
             val elapsed = now - diagnosticsLastSampleMs
-            val rate = if (elapsed > 0) (snapshot.successfulPolls - diagnosticsLastCount) * 1000.0 / elapsed else 0.0
-            diagnosticsLastCount = snapshot.successfulPolls
-            diagnosticsLastSampleMs = now
+            val rate = if (elapsed >= 250L) (snapshot.successfulPolls - diagnosticsLastCount) * 1000.0 / elapsed else null
+            if (rate != null) {
+                diagnosticsLastCount = snapshot.successfulPolls
+                diagnosticsLastSampleMs = now
+            }
             val age = if (snapshot.lastSuccessAtMs > 0L) "${now - snapshot.lastSuccessAtMs} ms" else "—"
             val quality = PidValidator.rollingSnapshot()
             val expired = PidValidator.expiredSnapshot()
@@ -459,7 +461,7 @@ open class DashboardFragment : AlbumArt() {
             val suspectPercent = percent(quality.suspect, total)
             val values = listOf(
                 "${TorqueRefresher.SAMPLE_INTERVAL} ms",
-                String.format(java.util.Locale.US, "%.1f /sec", rate),
+                rate?.let { String.format(java.util.Locale.US, "%.1f /sec", it) } ?: "—",
                 if (snapshot.lastResponseMs >= 0) "${snapshot.lastResponseMs} ms" else "—",
                 age,
                 percentText(expiredPercent),
