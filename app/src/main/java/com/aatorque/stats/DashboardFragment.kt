@@ -165,6 +165,25 @@ open class DashboardFragment : AlbumArt() {
             })
             image.contentDescription = "Automatic Performance Logging: " + state.name
         } else image.clearColorFilter()
+        renderPollingPerformance(now, engine, connected && !broken)
+    }
+
+    private fun renderPollingPerformance(now: Long, engine: EngineState.State, connected: Boolean) {
+        val snapshot = torqueRefresher.performanceSnapshot()
+        val indicator = binding.pollPerformanceIndicator
+        val mode = snapshot.mode
+        val show = connected && engine == EngineState.State.RUNNING && mode != PollingPerformanceMonitor.Mode.HIDDEN
+        indicator.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        indicator.setColorFilter(when (mode) {
+            PollingPerformanceMonitor.Mode.BLUE -> Color.rgb(141, 188, 232)
+            PollingPerformanceMonitor.Mode.YELLOW -> Color.rgb(255, 211, 78)
+            PollingPerformanceMonitor.Mode.RED -> Color.rgb(255, 69, 69)
+            else -> Color.TRANSPARENT
+        })
+        indicator.alpha = if (mode != PollingPerformanceMonitor.Mode.BLUE && now - snapshot.changedAt in 0L until 15_000L)
+            HeaderStatus.pulseAlpha(now - snapshot.changedAt) else 1f
+        indicator.contentDescription = "Polling performance: " + mode.name
     }
 
     private val tankSummaryCheck = object : Runnable {
@@ -456,7 +475,10 @@ open class DashboardFragment : AlbumArt() {
                 setTextColor(if (currentConnectionStatus == ConnectStatus.CONNECTED) Color.rgb(83, 220, 143) else Color.rgb(255, 204, 80))
             }
             diagnosticStream?.text = "Data Stream: " + (if (communicationFaultActive) "Fault" else "Monitoring") +
-                " · Roads agree: " + SpeedLimitController.sourceAgreement()
+                " · Roads agree: " + SpeedLimitController.sourceAgreement() +
+                (torqueRefresher.performanceSnapshot().percent?.let {
+                    String.format(java.util.Locale.US, " · Poll %.0f%%", it)
+                } ?: "")
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
