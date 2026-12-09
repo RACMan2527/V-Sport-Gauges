@@ -29,7 +29,7 @@ class BackgroundPerformancePoller(
                 val settings = context.dataStore.data.first()
                 if (!PerformancePollingOwnership.shouldPollDashboardOne()) return@launch
                 val first = settings.screensList.firstOrNull() ?: return@launch
-                val polling = TorqueRefresher()
+                val polling = TorqueRefresher("background")
                 polling.initialize(context)
                 first.gaugesList.forEachIndexed { index, display ->
                     polling.populateQuery(index, 0, display)

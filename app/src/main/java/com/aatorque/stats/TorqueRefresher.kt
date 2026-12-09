@@ -22,7 +22,9 @@ enum class ConnectStatus {
     CONNECTING_TORQUE, CONNECTING_ECU, CONNECTED, SETUP_GAUGE
 }
 
-class TorqueRefresher {
+class TorqueRefresher(private val pollingOwner: String = "foreground") {
+    private val performanceMonitor = PollingPerformanceMonitor()
+    internal fun performanceSnapshot() = performanceMonitor.snapshot()
     val data = HashMap<Int, TorqueData>()
     private val executor = ScheduledThreadPoolExecutor(7)
     private val rpmValidationExecutor = ScheduledThreadPoolExecutor(1)
@@ -84,6 +86,7 @@ class TorqueRefresher {
         !runCatching { service.torqueService?.isConnectedToECU == true }.getOrDefault(false)
 
     private fun suspendPhysicalPolling() {
+        performanceMonitor.reset()
         clearPeaks("ecu_disconnected")
         cancelPendingMinimums()
         failedPolls.clear()
@@ -154,6 +157,7 @@ class TorqueRefresher {
     }
 
     fun populateQuery(pos: Int, screen: Int, query: Display): TorqueData {
+        performanceMonitor.reset()
         if (activeScreen != screen) {
             cancelPendingMinimums()
             clearPeaks("screen_change")
@@ -206,16 +210,22 @@ class TorqueRefresher {
 
         // SAMPLE_INTERVAL is the persisted manual PID polling period.
         // REFRESH_INTERVAL is the separate user-controlled gauge animation duration.
-        data.values.forEachIndexed { index, torqueData ->
+        data.entries.forEachIndexed { index, entry ->
+            val slot = entry.key
+            val torqueData = entry.value
             val period = if (VirtualPid.isSpeedLimitDelta(torqueData.display.pid)) 250L else SAMPLE_INTERVAL
             val refreshOffset = (period / data.size) * index
             if (torqueData.pid != null) {
                 if (torqueData.refreshTimer == null) {
                     Timber.i("Scheduled item in position $index with $refreshOffset delay")
                     // The scheduled task must survive initial connection/API failures.
+                    val physical = VirtualPid.find(torqueData.display.pid) == null
                     torqueData.refreshTimer = executor.scheduleWithFixedDelay({
+                        val monitorEpoch = performanceMonitor.generation()
+                        val monitorStart = android.os.SystemClock.elapsedRealtime()
+                        val timing = if (physical) PollTiming() else null
                         try {
-                            doRefresh(service, torqueData)
+                            doRefresh(service, torqueData, timing)
                         } catch (e: Exception) {
                             Timber.e("Refresh failed in pos $index", e)
                             if (VirtualPid.isSpeedLimitDelta(torqueData.display.pid)) {
@@ -223,6 +233,20 @@ class TorqueRefresher {
                                 DiagnosticLog.event("SPEED_LIMIT_PID_ERROR", e.javaClass.simpleName)
                             } else if (ecuUnavailable(service)) suspendPhysicalPolling()
                             else markPollResult(torqueData, false)
+                        } finally {
+                            if (physical && pollingEnabled && activeService === service) {
+                                // Observational only; never let diagnostics terminate a polling task.
+                                runCatching {
+                                    val end = android.os.SystemClock.elapsedRealtime()
+                                    val change = performanceMonitor.record(monitorEpoch, slot, monitorStart, end,
+                                        period, timing?.responseMs, EngineState.state(end) == EngineState.State.RUNNING)
+                                    if (change != null) DiagnosticLog.event("POLL_PERFORMANCE_" + change.mode.name,
+                                        "owner=$pollingOwner dashboard=${activeScreen?.plus(1)} targetDelayMs=$period " +
+                                        "percent=${change.percent} actualMs=${change.actualMs} expectedMs=${change.expectedMs} " +
+                                        "workMs=${change.workMs} schedulerMs=${change.schedulerMs} " +
+                                        "responseMs=${change.responseMs} slots=${change.slots} rate=${change.rate}")
+                                }
+                            }
                         }
                     }, refreshOffset, period, TimeUnit.MILLISECONDS)
                 }
@@ -232,7 +256,9 @@ class TorqueRefresher {
         }
     }
 
-    fun doRefresh(service: TorqueService, torqueData: TorqueData) {
+    class PollTiming(var responseMs: Long? = null)
+
+    fun doRefresh(service: TorqueService, torqueData: TorqueData, timing: PollTiming? = null) {
         // GPS and fuel virtual readings never contact Torque.
         val virtual = VirtualPid.find(torqueData.display.pid)
         if (virtual != null) {
@@ -293,7 +319,9 @@ class TorqueRefresher {
                     DiagnosticLog.event("PID_RESPONSE_MISSING", diagnosticPid(torqueData))
                     return@runIfConnected
                 } finally {
-                    diagLastResponseMs.set(android.os.SystemClock.elapsedRealtime() - requestStarted)
+                    val responseMs = android.os.SystemClock.elapsedRealtime() - requestStarted
+                    diagLastResponseMs.set(responseMs)
+                    timing?.responseMs = responseMs
                 }
                 if (!pollingEnabled || activeService !== service || !ts.isConnectedToECU) {
                     if (!ts.isConnectedToECU) suspendPhysicalPolling()
@@ -648,6 +676,7 @@ class TorqueRefresher {
         handler.post {
             val service = activeService ?: return@post
             if (!pollingEnabled) return@post
+            performanceMonitor.reset()
             data.values.forEach { it.stopRefreshing() }
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                 if (pollingEnabled) makeExecutors(service)
@@ -657,6 +686,7 @@ class TorqueRefresher {
 
     fun stopExecutors() {
         pollingEnabled = false
+        performanceMonitor.reset()
         clearPeaks("polling_stopped")
         failedPolls.clear()
         commFaultState.value = false
