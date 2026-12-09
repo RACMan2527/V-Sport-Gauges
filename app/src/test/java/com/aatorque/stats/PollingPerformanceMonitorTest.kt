@@ -13,7 +13,18 @@ class PollingPerformanceMonitorTest {
         assertEquals(PollingPerformanceMonitor.Mode.YELLOW, m.mode(80.0))
         assertEquals(PollingPerformanceMonitor.Mode.RED, m.mode(60.0))
     }
-    @Test fun fixedDelayBaselineAndDegradation() {
+    @Test fun fasterThanConfiguredTargetIsNotCapped() {
+        val monitor = PollingPerformanceMonitor()
+        val epoch = monitor.generation()
+        for (i in 0..800) {
+            val now = i * 50L
+            monitor.record(epoch, 0, now, now + 1, 100, 1, true)
+        }
+        assertEquals(200.0, monitor.snapshot().percent!!, 0.01)
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, monitor.snapshot().mode)
+    }
+
+    @Test fun configuredTargetIsNeverRebased() {
         val monitor = PollingPerformanceMonitor()
         val epoch = monitor.generation()
         var t = 0L
@@ -21,19 +32,20 @@ class PollingPerformanceMonitorTest {
             monitor.record(epoch, 0, t, t + 25, 100, 20, true)
             t += 125
         }
-        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, monitor.snapshot().mode)
-        assertEquals(100.0, monitor.snapshot().percent!!, 0.01)
+        assertEquals(PollingPerformanceMonitor.Mode.YELLOW, monitor.snapshot().mode)
+        assertEquals(80.0, monitor.snapshot().percent!!, 0.01)
         while (t < 90_000L) {
             monitor.record(epoch, 0, t, t + 100, 100, 90, true)
             t += 250
         }
         assertEquals(PollingPerformanceMonitor.Mode.RED, monitor.snapshot().mode)
-        assertEquals(50.0, monitor.snapshot().percent!!, 0.01)
+        assertEquals(40.0, monitor.snapshot().percent!!, 0.01)
         while (t < 130_000L) {
-            monitor.record(epoch, 0, t, t + 25, 100, 20, true)
-            t += 125
+            monitor.record(epoch, 0, t, t + 1, 100, 1, true)
+            t += 100
         }
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, monitor.snapshot().mode)
+        assertEquals(100.0, monitor.snapshot().percent!!, 0.01)
         monitor.reset()
         monitor.record(epoch, 0, t, t + 25, 100, 20, true)
         assertNull(monitor.snapshot().percent)

@@ -479,7 +479,7 @@ open class DashboardFragment : AlbumArt() {
             diagnosticStream?.text = "Data Stream: " + (if (communicationFaultActive) "Fault" else "Monitoring") +
                 " · Roads agree: " + SpeedLimitController.sourceAgreement() +
                 (torqueRefresher.performanceSnapshot().percent?.let {
-                    String.format(java.util.Locale.US, " · Poll %.0f%%", it)
+                    String.format(java.util.Locale.US, " · Poll %.1f%%", it)
                 } ?: "")
             diagnosticsHandler.postDelayed(this, 1_000L)
         }

@@ -12,8 +12,6 @@ internal class PollingPerformanceMonitor {
     private class Slot {
         var start = -1L
         var end = -1L
-        var baselineSum = 0.0
-        var baselineCount = 0
         val samples = java.util.ArrayDeque<Sample>()
     }
     private val slots = HashMap<Int, Slot>()
@@ -36,9 +34,9 @@ internal class PollingPerformanceMonitor {
     @Synchronized fun generation(): Long = generation
     @Synchronized fun snapshot(): Snapshot = current
 
-    /** Expected cadence includes the measured initial task work, since fixed delay
-     * starts after completion. Freeze this baseline until configuration/session reset.
-     * A slower task or additional scheduler delay then reduces the score. */
+    /** Compare measured start-to-start cadence with the configured polling target.
+     * Fixed-delay task execution and scheduler overhead both count against that
+     * target. No learned baseline or automatic normalization. */
     @Synchronized fun record(epoch: Long, slot: Int, start: Long, end: Long, period: Long,
         response: Long?, running: Boolean): Snapshot? {
         if (epoch != generation) return null
@@ -50,18 +48,15 @@ internal class PollingPerformanceMonitor {
         val s = slots.getOrPut(slot) { Slot() }
         if (s.start >= 0 && start <= s.start) return null
         val work = (end - start).coerceAtLeast(0L)
-        if (start - started < 10_000L || s.baselineCount == 0) {
-            s.baselineSum += work
-            s.baselineCount++
-        } else if (s.start >= 0 && s.end >= s.start) {
+        if (s.start >= 0 && s.end >= s.start) {
             val actual = start - s.start
-            val expected = period + s.baselineSum / s.baselineCount
+            val expected = period.toDouble()
             val scheduler = (start - s.end - period).coerceAtLeast(0L)
             s.samples.addLast(Sample(start, actual, expected, work, scheduler, response))
         }
         s.start = start
         s.end = end
-        if (end - started < 40_000L || (lastEvaluation >= 0 && end - lastEvaluation < 1000L)) return null
+        if (end - started < 30_000L || (lastEvaluation >= 0 && end - lastEvaluation < 1000L)) return null
         lastEvaluation = end
         val cutoff = end - 30_000L
         val samples = slots.values.flatMap { state ->
