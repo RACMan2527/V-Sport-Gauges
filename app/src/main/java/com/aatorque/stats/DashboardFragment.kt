@@ -450,7 +450,7 @@ open class DashboardFragment : AlbumArt() {
                 else GaugeRequestDiagnostics.Summary(null, null, null)
             val target = TorqueRefresher.SAMPLE_INTERVAL
             val source = requests.sourceIntervalMs
-            diagnosticSource?.text = "ECU Update Interval: " +
+            diagnosticSource?.text = "Fresh PID Interval: " +
                 (source?.let { String.format(java.util.Locale.US, "%.0f ms", it) } ?: "—")
             diagnosticSourceBar?.update(source?.let { 100.0 * it / target }, Color.rgb(141, 188, 232))
             diagnosticSourceScale.getOrNull(1)?.text = "${target / 2} ms"
@@ -462,7 +462,7 @@ open class DashboardFragment : AlbumArt() {
             val suspectPercent = percent(quality.suspect, total)
             val values = listOf(
                 requests.responseMs?.let { String.format(java.util.Locale.US, "%.1f ms", it) } ?: "—",
-                requests.rate?.let { String.format(java.util.Locale.US, "%.1f /sec", it) } ?: "—",
+                requests.rate?.let { rate -> String.format(java.util.Locale.US, "%.1f / %s", rate, requests.freshRate?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—") } ?: "—",
                 percentText(percent(quality.stale, total)),
                 percentText(expiredPercent),
                 percentText(suspectPercent)
@@ -1934,7 +1934,7 @@ open class DashboardFragment : AlbumArt() {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                     gravity = Gravity.END
-                    text = "ECU Update Interval: —"
+                    text = "Fresh PID Interval: —"
                     sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.25f))
                 }
                 panel.addView(sourceHeading)
@@ -1970,7 +1970,7 @@ open class DashboardFragment : AlbumArt() {
                         setMargins(dp(3), dp(2), dp(3), dp(3))
                     })
                 }
-                val labels = listOf("Avg Torque Response", "Actual PID Rate")
+                val labels = listOf("Avg Torque Response", "Read / Fresh PID/s")
                 val valueViews = mutableListOf<TextView>()
                 labels.chunked(2).forEach { pair ->
                     val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }

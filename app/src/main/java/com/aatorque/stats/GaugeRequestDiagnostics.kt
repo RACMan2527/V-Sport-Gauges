@@ -6,7 +6,7 @@ internal class GaugeRequestDiagnostics {
     data class Observation(val at: Long, val pid: String, val responseMs: Double,
         val successful: Boolean, val sourceToken: Long?)
     data class Window(val observations: List<Observation>, val elapsedMs: Long)
-    data class Summary(val rate: Double?, val responseMs: Double?, val sourceIntervalMs: Double?)
+    data class Summary(val rate: Double?, val responseMs: Double?, val sourceIntervalMs: Double?, val freshRate: Double? = null)
     private val observations = java.util.ArrayDeque<Observation>()
     private var startedAt: Long? = null
 
@@ -42,7 +42,7 @@ internal class GaugeRequestDiagnostics {
     }
 
     companion object {
-        private const val WINDOW_MS = 30_000L
+        private const val WINDOW_MS = 10_000L
         fun combine(windows: List<Window>): Summary {
             val qualified = windows.filter { it.elapsedMs >= 250L }
             val rate = qualified.takeIf { it.isNotEmpty() }?.sumOf { w ->
@@ -50,15 +50,16 @@ internal class GaugeRequestDiagnostics {
             }
             val samples = qualified.flatMap { it.observations }.filter { it.successful }
             val latency = samples.takeIf { it.isNotEmpty() }?.map { it.responseMs }?.average()
-            // Deduplicate the same source token across repeated reads and both
-            // polling owners. Average the intervals per unique OBD PID first.
-            val perPid = samples.filter { it.sourceToken != null }.groupBy { it.pid }
-                .values.mapNotNull { readings ->
-                    val tokens = readings.mapNotNull { it.sourceToken }.distinct().sorted()
-                    val gaps = tokens.zipWithNext { a, b -> b - a }.filter { it in 1L..WINDOW_MS }
-                    gaps.takeIf { it.isNotEmpty() }?.average()
-                }
-            return Summary(rate, latency, perPid.takeIf { it.isNotEmpty() }?.average())
+            // Merge observed physical source timestamps across owners and PIDs.
+            // Count a PID/token pair once, including simultaneous different PIDs.
+            // This is observed delivery throughput, not ECU transaction latency.
+            val fresh = samples.filter { it.sourceToken != null }
+                .distinctBy { it.pid to it.sourceToken }
+            val tokens = fresh.mapNotNull { it.sourceToken }.sorted()
+            val span = if (tokens.size >= 2) tokens.last() - tokens.first() else 0L
+            val interval = if (span > 0L && span <= WINDOW_MS) span.toDouble() / (tokens.size - 1) else null
+            val freshRate = interval?.let { 1000.0 / it }
+            return Summary(rate, latency, interval, freshRate)
         }
     }
 }
