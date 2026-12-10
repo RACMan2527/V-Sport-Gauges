@@ -830,7 +830,8 @@ class FuelTracker(context: Context, private var service: TorqueService) {
             val rpmQuality = PidValidator.inspect(ts, "0c,0", rpm, 0.0, 7000.0, "fuel_rpm")
             if (rpmQuality.quality != PidValidator.Quality.SUSPECT)
                 EngineState.observe(rpm, rpmQuality.updateTime, SystemClock.elapsedRealtime(), System.currentTimeMillis())
-            PidSampleCache.publish(aplGeneration, AplPidInventory.RPM, rpm, rpmQuality.updateTime, rpmQuality.quality)
+            PidSampleCache.publish(aplGeneration, AplPidInventory.RPM, rpm, rpmQuality.updateTime, rpmQuality.quality,
+                suspectReason = rpmQuality.suspectReason)
             if (rpmQuality.quality == PidValidator.Quality.VALID &&
                 rpmQuality.updateTime != lastRpmToken) {
                 lastRpmToken = rpmQuality.updateTime
