@@ -380,7 +380,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 if (pid == AplPidInventory.RPM && checked.quality != PidValidator.Quality.SUSPECT)
                     EngineState.observe(raw, checked.updateTime, android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 requestQuality = checked
-                PidSampleCache.publish(aplGeneration, pid, raw, checked.updateTime, checked.quality)
+                PidSampleCache.publish(aplGeneration, pid, raw, checked.updateTime, checked.quality,
+                    suspectReason = checked.suspectReason)
                 raw to checked
             } finally {
                 val duration = android.os.SystemClock.elapsedRealtime() - requestStarted
@@ -490,8 +491,10 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         if (reading != null) {
             service.runIfConnected { ts ->
                 if (!ts.isConnectedToECU) return@runIfConnected
-                val pid = "0d,0"
+                val pid = CorePidInventory.OBD_SPEED
+                val generation = PidSampleCache.generation()
                 val requestStarted = android.os.SystemClock.elapsedRealtime()
+                PidSampleCache.request(generation, pid, "gauge", requestStarted)
                 val apiStartNs = System.nanoTime()
                 val raw = ts.getPIDValuesAsDouble(arrayOf(pid)).firstOrNull()
                 val apiResponseMs = (System.nanoTime() - apiStartNs) / 1_000_000.0
@@ -502,7 +505,10 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 // This virtual gauge actually reads OBD speed. Count the existing
                 // transport response, not GPS or local virtual calculations.
                 // Do not route through markPollResult: road availability is not a link fault.
+                PidSampleCache.completed(generation, pid, android.os.SystemClock.elapsedRealtime() - requestStarted)
                 if (pollingEnabled && activeService === service && ts.isConnectedToECU) {
+                    PidSampleCache.publish(generation, pid, raw, checked.updateTime, checked.quality,
+                        suspectReason = checked.suspectReason)
                     recordDiagnosticResponse(raw != null && !checked.requestFailed, responseMs)
                     if (raw != null) observeRequest(pid, apiResponseMs, checked)
                 }
