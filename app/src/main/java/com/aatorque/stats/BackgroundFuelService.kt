@@ -88,6 +88,7 @@ class BackgroundFuelService : Service() {
             }
             activateFuelIfReady(now)
             monitorEngine(state == "ECU_CONNECTED", now)
+            InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
             val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
             if (engineDiagnostic != lastEngineDiagnostic) {
                 DiagnosticLog.event("ENGINE_STATE", engineDiagnostic)
@@ -171,6 +172,7 @@ class BackgroundFuelService : Service() {
         handler.removeCallbacks(check)
         handler.removeCallbacks(batteryReport)
         EngineState.connection(false)
+        InstrumentLifecycle.evaluate(false, SystemClock.elapsedRealtime())
         apl.close()
         if (fuelOpened) PerformancePollingOwnership.unregisterBackgroundStop()
         performance.stop("service_destroyed")
