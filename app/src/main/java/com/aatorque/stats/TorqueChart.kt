@@ -65,8 +65,10 @@ class TorqueChart: DashboardRenderFragment() {
         graph = view.findViewById(R.id.graph)
         graph.legendRenderer.isVisible = false
         graph.legendRenderer.width = graph.width
-        graph.viewport.isScalable = true
-        graph.viewport.isScrollable = true
+        graph.viewport.isScalable = false
+        graph.viewport.isScrollable = false
+        graph.viewport.setXAxisBoundsManual(true)
+        graph.viewport.setYAxisBoundsManual(true)
         graph.gridLabelRenderer.labelFormatter = object: DefaultLabelFormatter() {
             override fun formatLabel(value: Double, isValueX: Boolean): String {
                 if (isValueX) {
@@ -155,7 +157,9 @@ class TorqueChart: DashboardRenderFragment() {
                 gapStrategy = StaggeredGridLayoutManager.GAP_HANDLING_MOVE_ITEMS_BETWEEN_SPANS
             }
         binding.legendData = LegendAdapter(settingsViewModel, ImmutableList.copyOf(legendBinding))
-        graph.viewport.setMinX(Date().time - 22_000.0)
+        val now = Date().time.toDouble()
+        graph.viewport.setMinX(now - 22_000.0)
+        graph.viewport.setMaxX(now)
         graph.viewport.setMaxY(100.0)
         graph.viewport.setMinY(0.0)
     }
@@ -163,8 +167,14 @@ class TorqueChart: DashboardRenderFragment() {
     fun notifyUpdate(data: TorqueData, binding: LegendBinding) {
         val line = series[data]
         val now = Date()
-        val scaled = (data.lastData / (data.display.maxValue - data.display.minValue)) * 100f
-        line?.appendData(DataPoint(now, scaled), true, 100)
+        val range = data.display.maxValue - data.display.minValue
+        if (range > 0 && data.lastData.isFinite()) {
+            val scaled = ((data.lastData - data.display.minValue) / range) * 100.0
+            line?.appendData(DataPoint(now, scaled), false, 2200)
+            graph.viewport.setMinX(now.time - 22_000.0)
+            graph.viewport.setMaxX(now.time.toDouble())
+            graph.onDataChanged(true, false)
+        }
         if (data.hasReceivedNonZero)
             binding.value.value = "${data.lastDataStr}${data.display.unit}"
     }

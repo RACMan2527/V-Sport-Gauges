@@ -300,10 +300,15 @@ open class DashboardFragment : AlbumArt() {
     private var screensAnimating = false
     private var quickOverlay: View? = null
     private var quickPage = "main"
+    private var aplPlayback: AplPlaybackView? = null
+    private var aplFiles = emptyList<PlaybackFile>()
+    private var aplFileMessage = ""
+    private var aplFileJob: Job? = null
+    private data class PlaybackFile(val file: PublicDocuments.PerformanceRecording, val label: String)
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats") closeQuickControls()
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles") closeQuickControls()
     }
     private val quickMain = listOf("Reset Records", "Gauge Sizes", "Polling & Refresh",
         "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL", "Close Menu")
@@ -772,6 +777,8 @@ open class DashboardFragment : AlbumArt() {
         }
         settingsViewModel.chartVisible.observe(viewLifecycleOwner) {
             binding.showChart = it
+            binding.dashContent.translationY = if (it) 0f else -10f * resources.displayMetrics.density
+            scheduleDisplayAlignment()
         }
         settingsViewModel.minMaxBelow.observe(viewLifecycleOwner) {
             binding.minMaxBelow = it
@@ -937,6 +944,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun alignDisplaysBetweenDials(): Boolean {
+        if (::binding.isInitialized && binding.showChart == true) return true
         if (!isAdded || !::binding.isInitialized || binding.dashContent.width <= 0) return false
         val container = binding.dashContent
         val toGlobal = Matrix()
@@ -1385,6 +1393,7 @@ open class DashboardFragment : AlbumArt() {
         Timber.d("onPause")
         logoLongPressHandler.removeCallbacksAndMessages(null)
         torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
+        dismissAplPlayback(false)
         closeQuickControls()
         dismissRefreshIntervalOverlay(restore = true)
         dismissPollingIntervalOverlay(restore = true)
@@ -1443,6 +1452,10 @@ open class DashboardFragment : AlbumArt() {
 
 
     fun handleQuickKey(keyCode: Int): Boolean {
+        aplPlayback?.let { playback ->
+            if (keyCode == KeyEvent.KEYCODE_BACK) { playback.back(); return true }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) { playback.select(); return true }
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (quickOverlay == null && quickSliderMode.isEmpty()) return false
             quickBack()
@@ -1477,10 +1490,11 @@ open class DashboardFragment : AlbumArt() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
+        aplFileJob?.cancel(); aplFileJob = null
         resetTorqueReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         diagnosticsValueViews = emptyList()
@@ -1506,6 +1520,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun openQuickControls(page: String = "main") {
+        if (page != "aplFiles") { aplFileJob?.cancel(); aplFileJob = null }
         resetTorqueReadSpeed()
         val returning = (quickOverlay != null && quickPage != "main") || quickSliderMode.isNotEmpty()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
@@ -1540,7 +1555,7 @@ open class DashboardFragment : AlbumArt() {
             "dailyReset" -> "reset"
             "fontLevels", "fontOffset" -> "fonts"
             "fonts" -> "sizes"
-            "aplLive", "aplStats" -> "apl"
+            "aplLive", "aplStats", "aplFiles" -> "apl"
             else -> "main"
         })
     }
@@ -1553,7 +1568,8 @@ open class DashboardFragment : AlbumArt() {
         }
         val count = when (quickPage) {
             "main" -> quickMain.size
-            "apl" -> 4
+            "apl" -> 5
+            "aplFiles" -> aplFiles.size + 1
             "reset" -> quickReset.size
             "dailyReset" -> quickDailyReset.size
             "sizes" -> quickSizes.size
@@ -1637,9 +1653,11 @@ open class DashboardFragment : AlbumArt() {
                 0 -> { AplStatus.setEnabled(requireContext(), !AplStatus.enabled(requireContext())); renderQuickControls() }
                 1 -> openQuickControls("aplStats")
                 2 -> openQuickControls("aplLive")
+                3 -> loadAplFiles()
                 else -> openQuickControls()
             }
             "aplLive", "aplStats" -> openQuickControls("apl")
+            "aplFiles" -> if (quickIndex in aplFiles.indices) openAplRecording(aplFiles[quickIndex]) else openQuickControls("apl")
             "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
         }
@@ -1792,6 +1810,7 @@ open class DashboardFragment : AlbumArt() {
             "apl" -> "APL STATUS"
             "aplStats" -> "RECORDING STATS"
             "aplLive" -> "APL LIVE PIDS"
+            "aplFiles" -> "SELECT RECORDING"
             else -> "LIVE DIAGNOSTICS"
         }
         row(heading) { quickTouch() }
@@ -1825,7 +1844,13 @@ open class DashboardFragment : AlbumArt() {
                 panel.addView(stats)
                 row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
                 row("Live PID Diagnostics", quickIndex == 2) { quickIndex = 2; quickSelect() }
-                row("BACK", quickIndex == 3) { quickIndex = 3; quickSelect() }
+                row("Performance Playback", quickIndex == 3) { quickIndex = 3; quickSelect() }
+                row("BACK", quickIndex == 4) { quickIndex = 4; quickSelect() }
+            }
+            "aplFiles" -> {
+                if (aplFileMessage.isNotEmpty()) row(aplFileMessage) { }
+                aplFiles.forEachIndexed { i, file -> row(file.label, quickIndex == i) { quickIndex = i; quickSelect() } }
+                row("BACK", quickIndex == aplFiles.size) { quickIndex = aplFiles.size; quickSelect() }
             }
             "aplStats" -> {
                 AplRecordingStatsStore.refresh(context)
@@ -2074,7 +2099,7 @@ open class DashboardFragment : AlbumArt() {
         }
         val availableHeightAtBuild = mLayoutDashboard.height
         attachHeightAwarePanel(overlay, panel,
-            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") 700 else 490), overlayWidthPx() - dp(32)),
+            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats" || quickPage == "aplFiles") 700 else 490), overlayWidthPx() - dp(32)),
             selectedView)
         overlay.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val height = bottom - top
@@ -2097,7 +2122,102 @@ open class DashboardFragment : AlbumArt() {
         quickTouch()
     }
 
+    /** Parked playback uses passive existing observations, never a new PID request. */
+    private fun aplPlaybackStationary(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val gpsStationary = SharedRoadGps.rollingStationary()
+        if (gpsStationary == false) return false
+        val speed = PidSampleCache.generation()?.let { PidSampleCache.coreSnapshot(it).latest[CorePidInventory.OBD_SPEED] }
+        if (speed != null && speed.quality != PidValidator.Quality.SUSPECT &&
+            speed.value?.isFinite() == true && (speed.ageMs(now) ?: Long.MAX_VALUE) in 0L..speed.freshnessLimitMs) {
+            return speed.value == 0.0
+        }
+        return gpsStationary ?: (EngineState.state() == EngineState.State.OFF)
+    }
+
+    private fun loadAplFiles() {
+        aplFileJob?.cancel()
+        aplFiles = emptyList()
+        aplFileMessage = "Loading recordings…"
+        openQuickControls("aplFiles")
+        val app = requireContext().applicationContext
+        aplFileJob = viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    PublicDocuments.listPerformanceRecordings(app).sortedByDescending { it.name }.map { file ->
+                        val stamp = file.name.removePrefix("APL-")
+                        val date = runCatching {
+                            java.time.LocalDateTime.parse(stamp.take(19), java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", java.util.Locale.US))
+                                .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy  HH:mm:ss", java.util.Locale.US))
+                        }.getOrDefault(file.name)
+                        val summary = runCatching {
+                            app.contentResolver.openInputStream(file.uri)?.reader(Charsets.UTF_8)?.let(AplRecordingCsv::summarize)
+                        }.getOrNull()
+                        PlaybackFile(file, date + (summary?.let {
+                            String.format(java.util.Locale.US, "   %.1f s · %d samples", it.durationMs/1000.0, it.samples)
+                        } ?: "   (metadata unavailable)"))
+                    }
+                }
+            }
+            if (!isResumed || quickPage != "aplFiles" || quickOverlay == null) return@launch
+            aplFiles = result.getOrDefault(emptyList())
+            aplFileMessage = if (result.isFailure) "Performance folder unavailable" else if (aplFiles.isEmpty()) "No saved recordings" else ""
+            quickIndex = 0
+            aplFileJob = null
+            renderQuickControls()
+        }
+    }
+
+    private fun openAplRecording(file: PlaybackFile) {
+        if (aplFileJob?.isActive == true) return
+        if (!aplPlaybackStationary()) {
+            aplFileMessage = "Playback available only while stationary"
+            renderQuickControls()
+            return
+        }
+        aplFileMessage = "Loading recording…"
+        renderQuickControls()
+        val app = requireContext().applicationContext
+        aplFileJob = viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(file.file.uri)?.reader(Charsets.UTF_8)
+                        ?.let(AplPlayback::parse) ?: error("Recording unavailable")
+                }
+            }
+            aplFileJob = null
+            if (!isResumed || quickPage != "aplFiles" || quickOverlay == null) return@launch
+            val run = result.getOrNull()
+            if (run == null || !aplPlaybackStationary()) {
+                aplFileMessage = if (run == null) "Unable to read this recording" else "Playback available only while stationary"
+                renderQuickControls()
+                return@launch
+            }
+            aplFileMessage = ""
+            closeQuickControls()
+            val playback = AplPlaybackView(requireContext(), run, file.label.substringBefore("   "),
+                ::aplPlaybackStationary) { dismissAplPlayback(true) }
+            aplPlayback = playback
+            playback.elevation = 1000f
+            mLayoutDashboard.addView(playback, ConstraintLayout.LayoutParams(-1,-1).apply {
+                startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            })
+            playback.bringToFront()
+        }
+    }
+
+    private fun dismissAplPlayback(returnToList: Boolean) {
+        val view = aplPlayback ?: return
+        aplPlayback = null
+        (view.parent as? ViewGroup)?.removeView(view)
+        if (returnToList && isResumed && aplPlaybackStationary()) openQuickControls("aplFiles")
+    }
+
     private fun handleRotaryStep(direction: Int) {
+        aplPlayback?.let { it.rotate(direction); return }
         if (quickOverlay != null || quickSliderMode.isNotEmpty()) quickRotate(direction)
         else setScreen(direction)
     }

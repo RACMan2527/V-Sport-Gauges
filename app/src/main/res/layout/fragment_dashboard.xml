@@ -339,7 +339,7 @@
             app:layout_constraintEnd_toEndOf="parent"
             android:gravity="center_vertical"
             android:layout_centerVertical="true"
-            android:layout_marginTop="@{showChart ? 15 : 0}">
+            android:layout_marginTop="0dp">
 
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:id="@+id/dashContent"
@@ -361,7 +361,7 @@
                     app:layout_constraintLeft_toLeftOf="parent"
                     app:layout_constraintTop_toTopOf="parent"
                     app:layout_constraintBottom_toBottomOf="parent"
-                    app:layout_constraintRight_toLeftOf="@id/display1"/>
+                    app:layout_constraintRight_toRightOf="parent"/>
 
 
                 <androidx.fragment.app.FragmentContainerView
@@ -439,6 +439,7 @@
 
                 <androidx.fragment.app.FragmentContainerView
                     android:id="@+id/display1"
+                    android:visibility="@{showChart ? View.GONE : View.VISIBLE}"
                     android:name="com.aatorque.stats.TorqueDisplay"
                     android:layout_width="wrap_content"
                     android:layout_height="0dp"
@@ -455,6 +456,7 @@
 
                 <androidx.fragment.app.FragmentContainerView
                     android:id="@+id/display2"
+                    android:visibility="@{showChart ? View.GONE : View.VISIBLE}"
                     android:name="com.aatorque.stats.TorqueDisplay"
                     android:layout_width="wrap_content"
                     android:layout_height="0dp"
@@ -469,6 +471,7 @@
 
                 <androidx.fragment.app.FragmentContainerView
                     android:id="@+id/display3"
+                    android:visibility="@{showChart ? View.GONE : View.VISIBLE}"
                     android:name="com.aatorque.stats.TorqueDisplay"
                     android:layout_width="wrap_content"
                     android:layout_height="0dp"
@@ -482,6 +485,7 @@
 
                 <androidx.fragment.app.FragmentContainerView
                     android:id="@+id/display4"
+                    android:visibility="@{showChart ? View.GONE : View.VISIBLE}"
                     android:name="com.aatorque.stats.TorqueDisplay"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
