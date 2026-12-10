@@ -51,7 +51,7 @@ jobs:
           test -x "$APK_SIGNER"
           "$APK_SIGNER" verify --print-certs "app/build/outputs/apk/debug/app-debug.apk" > "$RUNNER_TEMP/vsport-cert.txt"
           cat "$RUNNER_TEMP/vsport-cert.txt"
-          ACTUAL="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' "$RUNNER_TEMP/vsport-cert.txt")"
+          ACTUAL="$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer( #[0-9]+)?):? certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\3/p' "$RUNNER_TEMP/vsport-cert.txt" | tr '[:upper:]' '[:lower:]' | sort -u)"
           test "$ACTUAL" = "be991dbc9b1f9742eaa554b7fe39997a751e46277d1b35ad588922daed210aed" || { echo "Unexpected APK signer"; exit 1; }
 
       - name: Remove temporary signing key
@@ -132,7 +132,7 @@ jobs:
           test -x "$APK_SIGNER"
           "$APK_SIGNER" verify --print-certs "app/build/outputs/apk/release/app-release.apk" > "$RUNNER_TEMP/vsport-cert.txt"
           cat "$RUNNER_TEMP/vsport-cert.txt"
-          ACTUAL="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' "$RUNNER_TEMP/vsport-cert.txt")"
+          ACTUAL="$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer( #[0-9]+)?):? certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\3/p' "$RUNNER_TEMP/vsport-cert.txt" | tr '[:upper:]' '[:lower:]' | sort -u)"
           test "$ACTUAL" = "be991dbc9b1f9742eaa554b7fe39997a751e46277d1b35ad588922daed210aed" || { echo "Unexpected APK signer"; exit 1; }
 
       - name: Remove temporary signing key
