@@ -29,6 +29,8 @@ class TorqueLoadBar : DashboardRenderFragment() {
     private var displayUnit = ""
     private var allTimeDisplay: com.aatorque.datastore.Display? = null
     private var allTimeEnabled = false
+    private var currentGaugeData: TorqueData? = null
+    private var lastRenderedParked = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -50,6 +52,20 @@ class TorqueLoadBar : DashboardRenderFragment() {
         valueText = view.findViewById(R.id.engineLoadValue)
         applyGaugeTypography()
         return view
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        InstrumentLifecycle.changes.observe(viewLifecycleOwner) { parked ->
+            if (parked != lastRenderedParked) currentGaugeData?.sendNotifyUpdate()
+        }
+    }
+
+    override fun onDestroyView() {
+        currentGaugeData?.notifyUpdate = null
+        currentGaugeData = null
+        gauge.clearProgress()
+        super.onDestroyView()
     }
 
     fun applyGaugeTypography() {
@@ -82,20 +98,27 @@ class TorqueLoadBar : DashboardRenderFragment() {
         gauge.showPeak = mode == MaxControl.MAX || mode == MaxControl.BOTH || legacyMax
         gauge.showDailyMin = mode == MaxControl.MIN || mode == MaxControl.BOTH
         gauge.setRange(minimum.toFloat(), maximum.toFloat())
-        gauge.setProgress(if (data.hasReceivedReading) data.presentationValue.toFloat() else minimum.toFloat())
-        val gpsUnavailable = speedLimitUnavailable(data)
+        currentGaugeData = data
+        lastRenderedParked = InstrumentLifecycle.isParked
+        gauge.setProgress(if (lastRenderedParked) 0f else if (data.hasReceivedReading) data.presentationValue.toFloat() else minimum.toFloat())
+        val gpsUnavailable = !lastRenderedParked && speedLimitUnavailable(data)
         if (gpsUnavailable) gauge.clearProgress()
         gauge.setDailyPeak(DailyPeakStore.get(requireContext(), data.display)?.toFloat())
         gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), data.display, true)?.toFloat())
         recordAllTimePeak(data)
-        valueText.text = if (gpsUnavailable) unavailableReading() else if (data.hasReceivedReading) formatReading(data.presentationValue) else "--"
+        valueText.text = if (gpsUnavailable) unavailableReading() else if (lastRenderedParked) formatReading(0.0) else if (data.hasReceivedReading) formatReading(data.presentationValue) else "--"
         updateModifierValueColor(data)
         data.notifyUpdate = {
-            val value = it.presentationValue
-            val unavailable = speedLimitUnavailable(it)
+            val parked = InstrumentLifecycle.isParked
+            val wasParked = lastRenderedParked
+            lastRenderedParked = parked
+            val value = if (parked) 0.0 else it.presentationValue
+            val unavailable = !parked && speedLimitUnavailable(it)
             if (unavailable) gauge.clearProgress()
-            else if (it.smoothingEnabled) gauge.setProgress(value.toFloat())
-            else gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
+            else if (!parked || !wasParked) {
+                if (it.smoothingEnabled && !parked) gauge.setProgress(value.toFloat())
+                else gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
+            }
             gauge.setDailyPeak(DailyPeakStore.get(requireContext(), it.display)?.toFloat())
             gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), it.display, true)?.toFloat())
             recordAllTimePeak(it)
@@ -253,6 +276,7 @@ class EngineLoadBarView @JvmOverloads constructor(
     }
 
     fun setProgress(value: Float) {
+        progressAnimator?.cancel()
         readingAvailable = true
         reading = if (value.isFinite()) value.coerceIn(minimum, maximum) else minimum
         invalidate()
