@@ -129,9 +129,9 @@ class AplRegressionTest {
     }
 
     @Test fun engineStateDoesNotRenewRepeatedRpm() {
-        val epoch = 1_800_000_000_000L
         EngineState.connection(false)
         EngineState.connection(true)
+        val epoch = EngineState.connectionStartedAt()
         try {
             assertEquals(EngineState.State.UNKNOWN, EngineState.state(0))
             EngineState.observe(0.0, epoch, 0, epoch)
@@ -143,8 +143,8 @@ class AplRegressionTest {
             EngineState.observe(600.0, epoch + 1500, 1500, epoch + 1500)
             assertEquals(EngineState.State.RUNNING, EngineState.state(1500))
             EngineState.observe(600.0, epoch + 1500, 7000, epoch + 7000)
-            assertEquals(EngineState.State.OFF, EngineState.state(7000))
-            assertEquals("OFF_INFERRED", EngineState.stopReason())
+            assertEquals(EngineState.State.UNKNOWN, EngineState.state(7000))
+            assertEquals("none", EngineState.stopReason())
             assertEquals(false, EngineState.hasFreshRpm(7000))
             EngineState.observe(650.0, epoch + 7500, 7500, epoch + 7500)
             assertEquals(EngineState.State.UNKNOWN, EngineState.state(7500))
@@ -154,9 +154,9 @@ class AplRegressionTest {
     }
 
     @Test fun frozenHighRpmIsNotShutdown() {
-        val epoch = 1_800_000_000_000L
         EngineState.connection(false)
         EngineState.connection(true)
+        val epoch = EngineState.connectionStartedAt()
         try {
             EngineState.observe(1200.0, epoch, 0, epoch)
             EngineState.observe(1200.0, epoch + 500, 500, epoch + 500)
@@ -301,13 +301,13 @@ class AplRegressionTest {
         val complete = (0 until 50).map { row(it) }
         assertEquals(50, AplWindowQuality.qualifiedRows(complete))
         assertTrue(AplWindowQuality.incompletePids(complete).isEmpty())
-        val missingGps = (0 until 50).map { row(it, missing = "ff1001,0") }
-        assertEquals(0, AplWindowQuality.qualifiedRows(missingGps))
-        assertEquals(listOf("gps_speed"), AplWindowQuality.incompletePids(missingGps))
+        val missingSpeed = (0 until 50).map { row(it, missing = CorePidInventory.OBD_SPEED) }
+        assertEquals(0, AplWindowQuality.qualifiedRows(missingSpeed))
+        assertEquals(listOf("vehicle_speed"), AplWindowQuality.incompletePids(missingSpeed))
         val missingThrottle = complete.dropLast(1) + row(49, missing = "11,0")
         assertEquals(49, AplWindowQuality.qualifiedRows(missingThrottle))
         assertEquals(listOf("throttle"), AplWindowQuality.incompletePids(missingThrottle))
-        assertEquals(49, AplWindowQuality.qualifiedRows(complete.dropLast(1) + row(49, expired = "ff1001,0")))
+        assertEquals(49, AplWindowQuality.qualifiedRows(complete.dropLast(1) + row(49, expired = CorePidInventory.OBD_SPEED)))
         assertEquals(49, AplWindowQuality.qualifiedRows(complete.dropLast(1) + row(49, suspect = "49,0")))
     }
 
@@ -317,4 +317,92 @@ class AplRegressionTest {
         assertEquals("missing", statuses["throttle"])
         assertEquals(10, AplPidInventory.ids.size)
     }
+
+    @Test fun shutdownNeedsIdleRpmStationaryObdSpeedAndAllThreeUnavailable() {
+        EngineState.connection(false)
+        EngineState.connection(true)
+        val epoch = EngineState.connectionStartedAt()
+        val token = epoch + 3000L
+        val q = PidValidator.Quality.VALID
+        EngineState.observe(650.0, token - 500L, 2500L, token - 500L)
+        EngineState.observe(650.0, token, 3000L, token)
+        try {
+            assertEquals(EngineState.State.RUNNING, EngineState.state(3000L))
+            fun evidence(speed: Double?, speedToken: Long = token, rpm: Double = 650.0,
+                         freshPedal: Boolean = false, rejection: String? = null): Boolean {
+                val generation = PidSampleCache.beginSession()
+                try {
+                    PidSampleCache.publish(generation, CorePidInventory.RPM, rpm, token, q, 3000L, token)
+                    PidSampleCache.publish(generation, CorePidInventory.PEDAL, 10.0, token, q, 3000L, token)
+                    PidSampleCache.publish(generation, CorePidInventory.ENGINE_LOAD, 15.0, token, q, 3000L, token)
+                    if (speed != null)
+                        PidSampleCache.publish(generation, CorePidInventory.OBD_SPEED, speed, speedToken, q, 3000L, token)
+                    val elapsed = if (rejection != null) 100L else 2100L
+                    val wall = token + elapsed
+                    val now = 3000L + elapsed
+                    if (freshPedal)
+                        PidSampleCache.publish(generation, CorePidInventory.PEDAL, 10.0, wall, q, now, wall)
+                    if (rejection != null) {
+                        for (id in CorePidInventory.ids - CorePidInventory.OBD_SPEED)
+                            PidSampleCache.publish(generation, id, null, 0L, PidValidator.Quality.SUSPECT,
+                                now, wall, suspectReason = rejection)
+                    }
+                    return EngineState.shutdownEvidence(PidSampleCache.coreSnapshot(generation), now, wall)
+                } finally { PidSampleCache.endSession(generation) }
+            }
+            assertTrue(evidence(0.0))
+            assertFalse(evidence(65.0))
+            assertFalse(evidence(25.0))
+            assertFalse(evidence(0.0, rpm = 1500.0))
+            assertFalse(evidence(null))
+            assertFalse(evidence(0.0, speedToken = epoch))
+            assertFalse(evidence(0.0, freshPedal = true))
+            assertTrue(evidence(0.0, rejection = "invalid_value"))
+            assertFalse(evidence(0.0, rejection = "exception_RemoteException"))
+            assertFalse(evidence(0.0, rejection = "missing_timestamp"))
+            EngineState.markInferredStopped()
+            assertEquals(EngineState.State.OFF, EngineState.state(5100L))
+            assertEquals("OFF_INFERRED", EngineState.stopReason())
+            EngineState.observe(0.0, token + 2200L, 5200L, token + 2200L)
+            assertEquals("none", EngineState.stopReason())
+            assertTrue(EngineState.hasFreshRpm(5200L))
+        } finally { EngineState.connection(false) }
+    }
+
+    @Test fun restorationAcceptsFreshZeroButRejectsOldOrUntrustedRpm() {
+        val epoch = 1_800_000_000_000L
+        val now = 3000L
+        val wall = epoch + now
+        fun sample(value: Double, token: Long = wall,
+                   quality: PidValidator.Quality = PidValidator.Quality.VALID) =
+            PidSampleCache.Sample(CorePidInventory.RPM, value, token, now, now, quality,
+                1L, wall - token, true)
+        assertTrue(freshParkingRpm(sample(0.0), epoch, 0L, now, wall))
+        assertTrue(freshParkingRpm(sample(650.0), epoch, 0L, now, wall))
+        assertTrue(freshParkingRpm(sample(0.0, quality = PidValidator.Quality.STALE), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(0.0, wall - 2100L), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(0.0), wall + 1L, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(0.0), epoch, wall, now, wall))
+        assertFalse(freshParkingRpm(sample(0.0, wall + 1L), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(0.0, quality = PidValidator.Quality.SUSPECT), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(8000.0), epoch, 0L, now, wall))
+    }
+
+    @Test fun coreCacheRetainsLastUsableSpeedWithoutInventingZero() {
+        val generation = PidSampleCache.beginSession()
+        val speed = CorePidInventory.OBD_SPEED
+        val epoch = 1_800_000_000_000L
+        try {
+            PidSampleCache.publish(generation, speed, 42.0, epoch, PidValidator.Quality.VALID, 0L, epoch)
+            PidSampleCache.publish(generation, speed, null, 0L, PidValidator.Quality.SUSPECT,
+                100L, epoch + 100L, suspectReason = "null_value")
+            val samples = PidSampleCache.coreSnapshot(generation)
+            assertNull(samples.latest.getValue(speed).value)
+            assertEquals("null_value", samples.latest.getValue(speed).suspectReason)
+            assertEquals(42.0, samples.lastUsable.getValue(speed).value!!, 0.0)
+            assertEquals(epoch, samples.lastUsable.getValue(speed).sourceToken)
+        } finally { PidSampleCache.endSession(generation) }
+        assertTrue(PidSampleCache.coreSnapshot(generation).lastUsable.isEmpty())
+    }
+
 }
