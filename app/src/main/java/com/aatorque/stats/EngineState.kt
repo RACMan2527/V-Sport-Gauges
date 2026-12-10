@@ -70,7 +70,7 @@ object EngineState {
         val rpmSample = samples.lastUsable[CorePidInventory.RPM] ?: return false
         val speed = samples.lastUsable[CorePidInventory.OBD_SPEED] ?: return false
         if (rpmSample.value?.let { it in 0.0..800.0 } != true || speed.value != 0.0) return false
-        val required = AplPidInventory.triggerIds
+        val required = CorePidInventory.ids - CorePidInventory.OBD_SPEED
         val history = required.map { samples.lastUsable[it] ?: return false }
         if ((history + speed).any { it.sourceToken < connectionWall || it.sourceToken > wall }) return false
         // Last RPM and speed must have been current at the onset of loss, not necessarily now.
