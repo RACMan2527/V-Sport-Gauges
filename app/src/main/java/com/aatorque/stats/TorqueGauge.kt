@@ -64,6 +64,7 @@ class TorqueGauge : DashboardRenderFragment() {
     lateinit var settingsViewModel: SettingsViewModel
 
     private var currentGaugeData: TorqueData? = null
+    private var lastRenderedParked = false
     private var rayOn = false
     private var gpsSavedIndicator: Indicator<*>? = null
 
@@ -118,6 +119,9 @@ class TorqueGauge : DashboardRenderFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        InstrumentLifecycle.changes.observe(viewLifecycleOwner) { parked ->
+            if (parked != lastRenderedParked) currentGaugeData?.let(::onUpdate)
+        }
         mMax.indicator = TriangleIndicator(requireContext())
         mMax.indicator.color = requireContext().theme.obtainStyledAttributes(intArrayOf(R.attr.themedNeedleColor)).getColor(0, Color.RED)
         mMin.indicator = TriangleIndicator(requireContext())
@@ -309,11 +313,13 @@ class TorqueGauge : DashboardRenderFragment() {
         setMinMax(data.display.minValue, data.display.maxValue)
         // Apply the new gauge range before restoring saved values, or setSpeedAt() may clamp them to the previous range.
         binding.executePendingBindings()
-        mClock.setSpeedAt(mClock.minSpeed)
+        lastRenderedParked = InstrumentLifecycle.isParked
+        val initialPosition = if (lastRenderedParked) mClock.scalePosition(0f) else mClock.minSpeed
+        mClock.setSpeedAt(initialPosition)
         mMax.setSpeedAt(mMax.minSpeed)
         mMin.setSpeedAt(mMin.minSpeed)
         mAllTime.setSpeedAt(mAllTime.minSpeed)
-        mRayClock.setSpeedAt(mRayClock.minSpeed)
+        mRayClock.setSpeedAt(if (lastRenderedParked) initialPosition else mRayClock.minSpeed)
         binding.limitValue = "-"
         turnTickEnabled(data.display.ticksActive)
         turnMinMaxMarksEnabled(data.display.maxMarksActive)
@@ -388,6 +394,8 @@ class TorqueGauge : DashboardRenderFragment() {
     }
 
     override fun onDestroyView() {
+        currentGaugeData?.notifyUpdate = null
+        currentGaugeData = null
         stopUnitBlink()
         if (::binding.isInitialized) mClock.unitOverlay = null
         hidePeakLabelRunnable?.let(peakLabelHandler::removeCallbacks)
@@ -463,7 +471,10 @@ class TorqueGauge : DashboardRenderFragment() {
 
     private fun onUpdate(data: TorqueData) {
         currentGaugeData = data
-        val unavailable = data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading)
+        val parked = InstrumentLifecycle.isParked
+        val wasParked = lastRenderedParked
+        lastRenderedParked = parked
+        val unavailable = !parked && (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading))
         setGpsUnavailable(unavailable)
         updateModifierValueColor(data)
         if (unavailable) {
@@ -471,7 +482,7 @@ class TorqueGauge : DashboardRenderFragment() {
             updateDailyMarkers(data.display)
             return
         }
-        val fVal = data.presentationValue.toFloat()
+        val fVal = if (parked) 0f else data.presentationValue.toFloat()
         if (data.hasReceivedReading && data.lastData.isFinite() && allTimePeakEnabled) {
             val saved = AllTimePeakStore.get(requireContext(), data.display)
             if (saved != null && saved.isFinite()) {
@@ -485,12 +496,14 @@ class TorqueGauge : DashboardRenderFragment() {
             }
         }
         val positionValue = mClock.scalePosition(fVal)
-        if (data.smoothingEnabled) {
-            mClock.setSpeedAt(positionValue)
-            mRayClock.setSpeedAt(positionValue)
-        } else {
-            mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
-            mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+        if (!parked || !wasParked) {
+            if (data.smoothingEnabled && !parked) {
+                mClock.setSpeedAt(positionValue)
+                mRayClock.setSpeedAt(positionValue)
+            } else {
+                mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+                mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+            }
         }
         updateDailyMarkers(data.display)
         // A null prior record is the day's initial baseline, not a notification.
