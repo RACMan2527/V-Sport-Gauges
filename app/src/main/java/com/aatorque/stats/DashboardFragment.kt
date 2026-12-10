@@ -445,7 +445,8 @@ open class DashboardFragment : AlbumArt() {
             }
             if (quickPage != "diagnostics") return
             val now = android.os.SystemClock.elapsedRealtime()
-            val connected = currentConnectionStatus == ConnectStatus.CONNECTED && !EngineState.stoppedForDisplay()
+            val connected = currentConnectionStatus == ConnectStatus.CONNECTED &&
+                (!EngineState.connectionKnown() || EngineState.state(now) != EngineState.State.DISCONNECTED)
             val requests = if (connected) torqueRefresher.combinedRequestDiagnostics(now)
                 else GaugeRequestDiagnostics.Summary(null, null, null)
             val target = TorqueRefresher.SAMPLE_INTERVAL

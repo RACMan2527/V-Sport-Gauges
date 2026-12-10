@@ -51,4 +51,17 @@ class PollingPerformanceMonitorTest {
         monitor.record(epoch, 0, t, t + 25, 100, 20, true)
         assertNull(monitor.snapshot().percent)
     }
+    @Test fun connectedPollingIsMeasuredUntilDisconnect() {
+        val monitor = PollingPerformanceMonitor()
+        val epoch = monitor.generation()
+        for (i in 0..400) {
+            val now = i * 100L
+            monitor.record(epoch, 0, now, now + 1, 100, 1, connected = true)
+        }
+        assertEquals(100.0, monitor.snapshot().percent!!, 0.01)
+        monitor.record(epoch, 0, 40_100, 40_101, 100, 1, connected = false)
+        assertNull(monitor.snapshot().percent)
+        monitor.record(epoch, 0, 40_200, 40_201, 100, 1, connected = true)
+        assertNull(monitor.snapshot().percent)
+    }
 }

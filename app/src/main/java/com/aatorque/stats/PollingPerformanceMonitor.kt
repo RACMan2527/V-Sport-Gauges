@@ -43,9 +43,9 @@ internal class PollingPerformanceMonitor {
      * Fixed-delay task execution and scheduler overhead both count against that
      * target. No learned baseline or automatic normalization. */
     @Synchronized fun record(epoch: Long, slot: Int, start: Long, end: Long, period: Long,
-        response: Long?, running: Boolean): Snapshot? {
+        response: Long?, connected: Boolean): Snapshot? {
         if (epoch != generation) return null
-        if (!running) {
+        if (!connected) {
             if (started >= 0) reset()
             return null
         }

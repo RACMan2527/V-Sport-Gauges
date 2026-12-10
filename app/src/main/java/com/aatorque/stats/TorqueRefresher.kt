@@ -273,7 +273,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                     val end = android.os.SystemClock.elapsedRealtime()
                                     val change = if (timing?.responseMs != null)
                                         performanceMonitor.record(monitorEpoch, slot, monitorStart, end,
-                                            period, timing.responseMs, EngineState.state(end) == EngineState.State.RUNNING)
+                                            period, timing.responseMs, conWatcher.value == ConnectStatus.CONNECTED &&
+                                                (!EngineState.connectionKnown() || EngineState.state(end) != EngineState.State.DISCONNECTED))
                                     else {
                                         performanceMonitor.skip(monitorEpoch, slot)
                                         null
