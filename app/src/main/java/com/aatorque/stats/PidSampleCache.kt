@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 /** Passive, bounded process-wide cache. No Torque calls or disk I/O.
- * The APL lifecycle owner opens/closes a generation on ECU connect/disconnect.
+ * A lifecycle owner opens/closes a generation; acquisition and recording can share it.
  * Existing pollers capture that generation before reading and publish afterwards. */
 object PidSampleCache {
     data class Sample(
@@ -9,7 +9,8 @@ object PidSampleCache {
         val observedAtMs: Long, val firstSeenAtMs: Long,
         val quality: PidValidator.Quality, val generation: Long,
         val sourceAgeAtObservationMs: Long?, val changedTokenObserved: Boolean,
-        val sourceIntervalMs: Long? = null, val freshnessLimitMs: Long = AplPidInventory.maxAgeMs(pid)
+        val sourceIntervalMs: Long? = null, val freshnessLimitMs: Long = AplPidInventory.maxAgeMs(pid),
+        val suspectReason: String? = null
     ) {
         fun ageMs(nowMs: Long): Long? {
             val elapsed = (nowMs - observedAtMs).coerceAtLeast(0L)
@@ -18,6 +19,7 @@ object PidSampleCache {
         }
     }
 
+    private val trackedIds = CorePidInventory.ids + AplPidInventory.ids
     private val lock = Any()
     private val latest = HashMap<String, Sample>()
     private val lastUsable = HashMap<String, Sample>()
@@ -29,7 +31,7 @@ object PidSampleCache {
     private val counts = HashMap<String, Counts>()
 
     fun request(generation: Long?, pid: String, producer: String, now: Long) = synchronized(lock) {
-        if (generation == null || active != generation || pid !in AplPidInventory.ids) return@synchronized
+        if (generation == null || active != generation || pid !in trackedIds) return@synchronized
         val c = counts.getOrPut(pid) { Counts() }
         when (producer) {
             "gauge" -> { c.gauge++; regularAt[pid] = now }
@@ -39,7 +41,7 @@ object PidSampleCache {
         }
     }
     fun completed(generation: Long?, pid: String, durationMs: Long) = synchronized(lock) {
-        if (generation == null || active != generation || pid !in AplPidInventory.ids) return@synchronized
+        if (generation == null || active != generation || pid !in trackedIds) return@synchronized
         val c = counts.getOrPut(pid) { Counts() }
         c.duration += durationMs.coerceAtLeast(0L)
         c.completed++
@@ -104,7 +106,7 @@ object PidSampleCache {
     // A physical source timestamp identifies one observation. A different
     // value for that same token is not a new observation. Do not apply this
     // rule to derived horsepower/torque or unrelated optional calculations.
-    private val strictIdentity = setOf(AplPidInventory.RPM, "49,0", "11,0", "04,0")
+    private val strictIdentity = CorePidInventory.ids + "11,0"
     private fun conflicts(previous: Sample?, pid: String, value: Double?, token: Long): Boolean =
         pid in strictIdentity && previous != null && token == previous.sourceToken &&
             value != null && previous.value != value
@@ -117,14 +119,16 @@ object PidSampleCache {
     fun publish(generation: Long?, pid: String, value: Double?, token: Long,
                 quality: PidValidator.Quality,
                 observedAtMs: Long = android.os.SystemClock.elapsedRealtime(),
-                wallMs: Long = System.currentTimeMillis()) {
-        if (generation == null || pid !in AplPidInventory.ids) return
+                wallMs: Long = System.currentTimeMillis(),
+                suspectReason: String? = null) {
+        if (generation == null || pid !in trackedIds) return
         synchronized(lock) {
             if (active != generation) return
             val previous = lastUsable[pid]
             if ((latest[pid]?.observedAtMs ?: Long.MIN_VALUE) > observedAtMs) return
             val usable = quality != PidValidator.Quality.SUSPECT &&
                 AplReadPolicy.plausible(pid, value, token) &&
+                (pid != CorePidInventory.OBD_SPEED || value != null && value in 0.0..255.0) &&
                 !conflicts(previous, pid, value, token) &&
                 (token < 1_000_000_000_000L || token <= wallMs)
             if (usable && previous != null && token < previous.sourceToken &&
@@ -145,10 +149,20 @@ object PidSampleCache {
             // Untrusted raw values are recorded at acquisition in diagnostic
             // logs, never published as an associated APL telemetry value.
             val sample = Sample(pid, if (usable) value else null, token, observedAtMs, firstSeen,
-                classified, generation, age, changed, interval, triggerAgeLimit(pid, interval))
+                classified, generation, age, changed, interval, triggerAgeLimit(pid, interval),
+                if (usable) null else suspectReason)
             latest[pid] = sample
             if (usable) lastUsable[pid] = sample
         }
+    }
+
+    data class CoreSnapshot(val latest: Map<String, Sample>, val lastUsable: Map<String, Sample>)
+
+    /** Read current and last usable core observations atomically within one generation. */
+    fun coreSnapshot(generation: Long): CoreSnapshot = synchronized(lock) {
+        if (active != generation) CoreSnapshot(emptyMap(), emptyMap())
+        else CoreSnapshot(latest.filterKeys { it in CorePidInventory.ids },
+            lastUsable.filterKeys { it in CorePidInventory.ids })
     }
 
     fun snapshot(generation: Long): Map<String, Sample> = synchronized(lock) {
