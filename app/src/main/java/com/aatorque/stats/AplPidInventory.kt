@@ -6,18 +6,18 @@ object AplPidInventory {
     val requirements = listOf(
         Requirement("horsepower", "e15b07,-2138499810"),
         Requirement("torque", "e1a236,1880094478"),
-        Requirement("rpm", "0c,0"),
-        Requirement("gps_speed", "ff1001,0"),
+        Requirement("rpm", CorePidInventory.RPM),
+        Requirement("vehicle_speed", CorePidInventory.OBD_SPEED),
         Requirement("gear", "22199a,65"),
-        Requirement("pedal", "49,0", true),
+        Requirement("pedal", CorePidInventory.PEDAL, true),
         Requirement("throttle", "11,0", true),
-        Requirement("engine_load", "04,0"),
+        Requirement("engine_load", CorePidInventory.ENGINE_LOAD),
         Requirement("timing_advance", "0e,0"),
         Requirement("oil_pressure", "221c1b,-318725782")
     )
     val ids = requirements.map { it.id }.toSet()
-    const val RPM = "0c,0"
-    val triggerIds = setOf(RPM, "49,0", "04,0")
+    const val RPM = CorePidInventory.RPM
+    val triggerIds = setOf(RPM, CorePidInventory.PEDAL, CorePidInventory.ENGINE_LOAD)
     fun maxAgeMs(id: String): Long = if (id in triggerIds) 400L else 2000L
 
     /** Standard Mode 01 pedal D and absolute throttle are candidates until Torque
