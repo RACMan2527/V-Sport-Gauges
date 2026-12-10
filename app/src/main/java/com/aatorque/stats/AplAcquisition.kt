@@ -16,7 +16,8 @@ internal object AplReadPolicy {
     fun plausible(pid: String, value: Double?, token: Long): Boolean =
         token > 0L && value != null && value.isFinite() &&
             kotlin.math.abs(value) < Float.MAX_VALUE.toDouble() &&
-            (pid != AplPidInventory.RPM || value in 0.0..7000.0) &&
+            (pid != CorePidInventory.RPM || value in 0.0..7000.0) &&
+            (pid != CorePidInventory.OBD_SPEED || value in 0.0..255.0) &&
             (pid !in setOf("49,0", "11,0", "04,0") || value in 0.0..100.0)
 
     fun stable(before: Long, after: Long): Boolean = before > 0L && before == after
@@ -29,11 +30,14 @@ class AplAcquisition(private val torque: TorqueService) {
         Thread(task, "V-Sport-APL-acquisition").apply { isDaemon = true }
     }
     @Volatile private var generation: Long? = null
+    // Core sampling survives recording transitions; default preserves existing callers.
+    @Volatile private var recordingEnabled = true
+    fun setRecordingEnabled(enabled: Boolean) { recordingEnabled = enabled }
     private var task: ScheduledFuture<*>? = null
     @Volatile private var metadataGeneration: Long? = null
     @Volatile private var verified = emptySet<String>()
     fun triggerVerified(session: Long): Boolean = metadataGeneration == session &&
-        verified.containsAll(listOf(AplPidInventory.RPM, "49,0", "04,0"))
+        verified.containsAll(AplPidInventory.triggerIds)
     @Volatile private var inventory = emptyMap<String, String>()
     private var lastVerifyAt = 0L
     private var cursor = 0
@@ -118,14 +122,17 @@ class AplAcquisition(private val torque: TorqueService) {
         updateRate(now)
         val decision = AplPollingGuard.decide(now)
         mode = decision.reason
-        if (!decision.allowed) { skipped++; report(now, decision.reason); return }
-        if (metadataGeneration != session || (!verified.containsAll(AplPidInventory.ids) && now - lastVerifyAt >= 10_000L)) {
+        val wanted = if (recordingEnabled) AplPidInventory.ids else CorePidInventory.ids
+        if (!decision.allowed) skipped++
+        if (metadataGeneration != session || (!verified.containsAll(wanted) && now - lastVerifyAt >= 10_000L)) {
             verify(ts, session)
             return
         }
         val samples = PidSampleCache.snapshot(session)
         val due = AplPidInventory.requirements.map { it.id }.filter { id ->
-            if (id !in verified || PidSampleCache.regularPolling(session, id, now, TorqueRefresher.SAMPLE_INTERVAL)) false
+            if (id !in wanted || id !in verified ||
+                (!decision.allowed && id !in CorePidInventory.ids) ||
+                PidSampleCache.regularPolling(session, id, now, TorqueRefresher.SAMPLE_INTERVAL)) false
             else {
                 val sample = samples[id]
                 val interval = sample?.sourceIntervalMs
@@ -137,12 +144,15 @@ class AplAcquisition(private val torque: TorqueService) {
                 needs && now - (lastAttempt[id] ?: -10_000L) >= cadence
             }
         }
-        val selected = due.filter { it in AplPidInventory.triggerIds }.toMutableList()
-        val optional = due.filter { it !in AplPidInventory.triggerIds }
+        // Mandatory core observations keep using this worker even in APL backoff.
+        // Oldest attempts first prevents starvation when singleton reads fill the budget.
+        val selected = due.filter { it in CorePidInventory.ids }
+            .sortedBy { lastAttempt[it] ?: Long.MIN_VALUE }.toMutableList()
+        val optional = due.filter { it !in CorePidInventory.ids }
             .sortedBy { lastAttempt[it] ?: Long.MIN_VALUE }
-        val allowBatch = decision.batch && !batchQuarantined
+        val allowBatch = decision.allowed && decision.batch && !batchQuarantined
         val optionalPeriod = if (allowBatch) 200L else 1000L
-        if (decision.reason != "baseline" && optional.isNotEmpty() && now - optionalAt >= optionalPeriod) {
+        if (recordingEnabled && decision.allowed && decision.reason != "baseline" && optional.isNotEmpty() && now - optionalAt >= optionalPeriod) {
             selected.addAll(optional.take(if (allowBatch) 2 else 1))
             optionalAt = now
         }
@@ -196,7 +206,8 @@ class AplAcquisition(private val torque: TorqueService) {
             for (i in ids.indices) {
                 individuallyVerified.remove(ids[i])
                 PidSampleCache.publish(session, ids[i], null,
-                    after?.getOrNull(i) ?: 0L, PidValidator.Quality.SUSPECT)
+                    after?.getOrNull(i) ?: 0L, PidValidator.Quality.SUSPECT,
+                    suspectReason = reason)
             }
         }
         try {
@@ -220,15 +231,16 @@ class AplAcquisition(private val torque: TorqueService) {
                 AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
                 return
             }
-            fun acceptable(i: Int): Boolean {
+            fun valueAcceptable(i: Int): Boolean {
                 val pid = ids[i]
                 val value = values[i]
                 val bounds = PidValidator.bounds(pid)
                 return AplReadPolicy.plausible(pid, value, tokens[i]) &&
-                    (bounds == null || value >= bounds.minimum - 1.0 && value <= bounds.maximum + 1.0) &&
-                    (!AplReadPolicy.stable(before[i], tokens[i]) ||
-                        !PidSampleCache.conflictingValue(session, pid, value, tokens[i]))
+                    (bounds == null || value >= bounds.minimum - 1.0 && value <= bounds.maximum + 1.0)
             }
+            fun acceptable(i: Int): Boolean = valueAcceptable(i) &&
+                (!AplReadPolicy.stable(before[i], tokens[i]) ||
+                    !PidSampleCache.conflictingValue(session, ids[i], values[i], tokens[i]))
             if (batch && ids.indices.any { before[it] <= 0L || !acceptable(it) }) {
                 reject("untrusted_batch", values, before, tokens)
                 return
@@ -243,7 +255,8 @@ class AplAcquisition(private val torque: TorqueService) {
                 }
                 if (!AplReadPolicy.stable(before[i], token)) continue
                 if (!acceptable(i)) {
-                    reject("invalid_or_conflicting_value", values, before, tokens)
+                    reject(if (!batch && !valueAcceptable(i)) "invalid_value" else "invalid_or_conflicting_value",
+                        values, before, tokens)
                     return
                 }
                 if (!current(session) || !ts.isConnectedToECU) return
