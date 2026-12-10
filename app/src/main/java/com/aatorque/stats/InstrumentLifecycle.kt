@@ -20,12 +20,7 @@ object InstrumentLifecycle {
         val samples = PidSampleCache.coreSnapshot(generation)
         if (isParked) {
             val rpm = samples.latest[CorePidInventory.RPM] ?: return
-            if (rpm.quality != PidValidator.Quality.SUSPECT &&
-                rpm.value?.let { it in 0.0..7000.0 } == true &&
-                rpm.sourceToken >= EngineState.connectionStartedAt() &&
-                rpm.sourceToken >= 1_000_000_000_000L &&
-                rpm.sourceToken > parkedRpmToken &&
-                !PidValidator.sourceExpired(CorePidInventory.RPM, rpm.sourceToken, now, wall)) {
+            if (freshParkingRpm(rpm, EngineState.connectionStartedAt(), parkedRpmToken, now, wall)) {
                 transition(false, "FRESH_RPM rpm=${rpm.value}")
             }
         } else if (EngineState.shutdownEvidence(samples, now, wall)) {
@@ -41,3 +36,13 @@ object InstrumentLifecycle {
         DiagnosticLog.event("INSTRUMENT_STATE", "${if (value) "PARKED" else "LIVE"} reason=$reason")
     }
 }
+
+/** Pure eligibility check, shared by the real lifecycle and regression tests. */
+internal fun freshParkingRpm(rpm: PidSampleCache.Sample, connectionWall: Long,
+                             parkedRpmToken: Long, now: Long, wall: Long): Boolean =
+    rpm.quality != PidValidator.Quality.SUSPECT &&
+        rpm.value?.let { it in 0.0..7000.0 } == true &&
+        rpm.sourceToken >= connectionWall &&
+        rpm.sourceToken >= 1_000_000_000_000L &&
+        rpm.sourceToken > parkedRpmToken &&
+        !PidValidator.sourceExpired(CorePidInventory.RPM, rpm.sourceToken, now, wall)
