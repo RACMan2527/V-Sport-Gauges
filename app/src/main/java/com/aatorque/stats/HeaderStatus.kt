@@ -61,6 +61,11 @@ object HeaderStatus {
         val phase = now % 1600L / 1600.0
         return (0.65 + 0.35 * kotlin.math.cos(phase * 2.0 * Math.PI)).toFloat()
     }
+    /** Active recording keeps its existing red priority. Otherwise an unread save
+     * remains green even when recorder readiness or session state changes. */
+    fun aplSavePulse(state: AplRecorder.State, unread: Boolean): Boolean =
+        unread && state != AplRecorder.State.RECORDING
+
     private val startupBattery = StartupBatterySession()
 
     fun projectionStarted() = startupBattery.start()

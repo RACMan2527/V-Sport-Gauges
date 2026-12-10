@@ -159,14 +159,18 @@ open class DashboardFragment : AlbumArt() {
             }
         } else if (icon == HeaderStatus.Icon.APL) {
             val state = AplStatus.state()
-            image.setColorFilter(when (state) {
+            val unread = previewHost() == null && AplStatus.hasUnreadRecording(requireContext())
+            val pulse = HeaderStatus.aplSavePulse(state, unread)
+            if (pulse) image.alpha = HeaderStatus.pulseAlpha(now)
+            image.setColorFilter(if (pulse) Color.GREEN else when (state) {
                 AplRecorder.State.WAITING -> Color.GRAY
                 AplRecorder.State.INITIALIZING -> Color.YELLOW
                 AplRecorder.State.ARMED -> Color.rgb(141, 188, 232)
                 AplRecorder.State.RECORDING -> Color.RED
                 AplRecorder.State.SAVED -> Color.GREEN
             })
-            image.contentDescription = "Automatic Performance Logging: " + state.name
+            image.contentDescription = if (pulse) "Automatic Performance Logging: new recording saved"
+                else "Automatic Performance Logging: " + state.name
         } else image.clearColorFilter()
         renderPollingPerformance(now, engine, connected && !broken)
     }
@@ -1597,7 +1601,11 @@ open class DashboardFragment : AlbumArt() {
                     closeQuickControls()
                     showTankSummary(fuelTracker.previewSummary(), preview = true)
                 }
-                6 -> openQuickControls("apl")
+                6 -> {
+                    if (previewHost() == null) AplStatus.acknowledgeRecording(requireContext())
+                    openQuickControls("apl")
+                    renderHeaderStatus()
+                }
                 7 -> closeQuickControls()
                 else -> closeQuickControls()
             }

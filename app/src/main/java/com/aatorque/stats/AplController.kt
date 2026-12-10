@@ -8,6 +8,24 @@ import androidx.core.content.ContextCompat
 object AplStatus {
     private const val PREFS = "apl_settings"
     private const val ENABLED = "enabled"
+    private const val UNREAD_RECORDING = "unread_recording"
+
+    /** Durable attention flag, independent of the active ECU/recorder session. */
+    fun hasUnreadRecording(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(UNREAD_RECORDING, false)
+
+    @Synchronized fun recordingSaved(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(UNREAD_RECORDING, true).apply()
+    }
+
+    @Synchronized fun acknowledgeRecording(context: Context) {
+        if (hasUnreadRecording(context)) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(UNREAD_RECORDING, false).apply()
+            DiagnosticLog.event("APL_RECORDING_ACKNOWLEDGED", "source=apl_menu")
+        }
+    }
     @Volatile internal var recorder: AplRecorder? = null
     @Volatile internal var acquisition: AplAcquisition? = null
     fun recorderStats() = recorder?.stats()
