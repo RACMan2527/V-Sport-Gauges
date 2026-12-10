@@ -39,37 +39,56 @@ class AplController(private val context: Context, private val torque: TorqueServ
     private var writerUsed = false
 
     private var lastEngineState: EngineState.State? = null
+
     fun update(connected: Boolean) {
-        val enabled = AplStatus.enabled(context)
-        if (!enabled || !connected || !PublicDocuments.hasFolderAccess(context)) {
+        if (!connected) {
             AplStatus.engineStandby = false
             lastEngineState = null
-            stop(if (!enabled) "disabled" else if (!connected) "ecu_disconnected" else "folder_unavailable")
+            stop("ecu_disconnected")
             return
         }
+        val session = generation ?: PidSampleCache.beginSession().also {
+            generation = it
+            acquisition = AplAcquisition(torque).also { acquire ->
+                acquire.setRecordingEnabled(false)
+                acquire.start(it)
+            }
+            DiagnosticLog.event("CORE_SESSION_START", "session=$it")
+        }
+        val acquire = acquisition ?: return
+        val enabled = AplStatus.enabled(context)
+        val folder = enabled && PublicDocuments.hasFolderAccess(context)
         val engine = EngineState.state()
         if (lastEngineState != engine) {
             DiagnosticLog.event("APL_ENGINE_STATE", "old=$lastEngineState new=$engine")
             lastEngineState = engine
         }
-        AplStatus.engineStandby = engine != EngineState.State.RUNNING
-        if (engine != EngineState.State.RUNNING) {
-            stop(if (engine == EngineState.State.OFF) "engine_off" else "engine_unknown")
+        AplStatus.engineStandby = folder && engine != EngineState.State.RUNNING
+        val recordingAllowed = folder && engine == EngineState.State.RUNNING
+        acquire.setRecordingEnabled(recordingAllowed)
+        if (!recordingAllowed) {
+            stopRecording(if (!enabled) "disabled" else if (!folder) "folder_unavailable"
+                else if (engine == EngineState.State.OFF) "engine_off" else "engine_unknown")
             return
         }
-        if (generation != null) return
-        val session = PidSampleCache.beginSession()
-        generation = session
-        val acquire = AplAcquisition(torque)
+        if (recorder != null) return
         writerUsed = true
         val record = AplRecorder(writer, acquire::triggerVerified)
-        acquisition = acquire
         recorder = record
         AplStatus.recorder = record
         AplStatus.acquisition = acquire
-        acquire.start(session)
         record.start(session)
         DiagnosticLog.event("APL_SESSION_START", "session=$session")
+    }
+
+    private fun stopRecording(reason: String) {
+        if (AplStatus.acquisition === acquisition) AplStatus.acquisition = null
+        val record = recorder ?: return
+        recorder = null
+        record.stop(reason)
+        record.close()
+        if (AplStatus.recorder === record) AplStatus.recorder = null
+        DiagnosticLog.event("APL_SESSION_END", "session=$generation reason=$reason")
     }
 
     fun close() {
@@ -80,15 +99,11 @@ class AplController(private val context: Context, private val torque: TorqueServ
 
     fun stop(reason: String) {
         val session = generation ?: return
+        stopRecording(reason)
         generation = null
-        if (AplStatus.acquisition === acquisition) AplStatus.acquisition = null
+        PidSampleCache.endSession(session)
         acquisition?.close()
         acquisition = null
-        recorder?.stop(reason)
-        recorder?.close()
-        if (AplStatus.recorder === recorder) AplStatus.recorder = null
-        recorder = null
-        PidSampleCache.endSession(session)
-        DiagnosticLog.event("APL_SESSION_END", "session=$session reason=$reason")
+        DiagnosticLog.event("CORE_SESSION_END", "session=$session reason=$reason")
     }
 }
