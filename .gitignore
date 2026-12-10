@@ -8,3 +8,8 @@ captures/
 .externalNativeBuild/
 .cxx/
 google-services.json
+
+# Private APK signing material
+*.p12
+*.jks
+*.keystore

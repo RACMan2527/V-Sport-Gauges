@@ -39,14 +39,28 @@ android {
     applicationVariants.configureEach {
         buildConfigField "String", "RELEASE_URL", "\"https://api.github.com/repos/${ghOwner}/${ghPackage}/releases/latest\""
     }
+    def permanentStore = System.getenv('VS_SIGNING_STORE_FILE')
+    def permanentPassword = System.getenv('VS_SIGNING_PASSWORD')
+    signingConfigs {
+        permanent {
+            if (permanentStore && permanentPassword) {
+                storeFile file(permanentStore)
+                storeType 'PKCS12'
+                storePassword permanentPassword
+                keyAlias 'vsport'
+                keyPassword permanentPassword
+            }
+        }
+    }
     buildTypes {
         debug {
-            // Use the production application identity for the installable debug build.
+            // CI uses the permanent identity; local debug development remains available.
+            if (permanentStore && permanentPassword) signingConfig signingConfigs.permanent
         }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.permanent
         }
     }
     buildFeatures {

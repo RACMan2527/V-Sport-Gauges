@@ -39,13 +39,41 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
 
+      - name: Restore and validate permanent signing key
+        env:
+          VS_SIGNING_KEYSTORE: ${{ secrets.VS_SIGNING_KEYSTORE }}
+          VS_SIGNING_PASSWORD: ${{ secrets.VS_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$VS_SIGNING_KEYSTORE" && test -n "$VS_SIGNING_PASSWORD" || { echo "Signing secrets missing"; exit 1; }
+          umask 077
+          printf '%s' "$VS_SIGNING_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/vsport-signing.p12"
+          keytool -list -keystore "$RUNNER_TEMP/vsport-signing.p12" -storetype PKCS12 -alias vsport -storepass:env VS_SIGNING_PASSWORD > /dev/null
+
       - name: Build installable release APK
+        env:
+          VS_SIGNING_STORE_FILE: ${{ runner.temp }}/vsport-signing.p12
+          VS_SIGNING_PASSWORD: ${{ secrets.VS_SIGNING_PASSWORD }}
         run: |
           echo "" >> ./local.properties
           ./gradlew assembleRelease
           VERSION="$(grep '^majorVersion=' version.properties | cut -d= -f2).$(grep '^minorVersion=' version.properties | cut -d= -f2).$(grep '^patchVersion=' version.properties | cut -d= -f2)"
           echo "APK_VERSION=$VERSION" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/v-sport-gauges-$VERSION.apk"
+
+      - name: Verify permanent APK signing certificate
+        run: |
+          set -euo pipefail
+          APK_SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$APK_SIGNER"
+          "$APK_SIGNER" verify --print-certs "app/build/outputs/apk/release/app-release.apk" > "$RUNNER_TEMP/vsport-cert.txt"
+          cat "$RUNNER_TEMP/vsport-cert.txt"
+          ACTUAL="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' "$RUNNER_TEMP/vsport-cert.txt")"
+          test "$ACTUAL" = "be991dbc9b1f9742eaa554b7fe39997a751e46277d1b35ad588922daed210aed" || { echo "Unexpected APK signer"; exit 1; }
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/vsport-signing.p12"
 
       - name: Check whether this is a new production version
         id: release_check
