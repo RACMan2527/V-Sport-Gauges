@@ -567,6 +567,8 @@ When the engine speed, accelerator pedal position and engine load satisfy the co
 
 One of the important design considerations was protecting normal gauge responsiveness. Supplemental acquisition adapts to the observed source update cadence and can reduce or suspend its requests when gauge polling performance deteriorates. APL also responds to ECU connection, engine state and folder authorization. The shared header indicator communicates readiness or recording status without adding several competing icons to the instrument panel.
 
+In 3.24.8, playback defaults to direct rotary scrubbing with four-way controller navigation between options, scoped to the playback screen only.
+
 In 3.24.7, a successfully saved real APL recording activates a persistent green header pulse until the APL menu is selected. Active recording and higher-priority header indicators remain unchanged.
 
 In 3.24.6, the default APL playback presentation uses a five-value header, three aligned chart bands and bottom transport/seek controls. In 3.24.5, APL Performance Playback adds a full-dashboard fixed-timeline replay of saved recordings, including a stepped gear trace, individual channel selection, pause/replay, scrubbing and speed controls. The live rolling graph now fills the dashboard content width. Playback is isolated from the live PID cache and available while stationary.

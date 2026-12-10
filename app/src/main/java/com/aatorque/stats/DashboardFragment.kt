@@ -1457,6 +1457,18 @@ open class DashboardFragment : AlbumArt() {
 
     fun handleQuickKey(keyCode: Int): Boolean {
         aplPlayback?.let { playback ->
+            val direction = when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> AplPlaybackNavigation.Direction.LEFT
+                KeyEvent.KEYCODE_DPAD_RIGHT -> AplPlaybackNavigation.Direction.RIGHT
+                KeyEvent.KEYCODE_DPAD_UP -> AplPlaybackNavigation.Direction.UP
+                KeyEvent.KEYCODE_DPAD_DOWN -> AplPlaybackNavigation.Direction.DOWN
+                else -> null
+            }
+            if (direction != null) {
+                playback.directional(direction)
+                DiagnosticLog.event("APL_PLAYBACK_DIRECTION", "direction=$direction")
+                return true
+            }
             if (keyCode == KeyEvent.KEYCODE_BACK) { playback.back(); return true }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) { playback.select(); return true }
         }

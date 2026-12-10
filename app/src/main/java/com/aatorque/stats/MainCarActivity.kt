@@ -43,6 +43,9 @@ class MainCarActivity : CarActivity() {
 
     // A held dial selection must not repeat into a newly opened Quick Controls page.
     private var quickSelectHeld = false
+    private val playbackDirectionHeld = mutableSetOf<Int>()
+    private fun isDirectionalKey(keyCode: Int): Boolean = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+        keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (event?.action == KeyEvent.ACTION_DOWN &&
@@ -60,9 +63,17 @@ class MainCarActivity : CarActivity() {
             val dashboard = supportFragmentManager.findFragmentByTag(FRAGMENT_CAR) as? DashboardFragment
             if (dashboard?.handleQuickKey(keyCode) == true) return true
         }
-        // Do not forward four-way controller toggles into the gauge UI.
-        // Only the legacy rotary key event is forwarded; ACTION_SCROLL
-        // rotation is handled directly by DashboardFragment.
+        // Playback alone may consume four-way input. All other screens leave
+        // directional navigation to Android Auto, exactly as before.
+        if (event?.action == KeyEvent.ACTION_DOWN && isDirectionalKey(keyCode)) {
+            if (keyCode in playbackDirectionHeld) return true
+            val dashboard = supportFragmentManager.findFragmentByTag(FRAGMENT_CAR) as? DashboardFragment
+            if (dashboard?.handleQuickKey(keyCode) == true) {
+                playbackDirectionHeld.add(keyCode)
+                return true
+            }
+        }
+        // Legacy rotary events are forwarded; ACTION_SCROLL is handled by DashboardFragment.
         if (event?.action == KeyEvent.ACTION_DOWN && keyCode == 281) {
             val intent = Intent("KEY_DOWN").apply {
                 Timber.i("Key down $keyCode")
@@ -74,6 +85,7 @@ class MainCarActivity : CarActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (playbackDirectionHeld.remove(keyCode)) return true
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
             keyCode == KeyEvent.KEYCODE_ENTER ||
             keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {

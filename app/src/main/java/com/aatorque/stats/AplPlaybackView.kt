@@ -41,7 +41,7 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
     private var anchorPosition = 0L
     private var anchorClock = SystemClock.elapsedRealtime()
     private var playing = true
-    private var focus = 0
+    private var focus = AplPlaybackNavigation.SCRUB
     private var showFocus = false
     private var scrubbing = false
     private var choosing = false
@@ -65,7 +65,7 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
     init {
         setBackgroundColor(bg)
         isClickable = true
-        contentDescription = "APL playback. Rotary selects playback controls or title for PID settings."
+        contentDescription = "APL playback. Rotate to scrub; directional presses select controls. Center activates the selected control."
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -107,8 +107,19 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
     fun rotate(direction: Int) {
         showFocus = true
         if (choosing) option = QuickMenuNavigation.rotate(option,direction,13)
-        else if (scrubbing) seek(position - direction * 1000L)
-        else focus = QuickMenuNavigation.rotate(focus,direction,7)
+        else if (focus == AplPlaybackNavigation.SCRUB) {
+            syncClock()
+            seek(AplPlaybackNavigation.scrub(position, direction, run.durationMs))
+        } else focus = QuickMenuNavigation.rotate(focus,direction,7)
+        invalidate()
+    }
+    fun directional(direction: AplPlaybackNavigation.Direction) {
+        showFocus = true
+        if (choosing) option = AplPlaybackNavigation.moveOption(option, direction)
+        else {
+            scrubbing = false
+            focus = AplPlaybackNavigation.move(focus, direction)
+        }
         invalidate()
     }
     fun select() {
@@ -120,21 +131,21 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
                 }
                 10 -> { channels.clear(); channels.addAll(defaultChannels); peaks = false }
                 11 -> peaks = !peaks
-                else -> { choosing = false; option = 0 }
+                else -> { choosing = false; option = 0; focus = AplPlaybackNavigation.SCRUB }
             }
         } else when (focus) {
             0 -> togglePlay()
             1 -> cycleSpeed()
             2 -> close()
             3 -> replay()
-            4 -> { scrubbing = !scrubbing; if (scrubbing) { syncClock(); playing = false } }
+            4 -> togglePlay()
             5 -> seek(run.durationMs)
             6 -> { syncClock(); playing = false; choosing = true; option = 0 }
         }
         invalidate()
     }
     fun back() {
-        if (choosing) { choosing = false; option = 0; invalidate() }
+        if (choosing) { choosing = false; option = 0; focus = AplPlaybackNavigation.SCRUB; invalidate() }
         else if (scrubbing) { scrubbing = false; invalidate() }
         else close()
     }
@@ -329,7 +340,7 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
                 4->floatArrayOf(75f,428f,886f,462f);5->floatArrayOf(894f,427f,949f,462f)
                 else->floatArrayOf(20f,15f,165f,41f)
             }
-            rect(c,bounds[0],bounds[1],bounds[2],bounds[3],if(scrubbing)white else blue,6f,true)
+            rect(c,bounds[0],bounds[1],bounds[2],bounds[3],if(focus==AplPlaybackNavigation.SCRUB)white else blue,6f,true)
         }
         if(choosing) drawOptions(c)
         c.restore()
