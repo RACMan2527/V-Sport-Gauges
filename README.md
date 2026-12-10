@@ -567,6 +567,8 @@ When the engine speed, accelerator pedal position and engine load satisfy the co
 
 One of the important design considerations was protecting normal gauge responsiveness. Supplemental acquisition adapts to the observed source update cadence and can reduce or suspend its requests when gauge polling performance deteriorates. APL also responds to ECU connection, engine state and folder authorization. The shared header indicator communicates readiness or recording status without adding several competing icons to the instrument panel.
 
+In 3.24.4, Recording Stats are persisted and seeded from finalized non-test CSVs in Performance. The JSON cache survives ignition and app restarts; the inventory is reconciled on startup, menu entry and successful saves without additional PID requests.
+
 In 3.19.22–3.19.23, the APL Status menu separates Recording Stats from readiness and shows qualified buffer percentage as a live bar. A row qualifies only when all ten readings are usable; raw fullness is not a readiness metric. The ordinary event trigger remains independent of full telemetry qualification. [APL controls and recording stats](docs/USER_GUIDE.md#automatic-performance-logging-319).
 
 The 3.19 development series also refined cumulative-fuel accounting, diagnostic freshness reporting, battery monitoring and daily log continuity. These improvements continue the same approach established in earlier phases: preserve meaningful data, understand the behavior of the underlying diagnostic system, and keep the display usable.

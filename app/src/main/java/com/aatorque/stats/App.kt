@@ -25,6 +25,7 @@ class App : Application() {
         Timber.plant(logTree)
         DiagnosticLog.initialize(this)
         AppStateStore.initialize(this)
+        AplRecordingStatsStore.initialize(this)
         RoadDataManager.initialize(this)
         BatterySamplingWorker.schedule(this)
         Timber.plant(object : Timber.Tree() {

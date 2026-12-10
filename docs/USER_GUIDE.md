@@ -429,7 +429,7 @@ APL is enabled by default. Open **Quick Controls → APL** to toggle it or inspe
 
 ![D.01a — Recording Stats](images/apl-recording-stats.svg)
 
-**Recording Stats** shows current event duration, saved-event count, last save time, acquisition errors and save errors for the active APL session. Both it and Live PID Diagnostics update while open.
+**Recording Stats** shows current event duration, saved-recording count, last save date/time, last recording duration (including pre-trigger capture) and last recording sample count. Finalized non-test CSVs in Performance are authoritative; the APL-Recording-Stats.json cache is rebuilt on startup, refreshed when this menu opens and after a successful save. Counts survive engine shutdown, ECU disconnect and app restarts. If storage is temporarily unavailable, the last known count is marked cached; an unknown count is shown as a dash. Test and partial files are excluded. Both this screen and Live PID Diagnostics update while open.
 
 ![D.02 — Live PID values](images/apl-live-pids.svg)
 

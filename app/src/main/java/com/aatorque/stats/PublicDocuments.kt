@@ -334,6 +334,35 @@ object PublicDocuments {
         }
     }
 
+    data class PerformanceRecording(val name: String, val uri: Uri, val modifiedMs: Long)
+
+    /** Read-only SAF inventory. Missing directory is empty; query failures are not. */
+    internal fun listPerformanceRecordings(context: Context): List<PerformanceRecording> {
+        require(hasFolderAccess(context)) { "APL folder authorization required" }
+        val tree = Uri.parse(context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
+            .getString(FOLDER_URI, null) ?: error("Missing APL folder"))
+        val resolver = context.contentResolver
+        val rootId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+        fun children(parentId: String): List<Triple<String, String, Long>> {
+            val uri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+            return resolver.query(uri, arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            ), null, null, null)?.use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(Triple(cursor.getString(0),
+                        cursor.getString(1), if (cursor.isNull(2)) 0L else cursor.getLong(2)))
+                }
+            } ?: error("Cannot list APL folder")
+        }
+        val directory = children(rootId).firstOrNull { it.second == "Performance" } ?: return emptyList()
+        return children(directory.first).filter { AplRecordingCsv.isRecording(it.second) }
+            .map { (id, name, modified) ->
+                PerformanceRecording(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), modified)
+            }
+    }
+
     /** Inspect finalized recordings only; listing failures must not be treated as an empty folder. */
     fun hasPerformanceRecording(context: Context): Boolean {
         require(hasFolderAccess(context)) { "APL folder authorization required" }

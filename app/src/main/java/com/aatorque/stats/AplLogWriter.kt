@@ -42,6 +42,7 @@ class AplLogWriter(context: Context) {
                     PublicDocuments.writePerformanceAtomic(app, name, bytes)
                     success = true
                     DiagnosticLog.event("APL_SAVED", "file=$name rows=${event.rows.size} reason=${event.reason}")
+                    if (!test) AplRecordingStatsStore.refresh(app)
                 } catch (e: Exception) {
                     DiagnosticLog.event("APL_SAVE_FAILED", "reason=${e.javaClass.simpleName} rows=${event.rows.size}")
                 } finally {

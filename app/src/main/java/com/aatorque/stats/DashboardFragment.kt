@@ -432,14 +432,21 @@ open class DashboardFragment : AlbumArt() {
             "Supplemental requests: $rate PID/s"
     }
     private fun aplRecordingSummary(): String {
-        val stats = AplStatus.recorderStats()
-        val acq = AplStatus.acquisitionStats()
-        val saved = stats?.lastSaved?.let { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(it)) } ?: "—"
-        return "Recording duration: ${stats?.durationMs?.let { "${it / 1000}s" } ?: "—"}\n" +
-            "Saved recordings: ${stats?.count ?: 0}\n" +
+        val live = AplStatus.recorderStats()
+        val snapshot = AplRecordingStatsStore.snapshot()
+        val stats = snapshot.stats
+        val saved = stats?.lastSaved?.let {
+            java.text.SimpleDateFormat("MMM d, HH:mm:ss", java.util.Locale.US).format(java.util.Date(it))
+        } ?: "—"
+        val count = stats?.count?.toString()?.let { if (snapshot.verified) it else "$it (cached)" } ?: "—"
+        val lastDuration = stats?.durationMs?.let {
+            String.format(java.util.Locale.US, "%.1f sec", it / 1000.0)
+        } ?: "—"
+        return "Recording duration: ${live?.durationMs?.let { "${it / 1000}s" } ?: "—"}\n" +
+            "Saved recordings: $count\n" +
             "Last saved: $saved\n" +
-            "Acquisition errors: ${acq?.failures ?: 0}\n" +
-            "Save errors: ${stats?.failures ?: 0}"
+            "Last recording duration: $lastDuration\n" +
+            "Last recording samples: ${stats?.samples ?: "—"}"
     }
     private fun aplLive(): String {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -1821,6 +1828,7 @@ open class DashboardFragment : AlbumArt() {
                 row("BACK", quickIndex == 3) { quickIndex = 3; quickSelect() }
             }
             "aplStats" -> {
+                AplRecordingStatsStore.refresh(context)
                 val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
                 aplLiveText = stats
                 panel.addView(stats)
