@@ -51,6 +51,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
 import timber.log.Timber
 import kotlin.math.abs
 
@@ -323,6 +326,31 @@ open class DashboardFragment : AlbumArt() {
     private var cachedBar: DiagnosticBar? = null
     private var diagnosticConnection: TextView? = null
     private var diagnosticStream: TextView? = null
+    private val torqueReadSpeed = TorqueReadSpeedMonitor()
+    private var torqueReadSpeedJob: Job? = null
+    private var torqueReadSpeedApi: org.prowl.torque.remote.ITorqueService? = null
+    private fun resetTorqueReadSpeed() {
+        torqueReadSpeedJob?.cancel()
+        torqueReadSpeedJob = null
+        torqueReadSpeedApi = null
+        torqueReadSpeed.clear()
+    }
+    private fun sampleTorqueReadSpeed(connected: Boolean) {
+        val api = if (connected) torqueService.torqueService else null
+        if (api !== torqueReadSpeedApi) {
+            resetTorqueReadSpeed()
+            torqueReadSpeedApi = api
+        }
+        if (api == null || torqueReadSpeedJob?.isActive == true) return
+        torqueReadSpeedJob = lifecycleScope.launch {
+            val speed = withContext(Dispatchers.IO) {
+                runCatching { if (api.isConnectedToECU) api.getPIDReadSpeed() else null }.getOrNull()
+            }
+            if (quickPage == "diagnostics" && quickOverlay != null && api === torqueReadSpeedApi) {
+                torqueReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
+            }
+        }
+    }
     private var diagnosticSource: TextView? = null
     private var diagnosticSourceBar: DiagnosticBar? = null
     private var diagnosticSourceScale: List<TextView> = emptyList()
@@ -450,8 +478,9 @@ open class DashboardFragment : AlbumArt() {
             val requests = if (connected) torqueRefresher.combinedRequestDiagnostics(now)
                 else GaugeRequestDiagnostics.Summary(null, null, null)
             val target = TorqueRefresher.SAMPLE_INTERVAL
-            val source = requests.sourceIntervalMs
-            diagnosticSource?.text = "Fresh PID Interval: " +
+            sampleTorqueReadSpeed(connected)
+            val source = torqueReadSpeed.intervalMs(now)
+            diagnosticSource?.text = "Torque PID Interval: " +
                 (source?.let { String.format(java.util.Locale.US, "%.0f ms", it) } ?: "—")
             diagnosticSourceBar?.update(source?.let { 100.0 * it / target }, Color.rgb(141, 188, 232))
             diagnosticSourceScale.getOrNull(1)?.text = "${target / 2} ms"
@@ -1445,6 +1474,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun closeQuickControls() {
+        resetTorqueReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         diagnosticsValueViews = emptyList()
         aplLiveText = null
@@ -1469,6 +1499,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun openQuickControls(page: String = "main") {
+        resetTorqueReadSpeed()
         val returning = (quickOverlay != null && quickPage != "main") || quickSliderMode.isNotEmpty()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         diagnosticsValueViews = emptyList()
@@ -1935,7 +1966,7 @@ open class DashboardFragment : AlbumArt() {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                     gravity = Gravity.END
-                    text = "Fresh PID Interval: —"
+                    text = "Torque PID Interval: —"
                     sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.25f))
                 }
                 panel.addView(sourceHeading)
