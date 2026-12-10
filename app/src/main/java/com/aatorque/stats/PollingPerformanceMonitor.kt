@@ -33,6 +33,11 @@ internal class PollingPerformanceMonitor {
     }
     @Synchronized fun generation(): Long = generation
     @Synchronized fun snapshot(): Snapshot = current
+    @Synchronized fun skip(epoch: Long, slot: Int) {
+        if (epoch != generation) return
+        slots.remove(slot)
+        if (slots.isEmpty() && started >= 0) reset()
+    }
 
     /** Compare measured start-to-start cadence with the configured polling target.
      * Fixed-delay task execution and scheduler overhead both count against that
@@ -81,7 +86,7 @@ internal class PollingPerformanceMonitor {
 
     companion object {
         fun mode(percent: Double): Mode = when {
-            percent >= 100.0 -> Mode.HIDDEN
+            percent >= 90.0 -> Mode.HIDDEN
             percent <= 60.0 -> Mode.RED
             percent <= 80.0 -> Mode.YELLOW
             else -> Mode.BLUE

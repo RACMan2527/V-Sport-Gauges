@@ -8,7 +8,8 @@ class PollingPerformanceMonitorTest {
         val m = PollingPerformanceMonitor.Companion
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, m.mode(100.0))
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, m.mode(120.0))
-        assertEquals(PollingPerformanceMonitor.Mode.BLUE, m.mode(90.0))
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, m.mode(90.0))
+        assertEquals(PollingPerformanceMonitor.Mode.BLUE, m.mode(89.9))
         assertEquals(PollingPerformanceMonitor.Mode.BLUE, m.mode(81.0))
         assertEquals(PollingPerformanceMonitor.Mode.YELLOW, m.mode(80.0))
         assertEquals(PollingPerformanceMonitor.Mode.RED, m.mode(60.0))

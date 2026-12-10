@@ -271,9 +271,7 @@ open class DashboardFragment : AlbumArt() {
             }
         }
         panel.addView(ok)
-        overlay.addView(panel, FrameLayout.LayoutParams(
-            minOf(dp(490), overlayWidthPx() - dp(32)),
-            -2, Gravity.CENTER))
+        attachHeightAwarePanel(overlay, panel, minOf(dp(490), overlayWidthPx() - dp(32)), ok)
         mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {
             startToStart = ConstraintLayout.LayoutParams.PARENT_ID
             endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
@@ -325,6 +323,9 @@ open class DashboardFragment : AlbumArt() {
     private var cachedBar: DiagnosticBar? = null
     private var diagnosticConnection: TextView? = null
     private var diagnosticStream: TextView? = null
+    private var diagnosticSource: TextView? = null
+    private var diagnosticSourceBar: DiagnosticBar? = null
+    private var diagnosticSourceScale: List<TextView> = emptyList()
 
     // Passive drawing only; no additional polling or animation.
     private class DiagnosticBar(context: Context) : View(context) {
@@ -433,8 +434,6 @@ open class DashboardFragment : AlbumArt() {
             String.format(java.util.Locale.US, "%-14s %10s %-19s %8s %8s", pid.key, value, quality, age?.let { "${it}ms" } ?: "—", cadence)
         }
     }
-    private var diagnosticsLastCount = 0L
-    private var diagnosticsLastSampleMs = 0L
     private val diagnosticsRefresh = object : Runnable {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
@@ -445,28 +444,28 @@ open class DashboardFragment : AlbumArt() {
                 return
             }
             if (quickPage != "diagnostics") return
-            val snapshot = torqueRefresher.diagnosticsSnapshot()
             val now = android.os.SystemClock.elapsedRealtime()
-            val elapsed = now - diagnosticsLastSampleMs
-            val rate = if (elapsed >= 250L) (snapshot.successfulPolls - diagnosticsLastCount) * 1000.0 / elapsed else null
-            if (rate != null) {
-                diagnosticsLastCount = snapshot.successfulPolls
-                diagnosticsLastSampleMs = now
-            }
-            val age = if (snapshot.lastSuccessAtMs > 0L) "${now - snapshot.lastSuccessAtMs} ms" else "—"
+            val connected = currentConnectionStatus == ConnectStatus.CONNECTED && !EngineState.stoppedForDisplay()
+            val requests = if (connected) torqueRefresher.combinedRequestDiagnostics(now)
+                else GaugeRequestDiagnostics.Summary(null, null, null)
+            val target = TorqueRefresher.SAMPLE_INTERVAL
+            val source = requests.sourceIntervalMs
+            diagnosticSource?.text = "ECU Update Interval: " +
+                (source?.let { String.format(java.util.Locale.US, "%.0f ms", it) } ?: "—")
+            diagnosticSourceBar?.update(source?.let { 100.0 * it / target }, Color.rgb(141, 188, 232))
+            diagnosticSourceScale.getOrNull(1)?.text = "${target / 2} ms"
+            diagnosticSourceScale.getOrNull(2)?.text = "$target ms"
             val quality = PidValidator.rollingSnapshot()
             val expired = PidValidator.expiredSnapshot()
             val total = quality.total
             val expiredPercent = percent(expired.expired, expired.total)
             val suspectPercent = percent(quality.suspect, total)
             val values = listOf(
-                "${TorqueRefresher.SAMPLE_INTERVAL} ms",
-                rate?.let { String.format(java.util.Locale.US, "%.1f /sec", it) } ?: "—",
-                if (snapshot.lastResponseMs >= 0) "${snapshot.lastResponseMs} ms" else "—",
-                age,
+                requests.responseMs?.let { String.format(java.util.Locale.US, "%.1f ms", it) } ?: "—",
+                requests.rate?.let { String.format(java.util.Locale.US, "%.1f /sec", it) } ?: "—",
+                percentText(percent(quality.stale, total)),
                 percentText(expiredPercent),
-                percentText(suspectPercent),
-                percentText(percent(quality.stale, total))
+                percentText(suspectPercent)
             )
             diagnosticsValueViews.forEachIndexed { index, view -> view.text = values[index] }
             expiredBar?.update(expiredPercent, Color.rgb(255, 204, 80))
@@ -476,11 +475,15 @@ open class DashboardFragment : AlbumArt() {
                 text = "ECU: " + currentConnectionStatus.name
                 setTextColor(if (currentConnectionStatus == ConnectStatus.CONNECTED) Color.rgb(83, 220, 143) else Color.rgb(255, 204, 80))
             }
-            diagnosticStream?.text = "Data Stream: " + (if (communicationFaultActive) "Fault" else "Monitoring") +
-                " · Roads agree: " + SpeedLimitController.sourceAgreement() +
-                (torqueRefresher.performanceSnapshot().percent?.let {
-                    String.format(java.util.Locale.US, " · Poll %.1f%%", it)
-                } ?: "")
+            val polling = if (connected) torqueRefresher.performanceSnapshot().percent else null
+            val status = "Data Stream: " + (if (communicationFaultActive) "Fault" else "Monitoring")
+            val detail = "Polling: " + (polling?.let {
+                String.format(java.util.Locale.US, "%.1f%%", it)
+            } ?: "—") + " · Roads agree: " + SpeedLimitController.sourceAgreement()
+            diagnosticStream?.text = android.text.SpannableString("$status\n$detail").apply {
+                setSpan(android.text.style.RelativeSizeSpan(1.2f), 0, status.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
@@ -1451,6 +1454,9 @@ open class DashboardFragment : AlbumArt() {
         cachedBar = null
         diagnosticConnection = null
         diagnosticStream = null
+        diagnosticSource = null
+        diagnosticSourceBar = null
+        diagnosticSourceScale = emptyList()
         quickHandler.removeCallbacks(quickTimeout)
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         quickOverlay = null
@@ -1473,6 +1479,9 @@ open class DashboardFragment : AlbumArt() {
         cachedBar = null
         diagnosticConnection = null
         diagnosticStream = null
+        diagnosticSource = null
+        diagnosticSourceBar = null
+        diagnosticSourceScale = emptyList()
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         quickOverlay = null
         quickPage = page
@@ -1628,6 +1637,59 @@ open class DashboardFragment : AlbumArt() {
         quickSliderMode = if (polling) "poll" else "refresh"
         if (polling) showPollingIntervalSlider() else showRefreshIntervalSlider()
         quickTouch()
+    }
+
+    private fun attachHeightAwarePanel(overlay: FrameLayout, panel: LinearLayout,
+                                       widthPx: Int, selected: View? = null) {
+        val width = widthPx.coerceAtLeast(1)
+        val density = resources.displayMetrics.density
+        val height = (mLayoutDashboard.height - overlay.paddingTop - overlay.paddingBottom).coerceAtLeast(0)
+        fun measureHeight(): Int {
+            panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            return panel.measuredHeight
+        }
+        var natural = measureHeight()
+        if (height > 0 && natural > height) {
+            fun compact(view: View) {
+                // Keep typography and minimum action padding intact.
+                val floor = if (view.isClickable && view is TextView) (4 * density).toInt() else 0
+                fun reduce(value: Int) = if (value <= floor) value else maxOf(floor, value / 2)
+                view.setPadding(view.paddingLeft, reduce(view.paddingTop),
+                    view.paddingRight, reduce(view.paddingBottom))
+                val params = view.layoutParams
+                if (params is ViewGroup.MarginLayoutParams) {
+                    params.topMargin /= 2
+                    params.bottomMargin /= 2
+                    view.layoutParams = params
+                }
+                if (view is ViewGroup) for (i in 0 until view.childCount) compact(view.getChildAt(i))
+            }
+            compact(panel)
+            natural = measureHeight()
+        }
+        if (height > 0 && natural <= height) {
+            overlay.addView(panel, FrameLayout.LayoutParams(width, -2, Gravity.CENTER))
+            return
+        }
+        // The header and BACK/CLOSE/OK remain outside the scrollable region.
+        // This is a fallback for unusually small available viewports.
+        val body = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        while (panel.childCount > 2) {
+            val child = panel.getChildAt(1)
+            panel.removeViewAt(1)
+            body.addView(child)
+        }
+        val scroll = android.widget.ScrollView(requireContext()).apply {
+            isFillViewport = false
+            addView(body)
+        }
+        if (panel.childCount >= 2)
+            panel.addView(scroll, 1, LinearLayout.LayoutParams(-1, 0, 1f))
+        overlay.addView(panel, FrameLayout.LayoutParams(width, -1, Gravity.CENTER))
+        scroll.post {
+            selected?.let { it.requestRectangleOnScreen(android.graphics.Rect(0, 0, it.width, it.height), true) }
+        }
     }
 
     private fun renderQuickControls() {
@@ -1857,16 +1919,58 @@ open class DashboardFragment : AlbumArt() {
                 row("BACK", true) { quickSelect() }
             }
             else -> {
-                val state = TextView(context).apply {
-                    text = "ECU: " + currentConnectionStatus.name
-                    setTextColor(Color.rgb(83, 220, 143))
-                    textSize = 15f
-                    setPadding(dp(12), dp(5), dp(12), dp(12))
+                val sourceHeading = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(3), dp(10), dp(2))
                 }
-                panel.addView(state)
-                diagnosticConnection = state
-                val labels = listOf("PID Polling Target", "Actual PID Rate",
-                    "Torque Response", "Last PID Age")
+                diagnosticConnection = TextView(context).apply {
+                    textSize = 15f
+                    setTextColor(Color.rgb(83, 220, 143))
+                    text = "ECU: " + currentConnectionStatus.name
+                    sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                diagnosticSource = TextView(context).apply {
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.END
+                    text = "ECU Update Interval: —"
+                    sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.25f))
+                }
+                panel.addView(sourceHeading)
+                diagnosticSourceBar = DiagnosticBar(context).also { bar ->
+                    panel.addView(bar, LinearLayout.LayoutParams(-1, dp(5)).apply {
+                        setMargins(dp(10), 0, dp(10), 0)
+                    })
+                }
+                val scale = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(10), 0, dp(10), dp(2))
+                }
+                diagnosticSourceScale = (0..2).map { index ->
+                    TextView(context).apply {
+                        textSize = 12f
+                        setTextColor(Color.WHITE)
+                        gravity = when (index) { 0 -> Gravity.START; 1 -> Gravity.CENTER; else -> Gravity.END }
+                        text = if (index == 0) "0 ms" else "—"
+                        scale.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                }
+                panel.addView(scale)
+                diagnosticStream = TextView(context).apply {
+                    textSize = 15f
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(32, 47, 63))
+                        cornerRadius = dp(7).toFloat()
+                        setStroke(dp(1), Color.rgb(57, 85, 115))
+                    }
+                    panel.addView(this, LinearLayout.LayoutParams(-1, -2).apply {
+                        setMargins(dp(3), dp(2), dp(3), dp(3))
+                    })
+                }
+                val labels = listOf("Avg Torque Response", "Actual PID Rate")
                 val valueViews = mutableListOf<TextView>()
                 labels.chunked(2).forEach { pair ->
                     val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1919,34 +2023,25 @@ open class DashboardFragment : AlbumArt() {
                         panel.addView(bar, LinearLayout.LayoutParams(-1, dp(5)).apply { setMargins(dp(10), 0, dp(10), dp(1)) })
                     }
                 }
+                cachedBar = qualityRow("Cached Data")
                 expiredBar = qualityRow("Expired Data")
                 suspectBar = qualityRow("Suspect Data")
-                cachedBar = qualityRow("Cached Data")
                 diagnosticsValueViews = valueViews
-                diagnosticStream = TextView(context).apply {
-                    textSize = 15f
-                    setTextColor(Color.WHITE)
-                    setPadding(dp(10), dp(2), dp(10), dp(2))
-                    panel.addView(this)
-                }
                 row("BACK", true) { quickSelect() }
-                val snapshot = torqueRefresher.diagnosticsSnapshot()
-                diagnosticsLastCount = snapshot.successfulPolls
-                diagnosticsLastSampleMs = android.os.SystemClock.elapsedRealtime()
                 diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
                 diagnosticsHandler.post(diagnosticsRefresh)
             }
         }
-        val scroll = android.widget.ScrollView(context).apply { addView(panel); isFillViewport = false }
-        // A selected row must be visible on short AA viewports, including CLOSE.
-        scroll.post {
-            selectedView?.let { view ->
-                scroll.requestChildRectangleOnScreen(panel, android.graphics.Rect(view.left, view.top, view.right, view.bottom), true)
+        val availableHeightAtBuild = mLayoutDashboard.height
+        attachHeightAwarePanel(overlay, panel,
+            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") 700 else 490), overlayWidthPx() - dp(32)),
+            selectedView)
+        overlay.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val height = bottom - top
+            if (height > 0 && height != availableHeightAtBuild && height != oldBottom - oldTop) {
+                overlay.post { if (quickOverlay === overlay) renderQuickControls() }
             }
         }
-        overlay.addView(scroll, FrameLayout.LayoutParams(
-            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") 700 else 490), overlayWidthPx() - dp(32)),
-            -2, Gravity.CENTER))
         mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {
             startToStart = ConstraintLayout.LayoutParams.PARENT_ID
             endToEnd = ConstraintLayout.LayoutParams.PARENT_ID

@@ -24,7 +24,28 @@ enum class ConnectStatus {
 
 class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private val performanceMonitor = PollingPerformanceMonitor()
-    internal fun performanceSnapshot() = performanceMonitor.snapshot()
+    private val requestDiagnostics = GaugeRequestDiagnostics()
+    internal fun performanceSnapshot(): PollingPerformanceMonitor.Snapshot {
+        // A foreground virtual-only dashboard must still report the active
+        // Dashboard 1 background polling. Use the least performant active owner
+        // so a healthy owner cannot conceal another owner's degradation.
+        val active = synchronized(instances) { instances.toList() }.filter { it.pollingEnabled }
+        return active.map { it.performanceMonitor.snapshot() }
+            .filter { it.percent != null }.minByOrNull { it.percent!! }
+            ?: PollingPerformanceMonitor.Snapshot()
+    }
+    internal fun combinedRequestDiagnostics(now: Long): GaugeRequestDiagnostics.Summary {
+        val active = synchronized(instances) { instances.toList() }.filter { it.pollingEnabled }
+        return GaugeRequestDiagnostics.combine(active.map { it.requestDiagnostics.window(now) })
+    }
+    private fun observeRequest(pid: String, responseMs: Double, quality: PidValidator.Result) {
+        if (!pollingEnabled) return
+        runCatching {
+            requestDiagnostics.record(android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis(),
+                pid, responseMs, !quality.requestFailed, quality.updateTime,
+                quality.quality != PidValidator.Quality.SUSPECT)
+        }
+    }
     val data = HashMap<Int, TorqueData>()
     private val executor = ScheduledThreadPoolExecutor(7)
     private val rpmValidationExecutor = ScheduledThreadPoolExecutor(1)
@@ -87,6 +108,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
 
     private fun suspendPhysicalPolling() {
         performanceMonitor.reset()
+        requestDiagnostics.clear()
         clearPeaks("ecu_disconnected")
         cancelPendingMinimums()
         failedPolls.clear()
@@ -166,6 +188,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     fun populateQuery(pos: Int, screen: Int, query: Display): TorqueData {
         performanceMonitor.reset()
         if (activeScreen != screen) {
+            requestDiagnostics.clear()
             diagLastResponseMs.set(-1L)
             diagLastSuccessAtMs.set(0L)
             cancelPendingMinimums()
@@ -228,7 +251,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 if (torqueData.refreshTimer == null) {
                     Timber.i("Scheduled item in position $index with $refreshOffset delay")
                     // The scheduled task must survive initial connection/API failures.
-                    val physical = VirtualPid.find(torqueData.display.pid) == null
+                    val physical = VirtualPid.find(torqueData.display.pid) == null ||
+                        VirtualPid.isSpeedLimitDelta(torqueData.display.pid)
                     torqueData.refreshTimer = executor.scheduleWithFixedDelay({
                         val monitorEpoch = performanceMonitor.generation()
                         val monitorStart = android.os.SystemClock.elapsedRealtime()
@@ -247,8 +271,13 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                 // Observational only; never let diagnostics terminate a polling task.
                                 runCatching {
                                     val end = android.os.SystemClock.elapsedRealtime()
-                                    val change = performanceMonitor.record(monitorEpoch, slot, monitorStart, end,
-                                        period, timing?.responseMs, EngineState.state(end) == EngineState.State.RUNNING)
+                                    val change = if (timing?.responseMs != null)
+                                        performanceMonitor.record(monitorEpoch, slot, monitorStart, end,
+                                            period, timing.responseMs, EngineState.state(end) == EngineState.State.RUNNING)
+                                    else {
+                                        performanceMonitor.skip(monitorEpoch, slot)
+                                        null
+                                    }
                                     if (change != null) DiagnosticLog.event("POLL_PERFORMANCE_" + change.mode.name,
                                         "owner=$pollingOwner dashboard=${activeScreen?.plus(1)} targetDelayMs=$period " +
                                         "percent=${change.percent} actualMs=${change.actualMs} expectedMs=${change.expectedMs} " +
@@ -272,7 +301,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         val virtual = VirtualPid.find(torqueData.display.pid)
         if (virtual != null) {
             if (virtual.id == VirtualPid.SPEED_LIMIT_DELTA) {
-                refreshSpeedLimitDelta(service, torqueData)
+                refreshSpeedLimitDelta(service, torqueData, timing)
                 return
             }
             val value = when {
@@ -314,6 +343,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             val shared = if (TripSnapshot.owns(pid) && FuelMonitor.active()) {
                 TripSnapshot.read(ts, pid) ?: return@runIfConnected
             } else null
+            var apiResponseMs: Double? = null
+            val apiStartNs = System.nanoTime()
             val (value, quality) = try {
                 val raw = try {
                     shared?.value ?: ts.getPIDValuesAsDouble(arrayOf(pid))[0]
@@ -330,7 +361,10 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 } finally {
                     val responseMs = android.os.SystemClock.elapsedRealtime() - requestStarted
                     diagLastResponseMs.set(responseMs)
-                    timing?.responseMs = responseMs
+                    if (shared == null) {
+                        timing?.responseMs = responseMs
+                        apiResponseMs = (System.nanoTime() - apiStartNs) / 1_000_000.0
+                    }
                 }
                 if (!pollingEnabled || activeService !== service || !ts.isConnectedToECU) {
                     if (!ts.isConnectedToECU) suspendPhysicalPolling()
@@ -360,6 +394,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             }
             // A returned PID value is a transport response even when its content fails validation.
             markPollResult(torqueData, !quality.requestFailed)
+            apiResponseMs?.let { observeRequest(pid, it, quality) }
             if (quality.quality == PidValidator.Quality.SUSPECT) {
                 clearPeak(torqueData, "suspect")
                 return@runIfConnected
@@ -447,7 +482,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     }
 
     private var lastDeltaComparisonMs = 0L
-    private fun refreshSpeedLimitDelta(service: TorqueService, gauge: TorqueData) {
+    private fun refreshSpeedLimitDelta(service: TorqueService, gauge: TorqueData, timing: PollTiming? = null) {
         if (!pollingEnabled) return
         val reading = SpeedLimitController.current()
         var obdMph: Double? = null
@@ -457,15 +492,20 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 if (!ts.isConnectedToECU) return@runIfConnected
                 val pid = "0d,0"
                 val requestStarted = android.os.SystemClock.elapsedRealtime()
+                val apiStartNs = System.nanoTime()
                 val raw = ts.getPIDValuesAsDouble(arrayOf(pid)).firstOrNull()
+                val apiResponseMs = (System.nanoTime() - apiStartNs) / 1_000_000.0
                 val responseMs = android.os.SystemClock.elapsedRealtime() - requestStarted
+                timing?.responseMs = responseMs
                 val checked = PidValidator.inspect(ts, pid, raw, minimum = 0.0, maximum = 255.0,
                     consumer = "limit_delta")
                 // This virtual gauge actually reads OBD speed. Count the existing
                 // transport response, not GPS or local virtual calculations.
                 // Do not route through markPollResult: road availability is not a link fault.
-                if (pollingEnabled && activeService === service && ts.isConnectedToECU)
+                if (pollingEnabled && activeService === service && ts.isConnectedToECU) {
                     recordDiagnosticResponse(raw != null && !checked.requestFailed, responseMs)
+                    if (raw != null) observeRequest(pid, apiResponseMs, checked)
+                }
                 val unit = PidValidator.bounds(pid)?.unit?.trim()?.lowercase(java.util.Locale.US)
                 if (raw != null && raw in 0.0..255.0 && checked.quality != PidValidator.Quality.SUSPECT &&
                     !PidValidator.sourceExpired(pid, checked.updateTime) && ts.isConnectedToECU) {
@@ -693,6 +733,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             val service = activeService ?: return@post
             if (!pollingEnabled) return@post
             performanceMonitor.reset()
+            requestDiagnostics.clear()
             data.values.forEach { it.stopRefreshing() }
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                 if (pollingEnabled) makeExecutors(service)
@@ -702,6 +743,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
 
     fun stopExecutors() {
         pollingEnabled = false
+        requestDiagnostics.clear()
         diagLastResponseMs.set(-1L)
         diagLastSuccessAtMs.set(0L)
         performanceMonitor.reset()
