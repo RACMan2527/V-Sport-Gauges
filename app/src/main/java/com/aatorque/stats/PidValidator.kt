@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object PidValidator {
     enum class Quality { VALID, STALE, SUSPECT }
-    data class Result(val quality: Quality, val updateTime: Long, val requestFailed: Boolean = false)
+    data class Result(val quality: Quality, val updateTime: Long, val requestFailed: Boolean = false,
+                      val suspectReason: String? = null)
     data class Snapshot(val valid: Long, val stale: Long, val suspect: Long) {
         val total: Long get() = valid + stale + suspect
     }
@@ -178,12 +179,12 @@ object PidValidator {
                     kotlin.math.abs(value) >= Float.MAX_VALUE.toDouble() -> "sentinel_value"
                     else -> "out_of_range"
                 }
-                Result(Quality.SUSPECT, 0L)
+                Result(Quality.SUSPECT, 0L, suspectReason = suspectReason)
             } else {
                 val timestamp = suppliedTimestamp ?: ts.getPIDUpdateTime(arrayOf(pid)).firstOrNull() ?: 0L
                 if (timestamp <= 0L) {
                     suspectReason = "missing_timestamp"
-                    Result(Quality.SUSPECT, timestamp)
+                    Result(Quality.SUSPECT, timestamp, suspectReason = suspectReason)
                 }
                 else {
                     val previous = previousUpdates.put("$consumer:$pid", timestamp)
@@ -193,7 +194,7 @@ object PidValidator {
             }
         } catch (e: Exception) {
             suspectReason = "exception_${e.javaClass.simpleName}"
-            Result(Quality.SUSPECT, 0L, requestFailed = true)
+            Result(Quality.SUSPECT, 0L, requestFailed = true, suspectReason = suspectReason)
         }
         // Do not alter Quality, counters, or the existing Suspect Data denominator.
         recordFreshness(pid, result.updateTime, !disconnected && result.quality != Quality.SUSPECT)
