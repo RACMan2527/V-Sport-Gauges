@@ -5,6 +5,8 @@ object EngineState {
     enum class State { DISCONNECTED, UNKNOWN, OFF, RUNNING }
     private var connected = false
     private var known = false
+    private var connectionWall = 0L
+    @Synchronized fun connectionStartedAt(): Long = connectionWall
     @Synchronized fun connectionKnown(): Boolean = known
     private var confirmedStopped = false
     private var inferredStopped = false
@@ -21,6 +23,7 @@ object EngineState {
         known = true
         if (connected == value) return
         connected = value
+        connectionWall = if (value) System.currentTimeMillis() else 0L
         if (value) { confirmedStopped = false; inferredStopped = false }
         previouslyRunning = false
         zeroCount = 0
@@ -31,18 +34,8 @@ object EngineState {
     @Synchronized fun observe(value: Double?, timestamp: Long, now: Long, wall: Long) {
         if (!connected || value == null || !value.isFinite() || value !in 0.0..7000.0 ||
             timestamp < 1_000_000_000_000L || timestamp > wall) return
-        // Cached idle RPM may indicate shutdown; never renew its freshness.
-        if (timestamp == token) {
-            if (previouslyRunning && !confirmedStopped && value == rpm &&
-                rpm in 0.0..800.0 && wall - timestamp >= 5000L &&
-                now - observedAt + sourceAge >= 5000L) {
-                confirmedStopped = true
-                inferredStopped = true
-                runningCount = 0
-                zeroCount = 0
-            }
-            return
-        }
+        // Repeated cached RPM alone is not evidence of engine shutdown.
+        if (timestamp == token || timestamp < connectionWall) return
         if (timestamp < token || wall - timestamp > 2000L) return
         if (token == 0L || now - observedAt + sourceAge > 5000L) {
             runningCount = 0
@@ -52,6 +45,10 @@ object EngineState {
         rpm = value
         observedAt = now
         sourceAge = wall - timestamp
+        if (inferredStopped) {
+            inferredStopped = false
+            confirmedStopped = false
+        }
         if (value == 0.0) {
             zeroCount = (zeroCount + 1).coerceAtMost(2)
             runningCount = 0
@@ -67,6 +64,36 @@ object EngineState {
             if (runningCount >= 2) previouslyRunning = true
         }
     }
+    /** Only the shared core observations may infer shutdown; never a cached RPM alone. */
+    @Synchronized fun shutdownEvidence(samples: PidSampleCache.CoreSnapshot, now: Long, wall: Long): Boolean {
+        if (!connected || !previouslyRunning) return false
+        val rpmSample = samples.lastUsable[CorePidInventory.RPM] ?: return false
+        val speed = samples.lastUsable[CorePidInventory.OBD_SPEED] ?: return false
+        if (rpmSample.value?.let { it in 0.0..800.0 } != true || speed.value != 0.0) return false
+        val required = AplPidInventory.triggerIds
+        val history = required.map { samples.lastUsable[it] ?: return false }
+        if ((history + speed).any { it.sourceToken < connectionWall || it.sourceToken > wall }) return false
+        // Last RPM and speed must have been current at the onset of loss, not necessarily now.
+        val lastSource = (history + speed).maxOf { it.sourceToken }
+        if (PidValidator.sourceExpired(CorePidInventory.RPM, rpmSample.sourceToken, now, lastSource) ||
+            PidValidator.sourceExpired(CorePidInventory.OBD_SPEED, speed.sourceToken, now, lastSource)) return false
+        return required.all { id ->
+            val latest = samples.latest[id] ?: return@all false
+            val previous = samples.lastUsable[id] ?: return@all false
+            val invalid = latest.quality == PidValidator.Quality.SUSPECT &&
+                latest.suspectReason in setOf("invalid_value", "null_value", "nonfinite_value", "sentinel_value", "out_of_range")
+            invalid || PidValidator.sourceExpired(id, previous.sourceToken, now, wall)
+        }
+    }
+
+    @Synchronized fun markInferredStopped() {
+        if (!connected || confirmedStopped) return
+        confirmedStopped = true
+        inferredStopped = true
+        runningCount = 0
+        zeroCount = 0
+    }
+
     @Synchronized fun hasFreshRpm(now: Long): Boolean =
         connected && token != 0L && now - observedAt + sourceAge <= 2500L
     // Preserve startup direct validation; suppress retries on known expired RPM.
