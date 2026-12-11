@@ -6,9 +6,9 @@ import org.junit.Test
 class QuickMenuNavigationTest {
     @Test fun clockwiseAdvancesAllMenuSizes() {
         for (count in 1..8) {
-            assertEquals(1 % count, QuickMenuNavigation.rotate(0, -1, count))
-            assertEquals(count - 1, QuickMenuNavigation.rotate(0, 1, count))
-            assertEquals(0, QuickMenuNavigation.rotate(count - 1, -1, count))
+            assertEquals(1 % count, QuickMenuNavigation.rotate(0, 1, count))
+            assertEquals(count - 1, QuickMenuNavigation.rotate(0, -1, count))
+            assertEquals(0, QuickMenuNavigation.rotate(count - 1, 1, count))
         }
     }
     @Test fun onlyReturningToMainSelectsClose() {

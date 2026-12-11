@@ -6,5 +6,5 @@ internal object QuickMenuNavigation {
         if (page == "main" && returning) mainSize - 1 else 0
 
     fun rotate(index: Int, legacyDirection: Int, count: Int): Int =
-        Math.floorMod(index - legacyDirection, count)
+        Math.floorMod(index + legacyDirection, count)
 }
