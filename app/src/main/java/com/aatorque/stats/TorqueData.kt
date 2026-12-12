@@ -80,44 +80,8 @@ class TorqueData(var display: Display) {
     val smoothingEnabled: Boolean get() = VirtualPidSmoother.seconds(display) > 0
     private val smoother = VirtualPidSmoother(VirtualPidSmoother.seconds(display) * 1000L)
     val presentationValue: Double get() = if (smoothingEnabled) smoother.valueAt(SystemClock.elapsedRealtime()) ?: lastData else lastData
-    // A top-level ROUND(expression, digits) specifies the precision of the
-    // converted result. Preserve it when a presentation modifier creates
-    // fractional digits again; do not re-run the unit conversion on its output.
-    private val modifierRoundDigits: Int? by lazy {
-        if (!display.enableScript) null else {
-            val script = display.customScript.trim()
-            val match = Regex("""(?i)^ROUND\s*\((.*),\s*(-?\d+)\s*\)$""", RegexOption.DOT_MATCHES_ALL)
-                .matchEntire(script)
-            match?.let {
-                var depth = 0
-                var balanced = true
-                for (ch in it.groupValues[1]) {
-                    if (ch == '(') depth++
-                    if (ch == ')') depth--
-                    if (depth < 0) balanced = false
-                }
-                if (balanced && depth == 0) it.groupValues[2].toIntOrNull()?.takeIf { digits -> digits in 0..20 }
-                else null
-            }
-        }
-    }
-
-    private val modifierNumberFormatter: NumberFormat? by lazy {
-        modifierRoundDigits?.let { digits ->
-            NumberFormat.getNumberInstance().apply {
-                maximumFractionDigits = digits
-                minimumFractionDigits = 0
-                isGroupingUsed = true
-                roundingMode = BigDecimal.ROUND_HALF_UP
-            }
-        }
-    }
-
-    private fun formatModifiedValue(value: Double): String =
-        (if (display.wholeNumbers) intPlaces else modifierNumberFormatter ?: twoPlaces).format(value)
-
     val presentationString: String get() = if (smoothingEnabled && hasReceivedReading)
-        formatModifiedValue(presentationValue) else lastDataStr
+        (if (display.wholeNumbers) intPlaces else twoPlaces).format(presentationValue) else lastDataStr
     val presentationUnavailable: Boolean get() = !hasReceivedReading &&
         (smoothingEnabled || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) } == true)
 
@@ -375,7 +339,7 @@ class TorqueData(var display: Display) {
         lastData = output
         if (smoothingEnabled) smoother.accept(output, SystemClock.elapsedRealtime())
         lastDataStr = if (modifier != StatisticalModifier.NONE) {
-            formatModifiedValue(output)
+            (if (display.wholeNumbers) intPlaces else twoPlaces).format(output)
         } else converted.second
         if (lastData > maxValue) maxValue = lastData
         if (lastData < minValue) minValue = lastData
