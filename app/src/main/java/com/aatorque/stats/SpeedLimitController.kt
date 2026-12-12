@@ -40,6 +40,7 @@ object SpeedLimitController {
     private var generation = 0L
     private var active = false
     private var projected = false
+    private var ecuConnected = false
     private var attachedViews = 0
     private var fetching = false
     private var matching = false
@@ -112,20 +113,31 @@ object SpeedLimitController {
 
     @JvmStatic @Synchronized fun viewDetached() {
         attachedViews = (attachedViews - 1).coerceAtLeast(0)
-        if (attachedViews == 0 && !projected) endSession()
+        if (attachedViews == 0 && !projected && !ecuConnected) endSession()
     }
 
     @JvmStatic @Synchronized fun projectionStarted() {
+        if (!projected && !ecuConnected) RoadDataManager.projectionStarted()
         projected = true
-        RoadDataManager.projectionStarted()
         startSession()
     }
 
     @JvmStatic @Synchronized fun projectionEnded() {
         projected = false
-        RoadDataManager.projectionEnded()
-        endSession()
-        if (attachedViews > 0) startSession()
+        if (!ecuConnected) RoadDataManager.projectionEnded()
+        if (!ecuConnected && attachedViews == 0 && active) endSession()
+    }
+
+    @Synchronized fun ecuConnection(connected: Boolean) {
+        if (ecuConnected == connected) return
+        ecuConnected = connected
+        if (connected) {
+            if (!projected) RoadDataManager.projectionStarted()
+            startSession()
+        } else {
+            if (!projected) RoadDataManager.projectionEnded()
+            if (!projected && attachedViews == 0 && active) endSession()
+        }
     }
 
     @JvmStatic @Synchronized fun startSession() {
@@ -183,7 +195,7 @@ object SpeedLimitController {
     }
 
     @JvmStatic @Synchronized fun observe(location: Location) {
-        if (!active || (!projected && attachedViews == 0)) return
+        if (!active || (!ecuConnected && !projected && attachedViews == 0)) return
         val fix = location.elapsedRealtimeNanos / 1_000_000L
         val now = SystemClock.elapsedRealtime()
         if (fix <= lastFixMs || now - fix !in 0L..3500L) return
@@ -194,7 +206,7 @@ object SpeedLimitController {
             retainOrClear(now)
         }
         lastFixMs = fix
-        if (projected) RoadDataManager.observeDrive(location)
+        if (ecuConnected || projected) RoadDataManager.observeDrive(location)
         if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy > 20f) {
             disagreementBuffer.reset()
             reading = reading?.copy(disagreement = false, disagreementPending = false)
@@ -255,7 +267,7 @@ object SpeedLimitController {
             synchronized(this) {
                 if (active && generation == epoch) {
                     matching = false
-                    if ((projected || attachedViews > 0) && fix == lastFixMs) {
+                    if ((ecuConnected || projected || attachedViews > 0) && fix == lastFixMs) {
                         val key = if (decision.disagreement) RoadDisagreementBuffer.Key(
                             result?.state, requireNotNull(officialMatch?.mph).roundToInt(),
                             requireNotNull(osmMatch?.mph).roundToInt()) else null
@@ -348,7 +360,7 @@ object SpeedLimitController {
             DiagnosticLog.event("SPEED_LIMIT_QUERY", "id=$id reason=$reason areas=${areas.size} observedMiles=${distanceMetres/1609.344}")
             network.execute {
                 val result = runCatching { provider.fetch(p,id) {
-                    synchronized(this) { active && generation == epoch && (projected || attachedViews > 0) }
+                    synchronized(this) { active && generation == epoch && (ecuConnected || projected || attachedViews > 0) }
                 } }
                 synchronized(this) {
                     if (active && generation == epoch) {

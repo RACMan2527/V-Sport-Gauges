@@ -493,9 +493,9 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private fun refreshSpeedLimitDelta(service: TorqueService, gauge: TorqueData, timing: PollTiming? = null) {
         if (!pollingEnabled) return
         val reading = SpeedLimitController.current()
-        var obdMph: Double? = null
-        var speedToken = 0L
-        if (reading != null) {
+        var obdMph: Double? = PidValidator.cachedObdMph()
+        var speedToken = PidSampleCache.generation()?.let { PidSampleCache.coreSnapshot(it).latest[CorePidInventory.OBD_SPEED]?.sourceToken } ?: 0L
+        if (reading != null && obdMph == null) {
             service.runIfConnected { ts ->
                 if (!ts.isConnectedToECU) return@runIfConnected
                 val pid = CorePidInventory.OBD_SPEED
@@ -521,7 +521,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 }
                 val unit = PidValidator.bounds(pid)?.unit?.trim()?.lowercase(java.util.Locale.US)
                 if (raw != null && raw in 0.0..255.0 && checked.quality != PidValidator.Quality.SUSPECT &&
-                    !PidValidator.sourceExpired(pid, checked.updateTime) && ts.isConnectedToECU) {
+                    BackgroundCoreReadiness.current(checked.updateTime, EngineState.connectionStartedAt(), System.currentTimeMillis()) && ts.isConnectedToECU) {
                     obdMph = when (unit) {
                         "km/h", "kph", "kmh" -> raw / 1.609344
                         "mph" -> raw

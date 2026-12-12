@@ -96,10 +96,25 @@ object PidValidator {
                                     val value: Double)
     @Volatile private var rollingSpeed: RollingSpeed? = null
     fun rollingStationary(ts: ITorqueService): Boolean? {
+        cachedObdMph()?.let { return it == 0.0 }
         val s = rollingSpeed ?: return null
         if (s.binder != ts.asBinder() || s.token < 1_000_000_000_000L ||
-            System.currentTimeMillis() - s.token !in 0L..2000L) return null
+            !BackgroundCoreReadiness.current(s.token, EngineState.connectionStartedAt(), System.currentTimeMillis())) return null
         return s.value == 0.0
+    }
+
+    fun cachedObdMph(): Double? {
+        val generation = PidSampleCache.generation() ?: return null
+        val sample = PidSampleCache.coreSnapshot(generation).latest[CorePidInventory.OBD_SPEED] ?: return null
+        val raw = sample.value ?: return null
+        if (sample.quality == Quality.SUSPECT || raw !in 0.0..255.0 ||
+            !BackgroundCoreReadiness.current(sample.sourceToken, EngineState.connectionStartedAt(),
+                System.currentTimeMillis())) return null
+        return when (bounds(CorePidInventory.OBD_SPEED)?.unit?.trim()?.lowercase(java.util.Locale.US)) {
+            "km/h", "kph", "kmh" -> raw / 1.609344
+            "mph" -> raw
+            else -> null
+        }
     }
 
     /** Metadata is fetched once per Torque connection, off the polling thread. */

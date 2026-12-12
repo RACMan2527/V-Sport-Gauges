@@ -17,6 +17,8 @@ object SharedRoadGps : LocationListener {
     private val handler = Handler(Looper.getMainLooper())
     private val observers = LinkedHashSet<Runnable>()
     private var projected = false
+    private var ecuConnected = false
+    private var nextBackgroundRetry = 0L
     private var views = 0
     private var manager: LocationManager? = null
     private var context: Context? = null
@@ -71,6 +73,23 @@ object SharedRoadGps : LocationListener {
     fun projectionEnded() { projected = false; stopIfIdle() }
     fun viewAttached(context: Context) { views++; start(context) }
     fun viewDetached() { views = (views - 1).coerceAtLeast(0); stopIfIdle() }
+    // Called by the service's main-thread ECU monitor, not by Android Auto.
+    fun ecuConnection(context: Context, connected: Boolean) {
+        if (ecuConnected != connected) {
+            ecuConnected = connected
+            nextBackgroundRetry = 0L
+            SpeedLimitController.ecuConnection(connected)
+            if (!connected) {
+                stopIfIdle()
+                return
+            }
+        }
+        if (connected && manager == null && SystemClock.elapsedRealtime() >= nextBackgroundRetry) {
+            nextBackgroundRetry = SystemClock.elapsedRealtime() + 30_000L
+            start(context)
+        }
+    }
+
     private fun start(ctx: Context) {
         if (manager != null) return
         context = ctx.applicationContext
@@ -92,7 +111,8 @@ object SharedRoadGps : LocationListener {
         elevation = "--′"; notifyViews()
     }
     private fun stopIfIdle() {
-        if (projected || views > 0) return
+        if (ecuConnected || projected || views > 0) return
+        if (manager == null) return
         manager?.let {
             runCatching { it.removeUpdates(this) }
             if (nmeaRegistered) runCatching { it.removeNmeaListener(nmeaListener) }
@@ -101,7 +121,8 @@ object SharedRoadGps : LocationListener {
         manager = null; nmeaRegistered = false; satelliteRegistered = false
         satellites = 0; used = 0; cn0 = null; lastLog = 0L; lastElevationLog = 0L
         resetFix()
-        DiagnosticLog.event("ROAD_GPS", "stopped")
+        DiagnosticLog.event("ROAD_GPS", "stopped ecuConnected=$ecuConnected projected=$projected views=$views")
+        DiagnosticLog.event("BACKGROUND_OP_STOP", "op=shared_gps reason=no_active_owner")
     }
     private fun updateElevation() {
         val now = SystemClock.elapsedRealtime()

@@ -151,6 +151,7 @@ class BackgroundFuelService : Service() {
                 requiredGaugePids = emptySet()
             }
             monitorEngine(state == "ECU_CONNECTED", now)
+            SharedRoadGps.ecuConnection(this@BackgroundFuelService, state == "ECU_CONNECTED")
             InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
             val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
             if (engineDiagnostic != lastEngineDiagnostic) {
@@ -219,6 +220,7 @@ class BackgroundFuelService : Service() {
         return START_STICKY
     }
     override fun onDestroy() {
+        SharedRoadGps.ecuConnection(this, false)
         displayController.stop()
         recoveryGeneration++
         recoveryWorker.shutdownNow()
