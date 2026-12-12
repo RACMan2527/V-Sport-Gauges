@@ -130,6 +130,7 @@ class FuelTracker(context: Context, service: TorqueService) {
     private data class ObservedCounter(val reading: TripReading, val changedAt: Long)
     private val observedCounters = mutableMapOf<String, ObservedCounter>()
     private var resetCandidate: Pair<Long, Long>? = null
+    private var partialSessionEstablished = false
     private var lastTripCheckpointMs = 0L
     private var flowPrevious: Pair<Long, Double>? = null
     private var flowSessionGallons = 0.0
@@ -251,9 +252,14 @@ class FuelTracker(context: Context, service: TorqueService) {
         val oldSeconds = base.optDouble("tripBaselineSeconds", Double.NaN)
         val previousEpoch = base.optLong("tripSampleEpochMs", 0L)
         val known = oldMiles.isFinite() && oldSeconds.isFinite() && previousEpoch > 0L
-        val elapsed = (wall - previousEpoch).coerceAtLeast(0L) / 1000.0
+        val distanceEpoch = base.optLong("distanceSampleEpochMs", previousEpoch)
+        val timeEpoch = base.optLong("timeSampleEpochMs", previousEpoch)
+        val distanceElapsed = (wall - distanceEpoch).coerceAtLeast(0L) / 1000.0
+        val timeElapsed = (wall - timeEpoch).coerceAtLeast(0L) / 1000.0
+        val elapsed = (wall - maxOf(distanceEpoch, timeEpoch)).coerceAtLeast(0L) / 1000.0
         val reset = known && (miles + 0.01 < oldMiles || seconds + 0.5 < oldSeconds)
         if (reset) {
+            partialSessionEstablished = false
             val sampleKey = distance.token to time.token
             val candidate = resetCandidate
             if (candidate == null) {
@@ -272,8 +278,8 @@ class FuelTracker(context: Context, service: TorqueService) {
             seconds <= elapsed + 30.0
         val milesDelta = if (includeFirst) miles else if (first || reset) 0.0 else (miles - oldMiles).coerceAtLeast(0.0)
         val secondsDelta = if (includeFirst) seconds else if (first || reset) 0.0 else (seconds - oldSeconds).coerceAtLeast(0.0)
-        if (!first && !reset && (milesDelta > (elapsed + 30.0) * 180.0 / 3600.0 ||
-            secondsDelta > elapsed + 30.0)) {
+        if (!first && !reset && (milesDelta > (distanceElapsed + 30.0) * 180.0 / 3600.0 ||
+            secondsDelta > timeElapsed + 30.0)) {
             DiagnosticLog.event("DAILY_TRIP_SAMPLE_REJECTED",
                 "reason=implausible_delta miles=$milesDelta seconds=$secondsDelta elapsed=$elapsed")
             return
@@ -373,29 +379,120 @@ class FuelTracker(context: Context, service: TorqueService) {
         val fuelFrom = if (oldFuelEpoch > 0L) oldFuelEpoch else from
         val tripCutoff = roadTrip.optLong("fuelCutoffEpochMs", 0L)
         val tankCutoff = state.optLong("fuelCutoffEpochMs", 0L)
-        val tripFraction = fractionAfter(tripCutoff, from, wall, continuous)
-        val tankFraction = fractionAfter(tankCutoff, from, wall, continuous)
         // Daily's fuel interval may begin earlier than the last distance sample
         // when fuel data was temporarily absent. Split only verified short gaps.
-        distribute(today, milesDelta * dayFraction, secondsDelta * dayFraction, drivingDelta,
+        val distanceFrom = if (first || reset) from else distanceEpoch
+        val timeFrom = if (first || reset) from else timeEpoch
+        distribute(today, milesDelta * fractionAfter(dayCutoff, distanceFrom, wall, continuous),
+            secondsDelta * fractionAfter(dayCutoff, timeFrom, wall, continuous), drivingDelta,
             fractionAfter(midnight, drivingFrom, wall, continuous), drivingSeed)
         if (!roadTrip.has("startedAt") && (milesDelta > 0.0 || secondsDelta > 0.0 || (acceptedFuel ?: 0.0) > 0.0))
             roadTrip.put("startedAt", OffsetDateTime.now().toString())
-        distribute(roadTrip, milesDelta * tripFraction, secondsDelta * tripFraction, drivingDelta,
+        distribute(roadTrip, milesDelta * fractionAfter(tripCutoff, distanceFrom, wall, continuous),
+            secondsDelta * fractionAfter(tripCutoff, timeFrom, wall, continuous), drivingDelta,
             fractionAfter(tripCutoff, drivingFrom, wall, continuous), drivingSeed)
-        distribute(state, milesDelta * tankFraction, secondsDelta * tankFraction, acceptedFuel,
+        distribute(state, milesDelta * fractionAfter(tankCutoff, distanceFrom, wall, continuous),
+            secondsDelta * fractionAfter(tankCutoff, timeFrom, wall, continuous), acceptedFuel,
             fractionAfter(tankCutoff, fuelFrom, wall, continuous), seedOnly)
 
         // Tiny backwards jitter is neither a new session nor new distance.
         base.put("tripBaselineMiles", if (first || reset) miles else maxOf(miles, oldMiles))
         base.put("tripBaselineSeconds", if (first || reset) seconds else maxOf(seconds, oldSeconds))
         base.put("tripSampleEpochMs", wall)
+        base.put("distanceSampleEpochMs", wall)
+        base.put("timeSampleEpochMs", wall)
+        partialSessionEstablished = true
         for (key in listOf("tripBaselineMiles", "tripBaselineSeconds", "tripBaselineGallons",
             "tripFuelBaselineMiles", "tripSampleEpochMs")) {
             if (base.has(key)) today.put(key, base.get(key)) else today.remove(key)
         }
         resetCandidate = null
         if (reset || first || lastTripCheckpointMs == 0L || now - lastTripCheckpointMs >= 60_000L) {
+            save()
+            lastTripCheckpointMs = now
+        }
+    }
+
+    /**
+     * Advance independently qualified counters without waiting for a stationary
+     * distance token. Never seed or confirm a trip reset from partial evidence.
+     * Each advancing axis retains its own persisted anchor and interval.
+     */
+    private fun recordPartialTrip(distance: TripReading?, time: TripReading?,
+                                  fuel: TripReading?, derived: TripReading?, wall: Long, now: Long) {
+        if (!partialSessionEstablished || resetCandidate != null ||
+            lastSampleMs == 0L || now - lastSampleMs !in 0L..120_000L) return
+        val base = accounting()
+        val previousEpoch = base.optLong("tripSampleEpochMs", 0L)
+        val oldMiles = base.optDouble("tripBaselineMiles", Double.NaN)
+        val oldSeconds = base.optDouble("tripBaselineSeconds", Double.NaN)
+        if (!oldMiles.isFinite() || !oldSeconds.isFinite() || previousEpoch <= 0L) return
+        // A reset is a session-level decision, not an independent counter delta.
+        if ((distance != null && distance.value + 0.01 < oldMiles) ||
+            (time != null && time.value + 0.5 < oldSeconds) ||
+            (fuel != null && base.optDouble("tripBaselineGallons", Double.NaN).let {
+                it.isFinite() && fuel.value < it
+            })) {
+            partialSessionEstablished = false
+            DiagnosticLog.event("FUEL_PARTIAL_HOLD", "reason=possible_counter_reset")
+            return
+        }
+        val distanceFrom = base.optLong("distanceSampleEpochMs", previousEpoch)
+        val timeFrom = base.optLong("timeSampleEpochMs", previousEpoch)
+        val dm = distance?.let { FuelIndependentDelta.advance(oldMiles, it.value,
+            distanceFrom, wall, 180.0 / 3600.0, 30.0) }
+        val dt = time?.let { FuelIndependentDelta.advance(oldSeconds, it.value,
+            timeFrom, wall, 1.0, 30.0) }
+        val fuelFrom = base.optLong("fuelBaselineEpochMs", previousEpoch)
+        val oldFuel = base.optDouble("tripBaselineGallons", Double.NaN)
+        val acceptedFuel = fuel?.takeIf { it.token != base.optLong("fuelToken", 0L) }
+            ?.let {
+                val delta = it.value - oldFuel
+                if (oldFuel.isFinite() && wall >= fuelFrom && delta >= 0.0 &&
+                    delta <= allowedFuel((wall - fuelFrom) / 1000.0)) delta else null
+            }
+        val driving = base.optJSONObject("driving")
+        val drivingFrom = driving?.optLong("fuelBaselineEpochMs", previousEpoch) ?: previousEpoch
+        val drivingAnchor = driving?.optDouble("tripBaselineGallons", Double.NaN) ?: Double.NaN
+        val drivingDelta = derived?.let {
+            val delta = it.value - drivingAnchor
+            if (drivingAnchor.isFinite() && wall >= drivingFrom && delta >= 0.0 &&
+                delta <= allowedFuel((wall - drivingFrom) / 1000.0)) delta else null
+        }
+        if (dm == null && dt == null && acceptedFuel == null && drivingDelta == null) return
+        val today = daily()
+        val roadTrip = trip3()
+        val midnight = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val tripCutoff = roadTrip.optLong("fuelCutoffEpochMs", 0L)
+        val tankCutoff = state.optLong("fuelCutoffEpochMs", 0L)
+        fun apply(scope: JSONObject, cutoff: Long, gallons: Double?, fuelEpoch: Long) {
+            distribute(scope, (dm ?: 0.0) * fractionAfter(cutoff, distanceFrom, wall, true),
+                (dt ?: 0.0) * fractionAfter(cutoff, timeFrom, wall, true),
+                gallons, fractionAfter(cutoff, fuelEpoch, wall, true), false)
+        }
+        apply(today, midnight, drivingDelta, drivingFrom)
+        apply(roadTrip, tripCutoff, drivingDelta, drivingFrom)
+        apply(state, tankCutoff, acceptedFuel, fuelFrom)
+        if (dm != null) {
+            base.put("tripBaselineMiles", maxOf(oldMiles, distance!!.value))
+            base.put("distanceSampleEpochMs", wall)
+        }
+        if (dt != null) {
+            base.put("tripBaselineSeconds", maxOf(oldSeconds, time!!.value))
+            base.put("timeSampleEpochMs", wall)
+        }
+        val miles = base.optDouble("tripBaselineMiles")
+        val seconds = base.optDouble("tripBaselineSeconds")
+        if (acceptedFuel != null) setFuelAnchor(base, fuel!!.value, miles, seconds, wall, fuel.token)
+        if (drivingDelta != null && driving != null)
+            setFuelAnchor(driving, derived!!.value, miles, seconds, wall, derived.token)
+        for (key in listOf("tripBaselineMiles", "tripBaselineSeconds", "tripBaselineGallons",
+            "tripFuelBaselineMiles", "tripSampleEpochMs")) {
+            if (base.has(key)) today.put(key, base.get(key)) else today.remove(key)
+        }
+        if (lastTripCheckpointMs == 0L || now - lastTripCheckpointMs >= 60_000L) {
+            DiagnosticLog.event("FUEL_PARTIAL_ACCOUNTING",
+                "distanceDelta=$dm timeDelta=$dt directGallons=$acceptedFuel derivedGallons=$drivingDelta")
             save()
             lastTripCheckpointMs = now
         }
@@ -659,6 +756,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         lastSampleMs = 0L
         observedCounters.clear()
         resetCandidate = null
+        partialSessionEstablished = false
         candidate = null
         candidateCount = 0
         candidateBaseline = null
@@ -717,6 +815,7 @@ class FuelTracker(context: Context, service: TorqueService) {
 
     @Synchronized private fun sample() {
         val now = SystemClock.elapsedRealtime()
+        if (lastSampleMs != 0L && now - lastSampleMs !in 0L..120_000L) partialSessionEstablished = false
         // Choose once per sample, on the sampler thread. Dashboard visibility alone
         // never transfers ownership; only loss of the background ECU connection does.
         val selection = FuelSourcePolicy.select(
@@ -729,6 +828,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             loggedFuelOwner = selection.owner
         }
         val ts = selection.source ?: run {
+            partialSessionEstablished = false
             rollingMpg.clear()
             finishComparison()
             TripSnapshot.clear()
@@ -804,6 +904,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             recordTrip(distance, time, fuel, derived, wall, now)
         } else {
             noteFuelReject("missing_or_stale_trip_counter", now, "distance=${distance?.value} time=${time?.value}")
+            recordPartialTrip(distance, time, fuel, derived, wall, now)
         }
         if (!flowMetadataChecked) {
             flowMetadataChecked = true
