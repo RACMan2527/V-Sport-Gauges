@@ -154,7 +154,9 @@ class AplAcquisition(private val torque: TorqueService) {
         val due = AplPidInventory.requirements.map { it.id }.filter { id ->
             if (id !in wanted || id !in verified ||
                 (!decision.allowed && id !in CorePidInventory.ids) ||
-                PidSampleCache.regularPolling(session, id, now, TorqueRefresher.SAMPLE_INTERVAL)) false
+                (PidSampleCache.regularPolling(session, id, now, TorqueRefresher.SAMPLE_INTERVAL) &&
+                    samples[id]?.let { it.quality != PidValidator.Quality.SUSPECT &&
+                        (it.ageMs(now) ?: Long.MAX_VALUE) <= it.freshnessLimitMs } == true)) false
             else {
                 val sample = samples[id]
                 val interval = sample?.sourceIntervalMs
@@ -179,7 +181,16 @@ class AplAcquisition(private val torque: TorqueService) {
             optionalAt = now
         }
         if (selected.isEmpty()) { report(now, "cache"); return }
-        selected.removeAll { PidSampleCache.regularPolling(session, it, SystemClock.elapsedRealtime(), TorqueRefresher.SAMPLE_INTERVAL) }
+        // A recently attempted gauge read is not proof of usable telemetry.
+        // Suppress a supplemental read only while a regular producer has fresh data.
+        fun freshRegular(id: String): Boolean {
+            val at = SystemClock.elapsedRealtime()
+            if (!PidSampleCache.regularPolling(session, id, at, TorqueRefresher.SAMPLE_INTERVAL)) return false
+            val sample = PidSampleCache.snapshot(session)[id] ?: return false
+            return sample.quality != PidValidator.Quality.SUSPECT &&
+                (sample.ageMs(at) ?: Long.MAX_VALUE) <= sample.freshnessLimitMs
+        }
+        selected.removeAll { freshRegular(it) }
         if (selected.isEmpty()) { report(now, "cache"); return }
         // Group only already proven PIDs. During baseline/backoff recovery and
         // on first contact with a PID, request each ID by itself.
@@ -188,7 +199,7 @@ class AplAcquisition(private val torque: TorqueService) {
         for (group in groups) {
             if (!current(session) || !ts.isConnectedToECU || operation != currentOperation) break
             val ids = group.filterNot {
-                PidSampleCache.regularPolling(session, it, SystemClock.elapsedRealtime(), TorqueRefresher.SAMPLE_INTERVAL)
+                freshRegular(it)
             }.toTypedArray()
             if (ids.isNotEmpty()) readGroup(ts, session, ids)
             // Do not let a sequence of singleton reads create a worker backlog.

@@ -62,6 +62,9 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
     data class Stats(val buffer: Int, val durationMs: Long?, val count: Int, val failures: Int,
                      val lastSaved: Long?, val hz: Double?, val reason: String,
                      val qualifiedRows: Int, val triggerReady: Boolean, val telemetryReady: Boolean)
+    fun isRunning(generation: Long): Boolean = synchronized(lock) {
+        session == generation && task?.let { !it.isCancelled && !it.isDone } == true
+    }
     fun stats(): Stats = synchronized(lock) {
         Stats(ring.size, if (event != null) (lastTick - triggerMs).coerceAtLeast(0L) else null,
             count, failures, lastSaved, if (ticks > 1 && lastTick > firstTick)

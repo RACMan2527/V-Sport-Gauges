@@ -405,4 +405,16 @@ class AplRegressionTest {
         assertTrue(PidSampleCache.coreSnapshot(generation).lastUsable.isEmpty())
     }
 
+
+    @Test fun guardContinuesSingletonAcquisitionWhenGaugeWorkloadDisappears() {
+        AplPollingGuard.start(0L)
+        try {
+            repeat(30) { AplPollingGuard.observeGauge("foreground", 10L, true, false) }
+            AplPollingGuard.decide(10000L)
+            val noGauge = AplPollingGuard.decide(20000L)
+            assertTrue(noGauge.allowed)
+            assertFalse(noGauge.batch)
+            assertTrue(AplPollingGuard.decide(30000L).allowed)
+        } finally { AplPollingGuard.stop() }
+    }
 }

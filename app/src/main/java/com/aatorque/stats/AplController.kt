@@ -88,7 +88,13 @@ class AplController(private val context: Context, private val torque: TorqueServ
                 else if (engine == EngineState.State.OFF) "engine_off" else "engine_unknown")
             return
         }
-        if (recorder != null) return
+        if (recorder?.isRunning(session) == true) return
+        // A recorder worker can stop itself on an unexpected exception.
+        // Recover within the existing ECU/cache session, never on a display change.
+        if (recorder != null) {
+            stopRecording("recorder_recovery")
+            DiagnosticLog.event("APL_RECORDER_RESTART", "session=$session")
+        }
         writerUsed = true
         val record = AplRecorder(writer, acquire::triggerVerified)
         recorder = record

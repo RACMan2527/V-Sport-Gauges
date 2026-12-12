@@ -49,8 +49,13 @@ object AplPollingGuard {
             observations.clear()
             val old = baseline
             if (current == null) {
-                if (old != null) { level = 2; healthy = 0; nextAllowed = now + WINDOW }
-                else { level = 1; healthy = 0 }
+                // No gauge observations means no foreground workload to compare.
+                // Do not permanently suspend APL simply because AA is absent or
+                // a virtual-only dashboard is visible. Keep conservative singleton reads.
+                baseline = null
+                level = 1
+                healthy = 0
+                // Preserve explicit IPC-error backoff, rather than extending it every window.
             } else if (old == null || old.owners != current.owners || old.period != current.period) {
                 if (old != null || level == 1) {
                     baseline = null
