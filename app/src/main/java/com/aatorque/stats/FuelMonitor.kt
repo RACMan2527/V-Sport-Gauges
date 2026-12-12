@@ -6,6 +6,13 @@ import android.content.Context
 object FuelMonitor {
     private var tracker: FuelTracker? = null
     @Synchronized fun active(): Boolean = tracker != null
+    @Synchronized fun ensureWorkerRunning() {
+        val current = tracker ?: return
+        if (!current.workerRunning()) {
+            DiagnosticLog.event("BACKGROUND_WORKER_RESTART", "op=fuel_monitor reason=worker_terminated")
+            current.start()
+        }
+    }
 
     @Synchronized fun rollingValue(id: String): Double? = tracker?.rollingValue(id)
     @Synchronized fun dailyValue(id: String): Double? = tracker?.dailyValue(id)

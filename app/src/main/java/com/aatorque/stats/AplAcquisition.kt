@@ -73,8 +73,10 @@ class AplAcquisition(private val torque: TorqueService) {
     fun stats() = Stats(mode, recentRate,
         calls, skipped, failures, inventory)
 
+    @Synchronized fun isRunning(session: Long): Boolean = generation == session && task?.let { !it.isDone && !it.isCancelled } == true
+
     @Synchronized fun start(session: Long) {
-        if (generation == session && task != null) return
+        if (isRunning(session)) return
         stop()
         generation = session
         individuallyVerified.clear()

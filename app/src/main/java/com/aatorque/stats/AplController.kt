@@ -83,6 +83,10 @@ class AplController(private val context: Context, private val torque: TorqueServ
         AplStatus.engineStandby = folder && !fullOperation
         val recordingAllowed = folder && fullOperation
         acquire.setOperation(fullOperation, recordingAllowed)
+        if (!acquire.isRunning(session)) {
+            DiagnosticLog.event("BACKGROUND_WORKER_RESTART", "op=core_acquisition session=$session reason=worker_terminated")
+            acquire.start(session)
+        }
         if (!recordingAllowed) {
             stopRecording(if (!enabled) "disabled" else if (!folder) "folder_unavailable"
                 else if (engine == EngineState.State.OFF) "engine_off" else "engine_unknown")

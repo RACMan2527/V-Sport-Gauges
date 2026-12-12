@@ -755,8 +755,10 @@ class FuelTracker(context: Context, service: TorqueService) {
         return api.takeIf { runCatching { it.isConnectedToECU }.getOrDefault(false) }
     }
 
+    @Synchronized fun workerRunning(): Boolean = task?.let { !it.isDone && !it.isCancelled } == true
+
     @Synchronized fun start() {
-        if (task != null) return
+        if (workerRunning()) return
         task = executor.scheduleWithFixedDelay({
             try { sample() }
             catch (e: Exception) {

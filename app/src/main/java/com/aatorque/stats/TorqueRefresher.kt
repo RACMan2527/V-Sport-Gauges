@@ -47,6 +47,9 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 quality.quality != PidValidator.Quality.SUSPECT)
         }
     }
+    internal fun hasTerminatedTimers(): Boolean = pollingEnabled && data.values.any {
+        it.refreshTimer?.let { timer -> timer.isDone || timer.isCancelled } == true
+    }
     val data = HashMap<Int, TorqueData>()
     private val executor = ScheduledThreadPoolExecutor(7)
     private val rpmValidationExecutor = ScheduledThreadPoolExecutor(1)
@@ -138,6 +141,12 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     }
     val cache = mutableMapOf<Int, HashMap<Int, TorqueData>>()
     companion object {
+        internal fun activePhysicalPids(): Set<String> =
+            synchronized(instances) { instances.toList() }
+                .filter { it.pollingEnabled }
+                .flatMap { owner -> owner.data.values.mapNotNull { it.pid } }
+                .filter { VirtualPid.find(it) == null }.toSet()
+
         const val DEFAULT_SAMPLE_INTERVAL = 200L
         const val PREFS_NAME = "pid_polling_settings"
         const val KEY_INTERVAL_MS = "sample_interval_ms"

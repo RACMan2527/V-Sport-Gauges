@@ -23,6 +23,13 @@ class BackgroundPerformancePoller(
 
     fun isActive(): Boolean = active
 
+    fun ensureHealthy() {
+        if (active && refresher?.hasTerminatedTimers() == true) {
+            DiagnosticLog.event("BACKGROUND_WORKER_RESTART", "op=dashboard_one reason=timer_terminated")
+            stop("timer_terminated")
+        }
+    }
+
     fun start(reason: String) {
         if (active || startup != null || !PerformancePollingOwnership.shouldPollDashboardOne()) return
         startup = scope.launch(start = CoroutineStart.LAZY) {

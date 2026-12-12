@@ -32,43 +32,48 @@ class PidAvailabilityWatchdog {
     private var degraded = false
     private var announced = false
     private var lastMissing = emptySet<String>()
+    private var inventory = emptySet<String>()
 
-    fun reset() {
+    fun reset(clearObservations: Boolean = true) {
         connectedAt = -1L; unhealthyAt = -1L; lastAttempt = -1L
-        attempts = 0; degraded = false; announced = false; lastMissing = emptySet()
-        PidAvailability.clear()
+        attempts = 0; degraded = false; announced = false; lastMissing = emptySet(); inventory = emptySet()
+        if (clearObservations) PidAvailability.clear()
     }
 
     fun update(now: Long, connected: Boolean, running: Boolean, off: Boolean,
-               required: Set<String>, sound: (Boolean) -> Unit, recover: (Int, Set<String>) -> Unit) {
+               required: Set<String>, sound: (Boolean) -> Unit, recover: (Int, Set<String>) -> Unit,
+               observedMissing: Set<String>? = null, recoveryAllowed: Boolean = true) {
         if (!connected) { if (connectedAt >= 0L) reset(); return }
+        if (inventory != required) {
+            reset(clearObservations = false)
+            inventory = required
+        }
         if (connectedAt < 0L) {
             connectedAt = now
             DiagnosticLog.event("BACKGROUND_OP_START", "op=pid_watchdog stage=monitoring required=${required.size}")
         }
         if (off) { announced = false; unhealthyAt = -1L; degraded = false; attempts = 0; lastAttempt = -1L; return }
-        val missing = PidAvailability.missing(required, now, System.currentTimeMillis())
-        if (missing.isEmpty() && running) {
+        val missing = observedMissing ?: PidAvailability.missing(required, now, System.currentTimeMillis())
+        if (missing.isEmpty()) {
             if (degraded) DiagnosticLog.event("PID_AVAILABILITY_RECOVERED",
                 "durationMs=${now - unhealthyAt} attempts=$attempts")
             if (!announced) DiagnosticLog.event("BACKGROUND_OP_START", "op=pid_watchdog stage=first_healthy required=${required.size}")
-            if (!announced || degraded) sound(true)
+            if (running && (!announced || degraded)) sound(true)
             announced = true; degraded = false; unhealthyAt = -1L; attempts = 0
             lastMissing = emptySet()
             return
         }
-        if (missing.isEmpty()) return
         if (unhealthyAt < 0L) unhealthyAt = now
         if (now - connectedAt < 30_000L || now - unhealthyAt < 30_000L) return
         if (!degraded) {
             degraded = true
             DiagnosticLog.event("PID_AVAILABILITY_DEGRADED", "missing=${missing.joinToString(";")} durationMs=${now - unhealthyAt}")
-            sound(false)
+            if (recoveryAllowed) sound(false)
         } else if (lastMissing != missing) {
             DiagnosticLog.event("PID_AVAILABILITY_CHANGED", "missing=${missing.joinToString(";")}")
         }
         lastMissing = missing
-        if (attempts < 3 && (lastAttempt < 0L || now - lastAttempt >= 120_000L)) {
+        if (recoveryAllowed && attempts < 3 && (lastAttempt < 0L || now - lastAttempt >= 120_000L)) {
             lastAttempt = now
             attempts++
             recover(attempts, missing)

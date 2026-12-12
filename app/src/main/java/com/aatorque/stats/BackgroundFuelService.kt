@@ -33,6 +33,9 @@ class BackgroundFuelService : Service() {
     private val recoveryBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var recoveryGeneration = 0L
     private var requiredGaugePids = emptySet<String>()
+    private var serviceStartLogged = false
+    private val serviceRunId = java.util.UUID.randomUUID().toString()
+    private val lifecyclePrefs by lazy { getSharedPreferences("background_service_lifecycle", MODE_PRIVATE) }
     private fun recoverPids(attempt: Int, missing: Set<String>) {
         if (!recoveryBusy.compareAndSet(false, true)) return
         val generation = recoveryGeneration
@@ -106,30 +109,40 @@ class BackgroundFuelService : Service() {
                 "old=${loggedOperatingState ?: "START"} new=$state engine=$engine connected=$connected coreReady=$coreReady")
             loggedOperatingState = state
         }
-        if (previous == BackgroundOperatingStateController.State.FULL && !full) {
+        if (previous != state) {
             recoveryGeneration++
-            watchdog.reset()
+            watchdog.reset(clearObservations = false)
             requiredGaugePids = emptySet()
         }
         apl.update(connected, full, engine)
         reconcileDashboardOne()
-        if (performance.isActive()) requiredGaugePids = performance.requiredPids()
-        // Restricted operation expects partial data. Do not diagnose or force-refresh
-        // unavailable performance PIDs before full operation has been established.
-        if (full && fuelOpened && requiredGaugePids.isNotEmpty()) {
-            val required = requiredGaugePids + setOf("0c,0", "2f,0", "ff1204,0", "ff1266,0", "ff1271,0")
-            watchdog.update(now, connected, engine == EngineState.State.RUNNING,
-                engine == EngineState.State.OFF, required, { healthy ->
-                    if (projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED &&
+        if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
+        val gaugePids = if (full) TorqueRefresher.activePhysicalPids() else emptySet()
+        val required = if (!connected) emptySet() else CorePidInventory.ids + gaugePids +
+            (if (full && fuelOpened) setOf("2f,0", "ff1204,0", "ff1266,0", "ff1271,0") else emptySet())
+        if (required != requiredGaugePids) {
+            recoveryGeneration++
+            requiredGaugePids = required
+            DiagnosticLog.event("PID_WATCHDOG_INVENTORY", "state=$state required=${required.sorted().joinToString(";")}")
+        }
+        if (connected) {
+            val coreMissing = missing.toSet()
+            val otherMissing = PidAvailability.missing(required - CorePidInventory.ids, now, wall)
+            watchdog.update(now, true, full && engine == EngineState.State.RUNNING,
+                false, required, { healthy ->
+                    if (full && projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED &&
                         !PerformancePollingOwnership.isForeground())
                         BackgroundSounds.play(this@BackgroundFuelService, healthy, false)
-                }, ::recoverPids)
+                }, { attempt, absent ->
+                    if (full && engine == EngineState.State.RUNNING) recoverPids(attempt, absent)
+                }, observedMissing = coreMissing + otherMissing, recoveryAllowed = full && engine == EngineState.State.RUNNING)
         }
     }
     // Dashboard performance is independent of fuel-file access and of AA visibility.
     private fun reconcileDashboardOne() {
         val full = operating.state == BackgroundOperatingStateController.State.FULL
         if (full && PerformancePollingOwnership.shouldPollDashboardOne()) {
+            performance.ensureHealthy()
             performance.start("full_operation_background_owner")
         } else {
             performance.stop(if (!full) "restricted_or_disconnected" else "foreground_dashboard_one")
@@ -203,7 +216,8 @@ class BackgroundFuelService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(open).setOngoing(true).build()
         startForeground(39010, notification)
-        DiagnosticLog.event("BACKGROUND_MONITOR_START")
+        DiagnosticLog.event("BACKGROUND_MONITOR_START", "runId=$serviceRunId previousUnclosed=${lifecyclePrefs.getBoolean("running", false)} previousRunId=${lifecyclePrefs.getString("run_id", null)}")
+        lifecyclePrefs.edit().putBoolean("running", true).putString("run_id", serviceRunId).commit()
         try {
             attemptedAt = SystemClock.elapsedRealtime()
             torque.startTorque(this)
@@ -215,6 +229,10 @@ class BackgroundFuelService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!serviceStartLogged) {
+            serviceStartLogged = true
+            DiagnosticLog.event("BACKGROUND_SERVICE_ENTRY", "runId=$serviceRunId reason=${if (intent == null) "system_sticky_restart" else "explicit_start"}")
+        }
         handler.removeCallbacks(check)
         handler.post(check)
         return START_STICKY
@@ -236,7 +254,8 @@ class BackgroundFuelService : Service() {
         performanceScope.cancel()
         if (fuelOpened) FuelMonitor.backgroundClosed()
         torque.onDestroy(this)
-        DiagnosticLog.event("BACKGROUND_MONITOR_STOP")
+        lifecyclePrefs.edit().putBoolean("running", false).commit()
+        DiagnosticLog.event("BACKGROUND_MONITOR_STOP", "runId=$serviceRunId")
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
