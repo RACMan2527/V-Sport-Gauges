@@ -17,36 +17,41 @@ object FuelMonitor {
 
     @Synchronized fun dashboardOpen(context: Context, source: TorqueService): FuelTracker {
         dashboardSource = source
-        return ensure(context, source)
+        return ensure(context)
     }
 
     @Synchronized fun dashboardClosed() {
         dashboardSource = null
-        backgroundSource?.let { tracker?.useTorqueService(it) } ?: run {
-            tracker?.close()
-            tracker = null
-        }
+        updateSourcesOrClose()
     }
 
     @Synchronized fun backgroundOpen(context: Context, source: TorqueService) {
         backgroundSource = source
-        ensure(context, dashboardSource ?: source)
+        ensure(context)
     }
 
     @Synchronized fun backgroundClosed() {
         backgroundSource = null
-        dashboardSource?.let { tracker?.useTorqueService(it) } ?: run {
+        updateSourcesOrClose()
+    }
+
+    private fun updateSourcesOrClose() {
+        if (backgroundSource != null || dashboardSource != null) {
+            tracker?.setTorqueSources(backgroundSource, dashboardSource)
+        } else {
             tracker?.close()
             tracker = null
         }
     }
 
-    private fun ensure(context: Context, source: TorqueService): FuelTracker {
-        val active = tracker ?: FuelTracker(context.applicationContext, source).also {
+    private fun ensure(context: Context): FuelTracker {
+        val active = tracker ?: FuelTracker(context.applicationContext,
+            checkNotNull(backgroundSource ?: dashboardSource)).also {
             tracker = it
+            it.setTorqueSources(backgroundSource, dashboardSource)
             it.start()
         }
-        active.useTorqueService(source)
+        active.setTorqueSources(backgroundSource, dashboardSource)
         return active
     }
 }

@@ -23,7 +23,7 @@ import java.time.ZoneId
  * 012F fuel level is used solely for refill detection; no 010D or 015E.
  * Cached Torque trip values are read without requesting extra ECU polls.
  */
-class FuelTracker(context: Context, private var service: TorqueService) {
+class FuelTracker(context: Context, service: TorqueService) {
     data class Summary(val id: Long, val miles: Double, val gallons: Double?,
                        val seconds: Long, val mpg: Double?)
     private val app = context.applicationContext
@@ -610,7 +610,24 @@ class FuelTracker(context: Context, private var service: TorqueService) {
         }
     }
 
-    @Synchronized fun useTorqueService(source: TorqueService) { service = source }
+    private var backgroundTorque: TorqueService? = null
+    private var dashboardTorque: TorqueService? = service
+    private var loggedFuelOwner: FuelSourcePolicy.Owner? = null
+
+    @Synchronized fun setTorqueSources(background: TorqueService?, dashboard: TorqueService?) {
+        backgroundTorque = background
+        dashboardTorque = dashboard
+    }
+
+    // Retained for callers using a standalone tracker.
+    @Synchronized fun useTorqueService(source: TorqueService) {
+        setTorqueSources(null, source)
+    }
+
+    private fun connectedApi(source: TorqueService?): ITorqueService? {
+        val api = source?.torqueService ?: return null
+        return api.takeIf { runCatching { it.isConnectedToECU }.getOrDefault(false) }
+    }
 
     @Synchronized fun start() {
         if (task != null) return
@@ -700,14 +717,18 @@ class FuelTracker(context: Context, private var service: TorqueService) {
 
     @Synchronized private fun sample() {
         val now = SystemClock.elapsedRealtime()
-        val ts = service.torqueService ?: run {
-            rollingMpg.clear()
-            finishComparison()
-            TripSnapshot.clear()
-            lastSampleMs = 0L
-            return
+        // Choose once per sample, on the sampler thread. Dashboard visibility alone
+        // never transfers ownership; only loss of the background ECU connection does.
+        val selection = FuelSourcePolicy.select(
+            { connectedApi(backgroundTorque) },
+            { connectedApi(dashboardTorque) }
+        )
+        if (loggedFuelOwner != selection.owner) {
+            DiagnosticLog.event("FUEL_ACQUISITION_OWNER",
+                "old=${loggedFuelOwner ?: "START"} new=${selection.owner}")
+            loggedFuelOwner = selection.owner
         }
-        if (!ts.isConnectedToECU) {
+        val ts = selection.source ?: run {
             rollingMpg.clear()
             finishComparison()
             TripSnapshot.clear()

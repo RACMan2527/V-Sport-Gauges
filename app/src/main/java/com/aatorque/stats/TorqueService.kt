@@ -18,7 +18,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
     companion object {
         const val ACTION_SIMULATION_SETTING_CHANGED = "com.aatorque.stats.SIMULATION_SETTING_CHANGED"
     }
-    var torqueService: ITorqueService? = null
+    @Volatile var torqueService: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     val conLock = ReentrantLock()
     var hasBound = false
