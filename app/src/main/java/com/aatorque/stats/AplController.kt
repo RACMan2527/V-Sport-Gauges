@@ -58,7 +58,7 @@ class AplController(private val context: Context, private val torque: TorqueServ
 
     private var lastEngineState: EngineState.State? = null
 
-    fun update(connected: Boolean) {
+    fun update(connected: Boolean, fullOperation: Boolean, engine: EngineState.State) {
         if (!connected) {
             AplStatus.engineStandby = false
             lastEngineState = null
@@ -68,7 +68,7 @@ class AplController(private val context: Context, private val torque: TorqueServ
         val session = generation ?: PidSampleCache.beginSession().also {
             generation = it
             acquisition = AplAcquisition(torque).also { acquire ->
-                acquire.setRecordingEnabled(false)
+                acquire.setOperation(fullOperation, false)
                 acquire.start(it)
             }
             DiagnosticLog.event("CORE_SESSION_START", "session=$it")
@@ -76,14 +76,13 @@ class AplController(private val context: Context, private val torque: TorqueServ
         val acquire = acquisition ?: return
         val enabled = AplStatus.enabled(context)
         val folder = enabled && PublicDocuments.hasFolderAccess(context)
-        val engine = EngineState.state()
         if (lastEngineState != engine) {
             DiagnosticLog.event("APL_ENGINE_STATE", "old=$lastEngineState new=$engine")
             lastEngineState = engine
         }
-        AplStatus.engineStandby = folder && engine != EngineState.State.RUNNING
-        val recordingAllowed = folder && engine == EngineState.State.RUNNING
-        acquire.setRecordingEnabled(recordingAllowed)
+        AplStatus.engineStandby = folder && !fullOperation
+        val recordingAllowed = folder && fullOperation
+        acquire.setOperation(fullOperation, recordingAllowed)
         if (!recordingAllowed) {
             stopRecording(if (!enabled) "disabled" else if (!folder) "folder_unavailable"
                 else if (engine == EngineState.State.OFF) "engine_off" else "engine_unknown")

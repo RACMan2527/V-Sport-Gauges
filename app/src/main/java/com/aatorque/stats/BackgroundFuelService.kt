@@ -24,6 +24,8 @@ class BackgroundFuelService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastState: String? = null
     private val watchdog = PidAvailabilityWatchdog()
+    private val operating = BackgroundOperatingStateController()
+    private var loggedOperatingState: BackgroundOperatingStateController.State? = null
     private val projection by lazy { androidx.car.app.connection.CarConnection(this).type }
     private val displayController by lazy { AndroidAutoDisplayController(this, handler, projection) }
     private val recoveryWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -72,6 +74,48 @@ class BackgroundFuelService : Service() {
         fuelOpened = true
         PerformancePollingOwnership.registerBackgroundStop { performance.stop("foreground_dashboard_one") }
     }
+    /** One lifecycle decision for background fuel, readiness, Dashboard 1 and APL.
+     * FuelMonitor retains its existing storage/activation prerequisites and ECU read guard. */
+    private fun applyOperatingState(connected: Boolean, now: Long) {
+        activateFuelIfReady(now)
+        val engine = EngineState.state(now)
+        val previous = operating.state
+        val state = operating.update(connected, engine)
+        val full = state == BackgroundOperatingStateController.State.FULL
+        if (state != loggedOperatingState) {
+            DiagnosticLog.event("BACKGROUND_OPERATING_STATE",
+                "old=${loggedOperatingState ?: "START"} new=$state engine=$engine connected=$connected")
+            loggedOperatingState = state
+        }
+        if (previous == BackgroundOperatingStateController.State.FULL && !full) {
+            recoveryGeneration++
+            watchdog.reset()
+            requiredGaugePids = emptySet()
+        }
+        apl.update(connected, full, engine)
+        if (fuelOpened && full && PerformancePollingOwnership.shouldPollDashboardOne()) {
+            performance.start("full_operation_background_owner")
+        } else {
+            performance.stop(when {
+                !fuelOpened -> "fuel_not_open"
+                !connected -> "ecu_not_connected"
+                !full -> "restricted_operation"
+                else -> "foreground_dashboard_one"
+            })
+        }
+        if (performance.isActive()) requiredGaugePids = performance.requiredPids()
+        // Restricted operation expects partial data. Do not diagnose or force-refresh
+        // unavailable performance PIDs before full operation has been established.
+        if (full && fuelOpened && requiredGaugePids.isNotEmpty()) {
+            val required = requiredGaugePids + setOf("0c,0", "2f,0", "ff1204,0", "ff1266,0", "ff1271,0")
+            watchdog.update(now, connected, engine == EngineState.State.RUNNING,
+                engine == EngineState.State.OFF, required, { healthy ->
+                    if (projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED &&
+                        !PerformancePollingOwnership.isForeground())
+                        BackgroundSounds.play(this@BackgroundFuelService, healthy, false)
+                }, ::recoverPids)
+        }
+    }
     private val check = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
@@ -86,7 +130,6 @@ class BackgroundFuelService : Service() {
                 watchdog.reset()
                 requiredGaugePids = emptySet()
             }
-            activateFuelIfReady(now)
             monitorEngine(state == "ECU_CONNECTED", now)
             InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
             val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
@@ -94,20 +137,7 @@ class BackgroundFuelService : Service() {
                 DiagnosticLog.event("ENGINE_STATE", engineDiagnostic)
                 lastEngineDiagnostic = engineDiagnostic
             }
-            apl.update(state == "ECU_CONNECTED")
-            if (fuelOpened && state == "ECU_CONNECTED" && PerformancePollingOwnership.shouldPollDashboardOne()) performance.start("ecu_connected_background_owner")
-            else performance.stop(if (!fuelOpened) "fuel_not_open" else if (state != "ECU_CONNECTED") "ecu_not_connected" else "foreground_dashboard_one")
-            if (performance.isActive()) requiredGaugePids = performance.requiredPids()
-            if (fuelOpened && requiredGaugePids.isNotEmpty()) {
-                val engine = EngineState.state(now)
-                val required = requiredGaugePids + setOf("0c,0", "2f,0", "ff1204,0", "ff1266,0", "ff1271,0")
-                watchdog.update(now, state == "ECU_CONNECTED", engine == EngineState.State.RUNNING,
-                    engine == EngineState.State.OFF, required, { healthy ->
-                        if (projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED &&
-                            !PerformancePollingOwnership.isForeground())
-                            BackgroundSounds.play(this@BackgroundFuelService, healthy, false)
-                    }, ::recoverPids)
-            }
+            applyOperatingState(state == "ECU_CONNECTED", now)
             BatteryStats.sample(this@BackgroundFuelService, monitoring = true,
                 ecuDisconnected = state != "ECU_CONNECTED")
             if (state != lastState) {
@@ -150,7 +180,6 @@ class BackgroundFuelService : Service() {
         try {
             attemptedAt = SystemClock.elapsedRealtime()
             torque.startTorque(this)
-            activateFuelIfReady(SystemClock.elapsedRealtime())
             handler.post(check)
             handler.postDelayed(batteryReport, 3_600_000L)
         } catch (e: Exception) {

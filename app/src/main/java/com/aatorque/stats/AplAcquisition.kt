@@ -30,9 +30,14 @@ class AplAcquisition(private val torque: TorqueService) {
         Thread(task, "V-Sport-APL-acquisition").apply { isDaemon = true }
     }
     @Volatile private var generation: Long? = null
-    // Core sampling survives recording transitions; default preserves existing callers.
-    @Volatile private var recordingEnabled = true
-    fun setRecordingEnabled(enabled: Boolean) { recordingEnabled = enabled }
+    // Restricted readiness is independent of optional APL and its polling guard.
+    private enum class Operation { RESTRICTED, CORE, RECORDING }
+    @Volatile private var operation = Operation.RESTRICTED
+    private var lastOperation: Operation? = null
+    private var verifiedWanted = emptySet<String>()
+    fun setOperation(full: Boolean, recording: Boolean) {
+        operation = if (!full) Operation.RESTRICTED else if (recording) Operation.RECORDING else Operation.CORE
+    }
     private var task: ScheduledFuture<*>? = null
     @Volatile private var metadataGeneration: Long? = null
     @Volatile private var verified = emptySet<String>()
@@ -72,6 +77,8 @@ class AplAcquisition(private val torque: TorqueService) {
         stop()
         generation = session
         individuallyVerified.clear()
+        lastOperation = null
+        verifiedWanted = emptySet()
         batchQuarantined = false
         lastRejectedAt.clear()
         AplPollingGuard.start(SystemClock.elapsedRealtime())
@@ -99,11 +106,12 @@ class AplAcquisition(private val torque: TorqueService) {
     private fun current(session: Long): Boolean =
         generation == session && PidSampleCache.generation() == session
 
-    private fun verify(ts: ITorqueService, session: Long) {
+    private fun verify(ts: ITorqueService, session: Long, required: Set<String>, restricted: Boolean) {
         val ids = ts.listAllPIDs()
-        val wanted = AplPidInventory.requirements.map { it.id }.filter { it in ids }.toTypedArray()
+        val wanted = AplPidInventory.requirements.map { it.id }.filter { it in ids && it in required }.toTypedArray()
         val info = ts.getPIDInformation(wanted)
-        val statuses = AplPidInventory.verify(wanted.toList(), info.toList())
+        val keys = AplPidInventory.requirements.filter { it.id in required }.map { it.key }.toSet()
+        val statuses = AplPidInventory.verify(wanted.toList(), info.toList()).filterKeys { it in keys }
         if (!current(session)) return
         verified = AplPidInventory.requirements.filter {
             statuses[it.key] == "metadata_present"
@@ -111,7 +119,8 @@ class AplAcquisition(private val torque: TorqueService) {
         inventory = statuses
         lastVerifyAt = SystemClock.elapsedRealtime()
         metadataGeneration = session
-        DiagnosticLog.event("APL_PID_INVENTORY", statuses.entries.joinToString(" ") { it.key + "=" + it.value })
+        verifiedWanted = required
+        DiagnosticLog.event(if (restricted) "CORE_READINESS_INVENTORY" else "APL_PID_INVENTORY", statuses.entries.joinToString(" ") { it.key + "=" + it.value })
     }
 
     private fun cycle(session: Long) {
@@ -120,12 +129,25 @@ class AplAcquisition(private val torque: TorqueService) {
         if (!ts.isConnectedToECU) return
         val now = SystemClock.elapsedRealtime()
         updateRate(now)
-        val decision = AplPollingGuard.decide(now)
+        val currentOperation = operation
+        val restricted = currentOperation == Operation.RESTRICTED
+        val recordingEnabled = currentOperation == Operation.RECORDING
+        if (currentOperation != lastOperation) {
+            if (restricted) AplPollingGuard.stop()
+            else if (lastOperation == null || lastOperation == Operation.RESTRICTED) AplPollingGuard.start(now)
+            lastOperation = currentOperation
+        }
+        val decision = if (restricted) AplPollingGuard.Decision(true, false, "restricted") else AplPollingGuard.decide(now)
         mode = decision.reason
-        val wanted = if (recordingEnabled) AplPidInventory.ids else CorePidInventory.ids
+        val wanted = when (currentOperation) {
+            Operation.RESTRICTED -> setOf(CorePidInventory.RPM, CorePidInventory.OBD_SPEED)
+            Operation.CORE -> CorePidInventory.ids
+            Operation.RECORDING -> AplPidInventory.ids
+        }
         if (!decision.allowed) skipped++
-        if (metadataGeneration != session || (!verified.containsAll(wanted) && now - lastVerifyAt >= 10_000L)) {
-            verify(ts, session)
+        if (metadataGeneration != session || verifiedWanted != wanted ||
+            (!verified.containsAll(wanted) && now - lastVerifyAt >= 10_000L)) {
+            verify(ts, session, wanted, restricted)
             return
         }
         val samples = PidSampleCache.snapshot(session)
@@ -136,7 +158,7 @@ class AplAcquisition(private val torque: TorqueService) {
             else {
                 val sample = samples[id]
                 val interval = sample?.sourceIntervalMs
-                val cadence = if (id in AplPidInventory.triggerIds) (interval?.div(3) ?: 100L).coerceIn(100L, 250L)
+                val cadence = if (restricted) 2000L else if (id in AplPidInventory.triggerIds) (interval?.div(3) ?: 100L).coerceIn(100L, 250L)
                     else (interval?.div(2) ?: 500L).coerceIn(200L, 1000L)
                 val age = sample?.ageMs(now)
                 val needs = sample == null || sample.quality == PidValidator.Quality.SUSPECT ||
@@ -164,7 +186,7 @@ class AplAcquisition(private val torque: TorqueService) {
         val groups = AplReadPolicy.groups(selected, allowBatch, individuallyVerified)
         val cycleStarted = SystemClock.elapsedRealtime()
         for (group in groups) {
-            if (!current(session) || !ts.isConnectedToECU) break
+            if (!current(session) || !ts.isConnectedToECU || operation != currentOperation) break
             val ids = group.filterNot {
                 PidSampleCache.regularPolling(session, it, SystemClock.elapsedRealtime(), TorqueRefresher.SAMPLE_INTERVAL)
             }.toTypedArray()
@@ -183,7 +205,7 @@ class AplAcquisition(private val torque: TorqueService) {
         val key = reason + ":" + if (ids.size == 1) ids[0] else "batch"
         if (now - (lastRejectedAt[key] ?: -60_000L) < 10_000L) return
         lastRejectedAt[key] = now
-        DiagnosticLog.event("APL_PID_RESPONSE_REJECTED",
+        DiagnosticLog.event(if (operation == Operation.RESTRICTED) "CORE_PID_READINESS_WAIT" else "APL_PID_RESPONSE_REJECTED",
             "reason=$reason mode=${if (ids.size > 1) "batch" else "single"}" +
                 " ids=${ids.joinToString(";")} raw=${values?.joinToString(";")}" +
                 " before=${before?.joinToString(";")} after=${after?.joinToString(";")}")
