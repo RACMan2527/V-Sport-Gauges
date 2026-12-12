@@ -81,12 +81,12 @@ class AplAcquisition(private val torque: TorqueService) {
         verifiedWanted = emptySet()
         batchQuarantined = false
         lastRejectedAt.clear()
-        AplPollingGuard.start(SystemClock.elapsedRealtime())
+        if (operation != Operation.RESTRICTED) AplPollingGuard.start(SystemClock.elapsedRealtime())
         task = worker.scheduleWithFixedDelay({
             try { cycle(session) }
             catch (e: Exception) {
                 failures++
-                AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
+                if (operation != Operation.RESTRICTED) AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
             }
         }, 0L, 100L, TimeUnit.MILLISECONDS)
     }
@@ -140,7 +140,7 @@ class AplAcquisition(private val torque: TorqueService) {
         val decision = if (restricted) AplPollingGuard.Decision(true, false, "restricted") else AplPollingGuard.decide(now)
         mode = decision.reason
         val wanted = when (currentOperation) {
-            Operation.RESTRICTED -> setOf(CorePidInventory.RPM, CorePidInventory.OBD_SPEED)
+            Operation.RESTRICTED -> CorePidInventory.ids
             Operation.CORE -> CorePidInventory.ids
             Operation.RECORDING -> AplPidInventory.ids
         }

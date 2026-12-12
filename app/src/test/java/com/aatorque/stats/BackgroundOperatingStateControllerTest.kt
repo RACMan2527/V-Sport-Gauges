@@ -1,40 +1,55 @@
 package com.aatorque.stats
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackgroundOperatingStateControllerTest {
     private val disconnected = BackgroundOperatingStateController.State.DISCONNECTED
     private val restricted = BackgroundOperatingStateController.State.RESTRICTED
     private val full = BackgroundOperatingStateController.State.FULL
+    private val running = EngineState.State.RUNNING
+    private val unknown = EngineState.State.UNKNOWN
+    private val off = EngineState.State.OFF
 
-    @Test fun ecuConnectionWithoutRunningEvidenceRemainsRestricted() {
-        val controller = BackgroundOperatingStateController()
-        assertEquals(disconnected, controller.update(false, EngineState.State.RUNNING))
-        assertEquals(restricted, controller.update(true, EngineState.State.UNKNOWN))
-        assertEquals(restricted, controller.update(true, EngineState.State.OFF))
+    @Test fun connectionAndRpmAloneAreNotEnough() {
+        val c = BackgroundOperatingStateController()
+        assertEquals(disconnected, c.update(false, running, true))
+        assertEquals(restricted, c.update(true, unknown, true))
+        assertEquals(restricted, c.update(true, running, false))
+        assertEquals(full, c.update(true, running, true))
     }
 
-    @Test fun validatedRunningEnablesFullOperationAndStaleRpmDoesNotEndIt() {
-        val controller = BackgroundOperatingStateController()
-        assertEquals(restricted, controller.update(true, EngineState.State.UNKNOWN))
-        assertEquals(full, controller.update(true, EngineState.State.RUNNING))
-        repeat(3) { assertEquals(full, controller.update(true, EngineState.State.UNKNOWN)) }
-        assertEquals(full, controller.update(true, EngineState.State.RUNNING))
+    @Test fun accCannotEnableFullOperation() {
+        val c = BackgroundOperatingStateController()
+        assertEquals(restricted, c.update(true, off, true))
     }
 
-    @Test fun confirmedOffReturnsToRestrictedAndRequiresNewRunningEvidence() {
-        val controller = BackgroundOperatingStateController()
-        controller.update(true, EngineState.State.RUNNING)
-        assertEquals(restricted, controller.update(true, EngineState.State.OFF))
-        assertEquals(restricted, controller.update(true, EngineState.State.UNKNOWN))
-        assertEquals(full, controller.update(true, EngineState.State.RUNNING))
+    @Test fun transientLossDoesNotStopEstablishedOperation() {
+        val c = BackgroundOperatingStateController()
+        c.update(true, running, true)
+        assertEquals(full, c.update(true, running, false))
+        assertEquals(full, c.update(true, unknown, false))
     }
 
-    @Test fun disconnectClearsFullEligibility() {
-        val controller = BackgroundOperatingStateController()
-        controller.update(true, EngineState.State.RUNNING)
-        assertEquals(disconnected, controller.update(false, EngineState.State.RUNNING))
-        assertEquals(restricted, controller.update(true, EngineState.State.UNKNOWN))
+    @Test fun confirmedOffAndDisconnectRequireNewReadiness() {
+        val c = BackgroundOperatingStateController()
+        c.update(true, running, true)
+        assertEquals(restricted, c.update(true, off, true))
+        assertEquals(restricted, c.update(true, running, false))
+        assertEquals(full, c.update(true, running, true))
+        assertEquals(disconnected, c.update(false, running, true))
+        assertEquals(restricted, c.update(true, running, false))
+    }
+
+    @Test fun sourceTimestampMustBeCurrentAndWithinSession() {
+        val start = 1797000000000L
+        val wall = start + 10000L
+        assertTrue(BackgroundCoreReadiness.current(wall - 1000L, start, wall))
+        assertFalse(BackgroundCoreReadiness.current(wall - 2001L, start, wall))
+        assertFalse(BackgroundCoreReadiness.current(start - 1L, start, start))
+        assertFalse(BackgroundCoreReadiness.current(wall + 1L, start, wall))
+        assertFalse(BackgroundCoreReadiness.current(0L, start, wall))
     }
 }

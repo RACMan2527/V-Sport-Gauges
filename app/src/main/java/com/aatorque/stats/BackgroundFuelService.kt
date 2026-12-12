@@ -26,6 +26,7 @@ class BackgroundFuelService : Service() {
     private val watchdog = PidAvailabilityWatchdog()
     private val operating = BackgroundOperatingStateController()
     private var loggedOperatingState: BackgroundOperatingStateController.State? = null
+    private var loggedReadiness: String? = null
     private val projection by lazy { androidx.car.app.connection.CarConnection(this).type }
     private val displayController by lazy { AndroidAutoDisplayController(this, handler, projection) }
     private val recoveryWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -80,11 +81,28 @@ class BackgroundFuelService : Service() {
         activateFuelIfReady(now)
         val engine = EngineState.state(now)
         val previous = operating.state
-        val state = operating.update(connected, engine)
+        val generation = PidSampleCache.generation()
+        val samples = generation?.let { PidSampleCache.coreSnapshot(it).latest }.orEmpty()
+        val wall = System.currentTimeMillis()
+        val connectionEpoch = EngineState.connectionStartedAt()
+        val missing = CorePidInventory.ids.filterNot { id ->
+            val sample = samples[id]
+            sample != null && sample.quality != PidValidator.Quality.SUSPECT &&
+                BackgroundCoreReadiness.current(sample.sourceToken, connectionEpoch, wall) &&
+                AplReadPolicy.plausible(id, sample.value, sample.sourceToken)
+        }
+        val coreReady = missing.isEmpty()
+        val state = operating.update(connected, engine, coreReady)
+        val readiness = if (!connected || state == BackgroundOperatingStateController.State.FULL) null
+            else "engine=$engine missing=${missing.joinToString(";")}"
+        if (readiness != loggedReadiness) {
+            if (readiness != null) DiagnosticLog.event("BACKGROUND_READINESS_WAIT", readiness)
+            loggedReadiness = readiness
+        }
         val full = state == BackgroundOperatingStateController.State.FULL
         if (state != loggedOperatingState) {
             DiagnosticLog.event("BACKGROUND_OPERATING_STATE",
-                "old=${loggedOperatingState ?: "START"} new=$state engine=$engine connected=$connected")
+                "old=${loggedOperatingState ?: "START"} new=$state engine=$engine connected=$connected coreReady=$coreReady")
             loggedOperatingState = state
         }
         if (previous == BackgroundOperatingStateController.State.FULL && !full) {
