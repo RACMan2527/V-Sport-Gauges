@@ -24,6 +24,7 @@ object EngineState {
         if (connected == value) return
         connected = value
         connectionWall = if (value) System.currentTimeMillis() else 0L
+        AcquisitionDiagnostics.monitor.connection(value, android.os.SystemClock.elapsedRealtime(), connectionWall)
         if (value) { confirmedStopped = false; inferredStopped = false }
         previouslyRunning = false
         zeroCount = 0

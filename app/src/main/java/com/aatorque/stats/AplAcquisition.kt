@@ -260,7 +260,8 @@ class AplAcquisition(private val torque: TorqueService) {
             // Require a stable timestamp on both sides for every PID, not just
             // the trigger PIDs. A newly arriving value can be read next cycle.
             val before = ts.getPIDUpdateTime(ids)
-            val values = ts.getPIDValuesAsDouble(ids)
+            val diagnosticOwner = if (operation == Operation.RESTRICTED) "core" else "apl"
+            val values = AcquisitionDiagnostics.read(ts, ids, diagnosticOwner)
             val tokens = ts.getPIDUpdateTime(ids)
             if (!current(session) || !ts.isConnectedToECU) return
             if (values.size != ids.size || tokens.size != ids.size || before.size != ids.size) {
@@ -302,6 +303,7 @@ class AplAcquisition(private val torque: TorqueService) {
                 if (pid == AplPidInventory.RPM) EngineState.observe(value, token,
                     SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 PidSampleCache.publish(session, pid, value, token, PidValidator.Quality.VALID)
+                AcquisitionDiagnostics.fresh(pid, token, true, diagnosticOwner)
                 val phase = operation
                 if (loggedUsableOperation != phase && BackgroundCoreReadiness.current(token,
                     EngineState.connectionStartedAt(), System.currentTimeMillis())) {

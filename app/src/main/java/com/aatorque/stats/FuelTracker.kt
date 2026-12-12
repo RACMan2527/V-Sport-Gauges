@@ -842,7 +842,7 @@ class FuelTracker(context: Context, service: TorqueService) {
     }
 
     private fun read(ts: ITorqueService, pid: String): Double? = try {
-        val v = ts.getPIDValuesAsDouble(arrayOf(pid)).firstOrNull()
+        val v = AcquisitionDiagnostics.read(ts, arrayOf(pid), "fuel").firstOrNull()
         v?.takeIf { it.isFinite() && it >= 0.0 }
     } catch (_: Exception) { null }
 
@@ -886,7 +886,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             }
         }
         val ids = TripSnapshot.ids
-        val values = try { ts.getPIDValuesAsDouble(ids) } catch (_: Exception) { DoubleArray(0) }
+        val values = try { AcquisitionDiagnostics.read(ts, ids, "fuel") } catch (_: Exception) { DoubleArray(0) }
         val tokens = try { ts.getPIDUpdateTime(ids) } catch (_: Exception) { LongArray(0) }
         val readings = ids.mapIndexed { i, pid ->
             pid to readTripCounter(pid, values.getOrNull(i), tokens.getOrNull(i) ?: 0L,
@@ -1000,6 +1000,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         val rpm = read(ts, "0c,0")?.takeIf { it <= 7000.0 }
         if (rpm != null) {
             val rpmQuality = PidValidator.inspect(ts, "0c,0", rpm, 0.0, 7000.0, "fuel_rpm")
+            AcquisitionDiagnostics.fresh("0c,0", rpmQuality.updateTime, rpmQuality.quality != PidValidator.Quality.SUSPECT, "fuel")
             if (rpmQuality.quality != PidValidator.Quality.SUSPECT)
                 EngineState.observe(rpm, rpmQuality.updateTime, SystemClock.elapsedRealtime(), System.currentTimeMillis())
             PidSampleCache.publish(aplGeneration, AplPidInventory.RPM, rpm, rpmQuality.updateTime, rpmQuality.quality,
@@ -1031,6 +1032,7 @@ class FuelTracker(context: Context, service: TorqueService) {
 
         // Fuel readings must represent distinct ECU updates, not cached API returns.
         val fuelQuality = PidValidator.inspect(ts, "2f,0", level, 0.0, 100.0, "fuel")
+        AcquisitionDiagnostics.fresh("2f,0", fuelQuality.updateTime, fuelQuality.quality != PidValidator.Quality.SUSPECT, "fuel")
         if (fuelQuality.updateTime <= 0L && !warnedNoFuelTimestamp) {
             warnedNoFuelTimestamp = true
             DiagnosticLog.event("FUEL_TIMESTAMP_UNAVAILABLE",

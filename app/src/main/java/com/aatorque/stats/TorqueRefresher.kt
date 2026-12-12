@@ -25,7 +25,6 @@ enum class ConnectStatus {
 class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private val performanceMonitor = PollingPerformanceMonitor()
     private val backgroundStarted = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val requestDiagnostics = GaugeRequestDiagnostics()
     internal fun performanceSnapshot(): PollingPerformanceMonitor.Snapshot {
         // A foreground virtual-only dashboard must still report the active
         // Dashboard 1 background polling. Use the least performant active owner
@@ -36,16 +35,11 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             ?: PollingPerformanceMonitor.Snapshot()
     }
     internal fun combinedRequestDiagnostics(now: Long): GaugeRequestDiagnostics.Summary {
-        val active = synchronized(instances) { instances.toList() }.filter { it.pollingEnabled }
-        return GaugeRequestDiagnostics.combine(active.map { it.requestDiagnostics.window(now) })
+        return AcquisitionDiagnostics.monitor.summary(now)
     }
     private fun observeRequest(pid: String, responseMs: Double, quality: PidValidator.Result) {
         if (!pollingEnabled) return
-        runCatching {
-            requestDiagnostics.record(android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis(),
-                pid, responseMs, !quality.requestFailed, quality.updateTime,
-                quality.quality != PidValidator.Quality.SUSPECT)
-        }
+        AcquisitionDiagnostics.fresh(pid, quality.updateTime, quality.quality != PidValidator.Quality.SUSPECT, pollingOwner)
     }
     internal fun hasTerminatedTimers(): Boolean = pollingEnabled && data.values.any {
         it.refreshTimer?.let { timer -> timer.isDone || timer.isCancelled } == true
@@ -112,7 +106,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
 
     private fun suspendPhysicalPolling() {
         performanceMonitor.reset()
-        requestDiagnostics.clear()
         clearPeaks("ecu_disconnected")
         cancelPendingMinimums()
         failedPolls.clear()
@@ -198,7 +191,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     fun populateQuery(pos: Int, screen: Int, query: Display): TorqueData {
         performanceMonitor.reset()
         if (activeScreen != screen) {
-            requestDiagnostics.clear()
             diagLastResponseMs.set(-1L)
             diagLastSuccessAtMs.set(0L)
             cancelPendingMinimums()
@@ -358,7 +350,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             val apiStartNs = System.nanoTime()
             val (value, quality) = try {
                 val raw = try {
-                    shared?.value ?: ts.getPIDValuesAsDouble(arrayOf(pid))[0]
+                    shared?.value ?: AcquisitionDiagnostics.read(ts, arrayOf(pid), pollingOwner)[0]
                 } catch (e: ArrayIndexOutOfBoundsException) {
                     if (!ts.isConnectedToECU) {
                         suspendPhysicalPolling()
@@ -512,7 +504,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 val requestStarted = android.os.SystemClock.elapsedRealtime()
                 PidSampleCache.request(generation, pid, "gauge", requestStarted)
                 val apiStartNs = System.nanoTime()
-                val raw = ts.getPIDValuesAsDouble(arrayOf(pid)).firstOrNull()
+                val raw = AcquisitionDiagnostics.read(ts, arrayOf(pid), pollingOwner).firstOrNull()
                 val apiResponseMs = (System.nanoTime() - apiStartNs) / 1_000_000.0
                 val responseMs = android.os.SystemClock.elapsedRealtime() - requestStarted
                 timing?.responseMs = responseMs
@@ -644,7 +636,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                             val aplGeneration = PidSampleCache.generation()
                             val aplRpmStarted = android.os.SystemClock.elapsedRealtime()
                             PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "minimum", aplRpmStarted)
-                            val rpm = ts.getPIDValuesAsDouble(arrayOf("0c,0")).firstOrNull()
+                            val rpm = AcquisitionDiagnostics.read(ts, arrayOf("0c,0"), "minimum").firstOrNull()
                             initialRpm = rpm
                             initialRpmUpdate = ts.getPIDUpdateTime(arrayOf("0c,0")).firstOrNull() ?: 0L
                             PidSampleCache.completed(aplGeneration, AplPidInventory.RPM, android.os.SystemClock.elapsedRealtime() - aplRpmStarted)
@@ -652,6 +644,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                             rpmValid = ts.isConnectedToECU && rpm != null && rpm.isFinite() &&
                                 rpm > 300.0 && rpm <= 7000.0 &&
                                 initialAgeMs != null && initialAgeMs <= maxRpmAgeMs
+                            AcquisitionDiagnostics.fresh(AplPidInventory.RPM, initialRpmUpdate,
+                                rpm != null && rpm.isFinite() && rpm in 0.0..7000.0 && initialAgeMs != null && initialAgeMs <= maxRpmAgeMs, "minimum")
                             if (rpmValid) PidSampleCache.publish(aplGeneration, AplPidInventory.RPM, rpm, initialRpmUpdate, PidValidator.Quality.VALID)
                             if (rpmValid || !pollingEnabled || activeService !== service ||
                                 android.os.SystemClock.elapsedRealtime() >= deadline) break
@@ -700,7 +694,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                             val aplGeneration = PidSampleCache.generation()
                             val aplRpmStarted = android.os.SystemClock.elapsedRealtime()
                             PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "minimum", aplRpmStarted)
-                            val rpm = ts.getPIDValuesAsDouble(arrayOf("0c,0")).firstOrNull()
+                            val rpm = AcquisitionDiagnostics.read(ts, arrayOf("0c,0"), "minimum").firstOrNull()
                                             finalRpm = rpm
                                             finalUpdate = ts.getPIDUpdateTime(arrayOf("0c,0")).firstOrNull() ?: 0L
                                             PidSampleCache.completed(aplGeneration, AplPidInventory.RPM, android.os.SystemClock.elapsedRealtime() - aplRpmStarted)
@@ -709,6 +703,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                                 rpm > 300.0 && rpm <= 7000.0 && rpm != initialRpm &&
                                                 finalAgeMs != null && finalAgeMs <= maxRpmAgeMs &&
                                                 finalUpdate != initialRpmUpdate
+                                            AcquisitionDiagnostics.fresh(AplPidInventory.RPM, finalUpdate,
+                                                rpm != null && rpm.isFinite() && rpm in 0.0..7000.0 && finalAgeMs != null && finalAgeMs <= maxRpmAgeMs, "minimum")
                                             if (finalRpmValid) PidSampleCache.publish(aplGeneration, AplPidInventory.RPM, rpm, finalUpdate, PidValidator.Quality.VALID)
                                             if (finalRpmValid || !pollingEnabled || activeService !== service ||
                                                 android.os.SystemClock.elapsedRealtime() >= deadline) break
@@ -755,7 +751,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             val service = activeService ?: return@post
             if (!pollingEnabled) return@post
             performanceMonitor.reset()
-            requestDiagnostics.clear()
             data.values.forEach { it.stopRefreshing() }
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                 if (pollingEnabled) makeExecutors(service)
@@ -766,7 +761,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     fun stopExecutors() {
         pollingEnabled = false
         backgroundStarted.set(false)
-        requestDiagnostics.clear()
         diagLastResponseMs.set(-1L)
         diagLastSuccessAtMs.set(0L)
         performanceMonitor.reset()

@@ -23,6 +23,7 @@ class BackgroundFuelService : Service() {
     private val performance by lazy { BackgroundPerformancePoller(this, torque, performanceScope) }
     private val handler = Handler(Looper.getMainLooper())
     private var lastState: String? = null
+    private var lastAcquisitionReport = 0L
     private val watchdog = PidAvailabilityWatchdog()
     private val operating = BackgroundOperatingStateController()
     private var loggedOperatingState: BackgroundOperatingStateController.State? = null
@@ -172,6 +173,10 @@ class BackgroundFuelService : Service() {
                 lastEngineDiagnostic = engineDiagnostic
             }
             applyOperatingState(state == "ECU_CONNECTED", now)
+            if (state == "ECU_CONNECTED" && now - lastAcquisitionReport >= 60_000L) {
+                lastAcquisitionReport = now
+                DiagnosticLog.event("PID_ACQUISITION_THROUGHPUT", AcquisitionDiagnostics.monitor.report(now))
+            }
             BatteryStats.sample(this@BackgroundFuelService, monitoring = true,
                 ecuDisconnected = state != "ECU_CONNECTED")
             if (state != lastState) {

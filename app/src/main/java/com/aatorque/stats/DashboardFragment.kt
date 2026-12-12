@@ -496,7 +496,7 @@ open class DashboardFragment : AlbumArt() {
             val target = TorqueRefresher.SAMPLE_INTERVAL
             sampleTorqueReadSpeed(connected)
             val source = torqueReadSpeed.intervalMs(now)
-            diagnosticSource?.text = "Torque PID Interval: " +
+            diagnosticSource?.text = "Torque Max PID Interval: " +
                 (source?.let { String.format(java.util.Locale.US, "%.0f ms", it) } ?: "—")
             diagnosticSourceBar?.update(source?.let { 100.0 * it / target }, Color.rgb(141, 188, 232))
             diagnosticSourceScale.getOrNull(1)?.text = "${target / 2} ms"
@@ -2027,7 +2027,7 @@ open class DashboardFragment : AlbumArt() {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                     gravity = Gravity.END
-                    text = "Torque PID Interval: —"
+                    text = "Torque Max PID Interval: —"
                     sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.25f))
                 }
                 panel.addView(sourceHeading)
