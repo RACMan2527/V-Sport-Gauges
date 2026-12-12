@@ -629,7 +629,6 @@ open class DashboardFragment : AlbumArt() {
             data -> data.collect {
                 TorqueRefresher.REFRESH_INTERVAL = (if (it.refreshIntervalMs == 0) 300 else it.refreshIntervalMs).toLong()
                 val screenIndex = abs(it.currentScreen) % it.screensCount
-                PerformancePollingOwnership.foregroundDashboardChanged(screenIndex)
                 if (loggedDashboardIndex != screenIndex) {
                     DiagnosticLog.flushRecords()
                     DiagnosticLog.event("DASHBOARD_CHANGE", "old=$loggedDashboardIndex new=$screenIndex")
@@ -671,7 +670,11 @@ open class DashboardFragment : AlbumArt() {
                         displays[index]?.setupElement(td)
                     }
                 }
-                if (isResumed) torqueRefresher.makeExecutors(torqueService)
+                PerformancePollingOwnership.foregroundDashboardChanged(screenIndex)
+                if (isResumed) {
+                    PerformancePollingOwnership.foregroundPollingStarting()
+                    torqueRefresher.makeExecutors(torqueService)
+                }
             }
         }
         registerWithView {
@@ -1271,7 +1274,10 @@ open class DashboardFragment : AlbumArt() {
         val barDisplay = settings.screensList[screenIndex].horizontalGauge
         val showBar = !barDisplay.disabled && barDisplay.pid.isNotBlank()
         loadBar.view?.visibility = if (showBar) View.VISIBLE else View.GONE
-        if (!showBar) return
+        if (!showBar) {
+            torqueRefresher.removeQuery(7)
+            return
+        }
         // Match the round gauges: pass the saved Display, including its exact
         // Torque PID identifier, straight through to TorqueRefresher.
         // The horizontal bar changes only the renderer, not PID construction.
@@ -1368,6 +1374,8 @@ open class DashboardFragment : AlbumArt() {
         }
         lifecycleScope.launch {
             if (isResumed && PerformancePollingOwnership.isForeground()) {
+                loggedDashboardIndex?.let { PerformancePollingOwnership.foregroundDashboardChanged(it) }
+                PerformancePollingOwnership.foregroundPollingStarting()
                 torqueRefresher.makeExecutors(torqueService)
                 torqueRefresher.reconcileStartupConnection(torqueService)
                 binding.executePendingBindings()

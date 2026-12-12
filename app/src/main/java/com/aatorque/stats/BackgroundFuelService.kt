@@ -73,7 +73,6 @@ class BackgroundFuelService : Service() {
         if (listOf("Fuel-Tracker.json", "Fuel-Up-History.csv").any { PublicDocuments.fuelAccessError(this, it) != null }) return
         FuelMonitor.backgroundOpen(this, torque)
         fuelOpened = true
-        PerformancePollingOwnership.registerBackgroundStop { performance.stop("foreground_dashboard_one") }
     }
     /** One lifecycle decision for background fuel, readiness, Dashboard 1 and APL.
      * FuelMonitor retains its existing storage/activation prerequisites and ECU read guard. */
@@ -111,16 +110,7 @@ class BackgroundFuelService : Service() {
             requiredGaugePids = emptySet()
         }
         apl.update(connected, full, engine)
-        if (fuelOpened && full && PerformancePollingOwnership.shouldPollDashboardOne()) {
-            performance.start("full_operation_background_owner")
-        } else {
-            performance.stop(when {
-                !fuelOpened -> "fuel_not_open"
-                !connected -> "ecu_not_connected"
-                !full -> "restricted_operation"
-                else -> "foreground_dashboard_one"
-            })
-        }
+        reconcileDashboardOne()
         if (performance.isActive()) requiredGaugePids = performance.requiredPids()
         // Restricted operation expects partial data. Do not diagnose or force-refresh
         // unavailable performance PIDs before full operation has been established.
@@ -134,6 +124,16 @@ class BackgroundFuelService : Service() {
                 }, ::recoverPids)
         }
     }
+    // Dashboard performance is independent of fuel-file access and of AA visibility.
+    private fun reconcileDashboardOne() {
+        val full = operating.state == BackgroundOperatingStateController.State.FULL
+        if (full && PerformancePollingOwnership.shouldPollDashboardOne()) {
+            performance.start("full_operation_background_owner")
+        } else {
+            performance.stop(if (!full) "restricted_or_disconnected" else "foreground_dashboard_one")
+        }
+    }
+
     private val check = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
@@ -182,6 +182,7 @@ class BackgroundFuelService : Service() {
     override fun onCreate() {
         super.onCreate()
         displayController.start()
+        PerformancePollingOwnership.registerBackgroundChange { reconcileDashboardOne() }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(
             "fuel_monitor", "Fuel and trip monitoring", NotificationManager.IMPORTANCE_LOW))
@@ -221,7 +222,7 @@ class BackgroundFuelService : Service() {
         EngineState.connection(false)
         InstrumentLifecycle.evaluate(false, SystemClock.elapsedRealtime())
         apl.close()
-        if (fuelOpened) PerformancePollingOwnership.unregisterBackgroundStop()
+        PerformancePollingOwnership.unregisterBackgroundChange()
         performance.stop("service_destroyed")
         performanceScope.cancel()
         if (fuelOpened) FuelMonitor.backgroundClosed()

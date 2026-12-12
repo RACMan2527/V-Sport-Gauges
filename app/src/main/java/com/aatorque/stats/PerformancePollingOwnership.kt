@@ -1,39 +1,49 @@
 package com.aatorque.stats
 
-/**
- * Exclusive ownership of performance PID polling within this application process.
- * The background service remains responsible for its own ECU connection checks.
+/** Dashboard 1 ownership follows configured foreground polling, not screen visibility alone.
+ * Lifecycle mutations and callbacks run on the Android main thread.
  */
 object PerformancePollingOwnership {
     @Volatile private var foreground = false
-    @Volatile private var foregroundDashboard = 0
-    @Volatile private var backgroundStop: (() -> Unit)? = null
+    @Volatile private var foregroundDashboard: Int? = null
+    @Volatile private var foregroundPolling = false
+    private var backgroundChanged: (() -> Unit)? = null
 
     @Synchronized fun foregroundOpened() {
         foreground = true
-        if (foregroundDashboard == 0) backgroundStop?.invoke()
     }
 
-    /** Other visible dashboards do not own Dashboard 1 performance polling. */
     @Synchronized fun foregroundDashboardChanged(index: Int) {
+        if (foregroundDashboard == index) return
         foregroundDashboard = index
-        if (foreground && index == 0) backgroundStop?.invoke()
+        foregroundPolling = false
+        backgroundChanged?.invoke()
     }
 
-    fun shouldPollDashboardOne(): Boolean = !foreground || foregroundDashboard != 0
+    /** Claim only after DashboardFragment has configured its actual query slots. */
+    @Synchronized fun foregroundPollingStarting() {
+        if (!foreground || foregroundPolling || foregroundDashboard == null) return
+        foregroundPolling = true
+        backgroundChanged?.invoke()
+    }
+
+    fun shouldPollDashboardOne(): Boolean =
+        !(foreground && foregroundPolling && foregroundDashboard == 0)
 
     @Synchronized fun foregroundClosed() {
         foreground = false
+        foregroundPolling = false
+        foregroundDashboard = null
+        backgroundChanged?.invoke()
     }
 
     fun isForeground(): Boolean = foreground
 
-    @Synchronized fun registerBackgroundStop(stop: () -> Unit) {
-        backgroundStop = stop
-        if (foreground && foregroundDashboard == 0) stop()
+    @Synchronized fun registerBackgroundChange(change: () -> Unit) {
+        backgroundChanged = change
     }
 
-    @Synchronized fun unregisterBackgroundStop() {
-        backgroundStop = null
+    @Synchronized fun unregisterBackgroundChange() {
+        backgroundChanged = null
     }
 }

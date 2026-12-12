@@ -4,6 +4,7 @@ import android.content.Context
 import com.aatorque.prefs.dataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -24,7 +25,7 @@ class BackgroundPerformancePoller(
 
     fun start(reason: String) {
         if (active || startup != null || !PerformancePollingOwnership.shouldPollDashboardOne()) return
-        startup = scope.launch {
+        startup = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val settings = context.dataStore.data.first()
                 if (!PerformancePollingOwnership.shouldPollDashboardOne()) return@launch
@@ -47,7 +48,7 @@ class BackgroundPerformancePoller(
                 polling.makeExecutors(torque)
                 DiagnosticLog.event("BACKGROUND_PERFORMANCE_START", "reason=$reason dashboard=1 pids=${polling.data.values.count { it.pid != null }}")
             } catch (e: Exception) {
-                refresher?.stopExecutors()
+                refresher?.closeBackground()
                 refresher = null
                 active = false
                 DiagnosticLog.event("BACKGROUND_PERFORMANCE_ERROR", e.javaClass.simpleName)
@@ -55,14 +56,16 @@ class BackgroundPerformancePoller(
                 startup = null
             }
         }
+        startup?.start()
     }
 
     fun stop(reason: String) {
+        val wasStarting = startup != null
         startup?.cancel()
         startup = null
-        if (active || startup != null) DiagnosticLog.event("BACKGROUND_PERFORMANCE_STOP", "reason=$reason")
+        if (active || wasStarting) DiagnosticLog.event("BACKGROUND_PERFORMANCE_STOP", "reason=$reason")
         active = false
-        refresher?.stopExecutors()
+        refresher?.closeBackground()
         refresher = null
     }
 }

@@ -767,6 +767,22 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         }
     }
 
+    fun closeBackground() {
+        stopExecutors()
+        executor.shutdown()
+        rpmValidationExecutor.shutdown()
+        synchronized(instances) { instances.remove(this) }
+    }
+
+    fun removeQuery(pos: Int) {
+        val old = data.remove(pos) ?: return
+        clearPeak(old, "gauge_removed")
+        synchronized(pendingMinimums) { pendingMinimums.remove(old)?.task?.cancel(false) }
+        old.pauseModifierHistory()
+        old.stopRefreshing(true)
+        slotScreens.remove(pos)
+    }
+
     fun hasChanged(idx: Int, otherScreen: Display?, screen: Int? = null): Boolean {
         if (!data.containsKey(idx) || (screen != null && slotScreens[idx] != screen)) return true
         return data[idx]?.display?.equals(otherScreen) != true
