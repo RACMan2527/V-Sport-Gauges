@@ -1587,7 +1587,7 @@ open class DashboardFragment : AlbumArt() {
     private fun quickRotate(direction: Int) {
         quickTouch()
         if (quickSliderMode.isNotEmpty()) {
-            quickSliderControl?.let { it.progress = (it.progress + direction * 5).coerceIn(0, it.max) }
+            quickSliderControl?.let { it.progress = QuickMenuNavigation.sliderProgress(it.progress, direction, it.max) }
             return
         }
         val count = when (quickPage) {
