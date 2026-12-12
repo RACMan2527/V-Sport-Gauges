@@ -710,6 +710,14 @@ class FuelTracker(context: Context, service: TorqueService) {
     private var backgroundTorque: TorqueService? = null
     private var dashboardTorque: TorqueService? = service
     private var loggedFuelOwner: FuelSourcePolicy.Owner? = null
+    private val remoteStartEstimate = RemoteStartFuelEstimate()
+
+    private fun logRemoteStart(result: RemoteStartFuelEstimate.Result?) {
+        if (result == null) return
+        DiagnosticLog.event("REMOTE_START_FUEL_ESTIMATE",
+            "reason=${result.reason} durationMs=${result.durationMs} provisionalGallons=${result.gallons} " +
+                "runningConfirmed=${result.runningConfirmed} recoveredCumulativeGallons=${result.recoveredGallons} accounting=diagnostic_only")
+    }
 
     @Synchronized fun setTorqueSources(background: TorqueService?, dashboard: TorqueService?) {
         backgroundTorque = background
@@ -746,6 +754,8 @@ class FuelTracker(context: Context, service: TorqueService) {
     }
 
     @Synchronized fun stop() {
+        logRemoteStart(remoteStartEstimate.finish("tracker_stop"))
+        remoteStartEstimate.reset()
         rollingMpg.clear()
         finishComparison()
         TripSnapshot.clear()
@@ -828,6 +838,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             loggedFuelOwner = selection.owner
         }
         val ts = selection.source ?: run {
+            logRemoteStart(remoteStartEstimate.disconnected(now))
             partialSessionEstablished = false
             rollingMpg.clear()
             finishComparison()
@@ -924,6 +935,19 @@ class FuelTracker(context: Context, service: TorqueService) {
             flowCoveredMs += dt
         }
         flowPrevious = flow?.let { now to it }
+        // Use fresh session RPM evidence, not USB charging or dashboard state.
+        // Provisional estimates are deliberately never credited to any persisted total.
+        val connectionEpoch = EngineState.connectionStartedAt()
+        val engine = EngineState.state(now)
+        val freshZero = engine == EngineState.State.OFF &&
+            EngineState.stopReason() == "OFF_CONFIRMED" && EngineState.hasFreshRpm(now)
+        val currentFuel = directReading?.takeIf { connectionEpoch > 0L &&
+            it.token >= connectionEpoch && it.token <= wall }?.value
+        val currentFlow = flow != null && connectionEpoch > 0L &&
+            (readings["ff125d,0"]?.token ?: 0L) in connectionEpoch..wall
+        logRemoteStart(remoteStartEstimate.observe(now, connectionEpoch,
+            freshZero, engine == EngineState.State.RUNNING,
+            engine == EngineState.State.OFF, currentFuel, currentFlow))
         lastComparison = "sessionMiles=${distance?.value} sessionMpg=${mpg?.value} directGallons=${directReading?.value} derivedGallons=${derived?.value} flowGallons=$flowSessionGallons flowCoveredMs=$flowCoveredMs tokens=${tokens.joinToString(",")}"
         lastSampleMs = now
         if (compare) {
