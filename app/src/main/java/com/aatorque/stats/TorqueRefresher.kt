@@ -541,7 +541,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             }
         }
         val now = android.os.SystemClock.elapsedRealtime()
-        if (reading != null && now - lastDeltaComparisonMs >= 1000L) {
+        if (reading != null && (lastDeltaComparisonMs == 0L || now - lastDeltaComparisonMs >= 60_000L)) {
             lastDeltaComparisonMs = now
             DiagnosticLog.event("LIMIT_DELTA_SPEED", "obdMph=$obdMph gpsMph=${reading.deltaMph?.plus(reading.postedMph)} limit=${reading.postedMph} retained=${reading.retained} obdToken=$speedToken")
         }

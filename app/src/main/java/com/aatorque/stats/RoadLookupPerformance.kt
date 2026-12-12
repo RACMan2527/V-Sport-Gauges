@@ -17,6 +17,15 @@ internal class RoadLookupPerformance {
     private var decode = 0L
     private var matching = 0L
     private var maximum = 0L
+    private var minimum = Long.MAX_VALUE
+    private var slow = 0L
+    private var intervalLookups = 0L
+    private var intervalSlow = 0L
+    private var intervalTotal = 0L
+    private var intervalMin = Long.MAX_VALUE
+    private var intervalMax = 0L
+    private var intervalMatched = 0L
+    private val intervalHistogram = LongArray(101)
     private var candidates = 0L
     private var osmLookups = 0L
     private var osmTotalNs = 0L
@@ -31,7 +40,8 @@ internal class RoadLookupPerformance {
     fun reset(now: Long) {
         histogram.fill(0); reasons.clear(); comparisons.clear(); states.clear(); lastReport = now
         lookups = 0; official = 0; fallback = 0; retrieval = 0
-        decode = 0; matching = 0; maximum = 0; candidates = 0
+        decode = 0; matching = 0; maximum = 0; candidates = 0; minimum = Long.MAX_VALUE; slow = 0
+        clearInterval()
         osmLookups = 0; osmTotalNs = 0; osmMaxNs = 0; osmHistogram.fill(0)
         parallelCount = 0; parallelTotalNs = 0; parallelMaxNs = 0; serialEstimateNs = 0
         stateWallNs = 0; parallelHistogram.fill(0)
@@ -64,9 +74,23 @@ internal class RoadLookupPerformance {
         maximum = maxOf(maximum, result.retrievalNs)
         candidates += result.candidates
         histogram[ceil(result.retrievalNs / 1_000_000.0).toInt().coerceIn(0,100)]++
-        if (result.retrievalNs > 50_000_000L)
+        minimum = minOf(minimum, result.retrievalNs)
+        intervalLookups++
+        intervalTotal += result.retrievalNs
+        intervalMin = minOf(intervalMin, result.retrievalNs)
+        intervalMax = maxOf(intervalMax, result.retrievalNs)
+        intervalHistogram[ceil(result.retrievalNs / 1_000_000.0).toInt().coerceIn(0,100)]++
+        if (result.match?.mph != null) intervalMatched++
+        if (result.retrievalNs > 50_000_000L) { slow++; intervalSlow++ }
+        // Preserve individually significant stalls; ordinary slow reads are summarized.
+        if (result.retrievalNs > 500_000_000L)
             DiagnosticLog.event("ROAD_DATABASE_SLOW_LOOKUP",
                 "state=${result.state ?: "-"} retrievalMs=${ms(result.retrievalNs)} candidates=${result.candidates} reason=${result.reason}")
+    }
+    private fun clearInterval() {
+        intervalLookups = 0; intervalSlow = 0; intervalTotal = 0
+        intervalMin = Long.MAX_VALUE; intervalMax = 0; intervalMatched = 0
+        intervalHistogram.fill(0)
     }
     fun agreementText(): String {
         val agree = comparisons["agree"] ?: 0L
@@ -81,6 +105,19 @@ internal class RoadLookupPerformance {
         if (!final && now-lastReport < 60_000L) return
         lastReport = now
         if (reasons.isEmpty() && fallback == 0L) return
+        if (intervalLookups > 0) {
+            var accumulated = 0L
+            val target = ceil(intervalLookups * .95).toLong()
+            val p = intervalHistogram.indices.first { i ->
+                accumulated += intervalHistogram[i]; accumulated >= target
+            }
+            DiagnosticLog.event("ROAD_DATABASE_INTERVAL_SUMMARY",
+                "session=$session final=$final lookups=$intervalLookups slowLookups=$intervalSlow " +
+                    "matched=$intervalMatched unmatched=${intervalLookups-intervalMatched} " +
+                    "minMs=${ms(intervalMin)} avgMs=${ms(intervalTotal/intervalLookups)} " +
+                    "maxMs=${ms(intervalMax)} p95UpperMs=${if (p == 100) ">=99" else p.toString()}")
+            clearInterval()
+        }
         val denominator = lookups.coerceAtLeast(1L)
         val threshold = ceil(lookups * .95).toLong()
         var cumulative = 0L
@@ -100,7 +137,7 @@ internal class RoadLookupPerformance {
         val parallelDenominator = parallelCount.coerceAtLeast(1L)
         DiagnosticLog.event("ROAD_DATABASE_LOOKUP_SUMMARY",
             "session=$session final=$final state=${states.joinToString(",").ifEmpty { "-" }} lookups=$lookups officialMatches=$official osmMatches=$fallback " +
-                "avgRetrievalMs=${ms(retrieval/denominator)} p95UpperMs=$p95 maxRetrievalMs=${ms(maximum)} " +
+                "slowLookups=$slow minRetrievalMs=${if (lookups == 0L) "-" else ms(minimum)} avgRetrievalMs=${ms(retrieval/denominator)} p95UpperMs=$p95 maxRetrievalMs=${ms(maximum)} " +
                 "avgDecodeMs=${ms(decode/denominator)} avgMatchMs=${ms(matching/denominator)} " +
                 "avgCandidates=${String.format(Locale.US, "%.2f", candidates.toDouble()/denominator)} " +
                 "reasons=${reasons.entries.joinToString(",") { "${it.key}:${it.value}" }} " +

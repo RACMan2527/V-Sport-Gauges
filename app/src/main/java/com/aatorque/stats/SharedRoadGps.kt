@@ -136,7 +136,7 @@ object SharedRoadGps : LocationListener {
             val mean = average.add(fix.elapsedRealtimeNanos / 1000000L, nmeaTime, gga.mslMetres, now)
             elevation = mean?.let { "${Math.round(it * 3.280839895)}′" } ?: "--′"
             handler.postDelayed(expire, maxOf(1L, minOf(3500L-age, 3500L-(now-nmeaReceived))))
-            if (lastElevationLog == 0L || now-lastElevationLog >= 30000L) {
+            if (lastElevationLog == 0L || now-lastElevationLog >= 60000L) {
                 lastElevationLog = now
                 DiagnosticLog.event("ELEVATION_MSL", "mslM=${gga.mslMetres} geoidM=${gga.geoidMetres} ellipsoidM=${if (fix.hasAltitude()) fix.altitude else Double.NaN} verticalAccuracyM=${fix.verticalAccuracyMeters} averageM=$mean averageSamples=${average.size()}")
             }
@@ -154,7 +154,7 @@ object SharedRoadGps : LocationListener {
         location = fix
         val poor = !fix.hasAccuracy() || fix.accuracy > 20f || !fix.accuracy.isFinite()
         if (firstFix) DiagnosticLog.event("BACKGROUND_OP_START", "op=shared_gps stage=first_current_fix degraded=$poor")
-        if (lastLog == 0L || now-lastLog >= 30000L || poor != degraded) {
+        if (lastLog == 0L || now-lastLog >= 60000L || poor != degraded) {
             lastLog = now; degraded = poor
             DiagnosticLog.event("GPS_QUALITY", "horizontalM=${fix.accuracy.takeIf { fix.hasAccuracy() }} verticalM=${fix.verticalAccuracyMeters.takeIf { fix.hasVerticalAccuracy() }} speedAccuracyMps=${fix.speedAccuracyMetersPerSecond.takeIf { fix.hasSpeedAccuracy() }} bearingAccuracyDeg=${fix.bearingAccuracyDegrees.takeIf { fix.hasBearingAccuracy() }} gpsMph=${fix.speed.takeIf { fix.hasSpeed() }?.times(2.2369362920544)} satellites=$satellites used=$used meanUsedCn0=$cn0 degraded=$poor")
         }

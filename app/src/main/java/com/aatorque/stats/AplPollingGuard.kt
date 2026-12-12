@@ -14,6 +14,7 @@ object AplPollingGuard {
     private var level = 0
     private var healthy = 0
     private var lastMode = ""
+    private var lastWindowLog = 0L
     private const val WINDOW = 10_000L
 
     fun observeGauge(owner: String, latencyMs: Long, usable: Boolean, expired: Boolean) = synchronized(lock) {
@@ -29,6 +30,7 @@ object AplPollingGuard {
         level = 0
         healthy = 0
         lastMode = ""
+        lastWindowLog = 0L
     }
     fun stop() = synchronized(lock) { active = false; observations.clear() }
     data class Decision(val allowed: Boolean, val batch: Boolean, val reason: String)
@@ -85,7 +87,10 @@ object AplPollingGuard {
                         nextAllowed = now
                     }
                 }
-                DiagnosticLog.event("APL_GUARD_WINDOW", "baselineMs=${old.latency} latencyMs=${current.latency} rate=${current.rate} expired=${current.expired} failed=${current.failed} level=$level")
+                if (degraded || level > 0 || lastWindowLog == 0L || now - lastWindowLog >= 60_000L) {
+                    lastWindowLog = now
+                    DiagnosticLog.event("APL_GUARD_WINDOW", "baselineMs=${old.latency} latencyMs=${current.latency} rate=${current.rate} expired=${current.expired} failed=${current.failed} level=$level")
+                }
             }
         }
         val decision = when {
