@@ -25,9 +25,16 @@ object DiagnosticLog {
     private const val PREFIX = "V-Sport-Gauges-"
     private const val KEEP_DAYS = 8
     private const val MAX_PENDING = 512
+    private const val MAX_BATCH_RECORDS = 512
+    private const val FLUSH_SECONDS = 30L
+    private data class BufferedRecord(val day: String, val line: String)
+    // All batch access and file I/O are confined to the serial log worker.
+    private val batch = ArrayList<BufferedRecord>()
+    private var scheduledFlush: java.util.concurrent.ScheduledFuture<*>? = null
+    private val dropped = java.util.concurrent.atomic.AtomicLong()
     private val pending = AtomicInteger()
     private val eventSequence = java.util.concurrent.atomic.AtomicLong()
-    private val worker = Executors.newSingleThreadExecutor { task ->
+    private val worker = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "V-Sport-Diagnostic-Log").apply { isDaemon = true }
     }
     private val timestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
@@ -189,10 +196,12 @@ object DiagnosticLog {
         event("APP_STOP")
     }
 
+    @Synchronized
     fun event(kind: String, detail: String = "") {
         val context = app ?: return
         if (pending.incrementAndGet() > MAX_PENDING) {
             pending.decrementAndGet()
+            dropped.incrementAndGet()
             return
         }
         val eventId = eventSequence.incrementAndGet()
@@ -203,16 +212,61 @@ object DiagnosticLog {
             detail.replace('\n', ' ').replace('\r', ' ').take(1200) + "\n"
         worker.execute {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    writeMediaStore(context, line, day)
-                } else {
-                    writeLegacy(context, line, day)
-                }
+                batch.add(BufferedRecord(day, line))
+                val urgent = kind == "APP_START" || kind == "APP_STOP" ||
+                    kind == "BACKGROUND_MONITOR_STOP" ||
+                    (kind == "BACKGROUND_CONNECTION" && detail.contains("new=ECU_DISCONNECTED")) ||
+                    kind.contains("FATAL", ignoreCase = true) ||
+                    kind.endsWith("_ERROR") || kind.endsWith("_FAILED") ||
+                    kind.endsWith("_FAILURE")
+                if (urgent || batch.size >= MAX_BATCH_RECORDS) flushBatch(context)
+                else scheduleFlush(context)
             } catch (e: Exception) {
                 currentUri = null
                 Log.w("V-Sport-Diagnostic-Log", "Log write failed: ${e.message}")
             } finally {
                 pending.decrementAndGet()
+            }
+        }
+    }
+
+    private fun scheduleFlush(context: Context) {
+        if (scheduledFlush != null) return
+        scheduledFlush = worker.schedule({
+            scheduledFlush = null
+            flushBatch(context)
+        }, FLUSH_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private fun flushBatch(context: Context) {
+        scheduledFlush?.cancel(false)
+        scheduledFlush = null
+        // Preserve day boundaries, timestamps and event order, including midnight.
+        while (batch.isNotEmpty()) {
+            val day = batch.first().day
+            val count = batch.takeWhile { it.day == day }.size
+            val payload = buildString {
+                for (i in 0 until count) append(batch[i].line)
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    writeMediaStore(context, payload, day)
+                else writeLegacy(context, payload, day)
+                batch.subList(0, count).clear()
+                val lost = dropped.getAndSet(0)
+                if (lost > 0) Log.w("V-Sport-Diagnostic-Log", "Dropped $lost queued records")
+            } catch (e: Exception) {
+                currentUri = null
+                Log.w("V-Sport-Diagnostic-Log", "Batch write failed: ${e.message}")
+                // Keep a bounded backlog for a later retry. A partially successful
+                // append may produce duplicates; original sequence IDs are preserved.
+                if (batch.size > MAX_BATCH_RECORDS * 2) {
+                    val excess = batch.size - MAX_BATCH_RECORDS * 2
+                    batch.subList(0, excess).clear()
+                    dropped.addAndGet(excess.toLong())
+                }
+                scheduleFlush(context)
+                return
             }
         }
     }
