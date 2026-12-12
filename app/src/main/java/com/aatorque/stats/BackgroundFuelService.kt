@@ -65,6 +65,7 @@ class BackgroundFuelService : Service() {
             EngineState.observe(rpm.value, rpm.sourceToken, now, System.currentTimeMillis())
     }
     private var fuelOpened = false
+    private var firstServiceCycle = true
     private var fuelReadyCheckedAt = -30_000L
     private fun activateFuelIfReady(now: Long) {
         if (fuelOpened || now - fuelReadyCheckedAt < 30_000L) return
@@ -73,6 +74,7 @@ class BackgroundFuelService : Service() {
         if (listOf("Fuel-Tracker.json", "Fuel-Up-History.csv").any { PublicDocuments.fuelAccessError(this, it) != null }) return
         FuelMonitor.backgroundOpen(this, torque)
         fuelOpened = true
+        DiagnosticLog.event("BACKGROUND_OP_START", "op=fuel_monitor stage=attached")
     }
     /** One lifecycle decision for background fuel, readiness, Dashboard 1 and APL.
      * FuelMonitor retains its existing storage/activation prerequisites and ECU read guard. */
@@ -170,6 +172,10 @@ class BackgroundFuelService : Service() {
                     if (lastState != "TORQUE_UNAVAILABLE") DiagnosticLog.event("BACKGROUND_TORQUE_BIND_ERROR", e.javaClass.simpleName)
                 }
             }
+            if (firstServiceCycle) {
+                firstServiceCycle = false
+                DiagnosticLog.event("BACKGROUND_OP_START", "op=service_monitor stage=first_cycle_complete")
+            }
             handler.postDelayed(this, 1_000L)
         }
     }
@@ -182,6 +188,7 @@ class BackgroundFuelService : Service() {
     override fun onCreate() {
         super.onCreate()
         displayController.start()
+        DiagnosticLog.event("BACKGROUND_OP_START", "op=android_auto_observer stage=registered")
         PerformancePollingOwnership.registerBackgroundChange { reconcileDashboardOne() }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(

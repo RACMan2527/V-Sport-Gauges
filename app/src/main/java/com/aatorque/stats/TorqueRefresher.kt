@@ -24,6 +24,7 @@ enum class ConnectStatus {
 
 class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private val performanceMonitor = PollingPerformanceMonitor()
+    private val backgroundStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     private val requestDiagnostics = GaugeRequestDiagnostics()
     internal fun performanceSnapshot(): PollingPerformanceMonitor.Snapshot {
         // A foreground virtual-only dashboard must still report the active
@@ -417,6 +418,11 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 return@runIfConnected
             }
             torqueData.hasReceivedReading = true
+            if (pollingOwner == "background" && quality.quality == PidValidator.Quality.VALID &&
+                !PidValidator.sourceExpired(pid, quality.updateTime) &&
+                backgroundStarted.compareAndSet(false, true)) {
+                DiagnosticLog.event("BACKGROUND_OP_START", "op=dashboard_1 stage=first_valid_physical_read pid=$pid token=${quality.updateTime}")
+            }
             // All-time PEAK must persist even when no gauge view exists.
             if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete &&
                 data.entries.any { it.key in 0..2 && it.value === torqueData }) {
@@ -750,6 +756,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
 
     fun stopExecutors() {
         pollingEnabled = false
+        backgroundStarted.set(false)
         requestDiagnostics.clear()
         diagLastResponseMs.set(-1L)
         diagLastSuccessAtMs.set(0L)

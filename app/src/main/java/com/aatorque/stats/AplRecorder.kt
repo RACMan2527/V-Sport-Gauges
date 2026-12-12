@@ -118,7 +118,10 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
             if (!detector.recording) detector.reset()
         }
         lastTick = now
-        if (ticks == 0L) firstTick = now
+        if (ticks == 0L) {
+            firstTick = now
+            DiagnosticLog.event("BACKGROUND_OP_START", "op=apl_buffer stage=first_tick session=$generation")
+        }
         ticks++
         val row = Row(now, System.currentTimeMillis(), PidSampleCache.snapshot(generation))
         val signal = if (triggerVerified(generation)) input(row) else null
@@ -126,7 +129,10 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         // slower native update rates (GPS/gear), and is quality-tagged in every CSV row.
         val bufferReady = ring.size == 50 && now - ring.first().elapsedMs >= 9_500L
         val ready = bufferReady && signal != null
-        if (ready) lastReadyAt = now
+        if (ready) {
+            if (lastReadyAt == null) DiagnosticLog.event("BACKGROUND_OP_START", "op=apl_trigger stage=armed session=$generation buffer=${ring.size}")
+            lastReadyAt = now
+        }
         triggerReady = ready
         // Qualify the actual pre-trigger rows that would be written, not just
         // the newest row. No new PID reads, no timestamp rewriting.

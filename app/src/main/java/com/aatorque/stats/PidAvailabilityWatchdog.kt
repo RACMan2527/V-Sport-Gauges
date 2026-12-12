@@ -42,12 +42,16 @@ class PidAvailabilityWatchdog {
     fun update(now: Long, connected: Boolean, running: Boolean, off: Boolean,
                required: Set<String>, sound: (Boolean) -> Unit, recover: (Int, Set<String>) -> Unit) {
         if (!connected) { if (connectedAt >= 0L) reset(); return }
-        if (connectedAt < 0L) connectedAt = now
+        if (connectedAt < 0L) {
+            connectedAt = now
+            DiagnosticLog.event("BACKGROUND_OP_START", "op=pid_watchdog stage=monitoring required=${required.size}")
+        }
         if (off) { announced = false; unhealthyAt = -1L; degraded = false; attempts = 0; lastAttempt = -1L; return }
         val missing = PidAvailability.missing(required, now, System.currentTimeMillis())
         if (missing.isEmpty() && running) {
             if (degraded) DiagnosticLog.event("PID_AVAILABILITY_RECOVERED",
                 "durationMs=${now - unhealthyAt} attempts=$attempts")
+            if (!announced) DiagnosticLog.event("BACKGROUND_OP_START", "op=pid_watchdog stage=first_healthy required=${required.size}")
             if (!announced || degraded) sound(true)
             announced = true; degraded = false; unhealthyAt = -1L; attempts = 0
             lastMissing = emptySet()

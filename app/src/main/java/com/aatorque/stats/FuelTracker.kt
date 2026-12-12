@@ -402,6 +402,14 @@ class FuelTracker(context: Context, service: TorqueService) {
         base.put("distanceSampleEpochMs", wall)
         base.put("timeSampleEpochMs", wall)
         partialSessionEstablished = true
+        if (!first && !reset || includeFirst) {
+            logBackgroundCounterStart("trip_distance", distance.token, milesDelta)
+            logBackgroundCounterStart("trip_time", time.token, secondsDelta)
+        }
+        if (acceptedFuel != null && fuel != null)
+            logBackgroundCounterStart("tank_fuel", fuel.token, acceptedFuel)
+        if (drivingDelta != null && derived != null)
+            logBackgroundCounterStart("daily_trip3_fuel", derived.token, drivingDelta)
         for (key in listOf("tripBaselineMiles", "tripBaselineSeconds", "tripBaselineGallons",
             "tripFuelBaselineMiles", "tripSampleEpochMs")) {
             if (base.has(key)) today.put(key, base.get(key)) else today.remove(key)
@@ -474,18 +482,25 @@ class FuelTracker(context: Context, service: TorqueService) {
         apply(roadTrip, tripCutoff, drivingDelta, drivingFrom)
         apply(state, tankCutoff, acceptedFuel, fuelFrom)
         if (dm != null) {
+            logBackgroundCounterStart("trip_distance", distance!!.token, dm)
             base.put("tripBaselineMiles", maxOf(oldMiles, distance!!.value))
             base.put("distanceSampleEpochMs", wall)
         }
         if (dt != null) {
+            logBackgroundCounterStart("trip_time", time!!.token, dt)
             base.put("tripBaselineSeconds", maxOf(oldSeconds, time!!.value))
             base.put("timeSampleEpochMs", wall)
         }
         val miles = base.optDouble("tripBaselineMiles")
         val seconds = base.optDouble("tripBaselineSeconds")
-        if (acceptedFuel != null) setFuelAnchor(base, fuel!!.value, miles, seconds, wall, fuel.token)
-        if (drivingDelta != null && driving != null)
-            setFuelAnchor(driving, derived!!.value, miles, seconds, wall, derived.token)
+        if (acceptedFuel != null && fuel != null) {
+            setFuelAnchor(base, fuel.value, miles, seconds, wall, fuel.token)
+            logBackgroundCounterStart("tank_fuel", fuel.token, acceptedFuel)
+        }
+        if (drivingDelta != null && driving != null && derived != null) {
+            setFuelAnchor(driving, derived.value, miles, seconds, wall, derived.token)
+            logBackgroundCounterStart("daily_trip3_fuel", derived.token, drivingDelta)
+        }
         for (key in listOf("tripBaselineMiles", "tripBaselineSeconds", "tripBaselineGallons",
             "tripFuelBaselineMiles", "tripSampleEpochMs")) {
             if (base.has(key)) today.put(key, base.get(key)) else today.remove(key)
@@ -710,6 +725,12 @@ class FuelTracker(context: Context, service: TorqueService) {
     private var backgroundTorque: TorqueService? = null
     private var dashboardTorque: TorqueService? = service
     private var loggedFuelOwner: FuelSourcePolicy.Owner? = null
+    private val loggedBackgroundCounters = mutableSetOf<String>()
+
+    private fun logBackgroundCounterStart(op: String, token: Long, delta: Double) {
+        if (loggedFuelOwner == FuelSourcePolicy.Owner.BACKGROUND && loggedBackgroundCounters.add(op))
+            DiagnosticLog.event("BACKGROUND_OP_START", "op=$op stage=first_accepted_delta token=$token delta=$delta")
+    }
     private val remoteStartEstimate = RemoteStartFuelEstimate()
 
     private fun logRemoteStart(result: RemoteStartFuelEstimate.Result?) {
@@ -836,6 +857,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             DiagnosticLog.event("FUEL_ACQUISITION_OWNER",
                 "old=${loggedFuelOwner ?: "START"} new=${selection.owner}")
             loggedFuelOwner = selection.owner
+            loggedBackgroundCounters.clear()
         }
         val ts = selection.source ?: run {
             logRemoteStart(remoteStartEstimate.disconnected(now))
@@ -933,6 +955,8 @@ class FuelTracker(context: Context, service: TorqueService) {
             val dt = now - previousFlow.first
             flowSessionGallons += (previousFlow.second + flow) / 2.0 * dt / 3_600_000.0
             flowCoveredMs += dt
+            logBackgroundCounterStart("fuel_flow_diagnostic", readings["ff125d,0"]?.token ?: 0L,
+                (previousFlow.second + flow) / 2.0 * dt / 3_600_000.0)
         }
         flowPrevious = flow?.let { now to it }
         // Use fresh session RPM evidence, not USB charging or dashboard state.

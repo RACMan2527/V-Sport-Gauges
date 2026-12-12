@@ -34,6 +34,7 @@ class AplAcquisition(private val torque: TorqueService) {
     private enum class Operation { RESTRICTED, CORE, RECORDING }
     @Volatile private var operation = Operation.RESTRICTED
     private var lastOperation: Operation? = null
+    private var loggedUsableOperation: Operation? = null
     private var verifiedWanted = emptySet<String>()
     fun setOperation(full: Boolean, recording: Boolean) {
         operation = if (!full) Operation.RESTRICTED else if (recording) Operation.RECORDING else Operation.CORE
@@ -78,6 +79,7 @@ class AplAcquisition(private val torque: TorqueService) {
         generation = session
         individuallyVerified.clear()
         lastOperation = null
+        loggedUsableOperation = null
         verifiedWanted = emptySet()
         batchQuarantined = false
         lastRejectedAt.clear()
@@ -136,6 +138,7 @@ class AplAcquisition(private val torque: TorqueService) {
             if (restricted) AplPollingGuard.stop()
             else if (lastOperation == null || lastOperation == Operation.RESTRICTED) AplPollingGuard.start(now)
             lastOperation = currentOperation
+            loggedUsableOperation = null
         }
         val decision = if (restricted) AplPollingGuard.Decision(true, false, "restricted") else AplPollingGuard.decide(now)
         mode = decision.reason
@@ -297,6 +300,12 @@ class AplAcquisition(private val torque: TorqueService) {
                 if (pid == AplPidInventory.RPM) EngineState.observe(value, token,
                     SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 PidSampleCache.publish(session, pid, value, token, PidValidator.Quality.VALID)
+                val phase = operation
+                if (loggedUsableOperation != phase && BackgroundCoreReadiness.current(token,
+                    EngineState.connectionStartedAt(), System.currentTimeMillis())) {
+                    loggedUsableOperation = phase
+                    DiagnosticLog.event("BACKGROUND_OP_START", "op=core_apl_acquisition stage=first_fresh_read mode=$phase session=$session pid=$pid token=$token")
+                }
             }
         } catch (e: Exception) {
             failures++

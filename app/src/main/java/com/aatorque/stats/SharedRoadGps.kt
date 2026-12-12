@@ -129,8 +129,10 @@ object SharedRoadGps : LocationListener {
         if (manager == null) return
         val now = SystemClock.elapsedRealtime()
         if (now - fix.elapsedRealtimeNanos/1000000L !in 0L..3500L) return
+        val firstFix = location == null
         location = fix
         val poor = !fix.hasAccuracy() || fix.accuracy > 20f || !fix.accuracy.isFinite()
+        if (firstFix) DiagnosticLog.event("BACKGROUND_OP_START", "op=shared_gps stage=first_current_fix degraded=$poor")
         if (lastLog == 0L || now-lastLog >= 30000L || poor != degraded) {
             lastLog = now; degraded = poor
             DiagnosticLog.event("GPS_QUALITY", "horizontalM=${fix.accuracy.takeIf { fix.hasAccuracy() }} verticalM=${fix.verticalAccuracyMeters.takeIf { fix.hasVerticalAccuracy() }} speedAccuracyMps=${fix.speedAccuracyMetersPerSecond.takeIf { fix.hasSpeedAccuracy() }} bearingAccuracyDeg=${fix.bearingAccuracyDegrees.takeIf { fix.hasBearingAccuracy() }} gpsMph=${fix.speed.takeIf { fix.hasSpeed() }?.times(2.2369362920544)} satellites=$satellites used=$used meanUsedCn0=$cn0 degraded=$poor")
