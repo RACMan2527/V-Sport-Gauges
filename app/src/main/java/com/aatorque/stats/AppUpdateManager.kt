@@ -85,7 +85,8 @@ object AppUpdateManager {
                     .setPackage(app.packageName)
                 val pending = PendingIntent.getBroadcast(app, sessionId, callback,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-                record(app, "Submitting session $sessionId; version ${candidate.versionName}; signature verified")
+                val sourceName = pm.getInstallSourceInfo(app.packageName).installingPackageName.orEmpty()
+                record(app, "Submitting session $sessionId; version ${candidate.versionName}; signature verified; previousInstaller=$sourceName")
                 session.commit(pending.intentSender)
             }
         } catch (e: Exception) {
@@ -106,7 +107,7 @@ object AppUpdateManager {
         val active = prefs(context).getInt(ACTIVE, -1)
         val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         if (active < 0 || active != id) return
-        val manager = context.getSystemService(NotificationManager::class.java)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -119,7 +120,7 @@ object AppUpdateManager {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     manager.createNotificationChannel(NotificationChannel(CHANNEL,
                         "Application updates", NotificationManager.IMPORTANCE_HIGH))
-                    if (manager.areNotificationsEnabled()) {
+                    if (manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE) {
                         manager.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL)
                             .setSmallIcon(R.mipmap.ic_launcher)
                             .setContentTitle("V-Sport Gauges update")
@@ -139,7 +140,8 @@ object AppUpdateManager {
             PackageInstaller.STATUS_SUCCESS -> {
                 prefs(context).edit().remove(ACTIVE).commit()
                 manager.cancel(NOTIFICATION_ID)
-                record(context, "Native update installed successfully")
+                val sourceName = runCatching { context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName }.getOrNull().orEmpty()
+                record(context, "Native update installed successfully; installer=$sourceName")
             }
             else -> {
                 prefs(context).edit().remove(ACTIVE).commit()
