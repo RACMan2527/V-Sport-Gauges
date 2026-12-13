@@ -196,13 +196,20 @@ open class DashboardFragment : AlbumArt() {
     private val tankSummaryCheck = object : Runnable {
         override fun run() {
             if (isResumed && tankSummaryOverlay == null && quickOverlay == null) {
-                fuelTracker.pendingSummary()?.let { showTankSummary(it) }
+                val tank = fuelTracker.pendingSummary()
+                if (tank != null) showTankSummary(tank)
+                else if (previewHost() == null) fuelTracker.pendingRemoteSummary()?.let { remote ->
+                    if (AppStateStore.remoteStartPopupEnabled(requireContext()))
+                        showTankSummary(fuelTracker.previewSummary(), remote = remote)
+                    else fuelTracker.acknowledgeRemote(remote.id)
+                }
             }
             tankSummaryHandler.postDelayed(this, 2_000L)
         }
     }
 
-    private fun showTankSummary(summary: FuelTracker.Summary, preview: Boolean = false) {
+    private fun showTankSummary(summary: FuelTracker.Summary, preview: Boolean = false,
+                                remote: FuelTracker.RemoteSummary? = null) {
         if (!isAdded || !isResumed || tankSummaryOverlay != null) return
         val ctx = requireContext()
         val density = resources.displayMetrics.density
@@ -242,7 +249,7 @@ open class DashboardFragment : AlbumArt() {
         val hours = summary.seconds / 3600
         val minutes = (summary.seconds % 3600) / 60
         val heading = TextView(ctx).apply {
-            text = if (preview) "FUEL SUMMARY PREVIEW" else "LAST TANK"
+            text = if (remote != null) "REMOTE START COMPLETED" else if (preview) "FUEL SUMMARY PREVIEW" else "LAST TANK"
             textSize = 17f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER_VERTICAL
@@ -255,10 +262,33 @@ open class DashboardFragment : AlbumArt() {
         panel.addView(heading, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = dp(4)
         })
+        fun duration(ms: Long): String = "${ms / 60000}m ${ms / 1000 % 60}s"
+        if (remote != null) {
+            row("Remote starts", remote.count.toString())
+            row("Estimated runtime", duration(remote.durationMs))
+            row("Additional tank fuel", String.format(java.util.Locale.US, "%.3f gal", remote.gallons))
+            row("Accounting", "Tank / Daily / Trip 3")
+        } else {
         row("Tank MPG", summary.mpg?.let { String.format(java.util.Locale.US, "%.1f MPG", it) } ?: "Unavailable", true)
         row("Distance", String.format(java.util.Locale.US, "%.1f mi", summary.miles))
         row("Fuel Consumed", summary.gallons?.let { String.format(java.util.Locale.US, "%.1f gal", it) } ?: "Unavailable")
         row("Driving Time", "${hours}h ${minutes}m")
+        if (preview) {
+            val stats = fuelTracker.remoteSummary()
+            row("Remote starts: ${stats.count}", "${duration(stats.durationMs)} / " +
+                String.format(java.util.Locale.US, "%.3f gal", stats.gallons))
+            panel.addView(android.widget.CheckBox(ctx).apply {
+                text = "Disable Remote Start Popup"
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                isChecked = !AppStateStore.remoteStartPopupEnabled(ctx)
+                isFocusable = true
+                setOnCheckedChangeListener { _, checked ->
+                    AppStateStore.setRemoteStartPopupEnabled(ctx, !checked)
+                }
+            })
+        }
+        }
         val ok = TextView(ctx).apply {
             text = "OK"
             textSize = 20f
@@ -272,7 +302,8 @@ open class DashboardFragment : AlbumArt() {
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                if (!preview) fuelTracker.acknowledge(summary.id)
+                if (remote != null) fuelTracker.acknowledgeRemote(remote.id)
+                else if (!preview) fuelTracker.acknowledge(summary.id)
                 (overlay.parent as? ViewGroup)?.removeView(overlay)
                 tankSummaryOverlay = null
             }

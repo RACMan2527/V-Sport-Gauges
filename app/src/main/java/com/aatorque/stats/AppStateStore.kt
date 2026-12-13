@@ -101,12 +101,21 @@ object AppStateStore {
             }
         }
 
+    fun remoteStartPopupEnabled(context: Context): Boolean =
+        prefs(context, "remote_start").getBoolean("popup_enabled", true)
+
+    fun setRemoteStartPopupEnabled(context: Context, enabled: Boolean) {
+        prefs(context, "remote_start").edit().putBoolean("popup_enabled", enabled).apply()
+        changed(context)
+    }
+
     private fun snapshot(context: Context): JSONObject {
         val daily = prefs(context, "daily_pid_peaks")
         val date = daily.getString("date", null)
         val center = runBlocking { context.dataStore.data.first().centerGaugeLarge }
         return JSONObject()
             .put("schema", 1)
+            .put("remoteStartPopupEnabled", remoteStartPopupEnabled(context))
             .put("peaks", snapshotPrefs(prefs(context, "all_time_peaks"), "peak_"))
             .put("daily", JSONObject()
                 .put("date", date ?: "")
@@ -147,6 +156,9 @@ object AppStateStore {
     }
 
     private fun restore(context: Context, json: JSONObject) {
+        (json.opt("remoteStartPopupEnabled") as? Boolean)?.let {
+            prefs(context, "remote_start").edit().putBoolean("popup_enabled", it).commit()
+        }
         val peakJson = json.getJSONObject("peaks")
         val peaks = prefs(context, "all_time_peaks")
         val peakEditor = peaks.edit()

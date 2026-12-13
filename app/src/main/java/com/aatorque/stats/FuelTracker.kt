@@ -732,9 +732,94 @@ class FuelTracker(context: Context, service: TorqueService) {
             DiagnosticLog.event("BACKGROUND_OP_START", "op=$op stage=first_accepted_delta token=$token delta=$delta")
     }
     private val remoteStartEstimate = RemoteStartFuelEstimate()
+    private var remoteEpoch = 0L
+    private var remoteCandidate: RemoteStartFuelEstimate.Result? = null
+    private var remoteTankBase = 0.0
+    private var remoteDailyBase = 0.0
+    private var remoteTripBase = 0.0
+    private var remoteDay = ""
+    private var remoteTankCutoff = 0L
+    private var remoteTripCutoff = 0L
+    private var remoteStationary = true
+
+    data class RemoteSummary(val count: Int, val durationMs: Long, val gallons: Double, val id: Long = 0L)
+
+    @Synchronized fun remoteSummary(): RemoteSummary = RemoteSummary(
+        state.optInt("remoteStartCount"), state.optLong("remoteStartDurationMs"),
+        state.optDouble("remoteStartGallons", 0.0))
+
+    @Synchronized fun pendingRemoteSummary(): RemoteSummary? {
+        val pending = state.optJSONObject("remoteStartPending") ?: return null
+        return RemoteSummary(pending.optInt("count"), pending.optLong("durationMs"),
+            pending.optDouble("gallons", 0.0), pending.optLong("id"))
+    }
+
+    @Synchronized fun acknowledgeRemote(id: Long) {
+        if (state.optJSONObject("remoteStartPending")?.optLong("id") != id) return
+        state.remove("remoteStartPending")
+        save()
+    }
+
+    private fun beginRemote(epoch: Long) {
+        remoteEpoch = epoch
+        remoteCandidate = null
+        remoteStationary = true
+        remoteTankBase = state.optDouble("gallons", 0.0)
+        remoteDailyBase = daily().optDouble("gallons", 0.0)
+        remoteTripBase = trip3().optDouble("gallons", 0.0)
+        remoteDay = LocalDate.now().toString()
+        remoteTankCutoff = state.optLong("fuelCutoffEpochMs")
+        remoteTripCutoff = trip3().optLong("fuelCutoffEpochMs")
+    }
+
+    private fun settleRemote() {
+        val result = remoteCandidate
+        val epoch = remoteEpoch
+        remoteEpoch = 0L
+        remoteCandidate = null
+        if (result == null || !result.runningConfirmed || !remoteStationary ||
+            result.durationMs <= 0L || epoch <= state.optLong("remoteStartLastAppliedEpoch") ||
+            remoteTankCutoff != state.optLong("fuelCutoffEpochMs") ||
+            remoteDay != LocalDate.now().toString() ||
+            remoteTripCutoff != trip3().optLong("fuelCutoffEpochMs")) return
+        // The entire session's accepted fuel is a conservative upper bound on
+        // recovered startup fuel. Do not credit a gap already covered by it.
+        val estimate = result.gallons
+        fun net(scope: JSONObject, baseline: Double): Double =
+            (estimate - (scope.optDouble("gallons", 0.0) - baseline).coerceAtLeast(0.0))
+                .coerceAtLeast(0.0)
+        val tank = net(state, remoteTankBase)
+        val day = net(daily(), remoteDailyBase)
+        val trip = net(trip3(), remoteTripBase)
+        if (tank <= 0.0 && day <= 0.0 && trip <= 0.0) return
+        val next = JSONObject(state.toString())
+        fun add(scope: JSONObject, gallons: Double) {
+            scope.put("gallons", scope.optDouble("gallons", 0.0) + gallons)
+        }
+        add(next, tank)
+        add(next.getJSONObject("daily"), day)
+        add(next.getJSONObject("trip3"), trip)
+        if (tank > 0.0) next.put("fuelRateSeen", true)
+        next.put("remoteStartLastAppliedEpoch", epoch)
+        next.put("remoteStartCount", next.optInt("remoteStartCount") + 1)
+        next.put("remoteStartDurationMs", next.optLong("remoteStartDurationMs") + result.durationMs)
+        next.put("remoteStartGallons", next.optDouble("remoteStartGallons", 0.0) + tank)
+        val pending = next.optJSONObject("remoteStartPending") ?: JSONObject()
+        pending.put("id", epoch)
+            .put("count", pending.optInt("count") + 1)
+            .put("durationMs", pending.optLong("durationMs") + result.durationMs)
+            .put("gallons", pending.optDouble("gallons", 0.0) + tank)
+        next.put("remoteStartPending", pending)
+        val previous = state
+        state = next
+        try { save() } catch (e: Exception) { state = previous; throw e }
+        DiagnosticLog.event("REMOTE_START_FUEL_APPLIED",
+            "epoch=$epoch durationMs=${result.durationMs} estimate=$estimate tank=$tank daily=$day trip3=$trip")
+    }
 
     private fun logRemoteStart(result: RemoteStartFuelEstimate.Result?) {
         if (result == null) return
+        if (result.runningConfirmed && result.durationMs > 0L) remoteCandidate = result
         DiagnosticLog.event("REMOTE_START_FUEL_ESTIMATE",
             "reason=${result.reason} durationMs=${result.durationMs} provisionalGallons=${result.gallons} " +
                 "runningConfirmed=${result.runningConfirmed} recoveredCumulativeGallons=${result.recoveredGallons} accounting=diagnostic_only")
@@ -863,6 +948,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
         val ts = selection.source ?: run {
             logRemoteStart(remoteStartEstimate.disconnected(now))
+            settleRemote()
             partialSessionEstablished = false
             rollingMpg.clear()
             finishComparison()
@@ -885,6 +971,8 @@ class FuelTracker(context: Context, service: TorqueService) {
                 save()
             }
         }
+        val epoch = EngineState.connectionStartedAt()
+        if (epoch > 0L && epoch != remoteEpoch) beginRemote(epoch)
         val ids = TripSnapshot.ids
         val values = try { AcquisitionDiagnostics.read(ts, ids, "fuel") } catch (_: Exception) { DoubleArray(0) }
         val tokens = try { ts.getPIDUpdateTime(ids) } catch (_: Exception) { LongArray(0) }
@@ -928,6 +1016,10 @@ class FuelTracker(context: Context, service: TorqueService) {
         val obdStationary = PidValidator.rollingStationary(ts)
         val gpsStationary = if (obdStationary == null) SharedRoadGps.rollingStationary() else null
         val stationary = (obdStationary ?: gpsStationary) == true
+        if ((obdStationary ?: gpsStationary) == false) remoteStationary = false
+        if (distance != null && distance.value > 0.0 && remoteEpoch > 0L &&
+            time != null && time.value * 1000.0 <= wall - remoteEpoch + 30_000L)
+            remoteStationary = false
         rollingMpg.observe(now, rawDistance, distance != null, directReading?.value,
             stationary, time?.value)
         if (compare) DiagnosticLog.event("ROLLING_MPG_SAMPLE",
@@ -962,7 +1054,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
         flowPrevious = flow?.let { now to it }
         // Use fresh session RPM evidence, not USB charging or dashboard state.
-        // Provisional estimates are deliberately never credited to any persisted total.
+        // Estimates are reconciled at session disconnect, never at first PID recovery.
         val connectionEpoch = EngineState.connectionStartedAt()
         val engine = EngineState.state(now)
         val freshZero = engine == EngineState.State.OFF &&
@@ -1136,6 +1228,9 @@ class FuelTracker(context: Context, service: TorqueService) {
         next.put("mpgMiles", 0.0)
         next.remove("pendingFuelMiles")
         next.remove("unmatchedFuelMiles")
+        next.remove("remoteStartCount")
+        next.remove("remoteStartDurationMs")
+        next.remove("remoteStartGallons")
         next.put("fuelCutoffEpochMs", id)
         next.put("fuelRateValid", true)
         next.put("fuelRateSeen", false)
