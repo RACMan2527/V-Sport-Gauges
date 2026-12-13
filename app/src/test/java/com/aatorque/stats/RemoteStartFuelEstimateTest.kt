@@ -23,6 +23,16 @@ class RemoteStartFuelEstimateTest {
         assertEquals(0.007, r.recoveredGallons!!, 0.0)
         assertNull(e.observe(303000, 10, false, true, false, null, false))
     }
+    @Test fun fuelBeforeRunningConfirmationRetainsOriginalGap() {
+        val e = RemoteStartFuelEstimate()
+        e.disconnected(0)
+        assertNull(e.observe(1000, 10, false, false, false, null, false))
+        assertNull(e.observe(3150, 10, false, false, false, 0.00009, true))
+        val r = e.observe(3561, 10, false, true, false, null, false)!!
+        assertEquals(2150L, r.durationMs)
+        assertEquals(true, r.runningConfirmed)
+        assertEquals(0.00009, r.recoveredGallons!!, 0.0)
+    }
     @Test fun capIsFifteenMinutes() {
         val e = RemoteStartFuelEstimate()
         e.disconnected(0)

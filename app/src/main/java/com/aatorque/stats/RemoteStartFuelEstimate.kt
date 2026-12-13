@@ -19,6 +19,8 @@ internal class RemoteStartFuelEstimate {
     private var last = 0L
     private var running = false
     private var done = false
+    private var firstFuelAt: Long? = null
+    private var firstRecoveredGallons: Double? = null
 
     fun reset() {
         armed = false
@@ -27,6 +29,8 @@ internal class RemoteStartFuelEstimate {
         last = 0L
         running = false
         done = false
+        firstFuelAt = null
+        firstRecoveredGallons = null
     }
 
     fun disconnected(now: Long): Result? {
@@ -47,6 +51,8 @@ internal class RemoteStartFuelEstimate {
             last = now
             running = false
             done = started == null
+            firstFuelAt = null
+            firstRecoveredGallons = null
             if (old != null) return old
         }
         val start = started ?: return null
@@ -59,8 +65,14 @@ internal class RemoteStartFuelEstimate {
             return Result("acc_rejected", 0L, 0.0, false, cumulativeGallons)
         }
         if (engineOff) return finish("engine_off")
-        if (cumulativeGallons != null || flowAvailable)
-            return finish("fuel_available", cumulativeGallons)
+        if (firstFuelAt == null && (cumulativeGallons != null || flowAvailable)) {
+            firstFuelAt = now
+            firstRecoveredGallons = cumulativeGallons
+        }
+        // Fuel may become available before the two fresh RPM samples confirm running.
+        // Preserve the original gap endpoint, then wait for independent RPM evidence.
+        if (running && firstFuelAt != null)
+            return finish("fuel_available", firstRecoveredGallons)
         if (now - start >= MAX_DURATION_MS) return finish("duration_cap")
         return null
     }
@@ -69,7 +81,7 @@ internal class RemoteStartFuelEstimate {
         val start = started ?: return null
         if (done) return null
         done = true
-        val duration = (last - start).coerceIn(0L, MAX_DURATION_MS)
+        val duration = ((firstFuelAt ?: last) - start).coerceIn(0L, MAX_DURATION_MS)
         return Result(reason, duration, duration / 60_000.0 * GALLONS_PER_MINUTE,
             running, recoveredGallons)
     }

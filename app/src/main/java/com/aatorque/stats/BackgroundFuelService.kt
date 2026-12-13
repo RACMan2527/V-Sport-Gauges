@@ -129,14 +129,18 @@ class BackgroundFuelService : Service() {
         if (connected) {
             val coreMissing = missing.toSet()
             val otherMissing = PidAvailability.missing(required - CorePidInventory.ids, now, wall)
+            // Bootstrap recovery cannot require the very fresh RPM/core data it is recovering.
+            // Do not request refreshes when two fresh zero RPM samples confirmed engine off.
+            val recoveryAllowed = full && engine == EngineState.State.RUNNING ||
+                !full && (engine == EngineState.State.UNKNOWN || EngineState.stopReason() == "OFF_INFERRED")
             watchdog.update(now, true, full && engine == EngineState.State.RUNNING,
                 false, required, { healthy ->
                     if (full && projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED &&
                         !PerformancePollingOwnership.isForeground())
                         BackgroundSounds.play(this@BackgroundFuelService, healthy, false)
                 }, { attempt, absent ->
-                    if (full && engine == EngineState.State.RUNNING) recoverPids(attempt, absent)
-                }, observedMissing = coreMissing + otherMissing, recoveryAllowed = full && engine == EngineState.State.RUNNING)
+                    if (recoveryAllowed) recoverPids(attempt, absent)
+                }, observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed)
         }
     }
     // Dashboard performance is independent of fuel-file access and of AA visibility.
