@@ -863,6 +863,9 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
         val ts = selection.source ?: run {
             logRemoteStart(remoteStartEstimate.disconnected(now))
+            observedEngineOff = false
+            engineStartedMs = 0L
+            lastRpmToken = 0L
             partialSessionEstablished = false
             rollingMpg.clear()
             finishComparison()
@@ -1008,11 +1011,16 @@ class FuelTracker(context: Context, service: TorqueService) {
             if (rpmQuality.quality == PidValidator.Quality.VALID &&
                 rpmQuality.updateTime != lastRpmToken) {
                 lastRpmToken = rpmQuality.updateTime
-                if (rpm < 300.0) {
+                val rpmEpoch = EngineState.connectionStartedAt()
+                val freshSessionRpm = rpmEpoch > 0L &&
+                    rpmQuality.updateTime >= rpmEpoch &&
+                    rpmQuality.updateTime <= wall && wall - rpmQuality.updateTime <= 2000L
+                if (freshSessionRpm && rpm == 0.0 &&
+                    EngineState.stopReason() == "OFF_CONFIRMED") {
                     rollingMpg.clear()
                     observedEngineOff = true
                     engineStartedMs = 0L
-                } else if (observedEngineOff) {
+                } else if (freshSessionRpm && rpm > 300.0 && observedEngineOff) {
                     engineStartedMs = now
                     observedEngineOff = false
                     DiagnosticLog.event("FUEL_ENGINE_START_OBSERVED")
