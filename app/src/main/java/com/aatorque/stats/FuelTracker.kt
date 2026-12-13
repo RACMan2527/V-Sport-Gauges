@@ -129,6 +129,7 @@ class FuelTracker(context: Context, service: TorqueService) {
     private data class TripReading(val value: Double, val token: Long)
     private data class ObservedCounter(val reading: TripReading, val changedAt: Long)
     private val observedCounters = mutableMapOf<String, ObservedCounter>()
+    private val fuelReadRecovery = FuelReadRecovery()
     private var resetCandidate: Pair<Long, Long>? = null
     private var partialSessionEstablished = false
     private var lastTripCheckpointMs = 0L
@@ -873,6 +874,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         save()
         lastSampleMs = 0L
         observedCounters.clear()
+        fuelReadRecovery.reset()
         resetCandidate = null
         partialSessionEstablished = false
         candidate = null
@@ -950,6 +952,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             logRemoteStart(remoteStartEstimate.disconnected(now))
             settleRemote()
             partialSessionEstablished = false
+            fuelReadRecovery.reset()
             rollingMpg.clear()
             finishComparison()
             TripSnapshot.clear()
@@ -964,21 +967,48 @@ class FuelTracker(context: Context, service: TorqueService) {
                     .put("gallons", scope.optDouble("gallons", 0.0))
                     .put("mpgMiles", scope.optDouble("mpgMiles", 0.0))
                     .put("source", state.optString("tripFuelSource", "unknown")))
-                scope.put("gallons", 0.0).put("mpgMiles", 0.0)
+                // Keep previously accepted totals; only future increments use the derived anchor.
+                // Old pending miles cannot be attributed across an unverified source transition.
                 clearPendingFuel(scope)
                 scope.put("fuelMethod", "ff1205_derived")
-                DiagnosticLog.event("DRIVING_FUEL_SOURCE_TRANSITION", "prior fuel archived; distance/time retained")
+                DiagnosticLog.event("DRIVING_FUEL_SOURCE_TRANSITION", "prior fuel provenance recorded; accepted totals retained")
                 save()
             }
         }
         val epoch = EngineState.connectionStartedAt()
         if (epoch > 0L && epoch != remoteEpoch) beginRemote(epoch)
         val ids = TripSnapshot.ids
-        val values = try { AcquisitionDiagnostics.read(ts, ids, "fuel") } catch (_: Exception) { DoubleArray(0) }
-        val tokens = try { ts.getPIDUpdateTime(ids) } catch (_: Exception) { LongArray(0) }
+        val batchValues = try { AcquisitionDiagnostics.read(ts, ids, "fuel") } catch (_: Exception) { DoubleArray(0) }
+        val batchTokens = try { ts.getPIDUpdateTime(ids) } catch (_: Exception) { LongArray(0) }
+        // Do not associate truncated batch results with the wrong PID.
+        val values = if (batchValues.size == ids.size) batchValues else DoubleArray(ids.size) { Double.NaN }
+        val tokens = if (batchTokens.size == ids.size) batchTokens else LongArray(ids.size)
+        if (batchValues.size != ids.size || batchTokens.size != ids.size) {
+            values.fill(Double.NaN)
+            tokens.fill(0L)
+        }
+        for (i in ids.indices) {
+            val pid = ids[i]
+            if (!fuelReadRecovery.due(pid, values[i], tokens[i], now, wall, tripCounterFreshnessMs)) continue
+            try {
+                val single = arrayOf(pid)
+                val before = ts.getPIDUpdateTime(single).singleOrNull() ?: 0L
+                val value = AcquisitionDiagnostics.read(ts, single, "fuel").singleOrNull()
+                val after = ts.getPIDUpdateTime(single).singleOrNull() ?: 0L
+                val recovered = FuelReadRecovery.usable(value, before, after, System.currentTimeMillis(), tripCounterFreshnessMs)
+                if (recovered && value != null) {
+                    values[i] = value
+                    tokens[i] = after
+                }
+                DiagnosticLog.event("FUEL_PID_SINGLE_RECOVERY", "pid=$pid recovered=$recovered before=$before after=$after")
+            } catch (e: Exception) {
+                DiagnosticLog.event("FUEL_PID_SINGLE_RECOVERY", "pid=$pid error=${e.javaClass.simpleName}")
+            }
+        }
+        val sampleWall = System.currentTimeMillis()
         val readings = ids.mapIndexed { i, pid ->
-            pid to readTripCounter(pid, values.getOrNull(i), tokens.getOrNull(i) ?: 0L,
-                TripSnapshot.maximum(pid), now, wall)
+            pid to readTripCounter(pid, values[i], tokens[i],
+                TripSnapshot.maximum(pid), now, sampleWall)
         }.toMap()
         TripSnapshot.publish(ts, now, readings.mapNotNull { (pid, reading) ->
             reading?.let { pid to TripSnapshot.Reading(it.value, it.token) }
@@ -1251,6 +1281,15 @@ class FuelTracker(context: Context, service: TorqueService) {
             throw e
         }
         state = next
+        // Mirror the committed private tank immediately; the CSV is rebuildable.
+        try {
+            PublicDocuments.write(app, PublicDocuments.ROOT, "Fuel-Tracker.json", "application/json", bytes)
+            val actual = PublicDocuments.readFuelDocument(app, "Fuel-Tracker.json")
+            if (actual == null || !actual.contentEquals(bytes))
+                DiagnosticLog.event("FUEL_PUBLIC_VERIFY_ERROR", "readback_mismatch expected=${bytes.size} actual=${actual?.size ?: -1}")
+        } catch (e: Exception) {
+            DiagnosticLog.event("FUEL_PUBLIC_SAVE_ERROR", e.javaClass.simpleName + " " + (e.message ?: ""))
+        }
         try { writeHistory(state) }
         catch (e: Exception) {
             DiagnosticLog.event("FUEL_HISTORY_WRITE_ERROR", e.javaClass.simpleName)
