@@ -109,7 +109,7 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
         if (choosing) option = QuickMenuNavigation.rotate(option,direction,13)
         else if (focus == AplPlaybackNavigation.SCRUB) {
             syncClock()
-            seek(AplPlaybackNavigation.scrub(position, direction, run.durationMs))
+            seek(AplPlaybackNavigation.scrub(position, direction, run))
         } else focus = QuickMenuNavigation.rotate(focus,direction,7)
         invalidate()
     }

@@ -17,6 +17,9 @@ internal object AplPlaybackNavigation {
         Direction.UP -> (index - 3).takeIf { it >= 0 } ?: index
         Direction.DOWN -> (index + 3).coerceAtMost(12)
     }
-    fun scrub(position: Long, direction: Int, duration: Long): Long =
-        (position - direction * 1000L).coerceIn(0L, duration)
+    fun scrub(position: Long, direction: Int, run: AplPlayback.Run): Long {
+        val index = (run.indexAt(position).toLong() - direction.toLong())
+            .coerceIn(0L, run.rows.lastIndex.toLong()).toInt()
+        return run.rows[index].relativeMs - run.firstMs
+    }
 }
