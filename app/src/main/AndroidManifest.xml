@@ -22,6 +22,7 @@
         android:name="android.permission.DELETE_PACKAGES"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <queries>
         <package android:name="org.prowl.torque" />
@@ -40,6 +41,10 @@
         tools:ignore="GoogleAppIndexingWarning"
         android:fullBackupContent="@xml/backup_rules"
         android:hardwareAccelerated="true">
+
+        <receiver
+            android:name="com.aatorque.stats.NativeUpdateResultReceiver"
+            android:exported="false" />
 
         <activity
             android:name="com.aatorque.prefs.SettingsActivity"
