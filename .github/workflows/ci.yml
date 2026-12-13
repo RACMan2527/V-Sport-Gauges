@@ -1,5 +1,8 @@
 name: ci
-on: [push]
+on: [push, workflow_dispatch]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -21,11 +24,79 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
 
-      - name: Lint Release
-        run: echo "" >> ./local.properties && ./gradlew lintRelease
+      - name: Lint Release with bounded diagnostics
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          touch local.properties
+          mkdir -p build/lint-diagnostics
+          free -h | tee build/lint-diagnostics/memory.txt
+          (
+            sleep 360
+            for sample in 1 2; do
+              jcmd -l > "build/lint-diagnostics/jvms-$sample.txt"
+              while read -r pid description; do
+                case "$description" in
+                  *GradleDaemon*|*GradleWorkerMain*|*KotlinCompileDaemon*)
+                    timeout 20s jcmd "$pid" Thread.print -l > "build/lint-diagnostics/threads-$sample-$pid.txt" 2>&1 || true
+                    timeout 20s jcmd "$pid" GC.heap_info > "build/lint-diagnostics/heap-$sample-$pid.txt" 2>&1 || true
+                    ;;
+                esac
+              done < "build/lint-diagnostics/jvms-$sample.txt"
+              if [ "$sample" = 1 ]; then sleep 60; fi
+            done
+          ) &
+          probe=$!
+          trap 'kill "$probe" 2>/dev/null || true' EXIT
+          timeout --kill-after=20s 12m ./gradlew :app:lintRelease --no-parallel --max-workers=2 --stacktrace --info --console=plain '-Dorg.gradle.jvmargs=-Xmx3g -XX:+HeapDumpOnOutOfMemoryError' 2>&1 | tee build/lint-diagnostics/gradle.log
 
-      - name: APL regression tests
-        run: ./gradlew :app:testDebugUnitTest
+      - name: Publish lint diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-diagnostics-${{ github.run_number }}
+          path: |
+            build/lint-diagnostics/
+            app/build/reports/lint-results-release.*
+          if-no-files-found: warn
+          retention-days: 14
+
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v2
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '19'
+
+      - name: Cache Gradle and wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
+
+      - name: Full regression tests
+        timeout-minutes: 15
+        run: |
+          touch local.properties
+          ./gradlew :app:testDebugUnitTest --stacktrace --console=plain
+
+      - name: Publish regression results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-results-${{ github.run_number }}
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Restore and validate permanent signing key
         env:
