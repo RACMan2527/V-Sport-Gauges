@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -64,153 +65,43 @@ import javax.net.ssl.SSLException
 class SettingsActivity : AppCompatActivity(),
     PreferenceFragmentCompat.OnPreferenceStartFragmentCallback {
 
-    private var updateDownloadId = -1L
-    private var updateReceiverRegistered = false
-    private var nativeUpdateAuthorized = false
-    private var nativeUpdateSubmitting = false
-
-    private fun registerUpdateReceiver() {
-        if (!updateReceiverRegistered) {
-            ContextCompat.registerReceiver(
-                this, br, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-                ContextCompat.RECEIVER_EXPORTED
-            )
-            updateReceiverRegistered = true
-        }
-    }
-
     val br: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
-            val completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-            if (completedId < 0 || completedId != updateDownloadId) return
-            checkUpdateDownload()
-        }
-    }
-
-    private fun checkUpdateDownload() {
-        val completedId = updateDownloadId
-        if (completedId < 0 || isFinishing || isDestroyed) return
-        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-        val status = dm.query(DownloadManager.Query().setFilterById(completedId))?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-            else DownloadManager.STATUS_FAILED
-        } ?: DownloadManager.STATUS_FAILED
-        if (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) return
-        val native = nativeUpdateAuthorized
-        updateDownloadId = -1L
-        nativeUpdateAuthorized = false
-        if (status != DownloadManager.STATUS_SUCCESSFUL) {
-            Toast.makeText(this, "Update download failed", Toast.LENGTH_LONG).show()
-            return
-        }
-        val uri = dm.getUriForDownloadedFile(completedId)
-        if (uri == null) {
-            Toast.makeText(this, "Downloaded APK not available", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (native && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // The original Download & Install action explicitly authorized this self-update.
-            submitNativeUpdate(uri)
-        } else {
-            // Preserve the separately chosen legacy phone installation path.
-            AlertDialog.Builder(this).setTitle(R.string.download_complete)
-                .setMessage(R.string.download_dialog)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    val install = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
-                        data = uri
-                        flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
-                        putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                        putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, "com.android.vending")
-                    }
-                    applicationContext.startActivity(install)
-                }
-                .setNegativeButton(android.R.string.cancel, null).show()
-        }
-    }
-
-    private fun submitNativeUpdate(uri: Uri, cancelSessionId: Int? = null) {
-        if (nativeUpdateSubmitting || isFinishing || isDestroyed) return
-        nativeUpdateSubmitting = true
-        lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    if (cancelSessionId != null) {
-                        com.aatorque.stats.AppUpdateManager.cancelPendingUpdate(applicationContext, cancelSessionId)
-                    }
-                    com.aatorque.stats.AppUpdateManager.installDownloaded(applicationContext, uri)
-                }
-                Toast.makeText(this@SettingsActivity,
-                    "Native update submitted. Android may request phone confirmation.",
-                    Toast.LENGTH_LONG).show()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: com.aatorque.stats.AppUpdateManager.PendingUpdateException) {
-                if (!isFinishing && !isDestroyed) {
-                    AlertDialog.Builder(this@SettingsActivity)
-                        .setTitle("Previous update pending")
-                        .setMessage("Android still has a previous V-Sport Gauges installation session. You can finish it using Android's confirmation, or cancel that session and retry this downloaded update. Your app settings and data will not be cleared.")
-                        .setPositiveButton("Cancel previous & retry") { _, _ ->
-                            submitNativeUpdate(uri, e.sessionId)
+            if (intent?.`package` == BuildConfig.APPLICATION_ID) {
+                AlertDialog.Builder(this@SettingsActivity).setTitle(R.string.download_complete)
+                    .setMessage(R.string.download_dialog)
+                    .setPositiveButton(android.R.string.ok, object: DialogInterface.OnClickListener{
+                        override fun onClick(p0: DialogInterface?, p1: Int) {
+                            val downloadId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                            if (downloadId == -1L) return
+                            val uri = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).getUriForDownloadedFile(downloadId)
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                Intent(Intent.ACTION_INSTALL_PACKAGE).also {
+                                    it.data = uri
+                                    it.flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                            } else {
+                                Intent(Intent.ACTION_VIEW).also {
+                                    it.setDataAndTypeAndNormalize(
+                                        uri,
+                                        "application/vnd.android.package-archive"
+                                    )
+                                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            }
+                            intent.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                            intent.putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, "com.android.vending")
+                            applicationContext.startActivity(intent)
                         }
-                        .setNegativeButton("Keep previous update", null).show()
-                }
-            } catch (e: Exception) {
-                if (!isFinishing && !isDestroyed) {
-                    AlertDialog.Builder(this@SettingsActivity)
-                        .setTitle("Native update not installed")
-                        .setMessage(e.message ?: "You can retry from Force Update.")
-                        .setPositiveButton(android.R.string.ok, null).show()
-                }
-            } finally {
-                nativeUpdateSubmitting = false
+                    }).setNegativeButton(android.R.string.cancel
+                    ) { p0, p1 -> p0?.dismiss() }.show()
             }
         }
-    }
-
-    private fun beginUpdateDownload(url: String, native: Boolean) {
-        if (updateDownloadId != -1L || nativeUpdateSubmitting) {
-            Toast.makeText(this, "Update already in progress", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            registerUpdateReceiver()
-            val request = DownloadManager.Request(Uri.parse(url))
-            if (native) {
-                request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS,
-                    "v-sport-gauges-${System.currentTimeMillis()}.apk")
-            } else {
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
-                    "v-sport-gauges.apk")
-            }
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            nativeUpdateAuthorized = native
-            updateDownloadId = dm.enqueue(request)
-            Toast.makeText(this, if (native) "Downloading and installing update…" else
-                getString(R.string.download_instructions), Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            nativeUpdateAuthorized = false
-            updateDownloadId = -1L
-            DiagnosticLog.event("NATIVE_UPDATE", "Download start failed: ${e.javaClass.simpleName}")
-            Toast.makeText(this, "Unable to start update download", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    override fun onDestroy() {
-        if (updateReceiverRegistered) {
-            unregisterReceiver(br)
-            updateReceiverRegistered = false
-        }
-        super.onDestroy()
     }
 
     public override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
-        updateDownloadId = savedInstanceState?.getLong("updateDownloadId", -1L) ?: -1L
-        nativeUpdateAuthorized = savedInstanceState?.getBoolean("nativeUpdateAuthorized", false) ?: false
-        if (updateDownloadId != -1L) registerUpdateReceiver()
         // Request GPS permission on the phone, never from the Android Auto projection.
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED) {
@@ -441,8 +332,6 @@ class SettingsActivity : AppCompatActivity(),
     private var roadPermissionOffered = false
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putLong("updateDownloadId", updateDownloadId)
-        outState.putBoolean("nativeUpdateAuthorized", nativeUpdateAuthorized)
         outState.putBoolean("roadPermissionPending", roadPermissionPending)
         super.onSaveInstanceState(outState)
     }
@@ -836,7 +725,6 @@ class SettingsActivity : AppCompatActivity(),
 
     override fun onResume() {
         super.onResume()
-        checkUpdateDownload()
         RoadDataManager.refresh()
         if (com.aatorque.stats.AplStatus.enabled(this) && PublicDocuments.hasFolderAccess(this)) com.aatorque.stats.AplStatus.requestService(this)
         val permissionsToRequest: MutableList<String> = ArrayList()
@@ -937,28 +825,36 @@ class SettingsActivity : AppCompatActivity(),
 
 
         if (needsUpdate == true && downloadItem != null) {
-            val assetUrl = downloadItem
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        AlertDialog.Builder(this)
-                            .setTitle(R.string.new_version)
-                            .setMessage("Download and install the signed V-Sport Gauges update? Android may require additional confirmation.")
-                            .setPositiveButton("Download & Install") { _, _ ->
-                                beginUpdateDownload(assetUrl, true)
-                            }
-                            .setNeutralButton("Phone installer") { _, _ ->
-                                beginUpdateDownload(assetUrl, false)
-                            }
-                            .setNegativeButton(android.R.string.cancel, null).show()
-                    } else {
-                        Snackbar.make(findViewById(android.R.id.content), R.string.new_version, Snackbar.LENGTH_LONG)
-                            .setDuration(10000)
-                            .setActionTextColor(resources.getColor(R.color.snackbarBtnText, theme))
-                            .setAction(R.string.download) { beginUpdateDownload(assetUrl, false) }.show()
-                    }
-                }
-            }
+            assert(downloadItem != null)
+            Snackbar.make(
+                findViewById(android.R.id.content),
+                R.string.new_version,
+                Snackbar.LENGTH_LONG
+            )
+                .setDuration(10000)
+                .setActionTextColor(resources.getColor(R.color.snackbarBtnText, theme))
+                .setAction(R.string.download) {
+                    ContextCompat.registerReceiver(
+                        baseContext,
+                        br,
+                        IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                        ContextCompat.RECEIVER_EXPORTED
+                    )
+                    val downloadRequest = DownloadManager.Request(Uri.parse(downloadItem))
+                    downloadRequest.setDestinationInExternalPublicDir(
+                        Environment.DIRECTORY_DOWNLOADS,
+                        "v-sport-gauges.apk"
+                    )
+                    downloadRequest.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(downloadRequest)
+
+                    Toast.makeText(
+                        baseContext,
+                        R.string.download_instructions,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }.show()
         }
 
         return true

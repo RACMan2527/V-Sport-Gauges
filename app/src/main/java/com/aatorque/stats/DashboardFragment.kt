@@ -339,31 +339,14 @@ open class DashboardFragment : AlbumArt() {
     private var aplFiles = emptyList<PlaybackFile>()
     private var aplFileMessage = ""
     private var aplFileJob: Job? = null
-    private var quickUpdateJob: Job? = null
-    private var quickUpdateRelease: AppUpdateManager.Release? = null
-    private var quickUpdatePendingSession: Int? = null
-    private var quickUpdateMessage = ""
-    private var quickUpdateBusy = false
-    private var quickUpdateSubmitted = false
-    private val quickUpdateRefresh = object : Runnable {
-        override fun run() {
-            if (!isResumed || quickPage != "update" || quickOverlay == null || !quickUpdateSubmitted) return
-            val status = AppUpdateManager.status(requireContext())
-            if (status != quickUpdateMessage) {
-                quickUpdateMessage = status
-                renderQuickControls()
-            }
-            quickHandler.postDelayed(this, 1000L)
-        }
-    }
     private data class PlaybackFile(val file: PublicDocuments.PerformanceRecording, val label: String)
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "update") closeQuickControls()
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles") closeQuickControls()
     }
     private val quickMain = listOf("Reset Records", "Gauge Sizes", "Polling & Refresh",
-        "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL", "Update", "Close Menu")
+        "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL", "Close Menu")
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
     private val quickReset = listOf("Reset TRIP 3", "Reset MIN/MAX", "Back")
     private val quickDailyReset = listOf("Reset Daily MAX", "Reset Daily MIN", "Reset Both", "Back")
@@ -1562,11 +1545,10 @@ open class DashboardFragment : AlbumArt() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "update") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
-        stopQuickUpdate()
         aplFileJob?.cancel(); aplFileJob = null
         resetTorqueReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
@@ -1593,7 +1575,6 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun openQuickControls(page: String = "main") {
-        if (page != "update") stopQuickUpdate()
         if (page != "aplFiles") { aplFileJob?.cancel(); aplFileJob = null }
         resetTorqueReadSpeed()
         val returning = (quickOverlay != null && quickPage != "main") || quickSliderMode.isNotEmpty()
@@ -1651,7 +1632,7 @@ open class DashboardFragment : AlbumArt() {
             "fontLevels" -> quickFontLevels.size
             "fontOffset" -> 3
             "timing" -> quickTiming.size
-            "confirm", "update" -> 2
+            "confirm" -> 2
             else -> 1
         }
         quickIndex = QuickMenuNavigation.rotate(quickIndex, direction, count)
@@ -1676,11 +1657,9 @@ open class DashboardFragment : AlbumArt() {
                     openQuickControls("apl")
                     renderHeaderStatus()
                 }
-                7 -> openQuickUpdate()
-                8 -> closeQuickControls()
+                7 -> closeQuickControls()
                 else -> closeQuickControls()
             }
-            "update" -> if (quickIndex == 0) selectQuickUpdate() else openQuickControls()
             "timing" -> when (quickIndex) {
                 0 -> openQuickSlider(true)
                 1 -> openQuickSlider(false)
@@ -1886,7 +1865,6 @@ open class DashboardFragment : AlbumArt() {
             "fontOffset" -> "ROUND TICK OFFSET"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
-            "update" -> "SOFTWARE UPDATE"
             "battery" -> "BATTERY STATS"
             "apl" -> "APL STATUS"
             "aplStats" -> "RECORDING STATS"
@@ -1898,30 +1876,6 @@ open class DashboardFragment : AlbumArt() {
         when (quickPage) {
             "main" -> quickMain.forEachIndexed { i, label ->
                 row(if (label == "APL") "APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF") else label, i == quickIndex) { quickIndex = i; quickSelect() }
-            }
-            "update" -> {
-                panel.addView(TextView(context).apply {
-                    text = "Installed: ${BuildConfig.VERSION_NAME}" +
-                        (quickUpdateRelease?.let { "   •   Available: ${it.version}" } ?: "")
-                    textSize = 17f
-                    setTextColor(Color.rgb(141, 188, 232))
-                    setPadding(dp(10), dp(6), dp(10), dp(4))
-                })
-                panel.addView(TextView(context).apply {
-                    text = quickUpdateMessage
-                    textSize = 16f
-                    setTextColor(Color.WHITE)
-                    setPadding(dp(10), dp(5), dp(10), dp(7))
-                })
-                val action = when {
-                    quickUpdateBusy -> "Working…"
-                    quickUpdatePendingSession != null -> "Cancel previous & retry"
-                    quickUpdateSubmitted -> "Check again"
-                    quickUpdateRelease != null -> "Download & Install"
-                    else -> "Check for Update"
-                }
-                row(action, quickIndex == 0) { quickIndex = 0; quickSelect() }
-                row(if (quickUpdateBusy) "Cancel / Back" else "BACK", quickIndex == 1) { quickIndex = 1; quickSelect() }
             }
             "apl" -> {
                 row("APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF"), quickIndex == 0) { quickIndex = 0; quickSelect() }
@@ -2225,119 +2179,6 @@ open class DashboardFragment : AlbumArt() {
             diagnosticsHandler.post(diagnosticsRefresh)
         }
         quickTouch()
-    }
-
-    private fun stopQuickUpdate() {
-        quickUpdateJob?.cancel()
-        quickUpdateJob = null
-        quickHandler.removeCallbacks(quickUpdateRefresh)
-        quickUpdateBusy = false
-        quickUpdateSubmitted = false
-        quickUpdatePendingSession = null
-        quickUpdateRelease = null
-    }
-
-    // The phone Test Screen does not require live vehicle telemetry. The actual
-    // projected dashboard must have stationary evidence, including at commit.
-    private fun quickUpdateAllowed(): Boolean =
-        isResumed && (previewHost() != null || aplPlaybackStationary())
-
-    private fun openQuickUpdate() {
-        stopQuickUpdate()
-        quickUpdateMessage = "Checking for update…"
-        openQuickControls("update")
-        checkQuickUpdate()
-    }
-
-    private fun checkQuickUpdate() {
-        if (quickUpdateBusy) return
-        quickHandler.removeCallbacks(quickUpdateRefresh)
-        quickUpdateSubmitted = false
-        quickUpdateRelease = null
-        quickUpdatePendingSession = null
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !quickUpdateAllowed()) {
-            quickUpdateMessage = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
-                "Native update requires Android 12 or later."
-            else "Park the vehicle before updating."
-            renderQuickControls()
-            return
-        }
-        quickUpdateBusy = true
-        quickUpdateMessage = "Checking for update…"
-        renderQuickControls()
-        quickUpdateJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val release = withContext(Dispatchers.IO) { AppUpdateManager.latestRelease() }
-                quickUpdateRelease = release
-                quickUpdateMessage = if (release.version == BuildConfig.VERSION_NAME)
-                    "Current version is installed. You may reinstall it to test the updater."
-                else "Select Download & Install to authorize the signed update. Android may require phone confirmation."
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                quickUpdateMessage = e.message ?: "Update lookup failed"
-            } finally {
-                if (quickPage == "update" && quickOverlay != null &&
-                    coroutineContext[Job]?.isCancelled != true) {
-                    quickUpdateBusy = false
-                    renderQuickControls()
-                }
-            }
-        }
-    }
-
-    private fun selectQuickUpdate() {
-        if (quickUpdateBusy) return
-        val release = quickUpdateRelease
-        if (release == null || quickUpdateSubmitted) { checkQuickUpdate(); return }
-        if (!quickUpdateAllowed()) {
-            quickUpdateMessage = "Park the vehicle before updating."
-            renderQuickControls()
-            return
-        }
-        val cancelSession = quickUpdatePendingSession
-        quickUpdatePendingSession = null
-        quickUpdateBusy = true
-        quickUpdateMessage = "Downloading and verifying signed APK…"
-        renderQuickControls()
-        val app = requireContext().applicationContext
-        quickUpdateJob = viewLifecycleOwner.lifecycleScope.launch {
-            val owner = coroutineContext[Job]
-            try {
-                withContext(Dispatchers.IO) {
-                    // Download and stage only after explicit authorization.
-                    val apk = AppUpdateManager.downloadRelease(app, release)
-                    try {
-                        fun stillAuthorized(): Boolean =
-                            kotlinx.coroutines.runBlocking(Dispatchers.Main.immediate) {
-                                owner?.isActive == true && quickPage == "update" &&
-                                    quickOverlay != null && quickUpdateAllowed()
-                            }
-                        check(stillAuthorized()) { "Update cancelled: park vehicle and retry" }
-                        if (cancelSession != null) AppUpdateManager.cancelPendingUpdate(app, cancelSession)
-                        AppUpdateManager.installDownloaded(app, android.net.Uri.fromFile(apk), ::stillAuthorized)
-                    } finally {
-                        apk.delete()
-                    }
-                }
-                quickUpdateSubmitted = true
-                quickUpdateMessage = AppUpdateManager.status(app)
-                quickHandler.postDelayed(quickUpdateRefresh, 1000L)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: AppUpdateManager.PendingUpdateException) {
-                quickUpdatePendingSession = e.sessionId
-                quickUpdateMessage = "Previous update pending. Cancel that installation and retry, or go back to keep it."
-            } catch (e: Exception) {
-                quickUpdateMessage = e.message ?: "Native update failed"
-            } finally {
-                if (quickPage == "update" && quickOverlay != null &&
-                    coroutineContext[Job]?.isCancelled != true) {
-                    quickUpdateBusy = false
-                    renderQuickControls()
-                }
-            }
-        }
     }
 
     /** Parked playback uses passive existing observations, never a new PID request. */
