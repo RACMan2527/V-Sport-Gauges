@@ -13,6 +13,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import java.io.File
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Native self-update pilot. Android remains responsible for package verification
@@ -60,10 +65,78 @@ object AppUpdateManager {
         record(app, "User cancelled previous update session $sessionId")
     }
 
+    data class Release(val version: String, val apkUrl: String)
+
+    /** Resolve the same GitHub release endpoint used by phone Force Update. */
+    fun latestRelease(): Release {
+        val connection = URL(BuildConfig.RELEASE_URL).openConnection() as HttpsURLConnection
+        connection.connectTimeout = 15000
+        connection.readTimeout = 15000
+        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        try {
+            check(connection.responseCode == 200) { "Release lookup failed: HTTP ${connection.responseCode}" }
+            val json = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            val version = json.getString("tag_name").removePrefix("v")
+            require(version.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+"))) { "Invalid release version" }
+            val assets = json.getJSONArray("assets")
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                if (asset.getString("name").endsWith(".apk", ignoreCase = true)) {
+                    val url = asset.getString("browser_download_url")
+                    require(url.startsWith("https://github.com/RACMan2527/V-Sport-Gauges/releases/download/")) {
+                        "Unexpected release download URL"
+                    }
+                    return Release(version, url)
+                }
+            }
+            error("Release has no APK")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Download to private cache; caller owns the returned file and must delete it. */
+    suspend fun downloadRelease(context: Context, release: Release): File {
+        val file = File.createTempFile("quick-update-", ".apk", context.cacheDir)
+        try {
+            val connection = URL(release.apkUrl).openConnection() as HttpsURLConnection
+            connection.connectTimeout = 15000
+            connection.readTimeout = 15000
+            try {
+                check(connection.responseCode == 200) { "Download failed: HTTP ${connection.responseCode}" }
+                val limit = 256L * 1024 * 1024
+                val expected = connection.contentLengthLong
+                require(expected <= limit) { "Update APK too large" }
+                var received = 0L
+                connection.inputStream.use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            received += count
+                            require(received <= limit) { "Update APK too large" }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                check(received > 0 && (expected < 0 || received == expected)) { "Incomplete APK download" }
+                currentCoroutineContext().ensureActive()
+                return file
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+    }
+
     /** Call on an IO thread, following explicit user authorization. */
     @Synchronized
     @Suppress("DEPRECATION")
-    fun installDownloaded(context: Context, source: Uri) {
+    fun installDownloaded(context: Context, source: Uri, canCommit: () -> Boolean = { true }) {
         val app = context.applicationContext
         require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { "Native update requires Android 12" }
         val pm = app.packageManager
@@ -116,6 +189,7 @@ object AppUpdateManager {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
                 val sourceName = pm.getInstallSourceInfo(app.packageName).installingPackageName.orEmpty()
                 record(app, "Submitting session $sessionId; version ${candidate.versionName}; signature verified; previousInstaller=$sourceName")
+                check(canCommit()) { "Update cancelled: installation no longer authorized" }
                 session.commit(pending.intentSender)
             }
         } catch (e: Exception) {
