@@ -37,6 +37,29 @@ object AppUpdateManager {
     private fun signers(info: PackageInfo): Set<String> =
         info.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
 
+    class PendingUpdateException(val sessionId: Int) :
+        IllegalStateException("An update is already pending")
+
+    /** Cancel only the recorded self-update, after explicit user confirmation. */
+    @Synchronized
+    fun cancelPendingUpdate(context: Context, sessionId: Int) {
+        val app = context.applicationContext
+        val installer = app.packageManager.packageInstaller
+        check(prefs(app).getInt(ACTIVE, -1) == sessionId) { "Update session changed; retry Force Update" }
+        val info = installer.getSessionInfo(sessionId)
+        if (info != null) {
+            check(info.installerPackageName == app.packageName &&
+                info.appPackageName == app.packageName && !info.isMultiPackage) {
+                "Cannot cancel a session that is not our self-update"
+            }
+            installer.abandonSession(sessionId)
+        }
+        prefs(app).edit().remove(ACTIVE).commit()
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(NOTIFICATION_ID)
+        record(app, "User cancelled previous update session $sessionId")
+    }
+
     /** Call on an IO thread, following explicit user authorization. */
     @Synchronized
     @Suppress("DEPRECATION")
@@ -47,7 +70,13 @@ object AppUpdateManager {
         require(pm.canRequestPackageInstalls()) { "Allow installs from this app in Android settings first" }
         val installer = pm.packageInstaller
         val previous = prefs(app).getInt(ACTIVE, -1)
-        check(previous == -1 || installer.getSessionInfo(previous) == null) { "An update is already pending" }
+        if (previous != -1) {
+            if (installer.getSessionInfo(previous) != null) {
+                record(app, "Existing update session $previous requires completion or cancellation")
+                throw PendingUpdateException(previous)
+            }
+            prefs(app).edit().remove(ACTIVE).commit()
+        }
         val apk = File.createTempFile("verified-update-", ".apk", app.cacheDir)
         var sessionId = -1
         try {
