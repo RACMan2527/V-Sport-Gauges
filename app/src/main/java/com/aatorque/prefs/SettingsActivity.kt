@@ -111,28 +111,7 @@ class SettingsActivity : AppCompatActivity(),
         }
         if (native && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // The original Download & Install action explicitly authorized this self-update.
-            nativeUpdateSubmitting = true
-            lifecycleScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        com.aatorque.stats.AppUpdateManager.installDownloaded(applicationContext, uri)
-                    }
-                    Toast.makeText(this@SettingsActivity,
-                        "Native update submitted. Android may request phone confirmation.",
-                        Toast.LENGTH_LONG).show()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (!isFinishing && !isDestroyed) {
-                        AlertDialog.Builder(this@SettingsActivity)
-                            .setTitle("Native update not installed")
-                            .setMessage(e.message ?: "You can retry from Force Update.")
-                            .setPositiveButton(android.R.string.ok, null).show()
-                    }
-                } finally {
-                    nativeUpdateSubmitting = false
-                }
-            }
+            submitNativeUpdate(uri)
         } else {
             // Preserve the separately chosen legacy phone installation path.
             AlertDialog.Builder(this).setTitle(R.string.download_complete)
@@ -147,6 +126,45 @@ class SettingsActivity : AppCompatActivity(),
                     applicationContext.startActivity(install)
                 }
                 .setNegativeButton(android.R.string.cancel, null).show()
+        }
+    }
+
+    private fun submitNativeUpdate(uri: Uri, cancelSessionId: Int? = null) {
+        if (nativeUpdateSubmitting || isFinishing || isDestroyed) return
+        nativeUpdateSubmitting = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (cancelSessionId != null) {
+                        com.aatorque.stats.AppUpdateManager.cancelPendingUpdate(applicationContext, cancelSessionId)
+                    }
+                    com.aatorque.stats.AppUpdateManager.installDownloaded(applicationContext, uri)
+                }
+                Toast.makeText(this@SettingsActivity,
+                    "Native update submitted. Android may request phone confirmation.",
+                    Toast.LENGTH_LONG).show()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: com.aatorque.stats.AppUpdateManager.PendingUpdateException) {
+                if (!isFinishing && !isDestroyed) {
+                    AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("Previous update pending")
+                        .setMessage("Android still has a previous V-Sport Gauges installation session. You can finish it using Android's confirmation, or cancel that session and retry this downloaded update. Your app settings and data will not be cleared.")
+                        .setPositiveButton("Cancel previous & retry") { _, _ ->
+                            submitNativeUpdate(uri, e.sessionId)
+                        }
+                        .setNegativeButton("Keep previous update", null).show()
+                }
+            } catch (e: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("Native update not installed")
+                        .setMessage(e.message ?: "You can retry from Force Update.")
+                        .setPositiveButton(android.R.string.ok, null).show()
+                }
+            } finally {
+                nativeUpdateSubmitting = false
+            }
         }
     }
 
