@@ -65,10 +65,25 @@ import javax.net.ssl.SSLException
 class SettingsActivity : AppCompatActivity(),
     PreferenceFragmentCompat.OnPreferenceStartFragmentCallback {
 
+    private var updateDownloadId = -1L
+    private var updateReceiverRegistered = false
+
     val br: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.`package` == BuildConfig.APPLICATION_ID) {
-                AlertDialog.Builder(this@SettingsActivity).setTitle(R.string.download_complete)
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (completedId < 0 || completedId != updateDownloadId) return
+            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            val downloaded = dm.query(DownloadManager.Query().setFilterById(completedId))?.use { cursor ->
+                cursor.moveToFirst() && cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL
+            } == true
+            updateDownloadId = -1L
+            if (!downloaded) {
+                Toast.makeText(this@SettingsActivity, "Update download failed", Toast.LENGTH_LONG).show()
+                return
+            }
+            if (!isFinishing && !isDestroyed) {
+                val dialog = AlertDialog.Builder(this@SettingsActivity).setTitle(R.string.download_complete)
                     .setMessage(R.string.download_dialog)
                     .setPositiveButton(android.R.string.ok, object: DialogInterface.OnClickListener{
                         override fun onClick(p0: DialogInterface?, p1: Int) {
@@ -94,9 +109,44 @@ class SettingsActivity : AppCompatActivity(),
                             applicationContext.startActivity(intent)
                         }
                     }).setNegativeButton(android.R.string.cancel
-                    ) { p0, p1 -> p0?.dismiss() }.show()
+                    ) { p0, p1 -> p0?.dismiss() }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    dialog.setNeutralButton("Native self-update") { _, _ ->
+                        val uri = dm.getUriForDownloadedFile(completedId)
+                        if (uri == null) {
+                            Toast.makeText(this@SettingsActivity, "Downloaded APK not available", Toast.LENGTH_LONG).show()
+                        } else {
+                            lifecycleScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        com.aatorque.stats.AppUpdateManager.installDownloaded(applicationContext, uri)
+                                    }
+                                    Toast.makeText(this@SettingsActivity,
+                                        "Native update submitted. Android may request phone confirmation.",
+                                        Toast.LENGTH_LONG).show()
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    AlertDialog.Builder(this@SettingsActivity)
+                                        .setTitle("Native update not installed")
+                                        .setMessage(e.message ?: "Use the existing phone installer if needed.")
+                                        .setPositiveButton(android.R.string.ok, null).show()
+                                }
+                            }
+                        }
+                    }
+                }
+                dialog.show()
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (updateReceiverRegistered) {
+            unregisterReceiver(br)
+            updateReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     public override fun onCreate(savedInstanceState: Bundle?) {
@@ -834,12 +884,19 @@ class SettingsActivity : AppCompatActivity(),
                 .setDuration(10000)
                 .setActionTextColor(resources.getColor(R.color.snackbarBtnText, theme))
                 .setAction(R.string.download) {
-                    ContextCompat.registerReceiver(
-                        baseContext,
-                        br,
-                        IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-                        ContextCompat.RECEIVER_EXPORTED
-                    )
+                    if (updateDownloadId != -1L) {
+                        Toast.makeText(this@SettingsActivity, "Update download already running", Toast.LENGTH_SHORT).show()
+                        return@setAction
+                    }
+                    if (!updateReceiverRegistered) {
+                        ContextCompat.registerReceiver(
+                            this@SettingsActivity,
+                            br,
+                            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                            ContextCompat.RECEIVER_EXPORTED
+                        )
+                        updateReceiverRegistered = true
+                    }
                     val downloadRequest = DownloadManager.Request(Uri.parse(downloadItem))
                     downloadRequest.setDestinationInExternalPublicDir(
                         Environment.DIRECTORY_DOWNLOADS,
@@ -847,7 +904,7 @@ class SettingsActivity : AppCompatActivity(),
                     )
                     downloadRequest.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                    dm.enqueue(downloadRequest)
+                    updateDownloadId = dm.enqueue(downloadRequest)
 
                     Toast.makeText(
                         baseContext,
