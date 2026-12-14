@@ -5,8 +5,16 @@ import android.content.Context
 /** Exactly one fuel sampler and file writer per app process. */
 object FuelMonitor {
     private var tracker: FuelTracker? = null
+    @Volatile private var suspended = false
+    fun workerPermitted(): Boolean = !suspended
+    @Synchronized fun connectionChanged(connected: Boolean) {
+        if (suspended == !connected) return
+        suspended = !connected
+        if (connected) tracker?.start() else tracker?.suspendDisconnected()
+    }
     @Synchronized fun active(): Boolean = tracker != null
     @Synchronized fun ensureWorkerRunning() {
+        if (suspended) return
         val current = tracker ?: return
         if (!current.workerRunning()) {
             DiagnosticLog.event("BACKGROUND_WORKER_RESTART", "op=fuel_monitor reason=worker_terminated")
@@ -56,7 +64,7 @@ object FuelMonitor {
             checkNotNull(backgroundSource ?: dashboardSource)).also {
             tracker = it
             it.setTorqueSources(backgroundSource, dashboardSource)
-            it.start()
+            if (!suspended) it.start()
         }
         active.setTorqueSources(backgroundSource, dashboardSource)
         return active

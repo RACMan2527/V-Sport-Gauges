@@ -11,6 +11,7 @@ object PerformancePollingOwnership {
 
     @Synchronized fun foregroundOpened() {
         foreground = true
+        backgroundChanged?.invoke()
     }
 
     @Synchronized fun foregroundDashboardChanged(index: Int) {

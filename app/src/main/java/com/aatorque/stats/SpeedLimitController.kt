@@ -21,8 +21,16 @@ object SpeedLimitController {
     private val roadPerformance = RoadLookupPerformance()
     private val disagreementBuffer = RoadDisagreementBuffer()
     private var loading = false
+    private var connectivity: android.net.ConnectivityManager? = null
+    private fun online(): Boolean {
+        val manager = connectivity ?: return false
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
     @Synchronized fun initialize(context: android.content.Context) {
         if (store != null) return
+        connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
         val cache = RoadCacheStore(context.applicationContext)
         store = cache
         official = OfficialRoadMatcher(context.applicationContext)
@@ -351,7 +359,7 @@ object SpeedLimitController {
     private fun requestOsm(p: SpeedLimitRoads.Point, epoch: Long, now: Long, wall: Long) {
         // Never expire usable geometry solely because a refresh is due.
         val refresh = areas.any { it.contains(p, 0.20) && !RoadCachePolicy.isFresh(it.downloadedAt, wall) }
-        if (!loading && !fetching && now >= retryAt && areas.none { it.contains(p, 0.20) && RoadCachePolicy.isFresh(it.downloadedAt, wall) }) {
+        if (online() && !loading && !fetching && now >= retryAt && areas.none { it.contains(p, 0.20) && RoadCachePolicy.isFresh(it.downloadedAt, wall) }) {
             fetching = true
             retryAt = now + 60_000L
             queryCount++
@@ -360,7 +368,7 @@ object SpeedLimitController {
             DiagnosticLog.event("SPEED_LIMIT_QUERY", "id=$id reason=$reason areas=${areas.size} observedMiles=${distanceMetres/1609.344}")
             network.execute {
                 val result = runCatching { provider.fetch(p,id) {
-                    synchronized(this) { active && generation == epoch && (ecuConnected || projected || attachedViews > 0) }
+                    synchronized(this) { active && generation == epoch && online() && (ecuConnected || projected || attachedViews > 0) }
                 } }
                 synchronized(this) {
                     if (active && generation == epoch) {

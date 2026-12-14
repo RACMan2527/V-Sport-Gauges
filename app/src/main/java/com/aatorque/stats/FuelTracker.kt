@@ -844,7 +844,7 @@ class FuelTracker(context: Context, service: TorqueService) {
     @Synchronized fun workerRunning(): Boolean = task?.let { !it.isDone && !it.isCancelled } == true
 
     @Synchronized fun start() {
-        if (workerRunning()) return
+        if (workerRunning() || !FuelMonitor.workerPermitted()) return
         task = executor.scheduleWithFixedDelay({
             try { sample() }
             catch (e: Exception) {
@@ -933,7 +933,22 @@ class FuelTracker(context: Context, service: TorqueService) {
         v?.takeIf { it.isFinite() && it >= 0.0 }
     } catch (_: Exception) { null }
 
+    @Synchronized fun suspendDisconnected() {
+        task?.cancel(false)
+        task = null
+        logRemoteStart(remoteStartEstimate.disconnected(SystemClock.elapsedRealtime()))
+        settleRemote()
+        partialSessionEstablished = false
+        fuelReadRecovery.reset()
+        rollingMpg.clear()
+        finishComparison()
+        TripSnapshot.clear()
+        lastSampleMs = 0L
+        save()
+    }
+
     @Synchronized private fun sample() {
+        if (!workerRunning()) return
         val now = SystemClock.elapsedRealtime()
         if (lastSampleMs != 0L && now - lastSampleMs !in 0L..120_000L) partialSessionEstablished = false
         // Choose once per sample, on the sampler thread. Dashboard visibility alone

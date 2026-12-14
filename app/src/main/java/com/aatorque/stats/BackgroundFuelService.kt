@@ -19,6 +19,48 @@ import kotlinx.coroutines.cancel
 /** Phone foreground service: independent of Android Auto dashboard lifecycle. */
 class BackgroundFuelService : Service() {
     private val torque = TorqueService(quietReconnectLogs = true)
+    private var sleeping = false
+    private var externalPower = false
+    private var wakeUntil = 0L
+    private var receiverRegistered = false
+    private var lastMode: String? = null
+    private val wakeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_BATTERY_CHANGED, Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
+                    val before = externalPower
+                    externalPower = readExternalPower()
+                    BatteryStats.sample(this@BackgroundFuelService, true, lastState != "ECU_CONNECTED")
+                    if (before != externalPower) requestCheck("power_changed")
+                }
+                "org.prowl.torque.OBD_CONNECTED" -> {
+                    wakeUntil = SystemClock.elapsedRealtime() + 30_000L
+                    requestCheck("torque_broadcast")
+                }
+                "org.prowl.torque.OBD_DISCONNECTED" -> DiagnosticLog.event("BACKGROUND_WAKE", "source=torque_disconnect_broadcast")
+            }
+        }
+    }
+    private fun readExternalPower(): Boolean =
+        (registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    private fun requestCheck(reason: String) {
+        DiagnosticLog.event("BACKGROUND_WAKE", "source=$reason")
+        handler.removeCallbacks(check)
+        handler.post(check)
+    }
+    private fun mayScreen(now: Long): Boolean = externalPower || PerformancePollingOwnership.isForeground() || now < wakeUntil
+    private fun sleepIfIdle(now: Long): Boolean {
+        if (lastState == "ECU_CONNECTED" || mayScreen(now)) return false
+        if (!sleeping) {
+            sleeping = true
+            recoveryGeneration++
+            FuelMonitor.connectionChanged(false)
+            torque.onDestroy(this)
+            DiagnosticLog.event("BACKGROUND_MODE", "mode=BATTERY_MONITOR_ONLY")
+        }
+        return true
+    }
     private val performanceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val performance by lazy { BackgroundPerformancePoller(this, torque, performanceScope) }
     private val handler = Handler(Looper.getMainLooper())
@@ -84,7 +126,7 @@ class BackgroundFuelService : Service() {
     /** One lifecycle decision for background fuel, readiness, Dashboard 1 and APL.
      * FuelMonitor retains its existing storage/activation prerequisites and ECU read guard. */
     private fun applyOperatingState(connected: Boolean, now: Long) {
-        activateFuelIfReady(now)
+        if (connected) activateFuelIfReady(now)
         val engine = EngineState.state(now)
         val previous = operating.state
         val generation = PidSampleCache.generation()
@@ -166,6 +208,12 @@ class BackgroundFuelService : Service() {
     private val check = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
+            if (sleepIfIdle(now)) return
+            if (sleeping) {
+                sleeping = false
+                attemptedAt = now
+                torque.startTorque(this@BackgroundFuelService)
+            }
             val api = torque.torqueService
             val state = when {
                 api == null -> "TORQUE_UNAVAILABLE"
@@ -177,7 +225,11 @@ class BackgroundFuelService : Service() {
                 watchdog.reset()
                 requiredGaugePids = emptySet()
             }
-            monitorEngine(state == "ECU_CONNECTED", now)
+            val connected = state == "ECU_CONNECTED"
+            val changed = state != lastState
+            FuelMonitor.connectionChanged(connected)
+            if (connected || changed) {
+            monitorEngine(connected, now)
             SharedRoadGps.ecuConnection(this@BackgroundFuelService, state == "ECU_CONNECTED")
             InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
             val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
@@ -185,7 +237,13 @@ class BackgroundFuelService : Service() {
                 DiagnosticLog.event("ENGINE_STATE", engineDiagnostic)
                 lastEngineDiagnostic = engineDiagnostic
             }
-            applyOperatingState(state == "ECU_CONNECTED", now)
+            applyOperatingState(connected, now)
+            }
+            val mode = if (connected) "CONNECTED" else "ECU_SCREENING"
+            if (mode != lastMode) {
+                lastMode = mode
+                DiagnosticLog.event("BACKGROUND_MODE", "mode=$mode externalPower=$externalPower foreground=${PerformancePollingOwnership.isForeground()}")
+            }
             if (state == "ECU_CONNECTED" && now - lastAcquisitionReport >= 60_000L) {
                 lastAcquisitionReport = now
                 DiagnosticLog.event("PID_ACQUISITION_THROUGHPUT", AcquisitionDiagnostics.monitor.report(now))
@@ -208,11 +266,13 @@ class BackgroundFuelService : Service() {
                 firstServiceCycle = false
                 DiagnosticLog.event("BACKGROUND_OP_START", "op=service_monitor stage=first_cycle_complete")
             }
-            handler.postDelayed(this, 1_000L)
+            if (!sleepIfIdle(now)) handler.postDelayed(this, if (connected) 1_000L else 2_000L)
+            else lastMode = null
         }
     }
     private val batteryReport = object : Runnable {
         override fun run() {
+            BatteryStats.sample(this@BackgroundFuelService, true, lastState != "ECU_CONNECTED")
             DiagnosticLog.recordBattery(this@BackgroundFuelService, "background_hourly")
             handler.postDelayed(this, 3_600_000L)
         }
@@ -221,7 +281,10 @@ class BackgroundFuelService : Service() {
         super.onCreate()
         displayController.start()
         DiagnosticLog.event("BACKGROUND_OP_START", "op=android_auto_observer stage=registered")
-        PerformancePollingOwnership.registerBackgroundChange { reconcileDashboardOne() }
+        PerformancePollingOwnership.registerBackgroundChange {
+            reconcileDashboardOne()
+            requestCheck("foreground_ownership")
+        }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(
             "fuel_monitor", "Fuel and trip monitoring", NotificationManager.IMPORTANCE_LOW))
@@ -237,6 +300,19 @@ class BackgroundFuelService : Service() {
         DiagnosticLog.event("BACKGROUND_MONITOR_START", "runId=$serviceRunId previousUnclosed=${lifecyclePrefs.getBoolean("running", false)} previousRunId=${lifecyclePrefs.getString("run_id", null)}")
         lifecyclePrefs.edit().putBoolean("running", true).putString("run_id", serviceRunId).commit()
         try {
+            externalPower = readExternalPower()
+            wakeUntil = SystemClock.elapsedRealtime() + 5_000L
+            FuelMonitor.connectionChanged(false)
+            val filter = android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction("org.prowl.torque.OBD_CONNECTED")
+                addAction("org.prowl.torque.OBD_DISCONNECTED")
+            }
+            androidx.core.content.ContextCompat.registerReceiver(this, wakeReceiver, filter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+            receiverRegistered = true
             attemptedAt = SystemClock.elapsedRealtime()
             torque.startTorque(this)
             handler.post(check)
@@ -256,6 +332,8 @@ class BackgroundFuelService : Service() {
         return START_STICKY
     }
     override fun onDestroy() {
+        if (receiverRegistered) unregisterReceiver(wakeReceiver)
+        receiverRegistered = false
         SharedRoadGps.ecuConnection(this, false)
         displayController.stop()
         recoveryGeneration++
