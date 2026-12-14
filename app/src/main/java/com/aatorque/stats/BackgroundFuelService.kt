@@ -265,6 +265,7 @@ class BackgroundFuelService : Service() {
             if (firstServiceCycle) {
                 firstServiceCycle = false
                 DiagnosticLog.event("BACKGROUND_OP_START", "op=service_monitor stage=first_cycle_complete")
+                BackgroundSounds.play(this@BackgroundFuelService, healthy = true, test = false, source = "background_service_ready")
             }
             if (!sleepIfIdle(now)) handler.postDelayed(this, if (connected) 1_000L else 2_000L)
             else lastMode = null
