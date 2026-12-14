@@ -6,11 +6,18 @@ import android.content.Context
 object FuelMonitor {
     private var tracker: FuelTracker? = null
     @Volatile private var suspended = false
+    private var witnessedDisconnect = false
     fun workerPermitted(): Boolean = !suspended
     @Synchronized fun connectionChanged(connected: Boolean) {
+        if (!connected) witnessedDisconnect = true
         if (suspended == !connected) return
         suspended = !connected
-        if (connected) tracker?.start() else tracker?.suspendDisconnected()
+        if (connected) {
+            tracker?.let {
+                witnessedDisconnect = false
+                it.start()
+            }
+        } else tracker?.suspendDisconnected()
     }
     @Synchronized fun active(): Boolean = tracker != null
     @Synchronized fun ensureWorkerRunning() {
@@ -64,7 +71,11 @@ object FuelMonitor {
             checkNotNull(backgroundSource ?: dashboardSource)).also {
             tracker = it
             it.setTorqueSources(backgroundSource, dashboardSource)
-            if (!suspended) it.start()
+            if (witnessedDisconnect) it.armRemoteStartAfterDisconnect()
+            if (!suspended) {
+                witnessedDisconnect = false
+                it.start()
+            }
         }
         active.setTorqueSources(backgroundSource, dashboardSource)
         return active

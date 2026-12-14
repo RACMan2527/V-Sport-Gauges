@@ -933,6 +933,11 @@ class FuelTracker(context: Context, service: TorqueService) {
         v?.takeIf { it.isFinite() && it >= 0.0 }
     } catch (_: Exception) { null }
 
+    @Synchronized fun armRemoteStartAfterDisconnect() {
+        remoteStartEstimate.disconnected(SystemClock.elapsedRealtime())
+        DiagnosticLog.event("REMOTE_START_ARMED", "reason=disconnect_before_tracker_attachment")
+    }
+
     @Synchronized fun suspendDisconnected() {
         task?.cancel(false)
         task = null

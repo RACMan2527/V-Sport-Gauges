@@ -227,9 +227,9 @@ class BackgroundFuelService : Service() {
             }
             val connected = state == "ECU_CONNECTED"
             val changed = state != lastState
+            if (connected || changed) monitorEngine(connected, now)
             FuelMonitor.connectionChanged(connected)
             if (connected || changed) {
-            monitorEngine(connected, now)
             SharedRoadGps.ecuConnection(this@BackgroundFuelService, state == "ECU_CONNECTED")
             InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
             val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
