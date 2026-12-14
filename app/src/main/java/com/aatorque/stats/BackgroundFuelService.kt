@@ -25,6 +25,7 @@ class BackgroundFuelService : Service() {
     private var lastState: String? = null
     private var lastAcquisitionReport = 0L
     private val watchdog = PidAvailabilityWatchdog()
+    private var pidSoundDegraded = false
     private val operating = BackgroundOperatingStateController()
     private var loggedOperatingState: BackgroundOperatingStateController.State? = null
     private var loggedReadiness: String? = null
@@ -111,6 +112,8 @@ class BackgroundFuelService : Service() {
             loggedOperatingState = state
         }
         if (previous != state) {
+            pidSoundDegraded = false
+            if (full) BackgroundSounds.play(this, healthy = true, test = false, source = "background_operational_ready")
             recoveryGeneration++
             watchdog.reset(clearObservations = false)
             requiredGaugePids = emptySet()
@@ -135,9 +138,15 @@ class BackgroundFuelService : Service() {
                 !full && (engine == EngineState.State.UNKNOWN || EngineState.stopReason() == "OFF_INFERRED")
             watchdog.update(now, true, full && engine == EngineState.State.RUNNING,
                 false, required, { healthy ->
-                    if (full && projection.value == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED &&
-                        !PerformancePollingOwnership.isForeground())
-                        BackgroundSounds.play(this@BackgroundFuelService, healthy, false)
+                    // PID health notifications are independent of projection and foreground ownership.
+                    // Initial operational readiness is announced on entry to FULL, not here.
+                    if (healthy && pidSoundDegraded && full) {
+                        pidSoundDegraded = false
+                        BackgroundSounds.play(this@BackgroundFuelService, true, false, source = "pid_recovered")
+                    } else if (!healthy && full && !pidSoundDegraded) {
+                        pidSoundDegraded = true
+                        BackgroundSounds.play(this@BackgroundFuelService, false, false, source = "pid_degraded")
+                    }
                 }, { attempt, absent ->
                     if (recoveryAllowed) recoverPids(attempt, absent)
                 }, observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed)
