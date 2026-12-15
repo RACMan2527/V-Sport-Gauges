@@ -1017,6 +1017,16 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
         for (i in ids.indices) {
             val pid = ids[i]
+            val token = tokens[i]
+            val raw = values[i]
+            val prior = observedCounters[pid]?.reading
+            val usable = raw.isFinite() && raw in 0.0..TripSnapshot.maximum(pid) && token > 0L &&
+                (token < 1_000_000_000_000L || wall-token in 0L..tripCounterFreshnessMs) &&
+                (prior == null || prior.token != token || prior.value == raw)
+            AcquisitionDiagnostics.validated(pid, token, usable, "fuel", tripCounterFreshnessMs)
+        }
+        for (i in ids.indices) {
+            val pid = ids[i]
             if (!fuelReadRecovery.due(pid, values[i], tokens[i], now, wall, tripCounterFreshnessMs)) continue
             try {
                 val single = arrayOf(pid)
@@ -1024,12 +1034,14 @@ class FuelTracker(context: Context, service: TorqueService) {
                 val value = AcquisitionDiagnostics.read(ts, single, "fuel").singleOrNull()
                 val after = ts.getPIDUpdateTime(single).singleOrNull() ?: 0L
                 val recovered = FuelReadRecovery.usable(value, before, after, System.currentTimeMillis(), tripCounterFreshnessMs)
+                AcquisitionDiagnostics.validated(pid, after, recovered && value != null && value in 0.0..TripSnapshot.maximum(pid), "fuel", tripCounterFreshnessMs)
                 if (recovered && value != null) {
                     values[i] = value
                     tokens[i] = after
                 }
                 DiagnosticLog.event("FUEL_PID_SINGLE_RECOVERY", "pid=$pid recovered=$recovered before=$before after=$after")
             } catch (e: Exception) {
+                AcquisitionDiagnostics.validated(pid, 0L, false, "fuel", tripCounterFreshnessMs)
                 DiagnosticLog.event("FUEL_PID_SINGLE_RECOVERY", "pid=$pid error=${e.javaClass.simpleName}")
             }
         }
@@ -1185,6 +1197,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         val aplRpmStarted = android.os.SystemClock.elapsedRealtime()
         PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "fuel", aplRpmStarted)
         val rpm = read(ts, "0c,0")?.takeIf { it <= 7000.0 }
+        if (rpm == null) AcquisitionDiagnostics.validated("0c,0", 0L, false, "fuel")
         if (rpm != null) {
             val rpmQuality = PidValidator.inspect(ts, "0c,0", rpm, 0.0, 7000.0, "fuel_rpm")
             AcquisitionDiagnostics.fresh("0c,0", rpmQuality.updateTime, rpmQuality.quality != PidValidator.Quality.SUSPECT, "fuel")
@@ -1210,6 +1223,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         // Level availability gates only refill detection, not any trip totals.
         val level = read(ts, "2f,0")?.takeIf { it <= 100.0 }
             ?: run {
+                AcquisitionDiagnostics.validated("2f,0", 0L, false, "fuel", 15_000L)
                 if (now - lastPersistMs > 30_000L) {
                     save()
                     lastPersistMs = now
@@ -1219,6 +1233,7 @@ class FuelTracker(context: Context, service: TorqueService) {
 
         // Fuel readings must represent distinct ECU updates, not cached API returns.
         val fuelQuality = PidValidator.inspect(ts, "2f,0", level, 0.0, 100.0, "fuel")
+        AcquisitionDiagnostics.validated("2f,0", fuelQuality.updateTime, fuelQuality.quality != PidValidator.Quality.SUSPECT, "fuel", 15_000L)
         AcquisitionDiagnostics.fresh("2f,0", fuelQuality.updateTime, fuelQuality.quality != PidValidator.Quality.SUSPECT, "fuel")
         if (fuelQuality.updateTime <= 0L && !warnedNoFuelTimestamp) {
             warnedNoFuelTimestamp = true

@@ -144,6 +144,7 @@ internal class RuntimeDiagnosticProbe {
                 raw = AcquisitionDiagnostics.read(ts, ids, "runtime_diagnostic").singleOrNull()
                 after = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
                 wall = System.currentTimeMillis()
+                AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.valid(raw, before, after, epoch, wall), "runtime_diagnostic", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
                 if (EngineRuntimeEvidence.valid(raw, before, after, epoch, wall)) {
                     sample = EngineRuntimeEvidence.Reading(epoch, raw!!.toLong(), after,
                         SystemClock.elapsedRealtime(), wall - after, false)

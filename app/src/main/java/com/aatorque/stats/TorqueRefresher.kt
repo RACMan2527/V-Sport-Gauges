@@ -156,6 +156,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         fun setGlobalPollingInterval(context: Context, interval: Long) {
             val value = interval.coerceIn(50L, 500L)
             SAMPLE_INTERVAL = value
+            AcquisitionDiagnostics.health.settingChanged(android.os.SystemClock.elapsedRealtime())
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putLong(KEY_INTERVAL_MS, value)
                 .putBoolean("manual_polling_initialized", true).apply()
@@ -257,6 +258,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                         VirtualPid.isSpeedLimitDelta(torqueData.display.pid)
                     torqueData.refreshTimer = executor.scheduleWithFixedDelay({
                         val monitorEpoch = performanceMonitor.generation()
+                        val healthEpoch = AcquisitionDiagnostics.monitor.session()
                         val monitorStart = android.os.SystemClock.elapsedRealtime()
                         val timing = if (physical) PollTiming() else null
                         try {
@@ -273,6 +275,9 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                 // Observational only; never let diagnostics terminate a polling task.
                                 runCatching {
                                     val end = android.os.SystemClock.elapsedRealtime()
+                                    if (timing?.responseMs != null && VirtualPid.find(torqueData.display.pid) == null) {
+                                        torqueData.pid?.let { pid -> AcquisitionDiagnostics.health.task(healthEpoch, pid, "${System.identityHashCode(this)}:$slot", monitorStart, period) }
+                                    }
                                     val change = if (timing?.responseMs != null)
                                         performanceMonitor.record(monitorEpoch, slot, monitorStart, end,
                                             period, timing.responseMs, conWatcher.value == ConnectStatus.CONNECTED &&

@@ -27,7 +27,7 @@ object PidValidator {
     private data class QualityObservation(val atMs: Long, val quality: Quality)
     private val recentQuality = ArrayDeque<QualityObservation>()
     private const val WINDOW_MS = 60_000L
-    private fun freshnessLimitMs(pid: String): Long {
+    internal fun freshnessLimitMs(pid: String): Long {
         val id = pid.lowercase(java.util.Locale.US).replace(" ", "")
         // Standard OBD temperature modes; GM extended temperatures require field calibration.
         return when {
@@ -84,6 +84,8 @@ object PidValidator {
     /** Bounds are supplied by Torque Pro, not by a gauge's display range. */
     data class Bounds(val minimum: Double, val maximum: Double, val unit: String)
     private val metadata = ConcurrentHashMap<String, Bounds>()
+    private val names = ConcurrentHashMap<String, String>()
+    internal fun displayName(pid: String): String = names[pid] ?: pid
     private val metadataLoadLock = Any()
     @Volatile private var metadataLoading = false
     @Volatile private var metadataLoaded = false
@@ -128,8 +130,10 @@ object PidValidator {
                 val ids = ts.listAllPIDs()
                 val info = ts.getPIDInformation(ids)
                 val loaded = HashMap<String, Bounds>()
+                val loadedNames = HashMap<String, String>()
                 ids.zip(info).forEach { (id, csv) ->
                     val fields = csv.split(",")
+                    fields.firstOrNull()?.takeIf { it.isNotBlank() }?.let { loadedNames[id.lowercase(java.util.Locale.US).replace(" ", "")] = it }
                     if (fields.size >= 5) {
                         val max = fields[3].trim().toDoubleOrNull()
                         val min = fields[4].trim().toDoubleOrNull()
@@ -141,6 +145,7 @@ object PidValidator {
                 }
                 metadata.clear()
                 metadata.putAll(loaded)
+                names.clear(); names.putAll(loadedNames)
                 metadataLoaded = true
                 DiagnosticLog.event("PID_BOUNDS_LOADED",
                     "available=${loaded.size} total=${ids.size} tolerance=$BOUND_TOLERANCE")
@@ -153,7 +158,7 @@ object PidValidator {
     }
 
     fun resetMetadata() {
-        metadata.clear()
+        metadata.clear(); names.clear()
         metadataLoaded = false
     }
 

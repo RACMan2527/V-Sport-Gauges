@@ -1,0 +1,279 @@
+package com.aatorque.stats
+
+/** Passive, session-wide diagnostics for every Torque value request. Unique PID
+ * identity includes the complete Torque ID, not a gauge name or consumer.
+ * No IPC, disk I/O or scheduling is performed here. */
+internal class NormalizedPidMonitor {
+    data class Pid(val id: String, val referenceMs: Double?, val freshMs: Double?,
+        val efficiency: Double?, val fresh: Double?, val cached: Double?, val bad: Double?,
+        val actualMs: Double?, val delayMs: Double?, val attempts: Int,
+        val badForMs: Long, val gauge: Boolean, val periodic: Boolean)
+    data class Snapshot(val active: Int = 0, val readsPerSec: Double? = null,
+        val efficiency: Double? = null, val fresh: Double? = null, val cached: Double? = null,
+        val bad: Double? = null, val fastest: Pid? = null, val intervalScored: Int = 0,
+        val qualityScored: Int = 0, val periodic: Int = 0, val rows: List<Pid> = emptyList(),
+        val mode: PollingPerformanceMonitor.Mode = PollingPerformanceMonitor.Mode.HIDDEN,
+        val changedAt: Long = 0L)
+    private data class Request(val at: Long, val owner: String)
+    private data class Evidence(val at: Long, val sourceAt: Long?, val usable: Boolean,
+        val maxAge: Long, val newToken: Boolean)
+    private data class Timing(val at: Long, val actual: Long, val delay: Long)
+    private class Slot(var prior: Long = -1L) { val timings = java.util.ArrayDeque<Timing>() }
+    private class State {
+        val requests = java.util.ArrayDeque<Request>()
+        val evidence = java.util.ArrayDeque<Evidence>()
+        val updates = java.util.ArrayDeque<Long>()
+        val deltas = java.util.ArrayDeque<Long>()
+        val slots = HashMap<String, Slot>()
+        var token = 0L
+        var sourceAt = 0L
+        var lastUpdate = -1L
+        var first = -1L
+        var lastRequest = -1L
+        var reference: Double? = null
+        var ageBudget: Double? = null
+        var badSince: Long? = null
+    }
+    private val states = LinkedHashMap<String, State>()
+    private var generation = -1L
+    private var epoch = 0L
+    private var started = -1L
+    private var running = false
+    private var required = emptySet<String>()
+    private var requiredSince = -1L
+    private var evaluated = -1L
+    private var candidate = PollingPerformanceMonitor.Mode.HIDDEN
+    private var candidateAt = -1L
+    @Volatile private var current = Snapshot()
+    fun latest(): Snapshot = current
+    private fun key(pid: String) = pid.lowercase(java.util.Locale.US).replace(" ", "")
+    private fun gauge(owner: String) = owner == "foreground" || owner == "background"
+    private fun conditional(owner: String) = owner == "minimum" || owner == "engine_runtime" ||
+        owner == "runtime_diagnostic"
+    @Synchronized fun reset(session: Long, connected: Boolean, now: Long, wall: Long) {
+        generation = session; epoch = wall; started = if (connected) now else -1L
+        states.clear(); running = false; required = emptySet(); requiredSince = -1L
+        resetEvaluation()
+    }
+    private fun resetEvaluation() {
+        evaluated = -1L; candidateAt = -1L; candidate = PollingPerformanceMonitor.Mode.HIDDEN
+        current = Snapshot()
+    }
+    private fun clearWindows(now: Long) {
+        for (s in states.values) {
+            s.requests.clear(); s.evidence.clear(); s.updates.clear(); s.deltas.clear()
+            s.slots.clear(); s.first = now; s.lastRequest = -1L; s.lastUpdate = -1L
+            s.badSince = null
+        }
+        if (started >= 0L) started = now
+        resetEvaluation()
+    }
+    @Synchronized fun operating(now: Long, engineRunning: Boolean, expected: Set<String>) {
+        if (started < 0L) return
+        if (engineRunning != running) {
+            running = engineRunning
+            clearWindows(now)
+        }
+        val next = if (running) expected.mapTo(HashSet<String>()) { key(it) } else emptySet()
+        if (next != required) { required = next; requiredSince = now; evaluated = -1L }
+        required.forEach { pid -> states.getOrPut(pid) { State().apply { first = now } } }
+    }
+    @Synchronized fun settingChanged(now: Long) { clearWindows(now); requiredSince = now }
+    @Synchronized fun request(session: Long, ids: Array<String>, owner: String, now: Long) {
+        if (session != generation || started < 0L) return
+        for (pid in ids) {
+            val s = states.getOrPut(key(pid)) { State() }
+            if (s.first < 0L || s.lastRequest >= 0L && now-s.lastRequest > WINDOW) {
+                s.first = now; s.evidence.clear(); s.updates.clear(); s.deltas.clear()
+                s.lastUpdate = -1L; s.badSince = null
+            }
+            s.lastRequest = now
+            s.requests.addLast(Request(now, owner))
+            while (s.requests.isNotEmpty() && now-s.requests.peekFirst().at > WINDOW)
+                s.requests.removeFirst()
+        }
+    }
+    @Synchronized fun observe(session: Long, pid: String, token: Long, qualified: Boolean,
+                              now: Long, wall: Long, maxAge: Long) {
+        if (session != generation || started < 0L) return
+        val s = states[key(pid)] ?: return
+        val absolute = token >= 1_000_000_000_000L
+        // Ignore a late, older *valid* reply from a concurrent producer.
+        if (qualified && token > 0L && token < s.token) return
+        val usable = qualified && token > 0L && (!absolute || token in epoch..wall)
+        var fresh = false
+        if (usable) {
+            if (token != s.token) {
+                val age = if (absolute) wall-token else 0L
+                val delta = if (s.lastUpdate >= 0L) now-s.lastUpdate else 0L
+                if (age <= maxAge) {
+                    fresh = true
+                    s.updates.addLast(now)
+                    if (delta in 1L..WINDOW && s.badSince == null && running) {
+                        s.deltas.addLast(delta)
+                        while (s.deltas.size > 24) s.deltas.removeFirst()
+                        if (s.deltas.size >= 8) {
+                            val sorted = s.deltas.sorted()
+                            val median = sorted[sorted.size/2].toDouble()
+                            val p90 = sorted[(sorted.size-1)*9/10].toDouble()
+                            // A stable, healthy observed delivery reference can
+                            // improve but cannot become slower during degradation.
+                            if (p90 <= median*2.0 && (s.reference == null || median < s.reference!!*0.98)) {
+                                s.reference = median; s.ageBudget = p90
+                            }
+                        }
+                    }
+                    s.lastUpdate = now
+                }
+                s.token = token; s.sourceAt = now-age
+            }
+            if (absolute) s.sourceAt = now-(wall-token)
+            if (now-s.sourceAt <= maxAge) s.badSince = null
+            else if (s.badSince == null) s.badSince = now
+        } else if (s.badSince == null) s.badSince = now
+        s.evidence.addLast(Evidence(now, if (usable) s.sourceAt else null, usable, maxAge, fresh))
+        prune(s, now)
+    }
+    @Synchronized fun task(session: Long, pid: String, slotId: String, start: Long, delay: Long) {
+        if (session != generation || started < 0L) return
+        val s = states[key(pid)] ?: return
+        val slot = s.slots.getOrPut(slotId) { Slot() }
+        if (slot.prior >= 0L && start > slot.prior && start-slot.prior <= WINDOW)
+            slot.timings.addLast(Timing(start,start-slot.prior,delay))
+        slot.prior = start
+        while (slot.timings.isNotEmpty() && start-slot.timings.peekFirst().at > WINDOW)
+            slot.timings.removeFirst()
+    }
+    private fun prune(s: State, now: Long) {
+        val cutoff = now-WINDOW
+        while (s.requests.isNotEmpty() && s.requests.peekFirst().at < cutoff) s.requests.removeFirst()
+        while (s.evidence.size > 1 && s.evidence.elementAt(1).at <= cutoff) s.evidence.removeFirst()
+        while (s.updates.isNotEmpty() && s.updates.peekFirst() < cutoff) s.updates.removeFirst()
+        val it = s.slots.iterator()
+        while (it.hasNext()) {
+            val slot = it.next().value
+            while (slot.timings.isNotEmpty() && slot.timings.peekFirst().at < cutoff) slot.timings.removeFirst()
+            if (now-slot.prior > WINDOW) it.remove()
+        }
+    }
+    private fun cadence(s: State, owner: String): Double? {
+        val a = s.requests.filter { it.owner == owner }.map { it.at }
+        val d = a.zipWithNext { x,y -> y-x }.filter { it > 0L }.sorted()
+        return if (d.size < 3) null else d[d.size/2].toDouble()
+    }
+    private fun quality(s: State, now: Long, periodic: Boolean): Triple<Double?,Double?,Double?> {
+        val cutoff = maxOf(now-WINDOW,s.first)
+        val es = s.evidence.toList().filter { it.at <= now }
+        if (es.isEmpty()) return Triple(null,null,null)
+        var f = 0.0; var c = 0.0; var b = 0.0
+        for (i in es.indices) {
+            val e = es[i]
+            val from = maxOf(cutoff,e.at)
+            // Conditional probes are evaluated only when actually requested;
+            // their intentional idle time is not a network fault.
+            val until = if (periodic) minOf(now,es.getOrNull(i+1)?.at ?: now) else minOf(now,e.at+1)
+            if (until <= from) continue
+            val duration = (until-from).toDouble()
+            val source = e.sourceAt
+            if (!e.usable || source == null) { b += duration; continue }
+            if (!periodic) {
+                if (e.at-source > e.maxAge) b += duration
+                else if (e.newToken) f += duration else c += duration
+                continue
+            }
+            val budget = s.ageBudget
+            if (budget == null) {
+                // No verified cadence yet: score expired time only. Do not
+                // pretend that a slow initial sample establishes freshness.
+                val expired = (until-maxOf(from,source+e.maxAge)).coerceAtLeast(0L)
+                b += expired.toDouble()
+                continue
+            }
+            val expiry = source+e.maxAge
+            val freshUntil = minOf(expiry.toDouble(),source+budget)
+            val freshTime = (minOf(until.toDouble(),freshUntil)-from).coerceIn(0.0,duration)
+            val validTime = (minOf(until,expiry)-from).toDouble().coerceIn(0.0,duration)
+            f += freshTime; c += validTime-freshTime; b += duration-validTime
+        }
+        if (periodic && s.ageBudget == null && es.any { it.usable }) return Triple(null,null,null)
+        val total = f+c+b
+        return if (total > 0.0) Triple(f*100/total,c*100/total,b*100/total)
+            else Triple(null,null,null)
+    }
+    @Synchronized fun snapshot(now: Long, gaugePids: Set<String> = emptySet()): Snapshot {
+        if (started < 0L) return Snapshot()
+        if (evaluated >= 0L && now-evaluated < 1000L) return current
+        evaluated = now
+        val gauges = gaugePids.mapTo(HashSet<String>()) { key(it) }
+        val rows = ArrayList<Pid>()
+        for ((pid,s) in states) {
+            prune(s,now)
+            val owners = s.requests.map { it.owner }.toSet()
+            val isGauge = pid in gauges && (owners.any { gauge(it) } || s.slots.isNotEmpty())
+            val expected = running && (pid in required || isGauge)
+            if (owners.isEmpty() && !expected) continue
+            val periodic = expected || owners.any { !conditional(it) }
+            val q = if (!running) Triple(null,null,null) else if (expected && s.evidence.isEmpty() &&
+                requiredSince >= 0L && now-requiredSince >= 5000L) Triple(0.0,0.0,100.0)
+                else quality(s,now,periodic)
+            val times = s.updates.toList()
+            val freshMs = if (times.size >= 2) maxOf(
+                (times.last()-times.first()).toDouble()/(times.size-1),
+                (now-times.first()).toDouble()/times.size) else null
+            val span = now-maxOf(s.first,now-WINDOW)
+            val ref = s.reference
+            val eff = if (!running || !periodic || span < 5000L) null else when {
+                q.third == 100.0 -> 0.0
+                ref != null && freshMs != null -> (100*ref/freshMs).coerceIn(0.0,100.0)
+                ref != null && span >= maxOf(5000.0,ref*3) -> 0.0
+                else -> null
+            }
+            val timings = s.slots.values.flatMap { it.timings.toList() }
+            val actual = if (isGauge && timings.isNotEmpty()) timings.map { it.actual }.average()
+                else owners.mapNotNull { cadence(s,it) }.minOrNull()
+            val delay = if (isGauge && timings.isNotEmpty()) timings.map { it.delay }.average() else null
+            val expiry = s.evidence.peekLast()?.let { it.sourceAt?.plus(it.maxAge) }
+            val badSince = s.badSince ?: expiry?.takeIf { it < now }
+                ?: if (expected && s.evidence.isEmpty()) requiredSince.takeIf { it >= 0L } else null
+            val sustained = if (running && periodic && badSince != null)
+                (now-badSince).coerceAtLeast(0L) else 0L
+            rows.add(Pid(pid,ref,freshMs,eff,q.first,q.second,q.third,actual,delay,
+                s.requests.size,sustained,isGauge,periodic))
+        }
+        val eligible = rows.mapNotNull { it.efficiency }
+        val quality = rows.filter { it.fresh != null && it.cached != null && it.bad != null }
+        val eff = eligible.takeIf { it.isNotEmpty() }?.average()
+        val fresh = quality.takeIf { it.isNotEmpty() }?.map { it.fresh!! }?.average()
+        val cache = quality.takeIf { it.isNotEmpty() }?.map { it.cached!! }?.average()
+        val bad = quality.takeIf { it.isNotEmpty() }?.map { it.bad!! }?.average()
+        // Only the gauge-controlled PID can guide the manual polling setting.
+        // If no such PID exists, report the fastest observed periodic source.
+        val fastest = rows.filter { it.gauge && it.referenceMs != null }
+            .minByOrNull { it.referenceMs!! }
+            ?: rows.filter { it.periodic && it.referenceMs != null }.minByOrNull { it.referenceMs!! }
+        val raw = when {
+            !running -> PollingPerformanceMonitor.Mode.HIDDEN
+            rows.any { it.badForMs >= 5000L } -> PollingPerformanceMonitor.Mode.RED
+            rows.any { it.badForMs >= 2000L } -> PollingPerformanceMonitor.Mode.YELLOW
+            else -> mode(eff)
+        }
+        if (raw != candidate) { candidate = raw; candidateAt = now }
+        val confirmed = if (!running) PollingPerformanceMonitor.Mode.HIDDEN
+            else if (candidateAt >= 0L && now-candidateAt >= 3000L) candidate else current.mode
+        val seconds = (now-started).coerceIn(0L,WINDOW)/1000.0
+        val count = rows.count { it.attempts > 0 }
+        current = Snapshot(count,if (seconds >= 1.0) rows.sumOf { it.attempts }/seconds else null,
+            eff,fresh,cache,bad,fastest,eligible.size,quality.size,rows.count { it.periodic },rows,
+            confirmed,if (confirmed != current.mode) now else current.changedAt)
+        return current
+    }
+    companion object {
+        private const val WINDOW = 30_000L
+        fun mode(value: Double?): PollingPerformanceMonitor.Mode = when {
+            value == null || value >= 98.0 -> PollingPerformanceMonitor.Mode.HIDDEN
+            value >= 95.0 -> PollingPerformanceMonitor.Mode.BLUE
+            value >= 90.0 -> PollingPerformanceMonitor.Mode.YELLOW
+            else -> PollingPerformanceMonitor.Mode.RED
+        }
+    }
+}

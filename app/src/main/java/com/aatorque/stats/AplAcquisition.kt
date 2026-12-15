@@ -248,6 +248,7 @@ class AplAcquisition(private val torque: TorqueService) {
     private fun readGroup(ts: ITorqueService, session: Long, ids: Array<String>) {
         val started = SystemClock.elapsedRealtime()
         val batch = ids.size > 1
+        val diagnosticOwner = if (operation == Operation.RESTRICTED) "core" else "apl"
         fun reject(reason: String, values: DoubleArray?, before: LongArray?, after: LongArray?) {
             if (!current(session) || !ts.isConnectedToECU) return
             val now = SystemClock.elapsedRealtime()
@@ -261,6 +262,7 @@ class AplAcquisition(private val torque: TorqueService) {
             }
             for (i in ids.indices) {
                 individuallyVerified.remove(ids[i])
+                AcquisitionDiagnostics.validated(ids[i], after?.getOrNull(i) ?: 0L, false, diagnosticOwner)
                 PidSampleCache.publish(session, ids[i], null,
                     after?.getOrNull(i) ?: 0L, PidValidator.Quality.SUSPECT,
                     suspectReason = reason)
@@ -278,7 +280,6 @@ class AplAcquisition(private val torque: TorqueService) {
             // Require a stable timestamp on both sides for every PID, not just
             // the trigger PIDs. A newly arriving value can be read next cycle.
             val before = ts.getPIDUpdateTime(ids)
-            val diagnosticOwner = if (operation == Operation.RESTRICTED) "core" else "apl"
             val values = AcquisitionDiagnostics.read(ts, ids, diagnosticOwner)
             val tokens = ts.getPIDUpdateTime(ids)
             if (!current(session) || !ts.isConnectedToECU) return
@@ -310,7 +311,10 @@ class AplAcquisition(private val torque: TorqueService) {
                     reject("missing_timestamp", values, before, tokens)
                     return
                 }
-                if (!AplReadPolicy.stable(before[i], token)) continue
+                if (!AplReadPolicy.stable(before[i], token)) {
+                    AcquisitionDiagnostics.validated(pid, token, false, diagnosticOwner)
+                    continue
+                }
                 if (!acceptable(i)) {
                     reject(if (!batch && !valueAcceptable(i)) "invalid_value" else "invalid_or_conflicting_value",
                         values, before, tokens)
@@ -330,6 +334,7 @@ class AplAcquisition(private val torque: TorqueService) {
                 }
             }
         } catch (e: Exception) {
+            ids.forEach { AcquisitionDiagnostics.validated(it, 0L, false, diagnosticOwner) }
             failures++
             if (current(session)) {
                 if (batch && !batchQuarantined) {

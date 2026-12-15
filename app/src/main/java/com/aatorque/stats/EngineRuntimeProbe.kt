@@ -126,6 +126,7 @@ internal class EngineRuntimeProbe {
             val after = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
             val wall = System.currentTimeMillis()
             if (!stillCurrent()) return
+            AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.valid(value, before, after, epoch, wall), "engine_runtime", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
             if (!EngineRuntimeEvidence.valid(value, before, after, epoch, wall)) {
                 DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
                     "epoch=$epoch engine=$engine raw=$value before=$before after=$after ageMs=${wall - after}")

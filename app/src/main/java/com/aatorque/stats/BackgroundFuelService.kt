@@ -166,6 +166,8 @@ class BackgroundFuelService : Service() {
         val gaugePids = if (full) TorqueRefresher.activePhysicalPids() else emptySet()
         val required = if (!connected) emptySet() else CorePidInventory.ids + gaugePids +
             (if (full && fuelOpened) setOf("2f,0", "ff1204,0", "ff1266,0", "ff1271,0") else emptySet())
+        AcquisitionDiagnostics.health.operating(now, connected && engine == EngineState.State.RUNNING, required)
+        AcquisitionDiagnostics.health.snapshot(now, gaugePids)
         if (required != requiredGaugePids) {
             recoveryGeneration++
             requiredGaugePids = required
@@ -247,6 +249,7 @@ class BackgroundFuelService : Service() {
             if (state == "ECU_CONNECTED" && now - lastAcquisitionReport >= 60_000L) {
                 lastAcquisitionReport = now
                 DiagnosticLog.event("PID_ACQUISITION_THROUGHPUT", AcquisitionDiagnostics.monitor.report(now))
+                AcquisitionDiagnostics.reportHealth(now)
             }
             BatteryStats.sample(this@BackgroundFuelService, monitoring = true,
                 ecuDisconnected = state != "ECU_CONNECTED")
