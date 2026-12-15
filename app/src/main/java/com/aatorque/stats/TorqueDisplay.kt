@@ -21,6 +21,7 @@ import timber.log.Timber
 class TorqueDisplay : DashboardRenderFragment() {
     lateinit var rootView: View
     private var unit = ""
+    private var formulaFormatter: java.text.NumberFormat? = null
 
     private val bottomBacking = MutableLiveData(false)
     var isBottomDisplay
@@ -57,6 +58,15 @@ class TorqueDisplay : DashboardRenderFragment() {
     // this sets all the labels/values in an initial state, depending on the chosen options
     fun setupElement(data: TorqueData) {
         unit = data.formattedUnit
+        val precision = ViewFormulaPrecision.digits(data.display.customScript)
+        // Only explicit final ROUND on an enabled, unmodified View gets a
+        // dedicated formatter. Never change PID values, conversion or records.
+        formulaFormatter = if (data.display.enableScript && !data.display.modifierEnabled &&
+            !data.display.wholeNumbers && precision != null)
+            ViewFormulaPrecision.formatter(precision) else null
+        if (precision != null) {
+            DiagnosticLog.event("VIEW_ROUND_CONFIG", "pid=${data.display.pid} enabled=${data.display.enableScript} modifier=${data.display.modifierEnabled} whole=${data.display.wholeNumbers} digits=$precision")
+        }
 
         data.notifyUpdate = this::onUpdate
 
@@ -104,7 +114,10 @@ class TorqueDisplay : DashboardRenderFragment() {
     @SuppressLint("SetTextI18n")
     fun onUpdate(data: TorqueData) {
         currentDisplayData = data
-        binding.value = if (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading)) "--" else data.presentationString + unit
+        val number = if (data.hasReceivedReading && data.lastData.isFinite())
+            formulaFormatter?.format(data.lastData) ?: data.presentationString
+            else data.presentationString
+        binding.value = if (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading)) "--" else number + unit
         binding.valueElement.setTextColor(
             if (data.currentAlarm.value != null) data.currentAlarm.value!!.color else
                 if (data.modifierWindowIncomplete) android.graphics.Color.rgb(0, 223, 255) else android.graphics.Color.WHITE
