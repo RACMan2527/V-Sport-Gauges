@@ -334,7 +334,7 @@ Settings export includes the manually selected **PID Polling Interval** as well 
 
 ![C.03 — Live Diagnostics](images/live-diagnostics-illustrated.svg)
 
-Select **Live Diagnostics** from Quick Controls to open the two-column timing panel with three full-width data-quality bars. Values refresh approximately once per second while the panel is open. No extra ECU requests are issued.
+Select **Live Diagnostics** from Quick Controls to open the two-column timing panel with three full-width data-quality bars. Values refresh approximately once per second while the panel is open.
 
 | Display | What it reports |
 | --- | --- |

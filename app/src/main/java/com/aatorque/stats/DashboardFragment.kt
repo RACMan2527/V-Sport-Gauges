@@ -367,6 +367,7 @@ open class DashboardFragment : AlbumArt() {
     private var diagnosticConnection: TextView? = null
     private var diagnosticStream: TextView? = null
     private var diagnosticRuntime: TextView? = null
+    private val diagnosticRuntimeOwner = Any()
     private var diagnosticPollingValue: TextView? = null
     private var diagnosticRoadValue: TextView? = null
     private var diagnosticPollingBar: DiagnosticBar? = null
@@ -560,8 +561,10 @@ open class DashboardFragment : AlbumArt() {
             val polling = if (connected) torqueRefresher.performanceSnapshot().percent else null
             val status = "Data Stream: " + (if (communicationFaultActive) "Fault" else "Monitoring")
             val roads = SpeedLimitController.sourceAgreementSnapshot()
+            if (isResumed && previewHost() == null) DiagnosticEngineRuntime.open(diagnosticRuntimeOwner)
+            else DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
             diagnosticRuntime?.text = "Run Time: " + (if (connected)
-                EngineRuntimeEvidence.display(EngineState.connectionStartedAt(), EngineState.state(now), now) else "—")
+                DiagnosticEngineRuntime.display(diagnosticRuntimeOwner, EngineState.connectionStartedAt(), now) else "")
             diagnosticStream?.text = status
             diagnosticPollingValue?.text = polling?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—"
             diagnosticRoadValue?.text = roads.first
@@ -1452,6 +1455,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     override fun onDestroy() {
+        DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         FuelMonitor.dashboardClosed()
         super.onDestroy()
@@ -1555,6 +1559,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun closeQuickControls() {
+        DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         aplFileJob?.cancel(); aplFileJob = null
         resetTorqueReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
@@ -1586,6 +1591,7 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun openQuickControls(page: String = "main") {
+        DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         if (page != "aplFiles") { aplFileJob?.cancel(); aplFileJob = null }
         resetTorqueReadSpeed()
         val returning = (quickOverlay != null && quickPage != "main") || quickSliderMode.isNotEmpty()
@@ -2080,7 +2086,7 @@ open class DashboardFragment : AlbumArt() {
                 diagnosticRuntime = TextView(context).apply {
                     setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
-                    text = "Run Time: —"
+                    text = "Run Time: "
                     compactDiagnosticText(this, 13)
                     sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.05f))
                 }

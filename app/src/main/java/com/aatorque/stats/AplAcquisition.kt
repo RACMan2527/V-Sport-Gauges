@@ -62,6 +62,7 @@ class AplAcquisition(private val torque: TorqueService) {
     private var batchQuarantined = false
     private val lastRejectedAt = HashMap<String, Long>()
     private val engineRuntime = EngineRuntimeProbe()
+    private val runtimeDiagnostic = RuntimeDiagnosticProbe()
     private fun updateRate(now: Long) {
         if (now - rateAt >= 1000L) {
             recentRate = (requested - rateCount) * 1000.0 / (now - rateAt)
@@ -95,10 +96,13 @@ class AplAcquisition(private val torque: TorqueService) {
                     val api = torque.torqueService
                     if (api != null && epoch > 0L) {
                         val engine = EngineState.state()
-                        engineRuntime.poll(api, epoch, engine) {
+                        val stillCurrent = {
                             current(session) && EngineState.connectionStartedAt() == epoch &&
                                 torque.torqueService === api && runCatching { api.isConnectedToECU }.getOrDefault(false)
                         }
+                        engineRuntime.poll(api, epoch, engine, stillCurrent)
+                        runtimeDiagnostic.poll(api, epoch, engine,
+                            engine == EngineState.State.OFF && EngineState.stopReason() == "OFF_INFERRED", stillCurrent)
                     }
                 }
             }
