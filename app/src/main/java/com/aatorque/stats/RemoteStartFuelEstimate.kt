@@ -10,6 +10,22 @@ internal class RemoteStartFuelEstimate {
     companion object {
         const val GALLONS_PER_MINUTE = 0.014
         const val MAX_DURATION_MS = 900_000L
+
+        // Runtime is evidence of a missed stationary startup, not proof of the key mode.
+        // Require a material lead over ECU connection or first confirmed RPM after UNKNOWN.
+        fun fromRuntime(startWall: Long, epoch: Long, fuelToken: Long, firstRunningWall: Long,
+                        unknownSeen: Boolean, running: Boolean, increasing: Boolean,
+                        stationary: Boolean, recovered: Double?): Result? {
+            if (epoch <= 0L || startWall <= 0L || fuelToken < epoch || !stationary ||
+                !(running || (unknownSeen && increasing))) return null
+            val gap = fuelToken - startWall
+            val lead = epoch - startWall
+            val rpmLead = if (unknownSeen && firstRunningWall > 0L) firstRunningWall - startWall else 0L
+            if (gap !in EngineRuntimeEvidence.SIGNIFICANT_MS..MAX_DURATION_MS ||
+                lead > MAX_DURATION_MS || startWall > epoch + 2_000L ||
+                maxOf(lead, rpmLead, if (unknownSeen && increasing) gap else 0L) < EngineRuntimeEvidence.SIGNIFICANT_MS) return null
+            return Result("runtime_confirmed", gap, gap / 60_000.0 * GALLONS_PER_MINUTE, true, recovered)
+        }
     }
     data class Result(val reason: String, val durationMs: Long, val gallons: Double,
                       val runningConfirmed: Boolean, val recoveredGallons: Double?)
