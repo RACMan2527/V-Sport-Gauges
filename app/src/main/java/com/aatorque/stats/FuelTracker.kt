@@ -742,6 +742,8 @@ class FuelTracker(context: Context, service: TorqueService) {
     private var remoteTankCutoff = 0L
     private var remoteTripCutoff = 0L
     private var remoteStationary = true
+    private var runtimeFuelToken = 0L
+    private var runtimeFuelReportedToken = 0L
 
     data class RemoteSummary(val count: Int, val durationMs: Long, val gallons: Double, val id: Long = 0L)
 
@@ -765,6 +767,8 @@ class FuelTracker(context: Context, service: TorqueService) {
         remoteEpoch = epoch
         remoteCandidate = null
         remoteStationary = true
+        runtimeFuelToken = 0L
+        runtimeFuelReportedToken = 0L
         remoteTankBase = state.optDouble("gallons", 0.0)
         remoteDailyBase = daily().optDouble("gallons", 0.0)
         remoteTripBase = trip3().optDouble("gallons", 0.0)
@@ -1116,6 +1120,27 @@ class FuelTracker(context: Context, service: TorqueService) {
         logRemoteStart(remoteStartEstimate.observe(now, connectionEpoch,
             freshZero, engine == EngineState.State.RUNNING,
             engine == EngineState.State.OFF, currentFuel, currentFlow))
+        // Shadow comparison only: do not change accepted fuel, remote count or popup.
+        if (runtimeFuelToken == 0L) {
+            val fuelToken = if (currentFuel != null) directReading?.token else null
+            val flowToken = if (currentFlow) readings["ff125d,0"]?.token else null
+            runtimeFuelToken = listOfNotNull(fuelToken, flowToken).minOrNull() ?: 0L
+        }
+        val runtime = EngineRuntimeEvidence.current(connectionEpoch)
+        if (runtime != null && runtime.seconds > 0L && !runtime.saturated &&
+            (runtime.increasing || engine == EngineState.State.RUNNING) &&
+            runtimeFuelToken > 0L && runtime.token != runtimeFuelReportedToken) {
+            runtimeFuelReportedToken = runtime.token
+            val gap = (runtimeFuelToken - runtime.startWall).coerceAtLeast(0L)
+            val beforeConnection = connectionEpoch - runtime.startWall
+            val eligibleWindow = gap <= RemoteStartFuelEstimate.MAX_DURATION_MS &&
+                beforeConnection <= RemoteStartFuelEstimate.MAX_DURATION_MS
+            val proposed = if (eligibleWindow) gap / 60_000.0 * RemoteStartFuelEstimate.GALLONS_PER_MINUTE else null
+            DiagnosticLog.event("REMOTE_START_RUNTIME_COMPARISON",
+                "epoch=$connectionEpoch runtimeSeconds=${runtime.seconds} startWall=${runtime.startWall} " +
+                    "firstFuelToken=$runtimeFuelToken beforeConnectionMs=$beforeConnection gapMs=$gap " +
+                    "stationary=$stationary eligibleWindow=$eligibleWindow provisionalGallons=$proposed accounting=diagnostic_only")
+        }
         lastComparison = "sessionMiles=${distance?.value} sessionMpg=${mpg?.value} directGallons=${directReading?.value} derivedGallons=${derived?.value} flowGallons=$flowSessionGallons flowCoveredMs=$flowCoveredMs tokens=${tokens.joinToString(",")}"
         lastSampleMs = now
         if (compare) {

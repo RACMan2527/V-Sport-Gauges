@@ -92,13 +92,16 @@ internal class RoadLookupPerformance {
         intervalMin = Long.MAX_VALUE; intervalMax = 0; intervalMatched = 0
         intervalHistogram.fill(0)
     }
-    fun agreementText(): String {
+    fun agreementSnapshot(): Pair<String, Double?> {
         val agree = comparisons["agree"] ?: 0L
         val disagree = (comparisons["disagree_osm_lower"] ?: 0L) +
             (comparisons["disagree_state_lower"] ?: 0L)
         val total = agree + disagree
-        return if (total == 0L) "—" else String.format(Locale.US, "%.0f%% (%d)", 100.0 * agree / total, total)
+        if (total == 0L) return "—" to null
+        val percent = 100.0 * agree / total
+        return String.format(Locale.US, "%.0f%% (%d)", percent, total) to percent
     }
+    fun agreementText(): String = agreementSnapshot().first
 
     private fun ms(ns: Long) = String.format(Locale.US, "%.3f", ns / 1_000_000.0)
     fun report(session: Long, now: Long, final: Boolean = false) {

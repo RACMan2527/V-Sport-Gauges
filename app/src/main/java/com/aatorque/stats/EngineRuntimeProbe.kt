@@ -1,0 +1,154 @@
+package com.aatorque.stats
+
+import android.os.SystemClock
+import org.prowl.torque.remote.ITorqueService
+import java.util.Locale
+
+/** Optional startup evidence. Never a core/APL requirement or an engine-state override. */
+internal class EngineRuntimePolicy {
+    private var epoch = 0L
+    private var lastAttempt = Long.MIN_VALUE
+    private var firstAttempt = 0L
+    private var runningAt: Long? = null
+    private var finalAttempts = 0
+    private var finished = false
+    private var stopped = false
+
+    fun due(connectionEpoch: Long, now: Long, engine: EngineState.State, confirmedOff: Boolean): Boolean {
+        if (connectionEpoch <= 0L || engine == EngineState.State.DISCONNECTED) return false
+        if (epoch != connectionEpoch) {
+            reset(connectionEpoch)
+        }
+        if (engine == EngineState.State.OFF) {
+            if (confirmedOff && !stopped) {
+                reset(connectionEpoch)
+                stopped = true
+            }
+            return false
+        }
+        if (stopped) stopped = false
+        if (finished) return false
+        if (engine == EngineState.State.RUNNING && runningAt == null) runningAt = now
+        if (runningAt != null && finalAttempts >= 3) return false
+        if (runningAt == null && lastAttempt != Long.MIN_VALUE && now - firstAttempt >= 900_000L) return false
+        if (lastAttempt != Long.MIN_VALUE && now - lastAttempt < 5_000L) return false
+        if (lastAttempt == Long.MIN_VALUE) firstAttempt = now
+        lastAttempt = now
+        if (runningAt != null) finalAttempts++
+        return true
+    }
+    fun accepted(engine: EngineState.State, seconds: Long) {
+        if (engine == EngineState.State.RUNNING && seconds > 0L) finished = true
+    }
+    private fun reset(connectionEpoch: Long) {
+        epoch = connectionEpoch
+        lastAttempt = Long.MIN_VALUE
+        firstAttempt = 0L
+        runningAt = null
+        finalAttempts = 0
+        finished = false
+        stopped = false
+    }
+}
+
+internal object EngineRuntimeEvidence {
+    const val PID = "1f,0"
+    const val MAX_SECONDS = 65_535L
+    const val SIGNIFICANT_MS = 10_000L
+    data class Reading(val epoch: Long, val seconds: Long, val token: Long,
+                       val observedElapsed: Long, val sourceAgeMs: Long, val increasing: Boolean) {
+        val startWall: Long get() = token - seconds * 1000L
+        val saturated: Boolean get() = seconds == MAX_SECONDS
+    }
+    @Volatile private var latest: Reading? = null
+    fun current(epoch: Long): Reading? = latest?.takeIf { epoch > 0L && it.epoch == epoch }
+    fun clear(epoch: Long) { if (latest?.epoch == epoch) latest = null }
+    fun publish(reading: Reading) { latest = reading }
+    fun valid(value: Double?, before: Long, after: Long, epoch: Long, wall: Long): Boolean =
+        value != null && value.isFinite() && value in 0.0..MAX_SECONDS.toDouble() &&
+            value == value.toLong().toDouble() && before == after &&
+            BackgroundCoreReadiness.current(after, epoch, wall)
+    fun increasing(previous: Reading?, seconds: Long, token: Long): Boolean =
+        previous != null && token > previous.token && seconds > previous.seconds &&
+            kotlin.math.abs((seconds - previous.seconds) * 1000L - (token - previous.token)) <= 2000L
+    fun display(epoch: Long, engine: EngineState.State, now: Long): String {
+        val r = current(epoch) ?: return "—"
+        if (engine == EngineState.State.OFF || engine == EngineState.State.DISCONNECTED || r.seconds == 0L) return "—"
+        val age = (now - r.observedElapsed + r.sourceAgeMs).coerceAtLeast(0L)
+        if (engine == EngineState.State.UNKNOWN && (!r.increasing || age > 10_000L)) return "—"
+        val seconds = (r.seconds + age / 1000L).coerceAtMost(MAX_SECONDS)
+        return String.format(Locale.US, "%s%02d:%02d:%02d", if (seconds == MAX_SECONDS) ">=" else "~",
+            seconds / 3600L, (seconds / 60L) % 60L, seconds % 60L)
+    }
+}
+
+/** Called after existing core acquisition on its worker; no new worker or UI IPC. */
+internal class EngineRuntimeProbe {
+    private val policy = EngineRuntimePolicy()
+    private var metadataEpoch = 0L
+    private var metadataVerified = false
+    private var metadataReported = false
+
+    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State, confirmedOff: Boolean,
+             stillCurrent: () -> Boolean) {
+        if (epoch <= 0L || !stillCurrent()) return
+        if (engine == EngineState.State.OFF && confirmedOff) EngineRuntimeEvidence.clear(epoch)
+        val now = SystemClock.elapsedRealtime()
+        if (!policy.due(epoch, now, engine, confirmedOff)) return
+        if (metadataEpoch != epoch) {
+            metadataEpoch = epoch
+            metadataVerified = false
+            metadataReported = false
+        }
+        val ids = arrayOf(EngineRuntimeEvidence.PID)
+        try {
+            if (!metadataVerified) {
+                val fields = ts.getPIDInformation(ids).singleOrNull()?.split(",")
+                val name = fields?.take(2)?.joinToString(" ")?.lowercase(Locale.US).orEmpty()
+                val unit = fields?.getOrNull(2)?.trim()?.lowercase(Locale.US).orEmpty()
+                metadataVerified = name.contains("engine") && name.contains("run") && name.contains("time") &&
+                    unit in setOf("s", "sec", "secs", "second", "seconds")
+                if (!metadataReported || metadataVerified) {
+                    DiagnosticLog.event("ENGINE_RUNTIME_PID_CHECK",
+                        "pid=${ids[0]} epoch=$epoch name=$name unit=$unit supported=$metadataVerified")
+                    metadataReported = true
+                }
+                if (!metadataVerified) return
+            }
+            if (!stillCurrent()) return
+            val before = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
+            val value = AcquisitionDiagnostics.read(ts, ids, "engine_runtime").singleOrNull()
+            val after = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
+            val wall = System.currentTimeMillis()
+            if (!stillCurrent()) return
+            if (!EngineRuntimeEvidence.valid(value, before, after, epoch, wall)) {
+                DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
+                    "epoch=$epoch engine=$engine raw=$value before=$before after=$after")
+                return
+            }
+            val seconds = value!!.toLong()
+            val previous = EngineRuntimeEvidence.current(epoch)
+            if (previous != null && after <= previous.token) return
+            val increasing = EngineRuntimeEvidence.increasing(previous, seconds, after)
+            val r = EngineRuntimeEvidence.Reading(epoch, seconds, after, SystemClock.elapsedRealtime(), wall - after, increasing)
+            EngineRuntimeEvidence.publish(r)
+            AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
+            policy.accepted(engine, seconds)
+            val beforeConnection = epoch - r.startWall
+            val classification = when {
+                r.saturated -> "saturated"
+                seconds == 0L -> "zero"
+                beforeConnection > 900_000L -> "predates_remote_window"
+                engine == EngineState.State.UNKNOWN && increasing -> "running_evidence_rpm_unknown"
+                engine == EngineState.State.RUNNING && beforeConnection >= EngineRuntimeEvidence.SIGNIFICANT_MS -> "startup_predates_connection"
+                else -> "runtime_observed"
+            }
+            DiagnosticLog.event("ENGINE_RUNTIME_SAMPLE",
+                "epoch=$epoch engine=$engine seconds=$seconds token=$after startWall=${r.startWall} " +
+                    "beforeConnectionMs=$beforeConnection increasing=$increasing qualification=$classification accounting=diagnostic_only")
+        } catch (e: Exception) {
+            if (stillCurrent()) DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
+                "epoch=$epoch engine=$engine error=${e.javaClass.simpleName}")
+        }
+    }
+}

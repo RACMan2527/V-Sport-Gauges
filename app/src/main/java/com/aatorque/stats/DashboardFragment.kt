@@ -366,6 +366,11 @@ open class DashboardFragment : AlbumArt() {
     private var cachedBar: DiagnosticBar? = null
     private var diagnosticConnection: TextView? = null
     private var diagnosticStream: TextView? = null
+    private var diagnosticRuntime: TextView? = null
+    private var diagnosticPollingValue: TextView? = null
+    private var diagnosticRoadValue: TextView? = null
+    private var diagnosticPollingBar: DiagnosticBar? = null
+    private var diagnosticRoadBar: DiagnosticBar? = null
     private val torqueReadSpeed = TorqueReadSpeedMonitor()
     private var torqueReadSpeedJob: Job? = null
     private var torqueReadSpeedApi: org.prowl.torque.remote.ITorqueService? = null
@@ -554,13 +559,14 @@ open class DashboardFragment : AlbumArt() {
             }
             val polling = if (connected) torqueRefresher.performanceSnapshot().percent else null
             val status = "Data Stream: " + (if (communicationFaultActive) "Fault" else "Monitoring")
-            val detail = "Polling: " + (polling?.let {
-                String.format(java.util.Locale.US, "%.1f%%", it)
-            } ?: "—") + " · Roads agree: " + SpeedLimitController.sourceAgreement()
-            diagnosticStream?.text = android.text.SpannableString("$status\n$detail").apply {
-                setSpan(android.text.style.RelativeSizeSpan(1.2f), 0, status.length,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            val roads = SpeedLimitController.sourceAgreementSnapshot()
+            diagnosticRuntime?.text = "Run Time: " + (if (connected)
+                EngineRuntimeEvidence.display(EngineState.connectionStartedAt(), EngineState.state(now), now) else "—")
+            diagnosticStream?.text = status
+            diagnosticPollingValue?.text = polling?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—"
+            diagnosticRoadValue?.text = roads.first
+            diagnosticPollingBar?.update(polling, Color.rgb(141, 188, 232))
+            diagnosticRoadBar?.update(roads.second, Color.rgb(83, 220, 143))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
@@ -1561,6 +1567,11 @@ open class DashboardFragment : AlbumArt() {
         cachedBar = null
         diagnosticConnection = null
         diagnosticStream = null
+        diagnosticRuntime = null
+        diagnosticPollingValue = null
+        diagnosticRoadValue = null
+        diagnosticPollingBar = null
+        diagnosticRoadBar = null
         diagnosticSource = null
         diagnosticSourceBar = null
         diagnosticSourceScale = emptyList()
@@ -1588,6 +1599,11 @@ open class DashboardFragment : AlbumArt() {
         cachedBar = null
         diagnosticConnection = null
         diagnosticStream = null
+        diagnosticRuntime = null
+        diagnosticPollingValue = null
+        diagnosticRoadValue = null
+        diagnosticPollingBar = null
+        diagnosticRoadBar = null
         diagnosticSource = null
         diagnosticSourceBar = null
         diagnosticSourceScale = emptyList()
@@ -2048,18 +2064,33 @@ open class DashboardFragment : AlbumArt() {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(10), dp(3), dp(10), dp(2))
                 }
+                fun compactDiagnosticText(view: TextView, maximum: Int = 14) {
+                    view.maxLines = 1
+                    view.ellipsize = android.text.TextUtils.TruncateAt.END
+                    androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                        view, 9, maximum, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                }
                 diagnosticConnection = TextView(context).apply {
-                    textSize = 15f
+                    textSize = 14f
                     setTextColor(Color.rgb(83, 220, 143))
                     text = "ECU: " + currentConnectionStatus.name
+                    compactDiagnosticText(this)
                     sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                diagnosticRuntime = TextView(context).apply {
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    text = "Run Time: —"
+                    compactDiagnosticText(this, 13)
+                    sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.05f))
                 }
                 diagnosticSource = TextView(context).apply {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                     gravity = Gravity.END
                     text = "Torque Max PID Interval: —"
-                    sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.25f))
+                    compactDiagnosticText(this)
+                    sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.45f))
                 }
                 panel.addView(sourceHeading)
                 diagnosticSourceBar = DiagnosticBar(context).also { bar ->
@@ -2081,19 +2112,58 @@ open class DashboardFragment : AlbumArt() {
                     }
                 }
                 panel.addView(scale)
-                diagnosticStream = TextView(context).apply {
-                    textSize = 15f
-                    setTextColor(Color.WHITE)
+                val streamPanel = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
                     setPadding(dp(10), dp(5), dp(10), dp(5))
                     background = GradientDrawable().apply {
                         setColor(Color.rgb(32, 47, 63))
                         cornerRadius = dp(7).toFloat()
                         setStroke(dp(1), Color.rgb(57, 85, 115))
                     }
-                    panel.addView(this, LinearLayout.LayoutParams(-1, -2).apply {
-                        setMargins(dp(3), dp(2), dp(3), dp(3))
-                    })
                 }
+                diagnosticStream = TextView(context).apply {
+                    textSize = 18f
+                    setTextColor(Color.WHITE)
+                    text = "Data Stream: Monitoring"
+                    streamPanel.addView(this, LinearLayout.LayoutParams(-1, -2))
+                }
+                val streamMetrics = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                fun streamMetric(label: String, road: Boolean) {
+                    val group = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, 0, if (road) 0 else dp(8), 0)
+                    }
+                    group.addView(TextView(context).apply {
+                        text = label
+                        textSize = 12f
+                        setTextColor(Color.WHITE)
+                        maxLines = 1
+                    }, LinearLayout.LayoutParams(-2, -2))
+                    val bar = DiagnosticBar(context)
+                    group.addView(bar, LinearLayout.LayoutParams(0, dp(6), 1f).apply {
+                        setMargins(dp(4), 0, dp(4), 0)
+                    })
+                    val value = TextView(context).apply {
+                        text = "—"
+                        setTextColor(Color.WHITE)
+                        gravity = Gravity.END
+                        compactDiagnosticText(this, 13)
+                    }
+                    group.addView(value, LinearLayout.LayoutParams(0, -2, if (road) 1.6f else 1.1f))
+                    if (road) { diagnosticRoadBar = bar; diagnosticRoadValue = value }
+                    else { diagnosticPollingBar = bar; diagnosticPollingValue = value }
+                    streamMetrics.addView(group, LinearLayout.LayoutParams(0, -2, if (road) 1.2f else 1f))
+                }
+                streamMetric("Polling:", false)
+                streamMetric("Roads agree:", true)
+                streamPanel.addView(streamMetrics, LinearLayout.LayoutParams(-1, -2))
+                panel.addView(streamPanel, LinearLayout.LayoutParams(-1, -2).apply {
+                    setMargins(dp(3), dp(2), dp(3), dp(3))
+                })
                 val labels = listOf("Avg Torque Response", "Read / Fresh PID/s")
                 val valueViews = mutableListOf<TextView>()
                 labels.chunked(2).forEach { pair ->

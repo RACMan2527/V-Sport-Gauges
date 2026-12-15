@@ -101,6 +101,7 @@ object SpeedLimitController {
     }
 
     @Synchronized fun sourceAgreement(): String = roadPerformance.agreementText()
+    @Synchronized fun sourceAgreementSnapshot(): Pair<String, Double?> = roadPerformance.agreementSnapshot()
 
     data class SignState(val reading: Reading?, val dataUnavailable: Boolean)
 

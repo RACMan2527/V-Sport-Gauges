@@ -61,6 +61,7 @@ class AplAcquisition(private val torque: TorqueService) {
     private val individuallyVerified = mutableSetOf<String>()
     private var batchQuarantined = false
     private val lastRejectedAt = HashMap<String, Long>()
+    private val engineRuntime = EngineRuntimeProbe()
     private fun updateRate(now: Long) {
         if (now - rateAt >= 1000L) {
             recentRate = (requested - rateCount) * 1000.0 / (now - rateAt)
@@ -87,7 +88,20 @@ class AplAcquisition(private val torque: TorqueService) {
         lastRejectedAt.clear()
         if (operation != Operation.RESTRICTED) AplPollingGuard.start(SystemClock.elapsedRealtime())
         task = worker.scheduleWithFixedDelay({
-            try { cycle(session) }
+            try {
+                cycle(session)
+                if (current(session)) {
+                    val epoch = EngineState.connectionStartedAt()
+                    val api = torque.torqueService
+                    if (api != null && epoch > 0L && api.isConnectedToECU) {
+                        val engine = EngineState.state()
+                        engineRuntime.poll(api, epoch, engine, EngineState.stopReason() == "OFF_CONFIRMED") {
+                            current(session) && EngineState.connectionStartedAt() == epoch &&
+                                torque.torqueService === api && runCatching { api.isConnectedToECU }.getOrDefault(false)
+                        }
+                    }
+                }
+            }
             catch (e: Exception) {
                 failures++
                 if (operation != Operation.RESTRICTED) AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
