@@ -339,6 +339,15 @@ open class DashboardFragment : AlbumArt() {
     private var aplFiles = emptyList<PlaybackFile>()
     private var aplFileMessage = ""
     private var aplFileJob: Job? = null
+    private var aplFileRequest = 0L
+    private var aplLoadingFile: String? = null
+
+    private fun cancelAplFileRequest() {
+        aplFileRequest++
+        aplFileJob?.cancel()
+        aplFileJob = null
+        aplLoadingFile = null
+    }
     private data class PlaybackFile(val file: PublicDocuments.PerformanceRecording, val label: String)
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
@@ -1540,7 +1549,7 @@ open class DashboardFragment : AlbumArt() {
 
     private fun closeQuickControls() {
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
-        aplFileJob?.cancel(); aplFileJob = null
+        cancelAplFileRequest()
         resetTorqueReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
@@ -1559,7 +1568,7 @@ open class DashboardFragment : AlbumArt() {
 
     private fun openQuickControls(page: String = "main") {
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
-        if (page != "aplFiles") { aplFileJob?.cancel(); aplFileJob = null }
+        if (page != "aplFiles") cancelAplFileRequest()
         resetTorqueReadSpeed()
         val returning = (quickOverlay != null && quickPage != "main") || quickSliderMode.isNotEmpty()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
@@ -2076,7 +2085,8 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun loadAplFiles() {
-        aplFileJob?.cancel()
+        cancelAplFileRequest()
+        val request = aplFileRequest
         aplFiles = emptyList()
         aplFileMessage = "Loading recordings…"
         openQuickControls("aplFiles")
@@ -2099,6 +2109,8 @@ open class DashboardFragment : AlbumArt() {
                     }
                 }
             }
+            if (request != aplFileRequest) return@launch
+            aplFileJob = null
             if (!isResumed || quickPage != "aplFiles" || quickOverlay == null) return@launch
             aplFiles = result.getOrDefault(emptyList())
             aplFileMessage = if (result.isFailure) "Performance folder unavailable" else if (aplFiles.isEmpty()) "No saved recordings" else ""
@@ -2109,12 +2121,21 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun openAplRecording(file: PlaybackFile) {
-        if (aplFileJob?.isActive == true) return
+        val name = file.file.name
+        DiagnosticLog.event("APL_PLAYBACK_SELECT", "file=$name")
+        if (aplLoadingFile == name && aplFileJob?.isActive == true) {
+            DiagnosticLog.event("APL_PLAYBACK_LOAD", "file=$name state=already_loading")
+            return
+        }
+        cancelAplFileRequest()
+        val request = aplFileRequest
         if (!aplPlaybackStationary()) {
+            DiagnosticLog.event("APL_PLAYBACK_BLOCKED", "file=$name stage=selection reason=stationary_unconfirmed")
             aplFileMessage = "Playback available only while stationary"
             renderQuickControls()
             return
         }
+        aplLoadingFile = name
         aplFileMessage = "Loading recording…"
         renderQuickControls()
         val app = requireContext().applicationContext
@@ -2125,18 +2146,26 @@ open class DashboardFragment : AlbumArt() {
                         ?.let(AplPlayback::parse) ?: error("Recording unavailable")
                 }
             }
+            if (request != aplFileRequest) return@launch
             aplFileJob = null
+            aplLoadingFile = null
             if (!isResumed || quickPage != "aplFiles" || quickOverlay == null) return@launch
             val run = result.getOrNull()
             if (run == null || !aplPlaybackStationary()) {
+                val reason = if (run == null) "read_failed:" + result.exceptionOrNull()?.javaClass?.simpleName else "stationary_unconfirmed"
+                DiagnosticLog.event("APL_PLAYBACK_BLOCKED", "file=$name stage=load_complete reason=$reason")
                 aplFileMessage = if (run == null) "Unable to read this recording" else "Playback available only while stationary"
                 renderQuickControls()
                 return@launch
             }
+            DiagnosticLog.event("APL_PLAYBACK_OPEN", "file=$name samples=${run.rows.size}")
             aplFileMessage = ""
             closeQuickControls()
             val playback = AplPlaybackView(requireContext(), run, file.label.substringBefore("   "),
-                ::aplPlaybackStationary) { dismissAplPlayback(true) }
+                ::aplPlaybackStationary) { stationaryLost ->
+                    if (stationaryLost) DiagnosticLog.event("APL_PLAYBACK_BLOCKED", "file=$name stage=viewer reason=stationary_unconfirmed")
+                    dismissAplPlayback(true, stationaryLost)
+                }
             aplPlayback = playback
             playback.elevation = 1000f
             mLayoutDashboard.addView(playback, ConstraintLayout.LayoutParams(-1,-1).apply {
@@ -2149,11 +2178,14 @@ open class DashboardFragment : AlbumArt() {
         }
     }
 
-    private fun dismissAplPlayback(returnToList: Boolean) {
+    private fun dismissAplPlayback(returnToList: Boolean, stationaryLost: Boolean = false) {
         val view = aplPlayback ?: return
         aplPlayback = null
         (view.parent as? ViewGroup)?.removeView(view)
-        if (returnToList && isResumed && aplPlaybackStationary()) openQuickControls("aplFiles")
+        if (returnToList && isResumed) {
+            aplFileMessage = if (stationaryLost) "Playback available only while stationary" else ""
+            openQuickControls("aplFiles")
+        }
     }
 
     private fun handleRotaryStep(direction: Int) {

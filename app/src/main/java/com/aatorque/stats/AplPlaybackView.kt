@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  * The screenshot's outer white page is not part of the automotive screen. */
 internal class AplPlaybackView(context: Context, private val run: AplPlayback.Run,
                               title: String, private val stationary: () -> Boolean,
-                              private val close: () -> Unit) : View(context) {
+                              private val close: (Boolean) -> Unit) : View(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bg = 0xff07090c.toInt()
@@ -53,7 +53,7 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
     private val ranges = AplPlayback.Channel.values().associateWith(run::range)
     private val tick = object : Runnable {
         override fun run() {
-            if (!stationary()) { close(); return }
+            if (!stationary()) { close(true); return }
             if (playing) {
                 syncClock()
                 if (position >= run.durationMs) playing = false
@@ -136,7 +136,7 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
         } else when (focus) {
             0 -> togglePlay()
             1 -> cycleSpeed()
-            2 -> close()
+            2 -> close(false)
             3 -> replay()
             4 -> togglePlay()
             5 -> seek(run.durationMs)
@@ -147,7 +147,7 @@ internal class AplPlaybackView(context: Context, private val run: AplPlayback.Ru
     fun back() {
         if (choosing) { choosing = false; option = 0; focus = AplPlaybackNavigation.SCRUB; invalidate() }
         else if (scrubbing) { scrubbing = false; invalidate() }
-        else close()
+        else close(false)
     }
 
     private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int,
