@@ -55,6 +55,8 @@ internal object EngineRuntimeEvidence {
     const val PID = "1f,0"
     const val MAX_SECONDS = 65_535L
     const val SIGNIFICANT_MS = 10_000L
+    // Runtime is optional, polled every five seconds; Torque may cache it longer than core RPM.
+    const val MAX_SOURCE_AGE_MS = 5_000L
     data class Reading(val epoch: Long, val seconds: Long, val token: Long,
                        val observedElapsed: Long, val sourceAgeMs: Long, val increasing: Boolean) {
         val startWall: Long get() = token - seconds * 1000L
@@ -67,7 +69,8 @@ internal object EngineRuntimeEvidence {
     fun valid(value: Double?, before: Long, after: Long, epoch: Long, wall: Long): Boolean =
         value != null && value.isFinite() && value in 0.0..MAX_SECONDS.toDouble() &&
             value == value.toLong().toDouble() && before == after &&
-            BackgroundCoreReadiness.current(after, epoch, wall)
+            epoch > 0L && after >= 1_000_000_000_000L && after >= epoch &&
+            after <= wall && wall - after <= MAX_SOURCE_AGE_MS
     fun increasing(previous: Reading?, seconds: Long, token: Long): Boolean =
         previous != null && token > previous.token && seconds > previous.seconds &&
             kotlin.math.abs((seconds - previous.seconds) * 1000L - (token - previous.token)) <= 2000L
@@ -124,7 +127,7 @@ internal class EngineRuntimeProbe {
             if (!stillCurrent()) return
             if (!EngineRuntimeEvidence.valid(value, before, after, epoch, wall)) {
                 DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
-                    "epoch=$epoch engine=$engine raw=$value before=$before after=$after")
+                    "epoch=$epoch engine=$engine raw=$value before=$before after=$after ageMs=${wall - after}")
                 return
             }
             val seconds = value!!.toLong()

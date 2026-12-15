@@ -38,7 +38,11 @@ class EngineRuntimeProbeTest {
         val t = epoch+5000
         assertTrue(EngineRuntimeEvidence.valid(70.0,t,t,epoch,t+100))
         assertFalse(EngineRuntimeEvidence.valid(70.0,t,t+1,epoch,t+100))
-        assertFalse(EngineRuntimeEvidence.valid(70.0,t,t,epoch,t+2001))
+        assertTrue(EngineRuntimeEvidence.valid(70.0,t,t,epoch,t+3399))
+        assertTrue(EngineRuntimeEvidence.valid(70.0,t,t,epoch,t+5000))
+        assertFalse(EngineRuntimeEvidence.valid(70.0,t,t,epoch,t+5001))
+        assertFalse(EngineRuntimeEvidence.valid(70.0,t,t,epoch,t-1))
+        assertFalse(EngineRuntimeEvidence.valid(0.0,0,0,epoch,t))
         assertFalse(EngineRuntimeEvidence.valid(70.5,t,t,epoch,t+100))
         assertFalse(EngineRuntimeEvidence.valid(65536.0,t,t,epoch,t+100))
         assertFalse(EngineRuntimeEvidence.valid(70.0,epoch-1,epoch-1,epoch,t))
