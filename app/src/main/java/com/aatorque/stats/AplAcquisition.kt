@@ -102,7 +102,7 @@ class AplAcquisition(private val torque: TorqueService) {
                         }
                         engineRuntime.poll(api, epoch, engine, stillCurrent)
                         runtimeDiagnostic.poll(api, epoch, engine,
-                            engine == EngineState.State.OFF && EngineState.stopReason() == "OFF_INFERRED", stillCurrent)
+                            EngineState.pendingRuntimeShutdownEpisode(), stillCurrent)
                     }
                 }
             }

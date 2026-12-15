@@ -1115,8 +1115,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         // Estimates are reconciled at session disconnect, never at first PID recovery.
         val connectionEpoch = EngineState.connectionStartedAt()
         val engine = EngineState.state(now)
-        val freshZero = engine == EngineState.State.OFF &&
-            EngineState.stopReason() == "OFF_CONFIRMED" && EngineState.hasFreshRpm(now)
+        val freshZero = engine == EngineState.State.OFF && EngineState.freshConfirmedZeroRpm(now)
         val currentFuel = directReading?.takeIf { connectionEpoch > 0L &&
             it.token >= connectionEpoch && it.token <= wall }?.value
         val currentFlow = flow != null && connectionEpoch > 0L &&

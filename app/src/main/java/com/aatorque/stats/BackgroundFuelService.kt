@@ -177,7 +177,7 @@ class BackgroundFuelService : Service() {
             // Bootstrap recovery cannot require the very fresh RPM/core data it is recovering.
             // Do not request refreshes when two fresh zero RPM samples confirmed engine off.
             val recoveryAllowed = full && engine == EngineState.State.RUNNING ||
-                !full && (engine == EngineState.State.UNKNOWN || EngineState.stopReason() == "OFF_INFERRED")
+                !full && (engine == EngineState.State.UNKNOWN || EngineState.shutdownOriginInferred())
             watchdog.update(now, true, full && engine == EngineState.State.RUNNING,
                 false, required, { healthy ->
                     // PID health notifications are independent of projection and foreground ownership.
@@ -232,7 +232,7 @@ class BackgroundFuelService : Service() {
             if (connected || changed) {
             SharedRoadGps.ecuConnection(this@BackgroundFuelService, state == "ECU_CONNECTED")
             InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
-            val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()}"
+            val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()} confirmationSource=${EngineState.stopConfirmationSource()}"
             if (engineDiagnostic != lastEngineDiagnostic) {
                 DiagnosticLog.event("ENGINE_STATE", engineDiagnostic)
                 lastEngineDiagnostic = engineDiagnostic

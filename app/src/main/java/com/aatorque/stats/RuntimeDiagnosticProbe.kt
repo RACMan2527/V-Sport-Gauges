@@ -55,22 +55,24 @@ internal object DiagnosticEngineRuntime {
 }
 
 /** At most three attempts per inferred-off episode. Only distinct post-inference
- * source timestamps can corroborate a frozen counter or zero. No engine-state override. */
+ * source timestamps can corroborate a frozen counter or zero. */
 internal class RuntimeShutdownCheck {
     private var epoch = 0L
+    private var episode = 0L
     private var startedWall = 0L
     private var lastAttempt: Long? = null
     private var attempts = 0
     private var previous: EngineRuntimeEvidence.Reading? = null
     private var finished = false
 
-    fun due(connectionEpoch: Long, inferredOff: Boolean, now: Long, wall: Long): Boolean {
+    fun due(connectionEpoch: Long, inferredOff: Boolean, now: Long, wall: Long, shutdownEpisode: Long = 1L): Boolean {
         if (!inferredOff || connectionEpoch <= 0L) {
             epoch = 0L
             return false
         }
-        if (epoch != connectionEpoch) {
+        if (epoch != connectionEpoch || episode != shutdownEpisode) {
             epoch = connectionEpoch
+            episode = shutdownEpisode
             startedWall = wall
             lastAttempt = null
             attempts = 0
@@ -86,7 +88,7 @@ internal class RuntimeShutdownCheck {
     fun observe(sample: EngineRuntimeEvidence.Reading?): String {
         if (sample == null || sample.epoch != epoch || sample.token < startedWall)
             return if (attempts >= 3) "inconclusive" else "unavailable_or_pre_inference"
-        if (sample.saturated) return "saturated"
+        if (sample.saturated) { previous = null; return "saturated" }
         val prior = previous
         if (prior != null && sample.token <= prior.token) return "cached_timestamp"
         if (prior != null && sample.token - prior.token >= 2_000L) {
@@ -111,10 +113,10 @@ internal class RuntimeDiagnosticProbe {
     private var metadataEpoch = 0L
     private var supported = false
 
-    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State, inferredOff: Boolean,
+    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State, shutdownEpisode: Long?,
              stillCurrent: () -> Boolean) {
         val now = SystemClock.elapsedRealtime()
-        val offDue = shutdown.due(epoch, inferredOff, now, System.currentTimeMillis())
+        val offDue = shutdown.due(epoch, shutdownEpisode != null, now, System.currentTimeMillis(), shutdownEpisode ?: 0L)
         val screen = DiagnosticEngineRuntime.session()
         val screenDue = screen?.window?.due(epoch, now) == true
         if ((!offDue && !screenDue) || !stillCurrent()) return
@@ -154,13 +156,20 @@ internal class RuntimeDiagnosticProbe {
         if (!stillCurrent()) return
         val screenCurrent = screenDue && screen != null && DiagnosticEngineRuntime.isCurrent(screen)
         if (screenCurrent) screen?.window?.record(epoch, sample)
-        val offCurrent = offDue && EngineState.state() == EngineState.State.OFF &&
-            EngineState.stopReason() == "OFF_INFERRED"
+        val offCurrent = offDue && shutdownEpisode != null &&
+            EngineState.pendingRuntimeShutdownEpisode() == shutdownEpisode &&
+            EngineState.connectionStartedAt() == epoch
         if (!screenCurrent && !offCurrent) return
         val result = if (offCurrent) shutdown.observe(sample) else "screen_only"
+        val confirmed = offCurrent && shutdownEpisode != null && sample != null &&
+            (result == "zero_corroborates_off" || result == "frozen_corroborates_off") &&
+            EngineState.confirmInferredShutdownByRuntime(epoch, shutdownEpisode, sample,
+                SystemClock.elapsedRealtime(), System.currentTimeMillis())
+        if (confirmed) DiagnosticLog.event("ENGINE_SHUTDOWN_CONFIRMED",
+            "source=ENGINE_RUNTIME epoch=$epoch episode=$shutdownEpisode result=$result")
         DiagnosticLog.event("ENGINE_RUNTIME_DIAGNOSTIC",
             "epoch=$epoch engine=$engine stopReason=${EngineState.stopReason()} screen=$screenCurrent shutdownCheck=$offCurrent " +
                 "raw=$raw before=$before after=$after ageMs=${wall - after} valid=${sample != null} " +
-                "result=$result error=$error accounting=diagnostic_only")
+                "result=$result confirmed=$confirmed error=$error accounting=diagnostic_only")
     }
 }

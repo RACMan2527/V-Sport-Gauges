@@ -69,6 +69,16 @@ class RuntimeDiagnosticProbeTest {
         }
     }
 
+    @Test fun separateInferredEpisodesCannotShareSamples() {
+        val p = RuntimeShutdownCheck()
+        assertTrue(p.due(epoch, true, 0, epoch, 1))
+        assertEquals("awaiting_second_sample", p.observe(sample(123, 0)))
+        assertTrue(p.due(epoch, true, 5000, epoch + 5000, 2))
+        assertEquals("awaiting_second_sample", p.observe(sample(123, 5000)))
+        assertTrue(p.due(epoch, true, 10000, epoch + 10000, 2))
+        assertEquals("frozen_corroborates_off", p.observe(sample(123, 10000)))
+    }
+
     @Test fun rejectsPreInferenceSamples() {
         val p = RuntimeShutdownCheck()
         assertTrue(p.due(epoch, true, 5000, epoch + 5000))

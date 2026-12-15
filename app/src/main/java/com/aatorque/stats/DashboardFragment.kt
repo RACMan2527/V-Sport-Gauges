@@ -563,7 +563,7 @@ open class DashboardFragment : AlbumArt() {
             val roads = SpeedLimitController.sourceAgreementSnapshot()
             if (isResumed && previewHost() == null) DiagnosticEngineRuntime.open(diagnosticRuntimeOwner)
             else DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
-            diagnosticRuntime?.text = "Run Time: " + (if (connected)
+            diagnosticRuntime?.text = "Engine Run Time: " + (if (connected)
                 DiagnosticEngineRuntime.display(diagnosticRuntimeOwner, EngineState.connectionStartedAt(), now) else "")
             diagnosticStream?.text = status
             diagnosticPollingValue?.text = polling?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—"
@@ -2086,7 +2086,7 @@ open class DashboardFragment : AlbumArt() {
                 diagnosticRuntime = TextView(context).apply {
                     setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
-                    text = "Run Time: "
+                    text = "Engine Run Time: "
                     compactDiagnosticText(this, 13)
                     sourceHeading.addView(this, LinearLayout.LayoutParams(0, -2, 1.05f))
                 }

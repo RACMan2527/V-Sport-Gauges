@@ -10,9 +10,40 @@ object EngineState {
     @Synchronized fun connectionKnown(): Boolean = known
     private var confirmedStopped = false
     private var inferredStopped = false
+    private var runtimeConfirmedStopped = false
+    private var inferredEpisode = 0L
     private var previouslyRunning = false
     private var zeroCount = 0
-    @Synchronized fun stopReason(): String = if (inferredStopped) "OFF_INFERRED" else if (confirmedStopped) "OFF_CONFIRMED" else "none"
+    @Synchronized fun stopReason(): String = when {
+        runtimeConfirmedStopped && confirmedStopped -> "OFF_CONFIRMED"
+        inferredStopped -> "OFF_INFERRED"
+        confirmedStopped -> "OFF_CONFIRMED"
+        else -> "none"
+    }
+    @Synchronized fun stopConfirmationSource(): String = when {
+        !connected || !confirmedStopped -> "none"
+        runtimeConfirmedStopped -> "ENGINE_RUNTIME"
+        inferredStopped -> "none"
+        else -> "RPM"
+    }
+    // Keep RPM-specific recovery and fuel logic independent of runtime promotion.
+    @Synchronized fun shutdownOriginInferred(): Boolean = connected && inferredStopped
+    @Synchronized fun freshConfirmedZeroRpm(now: Long): Boolean =
+        connected && confirmedStopped && !inferredStopped && rpm == 0.0 && hasFreshRpm(now)
+    @Synchronized fun pendingRuntimeShutdownEpisode(): Long? =
+        inferredEpisode.takeIf { connected && inferredStopped && !runtimeConfirmedStopped }
+
+    @Synchronized internal fun confirmInferredShutdownByRuntime(
+        epoch: Long, episode: Long, sample: EngineRuntimeEvidence.Reading, now: Long, wall: Long
+    ): Boolean {
+        if (!connected || epoch != connectionWall || pendingRuntimeShutdownEpisode() != episode ||
+            sample.epoch != epoch || sample.saturated || sample.token !in epoch..wall ||
+            wall - sample.token > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
+            (hasFreshRpm(now) && rpm > 0.0)) return false
+        // Preserve the original inferred-state restart/recovery semantics.
+        runtimeConfirmedStopped = true
+        return true
+    }
     @Synchronized fun stoppedForDisplay(): Boolean = confirmedStopped
     private var token = 0L
     private var rpm = 0.0
@@ -25,6 +56,7 @@ object EngineState {
         connected = value
         connectionWall = if (value) System.currentTimeMillis() else 0L
         AcquisitionDiagnostics.monitor.connection(value, android.os.SystemClock.elapsedRealtime(), connectionWall)
+        runtimeConfirmedStopped = false
         if (value) { confirmedStopped = false; inferredStopped = false }
         previouslyRunning = false
         zeroCount = 0
@@ -49,6 +81,7 @@ object EngineState {
         if (inferredStopped) {
             inferredStopped = false
             confirmedStopped = false
+            runtimeConfirmedStopped = false
         }
         if (value == 0.0) {
             zeroCount = (zeroCount + 1).coerceAtMost(2)
@@ -91,6 +124,8 @@ object EngineState {
         if (!connected || confirmedStopped) return
         confirmedStopped = true
         inferredStopped = true
+        runtimeConfirmedStopped = false
+        inferredEpisode++
         runningCount = 0
         zeroCount = 0
     }
