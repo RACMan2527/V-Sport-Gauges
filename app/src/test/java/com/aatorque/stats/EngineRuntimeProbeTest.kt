@@ -11,27 +11,44 @@ class EngineRuntimeProbeTest {
 
     @Test fun optionalCadenceAndFinalRead() {
         val p = EngineRuntimePolicy()
-        assertTrue(p.due(epoch, 0, unknown, false))
-        assertFalse(p.due(epoch, 4999, unknown, false))
-        assertTrue(p.due(epoch, 5000, unknown, false))
+        assertTrue(p.due(epoch, 0, unknown))
+        assertFalse(p.due(epoch, 4999, unknown))
+        assertTrue(p.due(epoch, 5000, unknown))
         p.accepted(unknown, 60)
-        assertFalse(p.due(epoch, 6000, running, false))
-        assertTrue(p.due(epoch, 10000, running, false))
+        assertFalse(p.due(epoch, 6000, running))
+        assertTrue(p.due(epoch, 10000, running))
         p.accepted(running, 65)
-        assertFalse(p.due(epoch, 20000, running, false))
-        assertFalse(p.due(epoch, 25000, unknown, false))
-        assertTrue(p.due(epoch+30000, 30000, unknown, false))
+        assertFalse(p.due(epoch, 20000, running))
+        assertFalse(p.due(epoch, 25000, unknown))
+        assertTrue(p.due(epoch+30000, 30000, unknown))
     }
 
-    @Test fun finalUnavailableIsBoundedAndConfirmedOffRearms() {
+    @Test fun finalUnavailableIsBoundedAndOffRearms() {
         val p = EngineRuntimePolicy()
-        assertTrue(p.due(epoch, 0, running, false))
-        assertTrue(p.due(epoch, 5000, running, false))
-        assertTrue(p.due(epoch, 10000, running, false))
-        assertFalse(p.due(epoch, 15000, running, false))
-        assertFalse(p.due(epoch, 16000, off, true))
-        assertTrue(p.due(epoch, 20000, unknown, false))
-        assertFalse(p.due(0, 30000, EngineState.State.DISCONNECTED, false))
+        assertTrue(p.due(epoch, 0, running))
+        assertTrue(p.due(epoch, 5000, running))
+        assertTrue(p.due(epoch, 10000, running))
+        assertFalse(p.due(epoch, 15000, running))
+        assertFalse(p.due(epoch, 16000, off))
+        assertTrue(p.due(epoch, 20000, unknown))
+        assertFalse(p.due(0, 30000, EngineState.State.DISCONNECTED))
+    }
+
+    @Test fun sameConnectionOffRearmsAfterSuccessfulRuntime() {
+        val p = EngineRuntimePolicy()
+        assertTrue(p.due(epoch, 0, running))
+        p.accepted(running, 1)
+        assertFalse(p.due(epoch, 10000, running))
+        // UNKNOWN alone must not rearm normal driving.
+        assertFalse(p.due(epoch, 15000, unknown))
+        // EngineState exposes both confirmed and inferred shutdown as OFF.
+        assertFalse(p.due(epoch, 20000, off))
+        assertFalse(p.due(epoch, 25000, off))
+        assertTrue(p.due(epoch, 75000, unknown))
+        assertFalse(p.due(epoch, 79999, running))
+        assertTrue(p.due(epoch, 80000, running))
+        p.accepted(running, 2)
+        assertFalse(p.due(epoch, 90000, running))
     }
 
     @Test fun validatesSourceAndProgression() {

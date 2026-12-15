@@ -14,13 +14,13 @@ internal class EngineRuntimePolicy {
     private var finished = false
     private var stopped = false
 
-    fun due(connectionEpoch: Long, now: Long, engine: EngineState.State, confirmedOff: Boolean): Boolean {
+    fun due(connectionEpoch: Long, now: Long, engine: EngineState.State): Boolean {
         if (connectionEpoch <= 0L || engine == EngineState.State.DISCONNECTED) return false
         if (epoch != connectionEpoch) {
             reset(connectionEpoch)
         }
         if (engine == EngineState.State.OFF) {
-            if (confirmedOff && !stopped) {
+            if (!stopped) {
                 reset(connectionEpoch)
                 stopped = true
             }
@@ -92,13 +92,14 @@ internal class EngineRuntimeProbe {
     private var metadataVerified = false
     private var metadataReported = false
 
-    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State, confirmedOff: Boolean,
+    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State,
              stillCurrent: () -> Boolean) {
         if (epoch <= 0L) return
-        if (engine == EngineState.State.OFF && confirmedOff) EngineRuntimeEvidence.clear(epoch)
+        // Both confirmed and inferred OFF are recognized by the shared engine state.
+        if (engine == EngineState.State.OFF) EngineRuntimeEvidence.clear(epoch)
         val now = SystemClock.elapsedRealtime()
         // Gate before the binder connection check: normal driving adds no Torque IPC.
-        if (!policy.due(epoch, now, engine, confirmedOff) || !stillCurrent()) return
+        if (!policy.due(epoch, now, engine) || !stillCurrent()) return
         if (metadataEpoch != epoch) {
             metadataEpoch = epoch
             metadataVerified = false
