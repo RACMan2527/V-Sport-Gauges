@@ -15,8 +15,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** A single design coordinate system, fitted into the measured Android Auto
- * viewport. All graphics and the real Back control share the same transform.
- * No fixed dp width, scroll region, clipped text or additional PID reads. */
+ * viewport. The centered content is 27.5% narrower while retaining its
+ * vertical scale and readable font proportions. The real Back control shares
+ * the same bounds. No additional PID reads. */
 internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameLayout(context) {
     data class Data(val ecu: String = "ECU Waiting", val connected: Boolean = false,
         val runtime: String = "", val errors: Int? = null,
@@ -47,12 +48,13 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         val k = scale(w,h)
-        val left = (w-1280*k)/2
+        val kx = k*WIDTH_FRACTION
+        val left = (w-1280*kx)/2
         val top = (h-555*k)/2
         val lp = backView.layoutParams as LayoutParams
-        lp.width = (1240*k).roundToInt().coerceAtLeast(1)
+        lp.width = (1240*kx).roundToInt().coerceAtLeast(1)
         lp.height = (32*k).roundToInt().coerceAtLeast(1)
-        lp.leftMargin = (left+20*k).roundToInt()
+        lp.leftMargin = (left+20*kx).roundToInt()
         lp.topMargin = (top+514*k).roundToInt()
         backView.setTextSize(TypedValue.COMPLEX_UNIT_PX,21*k)
         super.onMeasure(widthMeasureSpec,heightMeasureSpec)
@@ -86,12 +88,15 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         private fun rect(c: Canvas,x: Float,y: Float,w: Float,h: Float,color: Int,r: Float=0f) {
             if (w <= 0 || h <= 0) return
             p.color=color; p.style=Paint.Style.FILL
-            c.drawRoundRect(x,y,x+w,y+h,r,r,p)
+            c.drawRoundRect(x,y,x+w,y+h,r/WIDTH_FRACTION,r,p)
         }
         private fun text(c: Canvas,s: String,x: Float,y: Float,size: Float,color: Int=Color.WHITE,
                          align: Paint.Align=Paint.Align.LEFT,bold: Boolean=false,max: Float=Float.MAX_VALUE) {
             p.color=color; p.style=Paint.Style.FILL; p.textAlign=align
             p.typeface=if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            // Counteract the layout's horizontal compression for text only.
+            // measureText includes this scale so existing width limits still fit.
+            p.textScaleX=1f/WIDTH_FRACTION
             p.textSize=size
             val w=p.measureText(s)
             if (w>max && w>0) p.textSize=size*max/w
@@ -107,14 +112,17 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val k=scale(width,height)
             if (k<=0f) return
             c.save()
-            c.translate((width-1280*k)/2,(height-555*k)/2)
-            c.scale(k,k)
+            val kx=k*WIDTH_FRACTION
+            c.translate((width-1280*kx)/2,(height-555*k)/2)
+            c.scale(kx,k)
             val d=data; val h=d.health; val right=Paint.Align.RIGHT; val center=Paint.Align.CENTER
             rect(c,0f,0f,1280f,555f,BG,8f)
             text(c,"LIVE DIAGNOSTICS",640f,30f,25f,ICE,center,true)
             rect(c,20f,45f,1240f,45f,BOX,7f)
             p.color=if(d.connected) GREEN else YELLOW
-            c.drawCircle(40f,67f,6f,p)
+            // Keep the ECU indicator round despite the narrower layout.
+            val dotRadiusX=6f/WIDTH_FRACTION
+            c.drawOval(40f-dotRadiusX,61f,40f+dotRadiusX,73f,p)
             text(c,d.ecu,55f,75f,23f,max=360f)
             text(c,"Engine Run Time: "+d.runtime,640f,75f,23f,align=center,max=400f)
             text(c,"Adapter Errors: "+(d.errors?.toString() ?: "—"),1240f,75f,23f,
@@ -144,8 +152,12 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 val mark=bx+bw*((eff-80.0)/20.0).coerceIn(0.0,1.0).toFloat()
                 rect(c,mark-2f,163f,4f,40f,Color.WHITE)
             }
-            for(v in listOf(80,90,95,98,100)) text(c,if(v==80) "≤80%" else "$v%",bx+bw*(v-80)/20f,222f,17f,MUTED,
-                when(v){80->Paint.Align.LEFT;100->right;else->center})
+            for(v in listOf(80,90,95,98,100)) {
+                val labelY=when(v){98->212f;100->229f;else->222f}
+                text(c,if(v==80) "≤80%" else "$v%",bx+bw*(v-80)/20f,labelY,17f,MUTED,
+                    when(v){80->Paint.Align.LEFT;100->right;else->center},
+                    max=if(v>=95) 57f else Float.MAX_VALUE)
+            }
             // Indicate a partial learning window without presenting it as a full
             // aggregate; indicate a per-PID alarm override independently of score.
             val note=when {
@@ -187,14 +199,15 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 bar(c,685f,y+12f,553f,19f,m.second,m.third)
             }
             rect(c,20f,464f,1240f,39f,BOX,6f)
-            text(c,"ROAD DATA",38f,490f,20f,ICE,bold=true)
-            text(c,"Roads Agree",225f,490f,21f)
-            bar(c,385f,476f,760f,15f,d.roads,ICE)
-            text(c,percent(d.roads),1238f,491f,24f,Color.WHITE,right)
+            text(c,"ROAD DATA",38f,490f,20f,ICE,bold=true,max=175f)
+            text(c,"Roads Agree",225f,490f,21f,max=155f)
+            bar(c,400f,476f,745f,15f,d.roads,ICE)
+            text(c,percent(d.roads),1238f,491f,24f,Color.WHITE,right,max=87f)
             c.restore()
         }
     }
     companion object {
+        private const val WIDTH_FRACTION=0.725f
         private val BG=Color.rgb(9,13,18)
         private val BOX=Color.rgb(32,47,63)
         private val TRACK=Color.rgb(64,86,108)
