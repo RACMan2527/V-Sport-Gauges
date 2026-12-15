@@ -17,6 +17,20 @@ class ViewFormulaPrecisionTest {
         assertNull(ViewFormulaPrecision.digits("round(a,1)+round(a,1)"))
     }
 
+    @Test fun roundingIsPreservedAtEveryIntermediateStep() {
+        val smoother = VirtualPidSmoother(2000L)
+        val formatter = ViewFormulaPrecision.formatter(1, Locale.US)
+        smoother.accept(21.3, 1000L)
+        smoother.accept(22.7, 1000L)
+        assertEquals("21.3", formatter.format(smoother.valueAt(1000L)!!))
+        assertEquals("21.6", formatter.format(smoother.valueAt(1450L)!!))
+        assertEquals("22", formatter.format(smoother.valueAt(2000L)!!))
+        assertEquals("22.4", formatter.format(smoother.valueAt(2550L)!!))
+        assertEquals("22.7", formatter.format(smoother.valueAt(3000L)!!))
+        // The underlying interpolated value must retain full precision.
+        assertEquals(21.65, smoother.valueAt(1500L)!!, 0.000001)
+    }
+
     @Test fun viewFormattingRetainsOneDecimal() {
         val formatter = ViewFormulaPrecision.formatter(1, Locale.US)
         val converted = Expression("round(a,1)").with("a", 23.46).evaluate().numberValue

@@ -59,9 +59,10 @@ class TorqueDisplay : DashboardRenderFragment() {
     fun setupElement(data: TorqueData) {
         unit = data.formattedUnit
         val precision = ViewFormulaPrecision.digits(data.display.customScript)
-        // Only explicit final ROUND on an enabled, unmodified View gets a
-        // dedicated formatter. Never change PID values, conversion or records.
-        formulaFormatter = if (data.display.enableScript && !data.display.modifierEnabled &&
+        // Apply explicit final ROUND precision at the last display boundary,
+        // including intermediate presentation values. Do not change the
+        // conversion, modifier calculations, smoothing or recorded values.
+        formulaFormatter = if (data.display.enableScript &&
             !data.display.wholeNumbers && precision != null)
             ViewFormulaPrecision.formatter(precision) else null
         if (precision != null) {
@@ -114,8 +115,9 @@ class TorqueDisplay : DashboardRenderFragment() {
     @SuppressLint("SetTextI18n")
     fun onUpdate(data: TorqueData) {
         currentDisplayData = data
-        val number = if (data.hasReceivedReading && data.lastData.isFinite())
-            formulaFormatter?.format(data.lastData) ?: data.presentationString
+        val presentation = data.presentationValue
+        val number = if (data.hasReceivedReading && presentation.isFinite())
+            formulaFormatter?.format(presentation) ?: data.presentationString
             else data.presentationString
         binding.value = if (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading)) "--" else number + unit
         binding.valueElement.setTextColor(
