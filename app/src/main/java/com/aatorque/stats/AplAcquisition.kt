@@ -93,7 +93,7 @@ class AplAcquisition(private val torque: TorqueService) {
                 if (current(session)) {
                     val epoch = EngineState.connectionStartedAt()
                     val api = torque.torqueService
-                    if (api != null && epoch > 0L && api.isConnectedToECU) {
+                    if (api != null && epoch > 0L) {
                         val engine = EngineState.state()
                         engineRuntime.poll(api, epoch, engine, EngineState.stopReason() == "OFF_CONFIRMED") {
                             current(session) && EngineState.connectionStartedAt() == epoch &&

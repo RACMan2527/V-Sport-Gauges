@@ -1128,12 +1128,14 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
         val runtime = EngineRuntimeEvidence.current(connectionEpoch)
         if (runtime != null && runtime.seconds > 0L && !runtime.saturated &&
-            (runtime.increasing || engine == EngineState.State.RUNNING) &&
+            (engine == EngineState.State.RUNNING ||
+                (engine == EngineState.State.UNKNOWN && runtime.increasing)) &&
             runtimeFuelToken > 0L && runtime.token != runtimeFuelReportedToken) {
             runtimeFuelReportedToken = runtime.token
             val gap = (runtimeFuelToken - runtime.startWall).coerceAtLeast(0L)
             val beforeConnection = connectionEpoch - runtime.startWall
-            val eligibleWindow = gap <= RemoteStartFuelEstimate.MAX_DURATION_MS &&
+            val eligibleWindow = runtimeFuelToken >= runtime.startWall &&
+                gap <= RemoteStartFuelEstimate.MAX_DURATION_MS &&
                 beforeConnection <= RemoteStartFuelEstimate.MAX_DURATION_MS
             val proposed = if (eligibleWindow) gap / 60_000.0 * RemoteStartFuelEstimate.GALLONS_PER_MINUTE else null
             DiagnosticLog.event("REMOTE_START_RUNTIME_COMPARISON",

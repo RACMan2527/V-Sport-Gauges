@@ -91,10 +91,11 @@ internal class EngineRuntimeProbe {
 
     fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State, confirmedOff: Boolean,
              stillCurrent: () -> Boolean) {
-        if (epoch <= 0L || !stillCurrent()) return
+        if (epoch <= 0L) return
         if (engine == EngineState.State.OFF && confirmedOff) EngineRuntimeEvidence.clear(epoch)
         val now = SystemClock.elapsedRealtime()
-        if (!policy.due(epoch, now, engine, confirmedOff)) return
+        // Gate before the binder connection check: normal driving adds no Torque IPC.
+        if (!policy.due(epoch, now, engine, confirmedOff) || !stillCurrent()) return
         if (metadataEpoch != epoch) {
             metadataEpoch = epoch
             metadataVerified = false
