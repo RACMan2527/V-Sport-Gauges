@@ -13,14 +13,10 @@ public class TravelDirectionView extends AppCompatTextView {
     }
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        SpeedLimitController.viewAttached();
-        SharedRoadGps.INSTANCE.viewAttached(getContext());
         SharedRoadGps.INSTANCE.addObserver(refresh);
     }
     @Override protected void onDetachedFromWindow() {
         SharedRoadGps.INSTANCE.removeObserver(refresh);
-        SpeedLimitController.viewDetached();
-        SharedRoadGps.INSTANCE.viewDetached();
         super.onDetachedFromWindow();
     }
 }

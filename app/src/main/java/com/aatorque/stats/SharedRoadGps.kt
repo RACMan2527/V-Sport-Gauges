@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.*
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,14 +13,16 @@ import androidx.core.content.ContextCompat
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** One location listener, one NMEA listener, shared across dashboard and projection. */
+/** ECU-owned location feed. Dashboard and projection never acquire GPS. */
 object SharedRoadGps : LocationListener {
     private val handler = Handler(Looper.getMainLooper())
     private val observers = LinkedHashSet<Runnable>()
-    private var projected = false
     private var ecuConnected = false
     private var nextBackgroundRetry = 0L
-    private var views = 0
+    private var registeredAt = 0L
+    private var lastLocationCallback = 0L
+    private var lastNmeaCallback = 0L
+    private var lastGap: String? = null
     private var manager: LocationManager? = null
     private var context: Context? = null
     private var nmeaRegistered = false
@@ -49,7 +52,8 @@ object SharedRoadGps : LocationListener {
     private var cn0: Double? = null
     private val expire = Runnable { average.clear(); elevation = "--′"; notifyViews() }
     private val nmeaListener = OnNmeaMessageListener { message, timestamp ->
-        if (manager != null && timestamp > 0 && NmeaElevation.isGga(message)) {
+        if (ecuConnected && manager != null && timestamp > 0 && NmeaElevation.isGga(message)) {
+            lastNmeaCallback = SystemClock.elapsedRealtime()
             nmea = NmeaElevation.parse(message)
             nmeaTime = timestamp
             nmeaReceived = SystemClock.elapsedRealtime()
@@ -58,6 +62,7 @@ object SharedRoadGps : LocationListener {
     }
     private val satelliteCallback = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
+            if (!ecuConnected || manager == null) return
             satellites = status.satelliteCount
             used = (0 until satellites).count { status.usedInFix(it) }
             cn0 = (0 until satellites).filter { status.usedInFix(it) }
@@ -69,49 +74,79 @@ object SharedRoadGps : LocationListener {
     fun addObserver(observer: Runnable) { observers.add(observer); observer.run() }
     fun removeObserver(observer: Runnable) { observers.remove(observer) }
     private fun notifyViews() { observers.toList().forEach { it.run() } }
-    fun projectionStarted(context: Context) { projected = true; start(context) }
-    fun projectionEnded() { projected = false; stopIfIdle() }
-    fun viewAttached(context: Context) { views++; start(context) }
-    fun viewDetached() { views = (views - 1).coerceAtLeast(0); stopIfIdle() }
-    // Called by the service's main-thread ECU monitor, not by Android Auto.
+    fun hasLocationPermission(ctx: Context): Boolean =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
+            (Build.VERSION.SDK_INT < 29 || ContextCompat.checkSelfPermission(ctx,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED)
+
+    // Only BackgroundFuelService calls this, after confirming the ECU and location service eligibility.
     fun ecuConnection(context: Context, connected: Boolean) {
         if (ecuConnected != connected) {
             ecuConnected = connected
             nextBackgroundRetry = 0L
+            lastGap = null
             SpeedLimitController.ecuConnection(connected)
-            if (!connected) {
-                stopIfIdle()
-                return
+        }
+        if (!connected) {
+            stop("ecu_disconnected_or_location_unavailable")
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (manager != null) {
+            val gpsAge = now - maxOf(registeredAt, lastLocationCallback)
+            val nmeaAge = now - maxOf(registeredAt, lastNmeaCallback)
+            val gap = when {
+                gpsAge >= 15_000L && nmeaAge >= 15_000L -> "gps_and_nmea"
+                gpsAge >= 15_000L -> "gps"
+                nmeaAge >= 15_000L -> "nmea"
+                else -> null
+            }
+            if (gap != lastGap) {
+                DiagnosticLog.event("ROAD_GPS_CALLBACK_HEALTH",
+                    "state=${gap ?: "recovered"} gpsAgeMs=$gpsAge nmeaAgeMs=$nmeaAge")
+                lastGap = gap
+            }
+            // Allow cold acquisition and bound retries. An NMEA-only gap must
+            // not interrupt the healthy position feed used for road matching.
+            if (gpsAge >= 60_000L && now >= nextBackgroundRetry) {
+                stop("gps_callback_timeout")
+            } else if (nmeaAge >= 60_000L && now >= nextBackgroundRetry) {
+                nextBackgroundRetry = now + 60_000L
+                manager?.let { service ->
+                    if (nmeaRegistered) runCatching { service.removeNmeaListener(nmeaListener) }
+                    nmeaRegistered = runCatching { service.addNmeaListener(nmeaListener, handler) }.getOrDefault(false)
+                    DiagnosticLog.event("ELEVATION_NMEA", "retry_registered=$nmeaRegistered")
+                }
             }
         }
-        if (connected && manager == null && SystemClock.elapsedRealtime() >= nextBackgroundRetry) {
-            nextBackgroundRetry = SystemClock.elapsedRealtime() + 30_000L
+        if (manager == null && now >= nextBackgroundRetry) {
+            nextBackgroundRetry = now + 30_000L
             start(context)
         }
     }
 
     private fun start(ctx: Context) {
-        if (manager != null) return
+        if (!ecuConnected || manager != null || !hasLocationPermission(ctx)) return
         context = ctx.applicationContext
         SpeedLimitController.initialize(ctx.applicationContext)
         direction = ctx.getSharedPreferences("direction_settings", Context.MODE_PRIVATE).getString("last_direction", "--") ?: "--"
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
         val service = ctx.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         try {
             service.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
             manager = service
-            DiagnosticLog.event("ROAD_GPS", "started")
+            registeredAt = SystemClock.elapsedRealtime()
+            lastLocationCallback = 0L; lastNmeaCallback = 0L
+            DiagnosticLog.event("ROAD_GPS", "started ecuConnected=true")
         } catch (e: Exception) { DiagnosticLog.event("ROAD_GPS", "start_failed=" + e.javaClass.simpleName); return }
         nmeaRegistered = runCatching { service.addNmeaListener(nmeaListener, handler) }.getOrDefault(false)
         satelliteRegistered = runCatching { service.registerGnssStatusCallback(satelliteCallback, handler) }.getOrDefault(false)
         DiagnosticLog.event("ELEVATION_NMEA", "registered=$nmeaRegistered satelliteStatus=$satelliteRegistered")
     }
     private fun resetFix() {
-        location = null; nmea = null; average.clear(); handler.removeCallbacks(expire)
+        location = null; nmea = null; nmeaTime = 0L; nmeaReceived = 0L; average.clear(); handler.removeCallbacks(expire)
         elevation = "--′"; notifyViews()
     }
-    private fun stopIfIdle() {
-        if (ecuConnected || projected || views > 0) return
+    private fun stop(reason: String) {
         if (manager == null) return
         manager?.let {
             runCatching { it.removeUpdates(this) }
@@ -121,8 +156,8 @@ object SharedRoadGps : LocationListener {
         manager = null; nmeaRegistered = false; satelliteRegistered = false
         satellites = 0; used = 0; cn0 = null; lastLog = 0L; lastElevationLog = 0L
         resetFix()
-        DiagnosticLog.event("ROAD_GPS", "stopped ecuConnected=$ecuConnected projected=$projected views=$views")
-        DiagnosticLog.event("BACKGROUND_OP_STOP", "op=shared_gps reason=no_active_owner")
+        DiagnosticLog.event("ROAD_GPS", "stopped ecuConnected=$ecuConnected reason=$reason")
+        DiagnosticLog.event("BACKGROUND_OP_STOP", "op=shared_gps reason=$reason")
     }
     private fun updateElevation() {
         val now = SystemClock.elapsedRealtime()
@@ -147,8 +182,9 @@ object SharedRoadGps : LocationListener {
         notifyViews()
     }
     override fun onLocationChanged(fix: Location) {
-        if (manager == null) return
+        if (!ecuConnected || manager == null) return
         val now = SystemClock.elapsedRealtime()
+        lastLocationCallback = now
         if (now - fix.elapsedRealtimeNanos/1000000L !in 0L..3500L) return
         val firstFix = location == null
         location = fix
@@ -169,6 +205,6 @@ object SharedRoadGps : LocationListener {
         updateElevation()
     }
     override fun onProviderEnabled(provider: String) {}
-    override fun onProviderDisabled(provider: String) { resetFix() }
+    override fun onProviderDisabled(provider: String) { if (ecuConnected && manager != null) resetFix() }
     @Deprecated("Deprecated by Android") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
 }

@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -19,6 +21,37 @@ import kotlinx.coroutines.cancel
 /** Phone foreground service: independent of Android Auto dashboard lifecycle. */
 class BackgroundFuelService : Service() {
     private val torque = TorqueService(quietReconnectLogs = true)
+    private lateinit var monitorNotification: Notification
+    private var locationForeground = false
+    private var locationPermissionMissing = false
+    private var nextLocationPromotion = 0L
+
+    private fun foregroundTypes(location: Boolean): Int =
+        (if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0) or
+            (if (location) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+
+    private fun reconcileRoadGps(connected: Boolean, now: Long) {
+        val allowed = connected && SharedRoadGps.hasLocationPermission(this)
+        if (!allowed) SharedRoadGps.ecuConnection(this, false)
+        val missing = connected && !allowed
+        if (missing != locationPermissionMissing) {
+            locationPermissionMissing = missing
+            if (missing) DiagnosticLog.event("ROAD_GPS_PERMISSION", "missing precise_or_background_location; grant Allow all the time on phone")
+        }
+        if (Build.VERSION.SDK_INT >= 29 && allowed != locationForeground &&
+            (!allowed || now >= nextLocationPromotion)) {
+            try {
+                startForeground(39010, monitorNotification, foregroundTypes(allowed))
+                locationForeground = allowed
+                nextLocationPromotion = 0L
+                DiagnosticLog.event("ROAD_GPS_SERVICE_TYPE", "location=$allowed")
+            } catch (e: Exception) {
+                nextLocationPromotion = now + 30_000L
+                DiagnosticLog.event("ROAD_GPS_SERVICE_TYPE", "location=$allowed failed=" + e.javaClass.simpleName)
+            }
+        }
+        if (allowed) SharedRoadGps.ecuConnection(this, Build.VERSION.SDK_INT < 29 || locationForeground)
+    }
     private var sleeping = false
     private var externalPower = false
     private var wakeUntil = 0L
@@ -230,9 +263,9 @@ class BackgroundFuelService : Service() {
             val connected = state == "ECU_CONNECTED"
             val changed = state != lastState
             if (connected || changed) monitorEngine(connected, now)
+            reconcileRoadGps(connected, now)
             FuelMonitor.connectionChanged(connected)
             if (connected || changed) {
-            SharedRoadGps.ecuConnection(this@BackgroundFuelService, state == "ECU_CONNECTED")
             InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
             val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()} confirmationSource=${EngineState.stopConfirmationSource()}"
             if (engineDiagnostic != lastEngineDiagnostic) {
@@ -295,12 +328,13 @@ class BackgroundFuelService : Service() {
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, SettingsActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = Notification.Builder(this, "fuel_monitor")
+        monitorNotification = Notification.Builder(this, "fuel_monitor")
             .setContentTitle("V-Sport fuel monitoring")
             .setContentText("Monitoring when Torque and ECU data are available")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(open).setOngoing(true).build()
-        startForeground(39010, notification)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(39010, monitorNotification, foregroundTypes(false))
+        else startForeground(39010, monitorNotification)
         DiagnosticLog.event("BACKGROUND_MONITOR_START", "runId=$serviceRunId previousUnclosed=${lifecyclePrefs.getBoolean("running", false)} previousRunId=${lifecyclePrefs.getString("run_id", null)}")
         lifecyclePrefs.edit().putBoolean("running", true).putString("run_id", serviceRunId).commit()
         try {
