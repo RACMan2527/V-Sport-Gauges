@@ -38,9 +38,10 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         setOnClickListener { back() }
     }
     init {
-        setBackgroundColor(BG)
-        isClickable = true
-        addView(content, LayoutParams(-1,-1))
+        // The full-viewport host is transparent. Only the centered content is
+        // opaque/clickable; the existing Quick Controls scrim owns outside taps.
+        content.isClickable = true
+        addView(content, LayoutParams(1,1))
         addView(backView, LayoutParams(1,1))
     }
     private fun scale(w: Int,h: Int) = minOf(w/1280f,h/555f).coerceAtLeast(0f)
@@ -51,6 +52,11 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val kx = k*WIDTH_FRACTION
         val left = (w-1280*kx)/2
         val top = (h-555*k)/2
+        val contentLp = content.layoutParams as LayoutParams
+        contentLp.width = (1280*kx).roundToInt().coerceAtLeast(1)
+        contentLp.height = (555*k).roundToInt().coerceAtLeast(1)
+        contentLp.leftMargin = left.roundToInt()
+        contentLp.topMargin = top.roundToInt()
         val lp = backView.layoutParams as LayoutParams
         lp.width = (1240*kx).roundToInt().coerceAtLeast(1)
         lp.height = (32*k).roundToInt().coerceAtLeast(1)
@@ -109,7 +115,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         }
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
-            val k=scale(width,height)
+            // Content is already measured to the compressed panel bounds.
+            val k=minOf(width/(1280f*WIDTH_FRACTION),height/555f)
             if (k<=0f) return
             c.save()
             val kx=k*WIDTH_FRACTION
