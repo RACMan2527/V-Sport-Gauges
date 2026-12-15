@@ -47,7 +47,7 @@ object SpeedLimitController {
     }
     private var generation = 0L
     private var active = false
-    private var ecuConnected = false
+    private var gpsEligible = false
     private var fetching = false
     private var matching = false
     private var retryAt = 0L
@@ -113,10 +113,10 @@ object SpeedLimitController {
             value != null, uncovered, loading, lastFetchFailed))
     }
 
-    @Synchronized fun ecuConnection(connected: Boolean) {
-        if (ecuConnected == connected) return
-        ecuConnected = connected
-        if (connected) {
+    @Synchronized fun setEligible(allowed: Boolean) {
+        if (gpsEligible == allowed) return
+        gpsEligible = allowed
+        if (allowed) {
             RoadDataManager.projectionStarted()
             startSession()
         } else {
@@ -126,7 +126,7 @@ object SpeedLimitController {
     }
 
     @JvmStatic @Synchronized fun startSession() {
-        if (active || !ecuConnected) return
+        if (active || !gpsEligible) return
         active = true
         generation++
         sessionStarted = SystemClock.elapsedRealtime()
@@ -180,7 +180,7 @@ object SpeedLimitController {
     }
 
     @JvmStatic @Synchronized fun observe(location: Location) {
-        if (!active || !ecuConnected) return
+        if (!active || !gpsEligible) return
         val fix = location.elapsedRealtimeNanos / 1_000_000L
         val now = SystemClock.elapsedRealtime()
         if (fix <= lastFixMs || now - fix !in 0L..3500L) return
@@ -252,7 +252,7 @@ object SpeedLimitController {
             synchronized(this) {
                 if (active && generation == epoch) {
                     matching = false
-                    if (ecuConnected && fix == lastFixMs) {
+                    if (gpsEligible && fix == lastFixMs) {
                         val key = if (decision.disagreement) RoadDisagreementBuffer.Key(
                             result?.state, requireNotNull(officialMatch?.mph).roundToInt(),
                             requireNotNull(osmMatch?.mph).roundToInt()) else null
@@ -345,7 +345,7 @@ object SpeedLimitController {
             DiagnosticLog.event("SPEED_LIMIT_QUERY", "id=$id reason=$reason areas=${areas.size} observedMiles=${distanceMetres/1609.344}")
             network.execute {
                 val result = runCatching { provider.fetch(p,id) {
-                    synchronized(this) { active && generation == epoch && online() && ecuConnected }
+                    synchronized(this) { active && generation == epoch && online() && gpsEligible }
                 } }
                 synchronized(this) {
                     if (active && generation == epoch) {

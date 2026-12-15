@@ -31,12 +31,15 @@ class BackgroundFuelService : Service() {
             (if (location) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
 
     private fun reconcileRoadGps(connected: Boolean, now: Long) {
-        val allowed = connected && SharedRoadGps.hasLocationPermission(this)
-        if (!allowed) SharedRoadGps.ecuConnection(this, false)
-        val missing = connected && !allowed
+        val foreground = PerformancePollingOwnership.isForeground()
+        val precise = SharedRoadGps.hasPreciseLocationPermission(this)
+        val background = SharedRoadGps.hasBackgroundLocationPermission(this)
+        val allowed = RoadGpsEligibility.allowed(connected, foreground, precise, background)
+        if (!allowed) SharedRoadGps.setEligible(this, false)
+        val missing = (connected || foreground) && !allowed
         if (missing != locationPermissionMissing) {
             locationPermissionMissing = missing
-            if (missing) DiagnosticLog.event("ROAD_GPS_PERMISSION", "missing precise_or_background_location; grant Allow all the time on phone")
+            if (missing) DiagnosticLog.event("ROAD_GPS_PERMISSION", "precise=$precise background=$background foreground=$foreground; grant Allow all the time for background GPS")
         }
         if (Build.VERSION.SDK_INT >= 29 && allowed != locationForeground &&
             (!allowed || now >= nextLocationPromotion)) {
@@ -50,7 +53,7 @@ class BackgroundFuelService : Service() {
                 DiagnosticLog.event("ROAD_GPS_SERVICE_TYPE", "location=$allowed failed=" + e.javaClass.simpleName)
             }
         }
-        if (allowed) SharedRoadGps.ecuConnection(this, Build.VERSION.SDK_INT < 29 || locationForeground)
+        if (allowed) SharedRoadGps.setEligible(this, Build.VERSION.SDK_INT < 29 || locationForeground)
     }
     private var sleeping = false
     private var externalPower = false
@@ -85,6 +88,8 @@ class BackgroundFuelService : Service() {
     private fun mayScreen(now: Long): Boolean = externalPower || PerformancePollingOwnership.isForeground() || now < wakeUntil
     private fun sleepIfIdle(now: Long): Boolean {
         if (lastState == "ECU_CONNECTED" || mayScreen(now)) return false
+        // Foreground-only GPS must stop even if this cycle exits early for battery-only mode.
+        reconcileRoadGps(false, now)
         if (!sleeping) {
             sleeping = true
             recoveryGeneration++
@@ -372,7 +377,7 @@ class BackgroundFuelService : Service() {
     override fun onDestroy() {
         if (receiverRegistered) unregisterReceiver(wakeReceiver)
         receiverRegistered = false
-        SharedRoadGps.ecuConnection(this, false)
+        SharedRoadGps.setEligible(this, false)
         displayController.stop()
         recoveryGeneration++
         recoveryWorker.shutdownNow()
