@@ -560,7 +560,10 @@ open class DashboardFragment : AlbumArt() {
     private val connectionLogStartMs = android.os.SystemClock.elapsedRealtime()
     private val torqueStartupHandler = Handler(Looper.getMainLooper())
     private val torqueStartupTimeout = Runnable {
-        if (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE) {
+        // A preview can be inflated and destroyed without ever reaching onResume.
+        // Never update a detached or non-resumed dashboard from a delayed callback.
+        if (isAdded && isResumed && view != null && ::binding.isInitialized &&
+            currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE) {
             torqueStartupTimedOut = true
             DiagnosticLog.event("TORQUE_CONNECT_TIMEOUT", "elapsedMs=${android.os.SystemClock.elapsedRealtime() - connectionLogStartMs} timeoutMs=5000")
             updateConnectionIndicators()
@@ -568,7 +571,9 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun updateConnectionIndicators() {
-        binding.lowBattery = BatteryStats.warning(requireContext())
+        val attachedContext = context ?: return
+        if (!isAdded || view == null || !::binding.isInitialized) return
+        binding.lowBattery = BatteryStats.warning(attachedContext)
         binding.connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         binding.brokenLink = (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE &&
             torqueStartupTimedOut) ||
@@ -785,8 +790,8 @@ open class DashboardFragment : AlbumArt() {
         binding.connectingEcu = false
         binding.brokenLink = false
         torqueStartupTimedOut = false
+        // Start the timeout only onResume, never during view inflation.
         torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
-        torqueStartupHandler.postDelayed(torqueStartupTimeout, 5_000L)
 
         settingsViewModel.typefaceLiveData.observe(viewLifecycleOwner) {
             binding.font = it
@@ -1423,7 +1428,13 @@ open class DashboardFragment : AlbumArt() {
         PerformancePollingOwnership.foregroundClosed()
     }
 
+    override fun onDestroyView() {
+        torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
+        super.onDestroyView()
+    }
+
     override fun onDestroy() {
+        torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         FuelMonitor.dashboardClosed()
