@@ -2,6 +2,7 @@ package com.aatorque.stats
 
 import android.app.Application
 import android.content.Context
+import com.aatorque.prefs.QueenInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ class App : Application() {
         super.onCreate()
         Timber.plant(logTree)
         DiagnosticLog.initialize(this)
+        QueenInstaller.initialize(this)
         AppStateStore.initialize(this)
         AplRecordingStatsStore.initialize(this)
         RoadDataManager.initialize(this)
