@@ -8,7 +8,7 @@
 
 **User Guide:** [Dashboard operation](docs/USER_GUIDE.md#dashboard-navigation-and-startup).
 
-![My V-Sport Gauges setup running on the Cadillac Escalade factory OLED display](V-Sport%20Gauges.jpg)
+![My V-Sport Gauges setup running on the Cadillac Escalade factory OLED display](V-Sport%20Gauges.webp)
 
 *My V-Sport Gauges setup in my 2023 Cadillac Escalade Sport Platinum, displaying live vehicle information through Android Auto on the factory OLED screen.*
 
