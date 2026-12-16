@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif" role="img" aria-label="Fuel Summary Preview">
+<title>Fuel Summary Preview</title>
+<rect x="0" y="0" width="1400" height="740" rx="0" fill="#101820"/>
+<text x="48" y="40" font-size="18" fill="#8DBCE8" text-anchor="start">V-SPORT GAUGES / USER GUIDE</text>
+<text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">Fuel Summary Preview</text>
+<text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE E.03a</text>
+<rect x="420" y="120" width="560" height="472" rx="12" fill="#20252C"/>
+<text x="700.0" y="155" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">FUEL SUMMARY PREVIEW</text>
+<line x1="436" y1="165" x2="964" y2="165" stroke="#8DBCE8" stroke-width="1.5"/>
+<text x="700" y="197" font-size="24" fill="#8DBCE8" text-anchor="middle">Tank MPG</text>
+<text x="700" y="235" font-size="35" fill="#F6F8FA" text-anchor="middle" font-weight="bold">15.8 MPG</text>
+<rect x="436" y="252" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="279.0" font-size="20" fill="#8DBCE8" text-anchor="start">Distance</text>
+<text x="951" y="279.0" font-size="20" fill="#F6F8FA" text-anchor="end">237.0 mi</text>
+<rect x="436" y="300" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="327.0" font-size="20" fill="#8DBCE8" text-anchor="start">Fuel Consumed</text>
+<text x="951" y="327.0" font-size="20" fill="#F6F8FA" text-anchor="end">15.0 gal</text>
+<rect x="436" y="348" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="375.0" font-size="20" fill="#8DBCE8" text-anchor="start">Driving Time</text>
+<text x="951" y="375.0" font-size="20" fill="#F6F8FA" text-anchor="end">5h 40m</text>
+<rect x="436" y="396" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="423.0" font-size="20" fill="#8DBCE8" text-anchor="start">Remote starts: 2</text>
+<text x="951" y="423.0" font-size="20" fill="#F6F8FA" text-anchor="end">3m 20s / 0.065 gal</text>
+<rect x="440" y="460" width="21" height="21" rx="3" fill="none" stroke="#8DBCE8"/>
+<text x="470" y="477" font-size="19" fill="#F6F8FA" text-anchor="start">Disable Remote Start Popup</text>
+<rect x="436" y="506" width="528" height="52" rx="5" fill="#395573"/>
+<text x="700.0" y="539.0" font-size="20" fill="#F6F8FA" text-anchor="middle">OK</text>
+<text x="48" y="720" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
+</svg>

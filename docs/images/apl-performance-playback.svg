@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif" role="img" aria-label="APL Performance Playback">
+<title>APL Performance Playback</title>
+<rect x="0" y="0" width="1400" height="740" rx="0" fill="#101820"/>
+<text x="48" y="40" font-size="18" fill="#8DBCE8" text-anchor="start">V-SPORT GAUGES / USER GUIDE</text>
+<text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">APL Performance Playback</text>
+<text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE D.01b</text>
+<rect x="220" y="135" width="960" height="472" rx="8" fill="#101317"/>
+<text x="247" y="169" font-size="16" fill="#F6F8FA" text-anchor="start" font-weight="bold">APL PLAYBACK</text>
+<text x="700" y="169" font-size="16" fill="#8DBCE8" text-anchor="middle">Dec 11, 2026 14:20:53</text>
+<text x="1148" y="169" font-size="15" fill="#8DBCE8" text-anchor="end">COMPLETE</text>
+<text x="281" y="193" font-size="12" fill="#8DBCE8" text-anchor="start">POWER</text>
+<text x="281" y="212" font-size="18" fill="#F6F8FA" text-anchor="start">86.0 hp</text>
+<text x="457" y="193" font-size="12" fill="#FFB95E" text-anchor="start">TORQUE</text>
+<text x="457" y="212" font-size="18" fill="#F6F8FA" text-anchor="start">150.0 lb-ft</text>
+<text x="633" y="193" font-size="12" fill="#A9DCA1" text-anchor="start">RPM</text>
+<text x="633" y="212" font-size="18" fill="#F6F8FA" text-anchor="start">3011 rpm</text>
+<text x="809" y="193" font-size="12" fill="#F6F8FA" text-anchor="start">SPEED</text>
+<text x="809" y="212" font-size="18" fill="#F6F8FA" text-anchor="start">59.0 mph</text>
+<text x="1009" y="193" font-size="12" fill="#DF9ADF" text-anchor="start">GEAR</text>
+<text x="1009" y="212" font-size="18" fill="#F6F8FA" text-anchor="start">5</text>
+<line x1="281" y1="226" x2="1140" y2="226" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="248" x2="1140" y2="248" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="270" x2="1140" y2="270" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="292" x2="1140" y2="292" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="314" x2="1140" y2="314" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="334" x2="1140" y2="334" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="356" x2="1140" y2="356" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="378" x2="1140" y2="378" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="400" x2="1140" y2="400" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="420" x2="1140" y2="420" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="436" x2="1140" y2="436" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="455" x2="1140" y2="455" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="475" x2="1140" y2="475" stroke="#40566C" stroke-width="1"/>
+<line x1="281" y1="494" x2="1140" y2="494" stroke="#40566C" stroke-width="1"/>
+<line x1="281.0" y1="226" x2="281.0" y2="494" stroke="#40566C" stroke-width="1"/>
+<text x="281.0" y="511" font-size="12" fill="#B9C8D5" text-anchor="middle">-10s</text>
+<line x1="495.75" y1="226" x2="495.75" y2="494" stroke="#40566C" stroke-width="1"/>
+<text x="495.75" y="511" font-size="12" fill="#B9C8D5" text-anchor="middle">-5s</text>
+<line x1="710.5" y1="226" x2="710.5" y2="494" stroke="#8DBCE8" stroke-width="1" stroke-dasharray="5 5"/>
+<text x="710.5" y="511" font-size="12" fill="#8DBCE8" text-anchor="middle">0s</text>
+<line x1="925.25" y1="226" x2="925.25" y2="494" stroke="#40566C" stroke-width="1"/>
+<text x="925.25" y="511" font-size="12" fill="#B9C8D5" text-anchor="middle">+5s</text>
+<line x1="1140.0" y1="226" x2="1140.0" y2="494" stroke="#40566C" stroke-width="1"/>
+<text x="1140.0" y="511" font-size="12" fill="#B9C8D5" text-anchor="middle">+10s</text>
+<text x="715" y="238" font-size="10" fill="#8DBCE8" text-anchor="start">TRIGGER</text>
+<text x="274" y="230" font-size="11" fill="#B9C8D5" text-anchor="end">500</text>
+<text x="274" y="272" font-size="11" fill="#B9C8D5" text-anchor="end">250</text>
+<text x="274" y="314" font-size="11" fill="#B9C8D5" text-anchor="end">0</text>
+<text x="274" y="333" font-size="11" fill="#B9C8D5" text-anchor="end">HP/TQ</text>
+<text x="274" y="349" font-size="11" fill="#B9C8D5" text-anchor="end">5k</text>
+<text x="274" y="413" font-size="11" fill="#B9C8D5" text-anchor="end">0</text>
+<text x="274" y="440" font-size="11" fill="#B9C8D5" text-anchor="end">9</text>
+<text x="274" y="459" font-size="11" fill="#B9C8D5" text-anchor="end">6</text>
+<text x="274" y="478" font-size="11" fill="#B9C8D5" text-anchor="end">3</text>
+<text x="1148" y="349" font-size="11" fill="#F6F8FA" text-anchor="start">80</text>
+<text x="1148" y="413" font-size="11" fill="#F6F8FA" text-anchor="start">0</text>
+<polyline points="281.00,307.00 359.09,303.00 437.18,300.00 515.27,304.00 593.36,300.00 671.45,286.00 749.55,265.00 827.64,248.00 905.73,255.00 983.82,274.00 1061.91,289.00 1140.00,296.00" fill="none" stroke="#8DBCE8" stroke-width="2.5" stroke-linejoin="round"/>
+<polyline points="281.00,291.00 359.09,289.00 437.18,292.00 515.27,286.00 593.36,277.00 671.45,261.00 749.55,238.00 827.64,247.00 905.73,255.00 983.82,271.00 1061.91,284.00 1140.00,287.00" fill="none" stroke="#FFB95E" stroke-width="2.5" stroke-linejoin="round"/>
+<polyline points="281.00,396.00 359.09,390.00 437.18,386.00 515.27,391.00 593.36,382.00 671.45,377.00 749.55,364.00 827.64,353.00 905.73,371.00 983.82,362.00 1061.91,371.00 1140.00,370.00" fill="none" stroke="#A9DCA1" stroke-width="2.5" stroke-linejoin="round"/>
+<polyline points="281.00,402.00 359.09,399.00 437.18,395.00 515.27,392.00 593.36,388.00 671.45,384.00 749.55,378.00 827.64,372.00 905.73,365.00 983.82,361.00 1061.91,360.00 1140.00,362.00" fill="none" stroke="#F6F8FA" stroke-width="2.5" stroke-linejoin="round"/>
+<line x1="281" y1="475" x2="520" y2="475" stroke="#DF9ADF" stroke-width="3"/>
+<line x1="520" y1="475" x2="520" y2="469" stroke="#DF9ADF" stroke-width="3"/>
+<line x1="520" y1="469" x2="760" y2="469" stroke="#DF9ADF" stroke-width="3"/>
+<line x1="760" y1="469" x2="760" y2="462" stroke="#DF9ADF" stroke-width="3"/>
+<line x1="760" y1="462" x2="1140" y2="462" stroke="#DF9ADF" stroke-width="3"/>
+<rect x="281" y="525" width="859" height="3" rx="0" fill="#8DBCE8"/>
+<text x="281" y="545" font-size="12" fill="#8DBCE8" text-anchor="start">REPLAY</text>
+<text x="700" y="545" font-size="14" fill="#F6F8FA" text-anchor="middle" font-weight="bold">20.0 / 20.0 sec · 1×</text>
+<text x="1140" y="545" font-size="12" fill="#8DBCE8" text-anchor="end">BACK</text>
+<rect x="231" y="563" width="54" height="33" rx="17" fill="#33383E"/>
+<rect x="1115" y="563" width="53" height="33" rx="17" fill="#33383E"/>
+<rect x="296" y="565" width="809" height="30" rx="15" fill="#16171A" stroke="#F6F8FA"/>
+<circle cx="1093" cy="580" r="12" fill="#F6F8FA"/>
+<text x="258" y="586" font-size="21" fill="#F6F8FA" text-anchor="middle">↻</text>
+<text x="1141" y="586" font-size="16" fill="#F6F8FA" text-anchor="middle">▸|</text>
+<text x="700" y="652" font-size="20" fill="#B9C8D5" text-anchor="middle">Rotary scrub advances by recorded samples; directional presses move between controls.</text>
+<text x="48" y="720" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
+</svg>

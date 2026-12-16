@@ -1,1 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif"><rect width="1400" height="740" fill="#101820"/><text x="48" y="40" font-size="18" fill="#8DBCE8">V-SPORT GAUGES / USER GUIDE</text><text x="48" y="80" font-size="30" fill="#F6F8FA">APL Status</text><text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE D.01</text><rect x="300" y="112" width="800" height="568" rx="10" fill="#20252C" stroke="#52616E"/><text x="700" y="145" font-size="23" fill="#F6F8FA" text-anchor="middle">APL STATUS</text><rect x="320" y="158" width="760" height="34" rx="5" fill="#395573"/><text x="338" y="182" font-size="20" fill="#FFFFFF">APL: ON</text><text x="330" y="224" font-size="20" fill="#8DBCE8">Qualified buffer</text><text x="1070" y="224" font-size="23" text-anchor="end" fill="#54D879">100%</text><rect x="330" y="237" width="740" height="12" rx="6" fill="#48515B"/><rect x="330" y="237" width="740" height="12" rx="6" fill="#54D879"/><text x="330" y="268" font-size="20" fill="#8DBCE8">Status</text><text x="1070" y="268" font-size="23" text-anchor="end" fill="#FFFFFF">ARMED</text><text x="330" y="292" font-size="20" fill="#8DBCE8">Valid PIDs</text><text x="1070" y="292" font-size="23" text-anchor="end" fill="#FFFFFF">10/10</text><text x="330" y="326" font-size="20" fill="#8DBCE8">Recording frequency</text><text x="1070" y="326" font-size="23" text-anchor="end" fill="#FFFFFF">5.0 Hz</text><text x="330" y="360" font-size="20" fill="#8DBCE8">Acquisition mode</text><text x="1070" y="360" font-size="23" text-anchor="end" fill="#FFFFFF">normal</text><text x="330" y="394" font-size="20" fill="#8DBCE8">Supplemental requests</text><text x="1070" y="394" font-size="23" text-anchor="end" fill="#FFFFFF">12.0 PID/s</text><rect x="320" y="420" width="760" height="34" rx="5" fill="#282E36"/><text x="338" y="444" font-size="20" fill="#FFFFFF">Recording Stats</text><rect x="320" y="460" width="760" height="34" rx="5" fill="#282E36"/><text x="338" y="484" font-size="20" fill="#FFFFFF">Live PID Diagnostics</text><rect x="320" y="500" width="760" height="34" rx="5" fill="#282E36"/><text x="338" y="524" font-size="20" fill="#FFFFFF">BACK</text><text x="48" y="720" font-size="15" fill="#B9C8D5">Explanatory reconstruction • illustrative values, not live vehicle data</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif" role="img" aria-label="APL Status">
+<title>APL Status</title>
+<rect x="0" y="0" width="1400" height="740" rx="0" fill="#101820"/>
+<text x="48" y="40" font-size="18" fill="#8DBCE8" text-anchor="start">V-SPORT GAUGES / USER GUIDE</text>
+<text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">APL Status</text>
+<text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE D.01</text>
+<rect x="330" y="105" width="740" height="580" rx="12" fill="#20252C"/>
+<text x="700.0" y="140" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">APL STATUS</text>
+<line x1="346" y1="150" x2="1054" y2="150" stroke="#8DBCE8" stroke-width="1.5"/>
+<rect x="346" y="160" width="708" height="39" rx="5" fill="#395573"/>
+<text x="359" y="186.5" font-size="20" fill="#F6F8FA" text-anchor="start">APL: ON</text>
+<text x="356" y="231" font-size="22" fill="#8DBCE8" text-anchor="start">Qualified buffer</text>
+<text x="1045" y="231" font-size="25" fill="#54D879" text-anchor="end">100%</text>
+<rect x="356" y="242" width="688" height="15" rx="4" fill="#40566C"/>
+<rect x="356" y="242" width="688" height="15" rx="4" fill="#54D879"/>
+<text x="359" y="288.5" font-size="20" fill="#8DBCE8" text-anchor="start">Status</text>
+<text x="1041" y="288.5" font-size="20" fill="#8DBCE8" text-anchor="end">ARMED</text>
+<text x="359" y="331.5" font-size="20" fill="#8DBCE8" text-anchor="start">Valid PIDs</text>
+<text x="1041" y="331.5" font-size="20" fill="#F6F8FA" text-anchor="end">10/10</text>
+<text x="359" y="374.5" font-size="20" fill="#8DBCE8" text-anchor="start">Recording frequency</text>
+<text x="1041" y="374.5" font-size="20" fill="#F6F8FA" text-anchor="end">5.0 Hz</text>
+<text x="359" y="417.5" font-size="20" fill="#8DBCE8" text-anchor="start">Acquisition mode</text>
+<text x="1041" y="417.5" font-size="20" fill="#F6F8FA" text-anchor="end">normal</text>
+<text x="359" y="460.5" font-size="20" fill="#8DBCE8" text-anchor="start">Supplemental requests</text>
+<text x="1041" y="460.5" font-size="20" fill="#F6F8FA" text-anchor="end">12.0 PID/s</text>
+<rect x="346" y="483" width="708" height="39" rx="5" fill="#282E36"/>
+<text x="359" y="509.5" font-size="20" fill="#F6F8FA" text-anchor="start">Recording Stats</text>
+<rect x="346" y="528" width="708" height="39" rx="5" fill="#282E36"/>
+<text x="359" y="554.5" font-size="20" fill="#F6F8FA" text-anchor="start">Live PID Diagnostics</text>
+<rect x="346" y="573" width="708" height="39" rx="5" fill="#282E36"/>
+<text x="359" y="599.5" font-size="20" fill="#F6F8FA" text-anchor="start">Performance Playback</text>
+<rect x="346" y="618" width="708" height="39" rx="5" fill="#282E36"/>
+<text x="359" y="644.5" font-size="20" fill="#F6F8FA" text-anchor="start">BACK</text>
+<text x="48" y="720" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
+</svg>

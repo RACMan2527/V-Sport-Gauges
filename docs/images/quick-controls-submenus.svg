@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900" font-family="DejaVu Sans, Arial, sans-serif" role="img" aria-label="Quick Controls — configuration menus">
+<title>Quick Controls — configuration menus</title>
+<rect x="0" y="0" width="1400" height="900" rx="0" fill="#101820"/>
+<text x="48" y="40" font-size="18" fill="#8DBCE8" text-anchor="start">V-SPORT GAUGES / USER GUIDE</text>
+<text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">Quick Controls — configuration menus</text>
+<text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE C.01a</text>
+<rect x="48" y="132" width="424" height="208" rx="12" fill="#20252C"/>
+<text x="260.0" y="167" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">RESET RECORDS</text>
+<line x1="64" y1="177" x2="456" y2="177" stroke="#8DBCE8" stroke-width="1.5"/>
+<rect x="62" y="185" width="396" height="39" rx="5" fill="#395573"/>
+<text x="75" y="211.5" font-size="20" fill="#F6F8FA" text-anchor="start">Reset TRIP 3</text>
+<rect x="62" y="232" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="75" y="258.5" font-size="20" fill="#F6F8FA" text-anchor="start">Reset MIN/MAX</text>
+<rect x="62" y="279" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="75" y="305.5" font-size="20" fill="#F6F8FA" text-anchor="start">Back</text>
+<rect x="488" y="132" width="424" height="255" rx="12" fill="#20252C"/>
+<text x="700.0" y="167" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">GAUGE SIZES</text>
+<line x1="504" y1="177" x2="896" y2="177" stroke="#8DBCE8" stroke-width="1.5"/>
+<rect x="502" y="185" width="396" height="39" rx="5" fill="#395573"/>
+<text x="515" y="211.5" font-size="20" fill="#F6F8FA" text-anchor="start">All Round Gauges - 100%</text>
+<rect x="502" y="232" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="515" y="258.5" font-size="20" fill="#F6F8FA" text-anchor="start">Center Gauge - 100%</text>
+<rect x="502" y="279" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="515" y="305.5" font-size="20" fill="#F6F8FA" text-anchor="start">Gauge Fonts</text>
+<rect x="502" y="326" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="515" y="352.5" font-size="20" fill="#F6F8FA" text-anchor="start">Back</text>
+<rect x="928" y="132" width="424" height="208" rx="12" fill="#20252C"/>
+<text x="1140.0" y="167" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">POLLING &amp; REFRESH</text>
+<line x1="944" y1="177" x2="1336" y2="177" stroke="#8DBCE8" stroke-width="1.5"/>
+<rect x="942" y="185" width="396" height="39" rx="5" fill="#395573"/>
+<text x="955" y="211.5" font-size="20" fill="#F6F8FA" text-anchor="start">PID Polling</text>
+<rect x="942" y="232" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="955" y="258.5" font-size="20" fill="#F6F8FA" text-anchor="start">Screen Refresh</text>
+<rect x="942" y="279" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="955" y="305.5" font-size="20" fill="#F6F8FA" text-anchor="start">Back</text>
+<rect x="48" y="482" width="424" height="255" rx="12" fill="#20252C"/>
+<text x="260.0" y="517" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">RESET MIN/MAX</text>
+<line x1="64" y1="527" x2="456" y2="527" stroke="#8DBCE8" stroke-width="1.5"/>
+<rect x="62" y="535" width="396" height="39" rx="5" fill="#395573"/>
+<text x="75" y="561.5" font-size="20" fill="#F6F8FA" text-anchor="start">Reset Daily MAX</text>
+<rect x="62" y="582" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="75" y="608.5" font-size="20" fill="#F6F8FA" text-anchor="start">Reset Daily MIN</text>
+<rect x="62" y="629" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="75" y="655.5" font-size="20" fill="#F6F8FA" text-anchor="start">Reset Both</text>
+<rect x="62" y="676" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="75" y="702.5" font-size="20" fill="#F6F8FA" text-anchor="start">Back</text>
+<rect x="488" y="482" width="424" height="302" rx="12" fill="#20252C"/>
+<text x="700.0" y="517" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">GAUGE FONTS</text>
+<line x1="504" y1="527" x2="896" y2="527" stroke="#8DBCE8" stroke-width="1.5"/>
+<rect x="502" y="535" width="396" height="39" rx="5" fill="#395573"/>
+<text x="515" y="561.5" font-size="20" fill="#F6F8FA" text-anchor="start">Round Font - Medium</text>
+<rect x="502" y="582" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="515" y="608.5" font-size="20" fill="#F6F8FA" text-anchor="start">Round Tick Offset - 13dp</text>
+<rect x="502" y="629" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="515" y="655.5" font-size="20" fill="#F6F8FA" text-anchor="start">Horizontal Font - Medium</text>
+<rect x="502" y="676" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="515" y="702.5" font-size="20" fill="#F6F8FA" text-anchor="start">View 1–4 Font - Medium</text>
+<rect x="502" y="723" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="515" y="749.5" font-size="20" fill="#F6F8FA" text-anchor="start">Back</text>
+<rect x="928" y="482" width="424" height="208" rx="12" fill="#20252C"/>
+<text x="1140.0" y="517" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">ROUND TICK OFFSET</text>
+<line x1="944" y1="527" x2="1336" y2="527" stroke="#8DBCE8" stroke-width="1.5"/>
+<rect x="942" y="535" width="396" height="39" rx="5" fill="#395573"/>
+<text x="955" y="561.5" font-size="20" fill="#F6F8FA" text-anchor="start">Decrease (-1dp) [+13dp]</text>
+<rect x="942" y="582" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="955" y="608.5" font-size="20" fill="#F6F8FA" text-anchor="start">Increase (+1dp) [+13dp]</text>
+<rect x="942" y="629" width="396" height="39" rx="5" fill="#282E36"/>
+<text x="955" y="655.5" font-size="20" fill="#F6F8FA" text-anchor="start">Back</text>
+<text x="700" y="846" font-size="19" fill="#B9C8D5" text-anchor="middle">Select an action or Back. Screen dimensions adapt to the allocated dashboard area.</text>
+<text x="48" y="880" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
+</svg>

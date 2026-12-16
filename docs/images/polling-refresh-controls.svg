@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif" role="img" aria-label="Polling and screen refresh controls">
+<title>Polling and screen refresh controls</title>
+<rect x="0" y="0" width="1400" height="740" rx="0" fill="#101820"/>
+<text x="48" y="40" font-size="18" fill="#8DBCE8" text-anchor="start">V-SPORT GAUGES / USER GUIDE</text>
+<text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">Polling and screen refresh controls</text>
+<text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE C.02a</text>
+<rect x="100" y="185" width="550" height="260" rx="12" fill="#20252C"/>
+<text x="375.0" y="220" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">PID POLLING INTERVAL</text>
+<line x1="116" y1="230" x2="634" y2="230" stroke="#8DBCE8" stroke-width="1.5"/>
+<text x="375.0" y="297" font-size="29" fill="#F6F8FA" text-anchor="middle" font-weight="bold">PID polling: 125 ms</text>
+<rect x="133" y="324" width="484" height="5" rx="2" fill="#40566C"/>
+<rect x="133" y="324" width="80.66666666666666" height="5" rx="2" fill="#8DBCE8"/>
+<circle cx="213.66666666666666" cy="327" r="9" fill="#8DBCE8"/>
+<rect x="128" y="369" width="240" height="48" rx="5" fill="#282E36"/>
+<text x="248.0" y="400.0" font-size="20" fill="#F6F8FA" text-anchor="middle">CANCEL</text>
+<rect x="382" y="369" width="240" height="48" rx="5" fill="#395573"/>
+<text x="502.0" y="400.0" font-size="20" fill="#F6F8FA" text-anchor="middle">SAVE</text>
+<rect x="750" y="185" width="550" height="260" rx="12" fill="#20252C"/>
+<text x="1025.0" y="220" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">GAUGE REFRESH INTERVAL</text>
+<line x1="766" y1="230" x2="1284" y2="230" stroke="#8DBCE8" stroke-width="1.5"/>
+<text x="1025.0" y="297" font-size="29" fill="#F6F8FA" text-anchor="middle" font-weight="bold">Gauge refresh: 500 ms</text>
+<rect x="783" y="324" width="484" height="5" rx="2" fill="#40566C"/>
+<rect x="783" y="324" width="484.0" height="5" rx="2" fill="#8DBCE8"/>
+<circle cx="1267.0" cy="327" r="9" fill="#8DBCE8"/>
+<rect x="778" y="369" width="240" height="48" rx="5" fill="#282E36"/>
+<text x="898.0" y="400.0" font-size="20" fill="#F6F8FA" text-anchor="middle">CANCEL</text>
+<rect x="1032" y="369" width="240" height="48" rx="5" fill="#395573"/>
+<text x="1152.0" y="400.0" font-size="20" fill="#F6F8FA" text-anchor="middle">SAVE</text>
+<text x="700" y="510" font-size="22" fill="#8DBCE8" text-anchor="middle">Both sliders range from 50 to 500 ms.</text>
+<text x="700" y="548" font-size="20" fill="#B9C8D5" text-anchor="middle">PID polling controls requests; refresh controls animation. Save applies the chosen value.</text>
+<text x="48" y="720" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
+</svg>

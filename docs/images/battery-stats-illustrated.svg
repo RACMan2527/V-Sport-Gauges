@@ -1,1 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif"><rect width="1400" height="740" fill="#101820"/><text x="48" y="40" font-size="18" fill="#8DBCE8">V-SPORT GAUGES / USER GUIDE</text><text x="48" y="80" font-size="30" fill="#F6F8FA">Battery Stats</text><text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE E.05</text><rect x="300" y="112" width="800" height="568" rx="10" fill="#20252C" stroke="#52616E"/><text x="700" y="145" font-size="23" fill="#F6F8FA" text-anchor="middle">BATTERY STATS</text><text x="330" y="184" font-size="26" fill="#E83D3D">Discharge Rate</text><text x="1070" y="184" font-size="30" text-anchor="end" fill="#FFFFFF">0.48%/hour</text><text x="330" y="218" font-size="20" fill="#8DBCE8">Battery Level</text><text x="1070" y="218" font-size="23" text-anchor="end" fill="#FFFFFF">78%</text><rect x="330" y="231" width="740" height="12" rx="6" fill="#101820"/><rect x="330" y="231" width="577.2" height="12" rx="2" fill="#54D879"/><text x="330" y="270" font-size="20" fill="#8DBCE8">Charging</text><text x="1070" y="270" font-size="23" text-anchor="end" fill="#FFFFFF">No</text><text x="330" y="304" font-size="20" fill="#8DBCE8">Start / Duration</text><text x="1070" y="304" font-size="23" text-anchor="end" fill="#FFFFFF">1:00 PM · 5h 00m</text><text x="330" y="338" font-size="20" fill="#8DBCE8">Starting Battery</text><text x="1070" y="338" font-size="23" text-anchor="end" fill="#FFFFFF">80%</text><text x="330" y="372" font-size="20" fill="#8DBCE8">Battery Consumed</text><text x="1070" y="372" font-size="23" text-anchor="end" fill="#FFFFFF">2%</text><text x="330" y="406" font-size="20" fill="#8DBCE8">Est. Time to 20%</text><text x="1070" y="406" font-size="23" text-anchor="end" fill="#FFFFFF">5d 0h 50m</text><rect x="320" y="414" width="760" height="34" rx="5" fill="#395573"/><text x="338" y="438" font-size="20" fill="#FFFFFF">BACK</text><text x="48" y="720" font-size="15" fill="#B9C8D5">Explanatory reconstruction • illustrative values, not live vehicle data</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif" role="img" aria-label="Battery Stats">
+<title>Battery Stats</title>
+<rect x="0" y="0" width="1400" height="740" rx="0" fill="#101820"/>
+<text x="48" y="40" font-size="18" fill="#8DBCE8" text-anchor="start">V-SPORT GAUGES / USER GUIDE</text>
+<text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">Battery Stats</text>
+<text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE E.05</text>
+<rect x="420" y="118" width="560" height="500" rx="12" fill="#20252C"/>
+<text x="700.0" y="153" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">BATTERY STATS</text>
+<line x1="436" y1="163" x2="964" y2="163" stroke="#8DBCE8" stroke-width="1.5"/>
+<text x="700" y="195" font-size="20" fill="#8DBCE8" text-anchor="middle">Discharge Rate</text>
+<text x="700" y="233" font-size="35" fill="#54D879" text-anchor="middle" font-weight="bold">0.40%/hour</text>
+<rect x="436" y="250" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="277.0" font-size="20" fill="#8DBCE8" text-anchor="start">Battery Level</text>
+<text x="951" y="277.0" font-size="20" fill="#F6F8FA" text-anchor="end">78%</text>
+<rect x="436" y="292" width="528" height="10" rx="4" fill="#40566C"/>
+<rect x="436" y="292" width="411.84000000000003" height="10" rx="4" fill="#54D879"/>
+<rect x="436" y="313" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="340.0" font-size="20" fill="#8DBCE8" text-anchor="start">Charging</text>
+<text x="951" y="340.0" font-size="20" fill="#F6F8FA" text-anchor="end">No</text>
+<rect x="436" y="358" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="385.0" font-size="20" fill="#8DBCE8" text-anchor="start">Start / Duration</text>
+<text x="951" y="385.0" font-size="20" fill="#F6F8FA" text-anchor="end">1:00 PM · 5h 00m</text>
+<rect x="436" y="403" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="430.0" font-size="20" fill="#8DBCE8" text-anchor="start">Starting Battery</text>
+<text x="951" y="430.0" font-size="20" fill="#F6F8FA" text-anchor="end">80%</text>
+<rect x="436" y="448" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="475.0" font-size="20" fill="#8DBCE8" text-anchor="start">Battery Consumed</text>
+<text x="951" y="475.0" font-size="20" fill="#F6F8FA" text-anchor="end">2%</text>
+<rect x="436" y="493" width="528" height="40" rx="6" fill="#202F3F"/>
+<text x="449" y="520.0" font-size="20" fill="#8DBCE8" text-anchor="start">Est. Time to 20%</text>
+<text x="951" y="520.0" font-size="20" fill="#F6F8FA" text-anchor="end">6d 1h 0m</text>
+<rect x="436" y="544" width="528" height="39" rx="5" fill="#395573"/>
+<text x="449" y="570.5" font-size="20" fill="#F6F8FA" text-anchor="start">BACK</text>
+<text x="48" y="720" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
+</svg>
