@@ -2,6 +2,11 @@ package com.aatorque.prefs
 
 import android.app.Activity
 import android.app.DownloadManager
+import android.app.KeyguardManager
+import android.os.Bundle
+import android.os.PowerManager
+import android.view.WindowManager
+import android.widget.TextView
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -42,6 +47,8 @@ object QueenInstaller {
     private const val DOWNLOAD_NAME = "queen-installer-update.apk"
     private const val VALIDATED_NAME = "validated-update.apk"
     private const val PLAY_STORE_PACKAGE = "com.android.vending"
+    private const val CLEANUP_WINDOW_MS = 15 * 60_000L
+    private const val UNLOCK_WAIT_MS = 120_000L
     private const val APK_MIME = "application/vnd.android.package-archive"
 
     sealed class DownloadState {
@@ -57,11 +64,13 @@ object QueenInstaller {
     }
 
     // Only Quick Controls owns this transaction. No fragment or car activity is retained.
-    data class QuickStatus(val busy: Boolean, val downloading: Boolean, val message: String)
+    data class QuickStatus(val busy: Boolean, val downloading: Boolean, val message: String, val cancellable: Boolean = downloading)
     private val quickScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _quickStatus = MutableStateFlow<QuickStatus?>(null)
     val quickStatus = _quickStatus.asStateFlow()
     private var quickJob: Job? = null
+    private var hostReady: CompletableDeferred<QueenInstallHostActivity>? = null
+    private var phoneHost: QueenInstallHostActivity? = null
     private lateinit var phone: Context
     private fun transactionStore() = phone.getSharedPreferences("queen_quick_transaction", Context.MODE_PRIVATE)
 
@@ -72,7 +81,7 @@ object QueenInstaller {
         val store = transactionStore()
         val stage = store.getString("stage", null) ?: return
         val target = store.getString("target", "") ?: ""
-        if (stage in setOf("selected", "enqueued", "validated", "launch_requested", "launched")) {
+        if (stage in setOf("selected", "enqueued", "validated", "waiting_unlock", "phone_ready", "launch_requested", "launched")) {
             val installed = runCatching { installedPackageInfo(phone.packageManager, phone.packageName) }.getOrNull()
             val verified = stage in setOf("launch_requested", "launched") &&
                 installed != null && installed.versionName == target &&
@@ -81,9 +90,10 @@ object QueenInstaller {
             checkpoint(outcome, target, "previous_stage=$stage installed=${installed?.versionName}")
             _quickStatus.value = QuickStatus(false, false,
                 if (verified) "Version $target installed" else "Update interrupted; check again")
+            disarmAutoApprove(phone)
             if (!verified) {
+                clearCompletionArm()
                 runCatching { cancelQuickDownload(phone) }
-                disarmAutoApprove(phone)
             }
         }
     }
@@ -105,6 +115,7 @@ object QueenInstaller {
             try {
                 val installed = installedPackageInfo(app.packageManager, app.packageName)
                 transactionStore().edit().putLong("previous_update_time", installed.lastUpdateTime).commit()
+                clearCompletionArm()
                 checkpoint("selected", target)
                 check(isHandsFreeServiceEnabled(app)) { "Enable hands-free updates on the S10 first" }
                 check(app.packageManager.canRequestPackageInstalls()) { "Allow V-Sport Gauges to install apps on the S10 first" }
@@ -128,9 +139,11 @@ object QueenInstaller {
                 }
                 check(ready.versionName == target) { "Downloaded version does not match selected release" }
                 checkpoint("validated", target)
+                val host = awaitUnlockedPhone(target)
                 _quickStatus.value = QuickStatus(true, false, "Validated $target · opening installer")
                 checkpoint("launch_requested", target)
-                launched = launch(app, ready.apk, autoApprove = true)
+                launched = launch(host ?: app, ready.apk, autoApprove = true)
+                finishPhoneHost()
                 check(launched) { "System installer unavailable" }
                 checkpoint("launched", target)
                 _quickStatus.value = QuickStatus(true, false, "Installer requested; awaiting Android")
@@ -138,16 +151,20 @@ object QueenInstaller {
                 // Successful replacement normally terminates this process; initialize verifies it.
                 delay(QueenAutoApprovePolicy.ARM_WINDOW_MS)
                 disarmAutoApprove(app)
+                clearCompletionArm()
                 checkpoint("not_confirmed", target)
                 _quickStatus.value = QuickStatus(false, false, "Installation not confirmed; check again")
             } catch (e: CancellationException) {
+                clearCompletionArm()
                 checkpoint("cancelled", target)
                 _quickStatus.value = QuickStatus(false, false, "Download cancelled")
                 throw e
             } catch (e: Exception) {
+                clearCompletionArm()
                 checkpoint("failed", target, "reason=${e.message}")
                 _quickStatus.value = QuickStatus(false, false, "Install failed: ${e.message ?: "Unknown error"}")
             } finally {
+                finishPhoneHost()
                 if (!launched && ownsDownload) withContext(NonCancellable + Dispatchers.IO) {
                     runCatching { cancelQuickDownload(app) }
                 }
@@ -156,7 +173,93 @@ object QueenInstaller {
     }
 
     fun cancelQuickUpdate() {
-        if (_quickStatus.value?.downloading == true) quickJob?.cancel()
+        if (_quickStatus.value?.cancellable == true) quickJob?.cancel()
+    }
+
+    internal fun phoneUnlocked(context: Context): Boolean =
+        (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive &&
+            !(context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+
+    private suspend fun awaitUnlockedPhone(target: String): Activity? {
+        if (phoneUnlocked(phone)) return null
+        val keyguard = (phone.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager)
+        checkpoint("waiting_unlock", target, "secure=${keyguard.isKeyguardSecure}")
+        _quickStatus.value = QuickStatus(true, false, "Waiting for S10 screen", cancellable = true)
+
+        // Only wake/dismiss a swipe-only keyguard through Android's public Activity API.
+        // Never dismiss a secure keyguard or change the device's lock configuration.
+        if (!keyguard.isKeyguardSecure) {
+            val pending = CompletableDeferred<QueenInstallHostActivity>()
+            hostReady = pending
+            try {
+                phone.startActivity(Intent(phone, QueenInstallHostActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val host = withTimeoutOrNull(12_000L) { pending.await() }
+                if (host != null && !host.isFinishing && phoneUnlocked(phone)) {
+                    checkpoint("phone_ready", target, "source=native_host")
+                    return host
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DiagnosticLog.event("QUEEN_PHONE_WAKE_FAILED", "reason=${e.message}")
+            }
+            finishPhoneHost()
+        }
+
+        _quickStatus.value = QuickStatus(true, false, "Unlock the S10 to continue", cancellable = true)
+        val unlocked = withTimeoutOrNull(UNLOCK_WAIT_MS) {
+            while (!phoneUnlocked(phone)) delay(250L)
+            true
+        } ?: false
+        check(unlocked) { "Phone remained locked or asleep" }
+        checkpoint("phone_ready", target, "source=unlocked")
+        return null
+    }
+
+    internal fun attachPhoneHost(activity: QueenInstallHostActivity): Boolean {
+        if (hostReady == null || (phone.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardSecure) return false
+        phoneHost = activity
+        return true
+    }
+
+    internal fun phoneHostReady(activity: QueenInstallHostActivity) {
+        if (phoneHost === activity && phoneUnlocked(activity)) hostReady?.complete(activity)
+    }
+
+    internal fun detachPhoneHost(activity: QueenInstallHostActivity) {
+        if (phoneHost === activity) phoneHost = null
+    }
+
+    private fun finishPhoneHost() {
+        hostReady?.cancel()
+        hostReady = null
+        phoneHost?.finish()
+        phoneHost = null
+    }
+
+    // This arm is separate from the one-shot Update confirmation. It survives replacement
+    // but cannot be consumed unless startup has verified the selected APK was installed.
+    private fun armCompletion(installer: String) {
+        transactionStore().edit().putString("cleanup_installer", installer)
+            .putLong("cleanup_until", System.currentTimeMillis() + CLEANUP_WINDOW_MS).commit()
+    }
+
+    internal fun completionArm(): AutoApproveArm? {
+        val store = transactionStore()
+        if (store.getString("stage", null) != "verified") return null
+        val installer = store.getString("cleanup_installer", null) ?: return null
+        val until = store.getLong("cleanup_until", 0L)
+        if (System.currentTimeMillis() > until) {
+            clearCompletionArm()
+            return null
+        }
+        if (store.getString("target", null) != BuildConfig.VERSION_NAME) return null
+        return AutoApproveArm(until, installer)
+    }
+
+    internal fun clearCompletionArm() {
+        transactionStore().edit().remove("cleanup_installer").remove("cleanup_until").commit()
     }
 
     data class AutoApproveArm(val untilMs: Long, val installerPackage: String)
@@ -300,12 +403,15 @@ object QueenInstaller {
         val installer = findSystemInstaller(activity, install)
             ?: return false
         install.component = installer
-        if (autoApprove) armAutoApprove(activity, installer.packageName)
-        else disarmAutoApprove(activity)
+        if (autoApprove) {
+            armCompletion(installer.packageName)
+            armAutoApprove(activity, installer.packageName)
+        } else disarmAutoApprove(activity)
         try {
             activity.startActivity(install)
         } catch (e: Exception) {
             disarmAutoApprove(activity)
+            if (autoApprove) clearCompletionArm()
             return false
         }
         prefs(activity).edit()
@@ -479,4 +585,51 @@ object QueenInstaller {
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+}
+
+
+/** Native phone-only host for the explicitly selected QueenInstaller transaction. */
+class QueenInstallHostActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!QueenInstaller.attachPhoneHost(this)) {
+            finish()
+            return
+        }
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContentView(TextView(this).apply {
+            text = "Preparing V-Sport Gauges update…"
+            gravity = android.view.Gravity.CENTER
+            textSize = 18f
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isFinishing) return
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (keyguard.isKeyguardSecure) {
+            finish()
+            return
+        }
+        if (keyguard.isKeyguardLocked) {
+            keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    QueenInstaller.phoneHostReady(this@QueenInstallHostActivity)
+                }
+            })
+        } else QueenInstaller.phoneHostReady(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing) QueenInstaller.phoneHostReady(this)
+    }
+
+    override fun onDestroy() {
+        QueenInstaller.detachPhoneHost(this)
+        super.onDestroy()
+    }
 }
