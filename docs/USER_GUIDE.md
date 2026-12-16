@@ -1,23 +1,31 @@
+<a name="guide-v-sport-gauges-user-guide"></a>
+
 # V-Sport Gauges — User Guide
 
 **For V-Sport Gauges 3.27.4** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+
+<!-- Keep guide-* anchors permanent when renaming or moving headings. README and guide navigation use these IDs. -->
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory, source-based reconstructions with example values, not live screenshots. The README contains photographs of the actual vehicle installation.
 
 
 | Getting started | Driving and monitoring |
 | --- | --- |
-| [Installation and file recovery](#1-first-time-setup-and-documents-folder-access) | [Quick Controls](#quick-controls) |
-| [QueenInstaller updates](#queeninstaller--updating-the-application) | [Live Diagnostics](#live-diagnostics-display) |
-| [Appearance and global settings](#2-global-settings-and-appearance) | [Road awareness](#posted-speed-limit-and-limit-delta) |
-| [Automatic Android Auto Launch](#automatic-android-auto-launch-320) | [Trip and tank tracking](#trip-and-fuel-tank-tracking) |
-| [Android Auto Test Screen](#android-auto-test-screen-318) | [Phone battery](#host-android-phone-battery-monitoring) |
-| [Gauge configuration](#3-gauge-configuration) | [APL and playback](#automatic-performance-logging-319) |
-| [Dashboard navigation](#dashboard-navigation-and-startup) | [Troubleshooting](#5-troubleshooting) |
+| [Installation and file recovery](#guide-first-time-setup-and-documents-folder-access) | [Quick Controls](#guide-quick-controls) |
+| [QueenInstaller updates](#guide-queeninstaller-updating-the-application) | [Live Diagnostics](#guide-live-diagnostics-display) |
+| [Appearance and global settings](#guide-global-settings-and-appearance) | [Road awareness](#guide-posted-speed-limit-and-limit-delta) |
+| [Automatic Android Auto Launch](#guide-automatic-android-auto-launch) | [Trip and tank tracking](#guide-trip-and-fuel-tank-tracking) |
+| [Android Auto Test Screen](#guide-android-auto-test-screen) | [Phone battery](#guide-host-android-phone-battery-monitoring) |
+| [Gauge configuration](#guide-gauge-configuration) | [APL](#guide-automatic-performance-logging) · [Playback](#guide-apl-performance-playback) |
+| [Dashboard navigation](#guide-dashboard-navigation-and-startup) | [Troubleshooting](#guide-troubleshooting) |
+
+<a name="guide-first-time-setup-and-documents-folder-access"></a>
 
 ## 1. First-time setup and Documents folder access
 
 V-Sport Gauges builds on AA Torque. Install and configure **Torque Pro** and a compatible OBD-II adapter first, then install V-Sport Gauges on the host Android phone. This guide covers the controls and features added by V-Sport Gauges, rather than repeating the original AA Torque setup instructions.
+
+<a name="guide-authorize-the-documents-folder"></a>
 
 ### Authorize the Documents folder
 
@@ -48,6 +56,8 @@ Choosing **Later** postpones folder authorization and can prevent persistent fil
 
 The fuel tracker also maintains private recovery data. **Do not delete existing files during upgrades or reinstalls.**
 
+<a name="guide-queeninstaller-updating-the-application"></a>
+
 ### QueenInstaller — updating the application
 
 QueenInstaller downloads the released V-Sport Gauges APK from the project's GitHub release and checks the package, signing certificate and version before passing the APK to Android's installer. Keep the existing installation and Documents folder; an in-place update does not require uninstalling. Internet access and sufficient free storage on the phone are needed.
@@ -63,11 +73,15 @@ QueenInstaller downloads the released V-Sport Gauges APK from the project's GitH
 
 **Optional hands-free confirmation (phone Test Screen):** Open Android Settings → Accessibility, and enable **Queen Hands-Free Updates** only if you want QueenInstaller to confirm its own validated application update. The service is optional; it is not needed for manual phone updates. It is armed only for the selected update and does not approve unrelated installer prompts. Disable it from Android Accessibility whenever you prefer manual confirmation.
 
-With the service enabled and installation permission granted, open the Android Auto Test Screen, hold the clock to open [Quick Controls](#quick-controls), and select the version button at the bottom. Choose **Install** for a newer release or **Reinstall** for the current release when offered. The app may close during installation; reopen it afterward. Check the version before resuming use. The hands-free procedure has been used on the Samsung S10's Test Screen; the updated app remained present in Android Auto after a phone reboot. Android Auto availability and installation prompts depend on the host and Android's installation policies. Perform updates while parked, and use the phone if necessary.
+With the service enabled and installation permission granted, open the Android Auto Test Screen, hold the clock to open [Quick Controls](#guide-quick-controls), and select the version button at the bottom. Choose **Install** for a newer release or **Reinstall** for the current release when offered. The app may close during installation; reopen it afterward. Check the version before resuming use. The hands-free procedure has been used on the Samsung S10's Test Screen; the updated app remained present in Android Auto after a phone reboot. Android Auto availability and installation prompts depend on the host and Android's installation policies. Perform updates while parked, and use the phone if necessary.
 
 Do not disable Android security checks solely to install an update. If Android refuses the installation, use [official project releases](https://github.com/RACMan2527/V-Sport-Gauges/releases) and the normal system installation flow. A release that is older than the installed version is not offered through the Quick Controls version checker.
 
+<a name="guide-global-settings-and-appearance"></a>
+
 ## 2. Global settings and appearance
+
+<a name="guide-cadillac-theme-and-font"></a>
 
 ### Cadillac theme and font
 
@@ -78,6 +92,8 @@ On the Android phone, open **V-Sport Gauges → Settings → Appearance**.
 - **Theme → Cadillac V-Sport** selects the Cadillac-named appearance, based on the Audi TT gauge theme.
 - **Font → Cadillac Escalade** selects the Cadillac-named font option, based on Volkswagen Thesis.
 - The header's **V-Series logo** appears with the Cadillac V-Sport theme. Choosing the font alone does not turn the logo on.
+
+<a name="guide-automatic-android-auto-launch"></a>
 
 ### Automatic Android Auto Launch (3.20)
 
@@ -109,6 +125,8 @@ Switching to another Android Auto app afterward does not cause repeated automati
 
 **Compatibility:** Automatic launch supports Android Auto version **18.0.664264-release**. If the host version is unsupported or initialization cannot complete, the attempt stops without repeated retries during that connection. Select V-Sport manually as usual.
 
+<a name="guide-polling-refresh-and-dashboard-exports"></a>
+
 ### Polling, refresh, and dashboard exports
 
 ![C.02 — Polling versus refresh](images/polling-refresh.svg)
@@ -118,6 +136,8 @@ The phone settings group **Gauge refresh interval (ms)** and **PID polling inter
 The dashboard export/import feature preserves configured polling and refresh settings. Exported dashboards are stored under **Documents/V-Sport Gauges/Exports**; import uses Android's document picker. These settings are not duplicated in **AppState.json**.
 
 **Export safety:** Every manual dashboard export requires confirmation before writing `dashboards.pb`. Exporting replaces any existing backup with the current settings. To restore a saved configuration (especially after reinstalling), choose **Cancel** and then **Import dashboards**. Canceling leaves the backup untouched.
+
+<a name="guide-android-auto-test-screen"></a>
 
 ### Android Auto Test Screen (3.18)
 
@@ -134,9 +154,13 @@ The preview uses a default 1280 × 555 layout when no dimensions have been captu
 
 To return to the original phone preview, select **Reset Test Screen** from the three-dot menu and confirm. This clears the saved display measurements and restores the original preview without resetting gauge settings or records. Android Auto captures new measurements when the dashboard is opened in the vehicle again; select **Use Android Auto Test Screen** to re-enable scaled rendering.
 
+<a name="guide-gauge-configuration"></a>
+
 ## 3. Gauge configuration
 
 These instructions cover the gauge settings and indicators added to the original AA Torque application. Other standard AA Torque gauge settings remain available.
+
+<a name="guide-round-gauges"></a>
 
 ### Round gauges
 
@@ -155,16 +179,20 @@ A round gauge displays its configured Torque Pro PID, label, units, scale, live 
 
 **Important:** A round gauge can show **MAX, MIN, or BOTH** daily markers. The diagram illustrates both colored triangles; the white all-time marker is independent.
 
+<a name="guide-configure-a-round-gauge"></a>
+
 #### Configure a round gauge
 
 1. On the Android phone, open **V-Sport Gauges → Settings → Dashboards**.
 2. Open the desired dashboard and select the **left, center or right round gauge**.
-3. Select the **PID**. The selector includes Torque Pro PIDs and application-owned V-Sport metrics, including [trip and efficiency PIDs](#average-speed-and-rolling-efficiency) and [Speed Limit Delta](#posted-speed-limit-and-limit-delta). Configure **Enabled**, **Show label**, **Label**, **Unit**, **Minimum**, **Maximum**, **Whole numbers**, and **Ticks** as needed.
+3. Select the **PID**. The selector includes Torque Pro PIDs and application-owned V-Sport metrics, including [trip and efficiency PIDs](#guide-average-speed-and-rolling-efficiency) and [Speed Limit Delta](#guide-posted-speed-limit-and-limit-delta). Configure **Enabled**, **Show label**, **Label**, **Unit**, **Minimum**, **Maximum**, **Whole numbers**, and **Ticks** as needed.
 4. Set **High/low markers** (`maxMarksActive`) to **Off**, **Max**, **Min**, or **Both**. This controls the colored triangle. The marker color is theme-dependent for MAX; MIN is cyan.
 5. Set **High/low values** (`maxValuesActive`) independently if you want the separate numeric high/low readout. This is **not** the `PEAK:` all-time label.
 6. Enable **Show all-time peak marker** to display the **white triangle** when a saved peak exists.
 
 The **High/low markers** selector is also available for the horizontal gauge. Its daily MIN and MAX markers use the same saved PID records as round gauges.
+
+<a name="guide-saved-all-time-peak-and-the-peak-label"></a>
 
 #### Saved all-time peak and the `PEAK:` label
 
@@ -174,6 +202,8 @@ The **High/low markers** selector is also available for the horizontal gauge. It
 - When a saved peak is loaded, **`PEAK: <value>`** appears for approximately **15 seconds**.
 - When a **new all-time maximum** is reached while the all-time marker is enabled, the `PEAK:` label appears for 15 seconds; a subsequent higher accepted record restarts that period. It is not a continuously displayed live measurement.
 
+<a name="guide-daily-minimum-startup-protection"></a>
+
 #### Daily minimum startup protection
 
 ![B.05 — Record markers and minimum validation](images/record-markers-and-validation.svg)
@@ -182,9 +212,13 @@ A candidate daily minimum is not accepted immediately. The app qualifies fresh R
 
 Daily records are scoped to the **local calendar date** and the PID/conversion. They do not replace the saved all-time maximum.
 
+<a name="guide-daily-record-notification"></a>
+
 #### Daily record notification
 
 Daily MIN/MAX records continue updating with every accepted improvement. The round gauge's unit label blinks for **3 seconds** (half a second visible, half a second hidden) only when the record improves by at least **5% of that gauge's configured range** relative to the last notification baseline, and at least **60 seconds** have passed since that PID/direction last blinked. The first observed record establishes a baseline without blinking. Improvements during cooldown are recorded but do not queue a later notification; a subsequent qualifying record change is needed. MIN and MAX are gated independently, and dashboards sharing a PID/conversion share notification state during the app session. This notification does not alter the live numeric value, needle, daily triangles, or all-time `PEAK:` label.
+
+<a name="guide-selectable-gauge-scales-and-center-zero"></a>
 
 ### Selectable gauge scales and Center Zero (3.21–3.22)
 
@@ -196,6 +230,8 @@ Open the individual round or horizontal gauge in **Settings → Dashboards**. Un
 - **Center Zero unchecked:** the scale is proportional across the entire range. For −10 to +20, zero is one-third of the way from minimum to maximum. Regular tick spacing may not place a labeled tick exactly at zero.
 - Positive-only and negative-only ranges retain ordinary linear scaling.
 - Selectable round scales apply to the Cadillac V-Sport theme. Horizontal scales support the new controls independently of the round theme.
+
+<a name="guide-statistical-modifiers-trend-and-rolling-average"></a>
 
 ### Statistical modifiers — Trend and Rolling Average (3.15)
 
@@ -211,6 +247,8 @@ Each gauge can optionally apply a time-based modifier to its selected PID. **Tre
 
 While a statistical modifier's observation window is still filling, the displayed numeric value is **cyan**; it becomes white after the window is established (unless an alarm changes its color). A new observation window can be needed when monitoring starts or resumes. Trend measures deviation from the rolling average, not the original PID's absolute value; Rolling Average reports the mean of readings within its window. The modified display should not be interpreted as an instantaneous ECU measurement.
 
+<a name="guide-presentation-smoothing"></a>
+
 ### Presentation smoothing
 
 ![G.05 — Presentation-only smoothing](images/presentation-smoothing.svg)
@@ -218,6 +256,8 @@ While a statistical modifier's observation window is still filling, the displaye
 In the individual gauge or View configuration, enable **Modifier**, select **Smooth Transition** as the **Modifier Type**, and set the existing **Time Window (seconds)** to 1–3600 seconds. Disable **Enable Modifier** to turn it off. Modifiers are off by default for all PIDs. Recommended manual Smooth Transition settings are 2 seconds for Rolling MPG (60s), Trip 3 Efficiency Delta, Daily MPG, Trip 3 MPG, Daily Average Speed, Trip 3 Average Speed and Tank Average Speed. Increase the duration if more damping is desired. Previously saved modifier selections are retained when opening the same PID; choosing a different PID resets the modifier to off. Speed Limit Delta and physical Torque PIDs retain their normal rendering.
 
 Smooth Transition is an alternative to Trend and Rolling Average, not an additional modifier, and travels with the display in dashboard export/import. It applies after conversion. The actual calculated value remains unchanged for validation, alarms and records. Repeated identical readings do not restart the transition. The first valid value is displayed immediately, and unavailable data clears interpolation history. Round needles, horizontal bars and numeric displays read the same interpolation algorithm at the existing dashboard update cadence. No extra Torque requests are made.
+
+<a name="guide-horizontal-gauge-one-per-dashboard"></a>
 
 ### Horizontal gauge — one per dashboard
 
@@ -231,6 +271,8 @@ The horizontal gauge has its **own configuration on each dashboard**, rather tha
 4. Set **High/low markers** to **Off**, **Max**, **Min**, or **Both**. The daily MAX triangle uses the theme color and daily MIN uses cyan; the white all-time marker remains independent. The filled portion follows the **current reading**, not the records.
 5. The current numeric reading displays the configured unit **without an added space** (for example, `68%`).
 
+<a name="guide-bidirectional-horizontal-gauge-ranges"></a>
+
 #### Bidirectional horizontal gauge ranges (3.16)
 
 ![F.02 — Zero-origin horizontal fill](images/bidirectional-gauges.svg)
@@ -239,13 +281,19 @@ If the horizontal gauge's **Minimum** is negative and its **Maximum** is positiv
 
 The bar's appearance, tick marks and colored markers are theme/rendering dependent. The diagram is a functional explanation, not a screenshot.
 
+<a name="guide-features-and-on-road-operation"></a>
+
 ## 4. Features and on-road operation
+
+<a name="guide-dashboard-navigation-and-startup"></a>
 
 ### Dashboard navigation and startup
 
 ![A.01 — Dashboard 1 overview](images/dashboard-overview.svg)
 
 The illustration uses an example performance dashboard. Actual values, configured PIDs and title vary by dashboard; the Android Auto navigation bar is illustrative.
+
+<a name="guide-change-dashboards-and-views"></a>
 
 #### Change dashboards and views
 
@@ -259,6 +307,8 @@ The illustration uses an example performance dashboard. Actual values, configure
 
 The precise vehicle rotary mappings can vary by Android Auto receiver; the list above describes the events handled by the app code.
 
+<a name="guide-clock-travel-direction-and-startup"></a>
+
 #### Clock, travel direction, and startup
 
 - The **clock** comes from the phone, not a Torque Pro PID.
@@ -266,13 +316,19 @@ The precise vehicle rotary mappings can vary by Android Auto receiver; the list 
 - Engine data requires **Torque Pro**, a working OBD connection, and the requested PID. The gauges may wait for ECU data while the header remains visible.
 - The app considers the ECU **connected** after receiving a qualifying nonzero reading; a zero-only stream may still display as waiting. That status rule does not mean every legitimate zero value is invalid.
 
-For automatic dashboard startup, see [Automatic Android Auto Launch](#automatic-android-auto-launch-320). Manual dashboard selection remains available.
+For automatic dashboard startup, see [Automatic Android Auto Launch](#guide-automatic-android-auto-launch). Manual dashboard selection remains available.
+
+<a name="guide-posted-speed-limit-and-limit-delta"></a>
 
 ### Posted speed limit and Limit Delta
 
 ![G.02 — Road awareness header and speed comparison](images/road-awareness.svg)
 
 The posted-speed sign uses phone GPS independently of OBD speed. It matches enabled, ready official state databases and OSM road geometry obtained using Overpass. Both use the same qualified GPS fix and available bearing, with parallel lookup workers. Where state coverage overlaps, eligible state matches are evaluated independently; conflicting state limits can leave OSM as fallback. No speed is invented for an untagged road.
+
+<a name="guide-road-source-comparison"></a>
+
+#### Road-source comparison
 
 ![G.05 — Speed-limit source indicators and disagreement buffer](images/road-source-comparison.svg)
 
@@ -292,13 +348,21 @@ Interchanges, parallel roads, poor GPS accuracy, missing tags and coverage gaps 
 
 When a confirmed limit changes from one valid value to another, the sign pulses for **15 seconds** using the shared header animation (1.6-second period, 30–100% opacity). A subsequent confirmed change restarts the period. Initial acquisition, unchanged MPH and border-only changes do not initiate a pulse.
 
+<a name="guide-limit-delta"></a>
+
+#### Limit Delta gauge
+
 To add a Limit Delta gauge, select **V-Sport — Speed Limit Delta** in the PID selector. The application uses validated OBD vehicle speed (PID 010D) minus the confirmed posted limit; GPS speed is not substituted for OBD speed. For example, 48 MPH in a 45 MPH zone gives +3 MPH. Negative values indicate travel below the mapped limit. Choose a useful range such as −10 to +25 MPH; a zero-crossing scale can use Center Zero. If the necessary reading is unavailable, do not interpret the display as a zero difference.
 
 **Always obey actual road signs and conditions.** Map data can be missing, stale or incorrect, including temporary and conditional restrictions.
 
+<a name="guide-elevation-and-gps-quality"></a>
+
 #### Elevation and GPS quality
 
 The header displays elevation in feet above mean sea level (MSL), derived from GPS NMEA GGA data rather than raw ellipsoid altitude. A 15-second rolling average requires at least five distinct qualified fixes. Vertical accuracy must be within 10 meters, and position and NMEA data must be fresh and time-aligned. The field shows `--′` while unavailable; a 100-foot display threshold is not applied in this version. Direction, elevation and speed-limit matching share the phone's GPS feed. GPS quality is logged periodically and when horizontal accuracy becomes degraded or recovers.
+
+<a name="guide-road-data-settings"></a>
 
 #### Road Data settings
 
@@ -324,6 +388,8 @@ A reference check is diagnostic, not a statewide coverage guarantee or database 
 
 Enabled states, automatic updates and interval are included in dashboard export/import, not archives, metadata or Android permissions. Older exports without a state choice leave the existing choice unchanged.
 
+<a name="guide-offline-road-archive"></a>
+
 #### Offline road archive
 
 ![G.03 — Road cache storage and recovery](images/road-cache-storage.svg)
@@ -336,6 +402,8 @@ New downloads require internet; usable local coverage works offline. Reinstallin
 
 For FolderSync, optionally exclude `road-cache.gz`, `road-cache-DE.db`, `road-cache-PA.db` and `road-cache-MD.db` from routine transfers. Keep `Road-Database-Status.json` and logs synchronized for diagnostic verification. Exclusions do not delete local files; copy archives separately for analysis or backup.
 
+<a name="guide-quick-controls"></a>
+
 ### Quick Controls
 
 ![C.01 — Quick Controls](images/quick-controls-illustrated.svg)
@@ -344,27 +412,47 @@ Press the rotary controller to open Quick Controls, rotate clockwise to move dow
 
 ![C.01a — Quick Controls configuration submenus](images/quick-controls-submenus.svg)
 
+<a name="guide-polling-refresh-controls"></a>
+
+#### Polling and refresh controls
+
 **Polling & Refresh → PID Polling** opens the existing 50–500 ms polling slider (default 200 ms). It controls the request interval, not necessarily the measured per-PID update rate.
 
 **Polling & Refresh → Screen Refresh** opens the existing 50–500 ms gauge animation slider (default 300 ms). It changes needle transition timing, not ECU polling. SAVE retains a value and CANCEL restores the previous one.
 
 ![C.02a — Polling and refresh sliders](images/polling-refresh-controls.svg)
 
+<a name="guide-gauge-fonts-and-sizes"></a>
+
+#### Gauge fonts and sizes
+
 **Gauge Sizes → Gauge Fonts** provides Round Font (10sp/15sp/20sp), Round Tick Offset (-25dp to +25dp relative to the theme), Horizontal Font (16sp/20sp/24sp), and View 1–4 Font (Low/Medium/High). Medium is the default for the font controls. Changes are global, persist across restarts, and are included in AppState.json recovery.
 
 **Gauge Sizes** selects all round gauges or the center gauge. The three modes are all normal (100%), center enlarged (110%), and all enlarged (110%). When all three round gauges enlarge, the side gauges move outward and Views 1–4 are centered within the remaining space. The horizontal gauge is not scaled.
+
+<a name="guide-reset-records"></a>
+
+#### Reset records
 
 **Reset Records** opens **Reset TRIP 3**, **Reset MIN/MAX**, and **Back**. **Reset TRIP 3** opens a CONFIRM/CANCEL screen to clear Trip 3 totals. **Reset MIN/MAX** opens **Reset Daily MAX**, **Reset Daily MIN**, **Reset Both**, and **Back**; each daily selection has its own CONFIRM/CANCEL screen. Daily resets apply across dashboards sharing PID identities and do not affect saved all-time peaks.
 
 **Live Diagnostics** displays connection, runtime, data-stream and PID-health measurements, with road-source agreement. **Battery Stats** shows host-phone discharge and charge state; **Fuel Summary Preview** shows the current tank without resetting it; **APL** opens the recorder's status and playback controls.
 
-The bottom row contains two independent selections: **Close Menu** and **Ver x.y.z**. The version field shows an available release in green, or the current version in ice blue. Select it to check again or open QueenInstaller; a current release can be reinstalled after explicit selection. See [QueenInstaller](#queeninstaller--updating-the-application). Titles are centered ice blue with a thin separator; only the charcoal menu rows and highlighted choices are actions.
+<a name="guide-version-footer"></a>
+
+#### Version and update controls
+
+The bottom row contains two independent selections: **Close Menu** and **Ver x.y.z**. The version field shows an available release in green, or the current version in ice blue. Select it to check again or open QueenInstaller; a current release can be reinstalled after explicit selection. See [QueenInstaller](#guide-queeninstaller-updating-the-application). Titles are centered ice blue with a thin separator; only the charcoal menu rows and highlighted choices are actions.
 
 Ordinary Quick Controls pages close after five seconds without interaction. Live Diagnostics, Battery Stats, APL pages and QueenInstaller remain open until explicitly dismissed. A timeout cancels unconfirmed resets and unsaved slider adjustments.
+
+<a name="guide-exporting-and-importing-pid-polling-settings"></a>
 
 #### Exporting and importing PID polling settings
 
 Settings export includes the manually selected **PID Polling Interval** as well as gauge animation settings. Import restores the saved polling interval and applies it to active polling. Older exports without this setting use the 200 ms default. The polling slider reflects the restored value after import.
+
+<a name="guide-live-diagnostics-display"></a>
 
 ### Live Diagnostics display
 
@@ -389,9 +477,11 @@ A dash and empty track indicate unavailable statistics or a reference still bein
 
 The interval efficiency status uses green at the upper end (98–100%), ice blue from 95%, yellow from 90%, and red below 90%; sustained PID faults can override the aggregate status. Engine Run Time uses a dedicated diagnostic probe when the live panel is open on the vehicle display, rather than adding it to every dashboard polling cycle. The displayed efficiency is not a recommendation to set every PID to the fastest source interval. Adjust the configured polling target separately in **Quick Controls → Polling & Refresh → PID Polling**. Screen refresh controls animation only.
 
-**Roads Agree** excludes pending disagreements, state-only, OSM-only, unknown and non-comparable geometry. For example, 95% is a proportion of eligible comparable observations, not 95% of all roads or driving time. See [Posted speed limit and Limit Delta](#posted-speed-limit-and-limit-delta) for the disagreement buffer and [Persistent diagnostic logs](#persistent-diagnostic-logs) for the cumulative lookup summaries.
+**Roads Agree** excludes pending disagreements, state-only, OSM-only, unknown and non-comparable geometry. For example, 95% is a proportion of eligible comparable observations, not 95% of all roads or driving time. See [Posted speed limit and Limit Delta](#guide-posted-speed-limit-and-limit-delta) for the disagreement buffer and [Persistent diagnostic logs](#guide-persistent-diagnostic-logs) for the cumulative lookup summaries.
 
 The app version appears in the Quick Controls footer rather than on this diagnostic screen.
+
+<a name="guide-torque-session-trips-and-v-sport-daily-statistics"></a>
 
 ### Torque session trips and V-Sport daily statistics
 
@@ -401,6 +491,8 @@ The existing **Torque Pro Trip Distance, Trip Time, and Trip MPG** PIDs continue
 
 Daily Distance and Daily Drive Time accumulate accepted trip-distance and trip-time changes across sessions in Torque's original units: kilometers (km) and seconds (s). To display miles or minutes, use the same gauge conversion formulas as for Torque's original trip PIDs (distance: `a * 0.621371192`; time: `a / 60`). Daily Fuel Used accumulates accepted fuel increments, preferably from verified cumulative fuel PID `FF1271` (liters converted to US gallons). Daily MPG divides fuel-paired distance by accepted gallons, not an average of individual trip MPG readings. Distance without defensible fuel allocation does not inflate MPG. The daily counters reset at midnight according to the phone's local date. They are separate from the tank totals and do not reset when a refill is detected. Both daily and tank totals are saved in `Fuel-Tracker.json`.
 
+<a name="guide-trip-3-manually-resettable-trip-totals"></a>
+
 ### Trip 3 — manually resettable trip totals
 
 ![E.02 — Example Trip 3 dashboard](images/trip-3-dashboard.svg)
@@ -408,6 +500,8 @@ Daily Distance and Daily Drive Time accumulate accepted trip-distance and trip-t
 Trip 3 is separate from Torque Pro's session trip readings and V-Sport's midnight-reset daily totals. Select **Trip 3 Distance (km)**, **Trip 3 Drive Time (s)**, **Trip 3 MPG**, **Trip 3 Fuel Used (gal)**, or **Trip 3 Average Speed (mph)** in a gauge's PID selector. Trip 3 retains its accumulated totals across driving sessions and midnight boundaries. The fuel-used reading comes from the existing Trip 3 gallons total in `Fuel-Tracker.json`; Trip 3 MPG is calculated from accumulated paired distance and fuel used. To show miles or minutes, use the gauge conversions `a * 0.621371192` and `a / 60`, respectively.
 
 To reset Trip 3, open **Quick Controls → Reset Records → Reset TRIP 3** and choose **CONFIRM** to clear the totals or **CANCEL** to keep them. The previous three-second hold on a Trip 3 numeric display is no longer assigned. Reset clears Trip 3 distance, driving time, fuel used, and MPG and records a new start time. This reset is independent of the daily MIN/MAX reset in Quick Controls.
+
+<a name="guide-average-speed-and-rolling-efficiency"></a>
 
 ### Average speed and rolling efficiency
 
@@ -425,6 +519,8 @@ Select these application-owned metrics from the normal gauge PID selector. They 
 
 Average speeds are already in MPH; do not apply the kilometers-to-miles conversion. Before accumulated drive time is available they return zero. The rolling economy uses accepted cumulative fuel and distance, not an arithmetic average of instantaneous MPG. The window progressively fills up to 60 seconds. A fresh stationary observation allows an unchanged distance counter while valid cumulative fuel continues to arrive; existing OBD speed takes priority, with precise fresh GPS speed as a fallback. Confirmed stationary startup can show zero. Missing or invalid data shows unavailable; gaps longer than ten seconds and counter resets can restart the window. Efficiency Delta also requires a valid Trip 3 MPG. A positive delta indicates better recent economy than the accumulated trip; a negative delta indicates worse. Example: rolling 22 MPG minus Trip 3 19 MPG gives +3 MPG.
 
+<a name="guide-trip-and-fuel-tank-tracking"></a>
+
 ### Trip and fuel tank tracking
 
 ![E.03 — Refill detection](images/refill-detection.svg)
@@ -435,11 +531,17 @@ Valid trip information is accumulated across driving sessions. Background monito
 
 After a confirmed refill, the completed tank is retained in the history and a **LAST TANK** summary can appear with accumulated miles, driving time, and MPG. Select **OK** to dismiss it. For an interim view of the current tank, use **Quick Controls → Fuel Summary Preview**. Previewing does not complete or reset a tank.
 
+<a name="guide-fuel-summary-preview"></a>
+
+#### Fuel Summary Preview and remote starts
+
 ![E.03a — Current tank preview](images/fuel-summary-preview.svg)
 
 The preview includes Tank MPG, Distance, Fuel Consumed, Driving Time and remote-start summary fields. The **Disable Remote Start Popup** checkbox controls the completion notification (enabled by default); the preference is saved in AppState.json. When a remote-start estimate is recorded, it is included in the tank, daily and Trip 3 fuel totals. The notification reports the estimated duration and fuel added. These are calculated estimates rather than direct injector measurements; disabling the notification does not disable accounting or reset accumulated fuel.
 
 The refill detector requires a rise of at least 25 percentage points above the persisted baseline and at least five valid distinct updates. An observed engine OFF-to-running transition enables the early acceptance path; otherwise a 60-second stability window is required. A further rise greater than 0.5 percentage point restarts that window. Small top-ups may not reach the threshold.
+
+<a name="guide-background-performance-recording"></a>
 
 ### Background performance recording
 
@@ -455,6 +557,8 @@ PID availability recovery requests source refresh without explicitly stopping an
 
 This feature does not require opening Dashboard 1 before a drive, provided the background service has already been activated and its required file access is available. It does not change fuel and trip accumulation or phone battery monitoring.
 
+<a name="guide-host-android-phone-battery-monitoring"></a>
+
 ### Host Android phone battery monitoring
 
 ![E.05 — Phone Battery Stats](images/battery-stats-illustrated.svg)
@@ -465,23 +569,41 @@ Open **Quick Controls → Battery Stats** to see **Battery Level**, **Charging**
 
 Battery consumption is measured when the phone is not charging and its level has not increased. A measurement qualifies after at least four hours. The current implementation requires ECU disconnection during off-time sampling. A qualifying cycle can continue across service restarts; a version change resets the active baseline. The last qualified result remains available. Battery Level alone has a graphical bar: green above 40%, yellow from 21–40%, red at 20% or below. The discharge-rate value is green at or below 0.50%/hour, red above that target, and muted when unavailable. The label is ice blue. Remaining time is formatted as days, hours and minutes. The remaining-time figure is an estimate based on the observed discharge rate, not a guaranteed runtime.
 
+<a name="guide-automatic-performance-logging"></a>
+
 ### Automatic Performance Logging (3.19)
 
 ![D.01 — APL controls](images/apl-controls.svg)
 
 APL is enabled by default. After a real event is successfully saved, its green header icon fades continuously until APL is selected in Quick Controls. The unread indication survives ignition and app restarts; test files do not activate it. Active recording and higher-priority header indicators retain their normal appearance. Open **Quick Controls → APL** to toggle it or inspect status, qualified buffer percentage, valid PID count, recording frequency, acquisition mode and supplemental request rate. Qualified buffer is the percentage of the required 50 rows that contain usable readings from all ten PIDs; raw buffer fullness is not displayed. The graphical qualified buffer bar appears immediately below its percentage, above the other status metrics, with a visible gray track. It is yellow below 100%, green at 100%, and gray with a dash when unavailable, disabled or in standby. A valid cached reading within its own age limit qualifies. The first-ready test requires a complete qualified window and current usable data from all ten PIDs; ordinary event triggering retains the three-PID readiness rule.
 
+<a name="guide-apl-recording-stats"></a>
+
+#### Recording Stats
+
 ![D.01a — Recording Stats](images/apl-recording-stats.svg)
 
 **Recording Stats** shows current event duration, saved-recording count, last save date/time, last recording duration (including pre-trigger capture) and last recording sample count. Finalized non-test CSVs in Performance are authoritative; the APL-Recording-Stats.json cache is rebuilt on startup, refreshed when this menu opens and after a successful save. Counts survive engine shutdown, ECU disconnect and app restarts. If storage is temporarily unavailable, the last known count is marked cached; an unknown count is shown as a dash. Test and partial files are excluded. Both this screen and Live PID Diagnostics update while open.
+
+<a name="guide-apl-performance-playback"></a>
+
+#### Performance Playback
 
 **Performance Playback** (3.24.5) is available from Quick Controls → APL → Performance Playback while stationary. Select a finalized non-test recording. Playback begins at the first saved row and progresses using original relative timestamps. The final frame is identified as COMPLETE; choose Replay or Back to continue. The trigger is at zero; negative time is pre-trigger. The default view has five color-coded numeric readouts above three aligned graph bands (HP/torque, RPM/speed, stepped gear), with a shared signed time axis. The bottom includes Play/Pause/Replay, elapsed time/speed (select to cycle 0.5×/1×/2×), Back, restart, scrub track and skip to end. Playback defaults to scrub focus: rotate clockwise to advance or counterclockwise to rewind one recorded sample per detent (automatically pauses); press center to play/pause. Use the four directional knob presses to move the highlight between the transport controls, scrub track and title; rotate to cycle controls when a control other than the scrub track is focused. Return to the scrub track to resume rotary scrubbing. Directional navigation is confined to playback and requires Android Auto to deliver those key events to the app. Select the APL PLAYBACK title to toggle individual PIDs, restore the default layout or enable optional peak markers. Usable cached readings are plotted normally; invalid or expired readings create gaps. Optional peak triangles identify the maximum VALID values revealed so far. Playback stops if stationary evidence is lost. The normal rolling graph fills the available dashboard content area and uses a fixed 22-second scrolling viewport; playback is independent of live polling and records.
 
 ![D.01b — APL Performance Playback](images/apl-performance-playback.svg)
 
+<a name="guide-apl-live-pids"></a>
+
+#### Live PID Diagnostics
+
 ![D.02 — Live PID values](images/apl-live-pids.svg)
 
 **Live PID Diagnostics** shows the fixed ten-PID inventory: horsepower, torque, RPM, OBD vehicle speed, gear, accelerator pedal, throttle, engine load, timing advance and oil pressure. Values are raw Torque readings; consult the PID definition for units. Quality, source age and observed cadence help distinguish current values from cached, missing, expired or suspect data. The recorder's 5 Hz target does not imply that all ten ECU values update at 5 Hz.
+
+<a name="guide-apl-event-timeline"></a>
+
+#### Event recording and timeline
 
 ![D.03 — Event timeline](images/apl-timeline.svg)
 
@@ -493,6 +615,8 @@ APL runs independently of the visible dashboard and reuses existing PID samples 
 
 Completed events are written asynchronously to `Documents/V-Sport Gauges/Performance/APL-<timestamp>-<id>.csv`. Each row includes local time, relative milliseconds, session, end reason, and raw value, quality, source token, age and age limit for each PID. Use relative time zero to align the trigger across recordings. Missing or expired values must not be interpreted as fresh measurements.
 
+<a name="guide-persistent-diagnostic-logs"></a>
+
 ### Persistent diagnostic logs
 
 ![F.04 — Daily log continuity](images/diagnostic-logging.svg)
@@ -503,12 +627,16 @@ Events use the phone's **local time**. Daily filenames resemble `V-Sport-Gauges-
 
 Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK changes, selected settings changes, and battery observations. Writing occurs off the PID polling thread.
 
+<a name="guide-data-quality-and-calculated-power"></a>
+
 ### Data quality and calculated power
 
 - PID validation uses Torque metadata bounds when available (one native unit tolerance), timestamps and finite-value checks. A separate display-level filter also rejects certain shutdown sentinels and implausible readings associated with the configured maximum. These are distinct checks.
 - Negative readings are **allowed** for PIDs that legitimately produce them. The visual gauge may clamp a reading to the dial minimum without changing the underlying value.
 - This is a **plausibility filter**, not a guarantee that every ECU/adapter error is detected.
 - Custom Torque Pro PIDs and formulas can supply calculated **horsepower and torque**. These are **ECU-based estimates**, not dynamometer measurements. Verify the PID definition, units and formula for your vehicle.
+
+<a name="guide-troubleshooting"></a>
 
 ## 5. Troubleshooting
 
@@ -530,6 +658,8 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 | Polling slider changes response time | This is expected: polling actually reschedules diagnostic requests |
 | Needle slider changes animation but not PID speed | This is expected: animation and polling are independent |
 
+<a name="guide-auto-launch-troubleshooting"></a>
+
 ### Auto-Launch troubleshooting
 
 | Symptom | What to check |
@@ -542,6 +672,8 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 | Launch still fails | Select V-Sport manually. Inspect `AA_AUTO_LAUNCH` entries in the application diagnostic log or, when ADB is available, run `adb logcat -d -s VSportAutoLaunch`. A returned launch request is not by itself proof that the dashboard became visible. |
 
 When switching from DHU to the vehicle, close DHU and stop the Android Auto Head Unit Server on the phone; leave normal Android Auto configuration and V-Sport background monitoring intact.
+
+<a name="guide-connection-indicators"></a>
 
 ### Connection indicators
 
@@ -556,6 +688,8 @@ During startup, **Connecting to ECU** appears with a small cyan rotating spinner
 The amber **Broken Link** symbol appears beside the time and direction display if the app remains in **Connecting to Torque** for five seconds. It clears immediately when Torque connects; it stays hidden during normal **Connecting to ECU** startup. After ECU connection, three consecutive unsuccessful Torque PID requests for an active gauge cause the indicator to appear; a successful response for that gauge clears its failure streak. The symbol disappears when no active gauge has a persistent request failure.
 
 The indicator reports detectable Torque service/PID request failures. It does not prove that Torque's adapter or ECU is connected, and valid zero readings alone do not trigger the warning. The existing **Connecting to ECU** text remains a startup-only message.
+
+<a name="guide-scope"></a>
 
 ### Scope
 
