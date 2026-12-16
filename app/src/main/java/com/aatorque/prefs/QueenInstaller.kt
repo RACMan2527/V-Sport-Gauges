@@ -14,6 +14,10 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.aatorque.stats.BuildConfig
+import com.aatorque.stats.DiagnosticLog
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -50,6 +54,109 @@ object QueenInstaller {
     sealed class ReleaseState {
         data class Available(val versionName: String, val downloadUrl: String, val reinstall: Boolean) : ReleaseState()
         data class Failed(val reason: String) : ReleaseState()
+    }
+
+    // Only Quick Controls owns this transaction. No fragment or car activity is retained.
+    data class QuickStatus(val busy: Boolean, val downloading: Boolean, val message: String)
+    private val quickScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _quickStatus = MutableStateFlow<QuickStatus?>(null)
+    val quickStatus = _quickStatus.asStateFlow()
+    private var quickJob: Job? = null
+    private lateinit var phone: Context
+    private fun transactionStore() = phone.getSharedPreferences("queen_quick_transaction", Context.MODE_PRIVATE)
+
+    fun phoneContext(): Context = phone
+
+    fun initialize(context: Context) {
+        phone = context.applicationContext
+        val store = transactionStore()
+        val stage = store.getString("stage", null) ?: return
+        val target = store.getString("target", "") ?: ""
+        if (stage in setOf("selected", "enqueued", "validated", "launch_requested", "launched")) {
+            val installed = runCatching { installedPackageInfo(phone.packageManager, phone.packageName) }.getOrNull()
+            val verified = stage in setOf("launch_requested", "launched") &&
+                installed != null && installed.versionName == target &&
+                installed.lastUpdateTime > store.getLong("previous_update_time", Long.MAX_VALUE)
+            val outcome = if (verified) "verified" else "interrupted"
+            checkpoint(outcome, target, "previous_stage=$stage installed=${installed?.versionName}")
+            _quickStatus.value = QuickStatus(false, false,
+                if (verified) "Version $target installed" else "Update interrupted; check again")
+            if (!verified) {
+                runCatching { cancelQuickDownload(phone) }
+                disarmAutoApprove(phone)
+            }
+        }
+    }
+
+    // Commit the last checkpoint before a package replacement can terminate this process.
+    private fun checkpoint(stage: String, target: String, detail: String = "") {
+        val saved = transactionStore().edit().putString("stage", stage).putString("target", target).commit()
+        DiagnosticLog.event("QUEEN_AA_INSTALL", "state=$stage version=$target persisted=$saved $detail")
+    }
+
+    fun startQuickUpdate(release: ReleaseState.Available) {
+        if (quickJob?.isActive == true) return
+        val app = phone
+        val target = release.versionName
+        _quickStatus.value = QuickStatus(true, true, "Downloading $target…")
+        quickJob = quickScope.launch {
+            var launched = false
+            var ownsDownload = false
+            try {
+                val installed = installedPackageInfo(app.packageManager, app.packageName)
+                transactionStore().edit().putLong("previous_update_time", installed.lastUpdateTime).commit()
+                checkpoint("selected", target)
+                check(isHandsFreeServiceEnabled(app)) { "Enable hands-free updates on the S10 first" }
+                check(app.packageManager.canRequestPackageInstalls()) { "Allow V-Sport Gauges to install apps on the S10 first" }
+                val id = withContext(Dispatchers.IO) {
+                    enqueue(app, release.downloadUrl, quickControls = true).also { ownsDownload = true }
+                }
+                checkpoint("enqueued", target, "download_id=$id")
+                var finalState: DownloadState = DownloadState.Pending()
+                for (attempt in 0 until 1_200) {
+                    delay(500L)
+                    val state = withContext(Dispatchers.IO) { inspect(app, quickControls = true) }
+                    finalState = state
+                    if (state !is DownloadState.Pending) break
+                    _quickStatus.value = QuickStatus(true, true,
+                        "Downloading $target…" + (state.percent?.let { " $it%" } ?: ""))
+                }
+                val ready = when (val state = finalState) {
+                    is DownloadState.Ready -> state
+                    is DownloadState.Failed -> error(state.reason)
+                    else -> error("Download timed out or disappeared")
+                }
+                check(ready.versionName == target) { "Downloaded version does not match selected release" }
+                checkpoint("validated", target)
+                _quickStatus.value = QuickStatus(true, false, "Validated $target · opening installer")
+                checkpoint("launch_requested", target)
+                launched = launch(app, ready.apk, autoApprove = true)
+                check(launched) { "System installer unavailable" }
+                checkpoint("launched", target)
+                _quickStatus.value = QuickStatus(true, false, "Installer requested; awaiting Android")
+                // If Android refuses or the prompt is dismissed, don't report success.
+                // Successful replacement normally terminates this process; initialize verifies it.
+                delay(QueenAutoApprovePolicy.ARM_WINDOW_MS)
+                disarmAutoApprove(app)
+                checkpoint("not_confirmed", target)
+                _quickStatus.value = QuickStatus(false, false, "Installation not confirmed; check again")
+            } catch (e: CancellationException) {
+                checkpoint("cancelled", target)
+                _quickStatus.value = QuickStatus(false, false, "Download cancelled")
+                throw e
+            } catch (e: Exception) {
+                checkpoint("failed", target, "reason=${e.message}")
+                _quickStatus.value = QuickStatus(false, false, "Install failed: ${e.message ?: "Unknown error"}")
+            } finally {
+                if (!launched && ownsDownload) withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { cancelQuickDownload(app) }
+                }
+            }
+        }
+    }
+
+    fun cancelQuickUpdate() {
+        if (_quickStatus.value?.downloading == true) quickJob?.cancel()
     }
 
     data class AutoApproveArm(val untilMs: Long, val installerPackage: String)
@@ -111,7 +218,7 @@ object QueenInstaller {
             .putLong(KEY_DOWNLOAD_ID, id)
             .putBoolean(KEY_QUICK_DOWNLOAD, quickControls)
             .putBoolean(KEY_AWAITING_PERMISSION, false)
-            .apply()
+            .commit()
         return id
     }
 
@@ -162,7 +269,7 @@ object QueenInstaller {
         return failed(context, "Unable to read the downloaded update")
     }
 
-    fun launch(activity: Activity, apk: File, autoApprove: Boolean = false): Boolean {
+    fun launch(activity: Context, apk: File, autoApprove: Boolean = false): Boolean {
         if (autoApprove && !isHandsFreeServiceEnabled(activity)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
@@ -172,6 +279,7 @@ object QueenInstaller {
             activity.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                     data = Uri.parse("package:${activity.packageName}")
+                    if (activity !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             )
             return false
