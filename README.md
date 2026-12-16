@@ -6,7 +6,7 @@
 
 ## My V-Sport Gauges Setup
 
-**User Guide:** [Dashboard operation](docs/USER_GUIDE.md#dashboard-navigation-and-startup).
+**User Guide:** [Dashboard operation](docs/USER_GUIDE.md#guide-dashboard-navigation-and-startup).
 
 ![My V-Sport Gauges setup running on the Cadillac Escalade factory OLED display](V-Sport%20Gauges.webp)
 
@@ -26,14 +26,14 @@ The dashboard combines configurable Cadillac-inspired instrumentation with persi
 
 | Feature | Details in the User Guide |
 |---|---|
-| Cadillac-style instruments, scales and configurable dashboard fields | [Gauge configuration](docs/USER_GUIDE.md#3-gauge-configuration) |
-| Quick Controls and compact version footer | [Quick Controls](docs/USER_GUIDE.md#quick-controls) |
-| **QueenInstaller** — in-app updates, current-version reinstall and optional hands-free confirmation | [QueenInstaller](docs/USER_GUIDE.md#queeninstaller--updating-the-application) |
-| Live Diagnostics — data stream, polling and PID health | [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display) |
-| Automatic Performance Logging and stationary playback | [APL controls and playback](docs/USER_GUIDE.md#automatic-performance-logging-319) |
-| Cumulative trip and fuel statistics; background instrumentation | [Trip and fuel tracking](docs/USER_GUIDE.md#trip-and-fuel-tank-tracking) · [Background monitoring](docs/USER_GUIDE.md#background-performance-recording) |
-| Official road-speed databases for Delaware, Pennsylvania and Maryland, plus cached OSM fallback | [Speed limits and source comparison](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline road archive](docs/USER_GUIDE.md#offline-road-archive) |
-| Automatic Android Auto launch and vehicle-proportioned phone preview | [Auto-Launch](docs/USER_GUIDE.md#automatic-android-auto-launch-320) · [Android Auto Test Screen](docs/USER_GUIDE.md#android-auto-test-screen-318) |
+| Cadillac-style instruments, scales and configurable dashboard fields | [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration) |
+| Quick Controls and compact version footer | [Quick Controls](docs/USER_GUIDE.md#guide-quick-controls) |
+| **QueenInstaller** — in-app updates, current-version reinstall and optional hands-free confirmation | [QueenInstaller](docs/USER_GUIDE.md#guide-queeninstaller-updating-the-application) |
+| Live Diagnostics — data stream, polling and PID health | [Live Diagnostics](docs/USER_GUIDE.md#guide-live-diagnostics-display) |
+| Automatic Performance Logging and stationary playback | [APL controls and playback](docs/USER_GUIDE.md#guide-apl-performance-playback) |
+| Cumulative trip and fuel statistics; background instrumentation | [Trip and fuel tracking](docs/USER_GUIDE.md#guide-trip-and-fuel-tank-tracking) · [Background monitoring](docs/USER_GUIDE.md#guide-background-performance-recording) |
+| Official road-speed databases for Delaware, Pennsylvania and Maryland, plus cached OSM fallback | [Speed limits and source comparison](docs/USER_GUIDE.md#guide-road-source-comparison) · [Offline road archive](docs/USER_GUIDE.md#guide-offline-road-archive) |
+| Automatic Android Auto launch and vehicle-proportioned phone preview | [Auto-Launch](docs/USER_GUIDE.md#guide-automatic-android-auto-launch) · [Android Auto Test Screen](docs/USER_GUIDE.md#guide-android-auto-test-screen) |
 
 Official and OSM road data are compared where both sources are usable; the lower comparable limit is selected. Actual posted signs always take precedence.
 
@@ -45,7 +45,7 @@ Android Auto starts normally; V-Sport requests its dashboard without an intentio
 
 **Compatibility:** Auto-Launch is opt-in and supports Android Auto 18.0.664264-release. Manual dashboard selection remains available.
 
-[Enable Auto-Launch and troubleshoot startup in the User Guide](docs/USER_GUIDE.md#automatic-android-auto-launch-320).
+[Enable Auto-Launch](docs/USER_GUIDE.md#guide-automatic-android-auto-launch) · [Troubleshoot Auto-Launch](docs/USER_GUIDE.md#guide-auto-launch-troubleshooting).
 
 ## User Guide — Features & Controls
 
@@ -57,24 +57,24 @@ Android Auto starts normally; V-Sport requests its dashboard without an intentio
 
 | Getting started and controls | Monitoring and records |
 |---|---|
-| [Automatic Android Auto launch](docs/USER_GUIDE.md#automatic-android-auto-launch-320) | [Startup and dashboard operation](docs/USER_GUIDE.md#dashboard-navigation-and-startup) |
-| [First-time setup and file recovery](docs/USER_GUIDE.md#1-first-time-setup-and-documents-folder-access) | [Trip 3](docs/USER_GUIDE.md#trip-3--manually-resettable-trip-totals) |
-| [Dashboard 1 overview](docs/USER_GUIDE.md#dashboard-navigation-and-startup) | [Fuel tank tracking](docs/USER_GUIDE.md#trip-and-fuel-tank-tracking) |
-| [Appearance and gauge configuration](docs/USER_GUIDE.md#3-gauge-configuration) | [Background monitoring](docs/USER_GUIDE.md#background-performance-recording) |
-| [Quick Controls](docs/USER_GUIDE.md#quick-controls) | [Battery Stats](docs/USER_GUIDE.md#host-android-phone-battery-monitoring) |
-| [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display) | [Android Auto Test Screen](docs/USER_GUIDE.md#android-auto-test-screen-318) |
-| [Automatic Performance Logging](docs/USER_GUIDE.md#automatic-performance-logging-319) | [Diagnostic logs](docs/USER_GUIDE.md#persistent-diagnostic-logs) |
-| [Daily statistics](docs/USER_GUIDE.md#torque-session-trips-and-v-sport-daily-statistics) | [Troubleshooting](docs/USER_GUIDE.md#5-troubleshooting) |
-| [Selectable gauge scales](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322) | [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency) |
-| [Posted speed limit and elevation](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) | [Offline road archive](docs/USER_GUIDE.md#offline-road-archive) |
-| [Road Data setup and updates](docs/USER_GUIDE.md#road-data-settings) | [Source agreement and diagnostics](docs/USER_GUIDE.md#live-diagnostics-display) |
-| [QueenInstaller updates](docs/USER_GUIDE.md#queeninstaller--updating-the-application) | [APL playback](docs/USER_GUIDE.md#automatic-performance-logging-319) |
+| [Automatic Android Auto launch](docs/USER_GUIDE.md#guide-automatic-android-auto-launch) | [Startup and dashboard operation](docs/USER_GUIDE.md#guide-dashboard-navigation-and-startup) |
+| [First-time setup and file recovery](docs/USER_GUIDE.md#guide-first-time-setup-and-documents-folder-access) | [Trip 3](docs/USER_GUIDE.md#guide-trip-3-manually-resettable-trip-totals) |
+| [Dashboard 1 overview](docs/USER_GUIDE.md#guide-dashboard-navigation-and-startup) | [Fuel tank tracking](docs/USER_GUIDE.md#guide-trip-and-fuel-tank-tracking) |
+| [Appearance and gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration) | [Background monitoring](docs/USER_GUIDE.md#guide-background-performance-recording) |
+| [Quick Controls](docs/USER_GUIDE.md#guide-quick-controls) | [Battery Stats](docs/USER_GUIDE.md#guide-host-android-phone-battery-monitoring) |
+| [Live Diagnostics](docs/USER_GUIDE.md#guide-live-diagnostics-display) | [Android Auto Test Screen](docs/USER_GUIDE.md#guide-android-auto-test-screen) |
+| [Automatic Performance Logging](docs/USER_GUIDE.md#guide-automatic-performance-logging) | [Diagnostic logs](docs/USER_GUIDE.md#guide-persistent-diagnostic-logs) |
+| [Daily statistics](docs/USER_GUIDE.md#guide-torque-session-trips-and-v-sport-daily-statistics) | [Troubleshooting](docs/USER_GUIDE.md#guide-troubleshooting) |
+| [Selectable gauge scales](docs/USER_GUIDE.md#guide-selectable-gauge-scales-and-center-zero) | [Average speed and rolling efficiency](docs/USER_GUIDE.md#guide-average-speed-and-rolling-efficiency) |
+| [Posted speed limit and elevation](docs/USER_GUIDE.md#guide-posted-speed-limit-and-limit-delta) | [Offline road archive](docs/USER_GUIDE.md#guide-offline-road-archive) |
+| [Road Data setup and updates](docs/USER_GUIDE.md#guide-road-data-settings) | [Source agreement and diagnostics](docs/USER_GUIDE.md#guide-live-diagnostics-display) |
+| [QueenInstaller updates](docs/USER_GUIDE.md#guide-queeninstaller-updating-the-application) | [APL playback](docs/USER_GUIDE.md#guide-apl-performance-playback) |
 
 ---
 
 ## Origins — Acknowledging the Developers Who Made This Possible
 
-**User Guide:** [Guide scope and upstream features](docs/USER_GUIDE.md#scope).
+**User Guide:** [Guide scope and upstream features](docs/USER_GUIDE.md#guide-scope).
 
 **None of the V-Sport Gauges customizations would have been possible without the original work of Kevin Agronick and the developers whose innovations came before his.**
 
@@ -96,11 +96,11 @@ I am grateful to these developers for making their work available to others.
 
 # Before V-Sport Gauges — The CTS-V That Started It All
 
-**User Guide:** [Current instrumentation](docs/USER_GUIDE.md#3-gauge-configuration).
+**User Guide:** [Current instrumentation](docs/USER_GUIDE.md#guide-gauge-configuration).
 
 ### A long-standing passion for Cadillac performance instrumentation
 
-**User Guide:** [Cadillac theme](docs/USER_GUIDE.md#cadillac-theme-and-font).
+**User Guide:** [Cadillac theme](docs/USER_GUIDE.md#guide-cadillac-theme-and-font).
 
 My interest in custom automotive instrumentation began long before V-Sport Gauges and my 2023 Cadillac Escalade. As an enthusiast of Cadillac's V-Series performance vehicles, I wanted to see what the engine was actually doing, in real time, on a display that looked like it belonged in the car.
 
@@ -108,7 +108,7 @@ Dodge's SRT and Hellcat Performance Pages offered an appealing example: factory 
 
 ## My Cadillac CTS-V Coupe — The Original Custom Dashboard
 
-**User Guide:** [Configuring instruments](docs/USER_GUIDE.md#3-gauge-configuration).
+**User Guide:** [Configuring instruments](docs/USER_GUIDE.md#guide-gauge-configuration).
 
 ![Custom DashCommand performance gauges in my Cadillac CTS-V Coupe](CTS-V%20Coupe%20Gauges.jpg)
 
@@ -120,7 +120,7 @@ The phone ran Palmer Performance Engineering's **DashCommand**, connected to the
 
 ### Making the system operate automatically
 
-**User Guide:** [Automatic launch](docs/USER_GUIDE.md#automatic-android-auto-launch-320).
+**User Guide:** [Automatic launch](docs/USER_GUIDE.md#guide-automatic-android-auto-launch).
 
 A permanently installed iPhone had to behave like part of the car, not like a phone that required attention every time I drove.
 
@@ -130,7 +130,7 @@ This required integrating vehicle power behavior, hardware switching, mobile aut
 
 ### Designing my own DashCommand gauges
 
-**User Guide:** [Round gauges](docs/USER_GUIDE.md#round-gauges).
+**User Guide:** [Round gauges](docs/USER_GUIDE.md#guide-round-gauges).
 
 Getting the display working was only the beginning.
 
@@ -150,7 +150,7 @@ Those experiences established an approach that would reappear years later in V-S
 
 ### The Escalade — A new vehicle, the same ambition
 
-**User Guide:** [Dashboard navigation](docs/USER_GUIDE.md#dashboard-navigation-and-startup).
+**User Guide:** [Dashboard navigation](docs/USER_GUIDE.md#guide-dashboard-navigation-and-startup).
 
 Years later, my 2023 Cadillac Escalade Sport Platinum presented a new opportunity. Its factory OLED infotainment system offered a remarkable display platform, and Cadillac provided built-in readings such as coolant, oil, and transmission temperatures.
 
@@ -160,7 +160,7 @@ I knew what I wanted to see. The challenge was finding a practical way to displa
 
 ### From hardware modification to Android Auto
 
-**User Guide:** [Setup and file access](docs/USER_GUIDE.md#1-first-time-setup-and-documents-folder-access).
+**User Guide:** [Setup and file access](docs/USER_GUIDE.md#guide-first-time-setup-and-documents-folder-access).
 
 The technical approach had changed dramatically. In the CTS-V, I intercepted the factory video signal and used a jailbroken iPhone, hardware relays, and Wi-Fi diagnostics.
 
@@ -193,7 +193,7 @@ The technologies were different, but the ambition remained the same: **make my C
 ## Phase 1 — The First Manual Modifications
 ### October 2026 | Before Version 3.0.0
 
-**Illustrated User Guide:** [Round gauge anatomy and setup](docs/USER_GUIDE.md#round-gauges) · [Polling and refresh](docs/USER_GUIDE.md#polling-refresh-and-dashboard-exports).
+**Illustrated User Guide:** [Round gauge anatomy and setup](docs/USER_GUIDE.md#guide-round-gauges) · [Polling and refresh](docs/USER_GUIDE.md#guide-polling-refresh-and-dashboard-exports).
 
 The project began with a straightforward goal: make AA Torque's instrumentation look more appropriate on the large factory OLED display in my Cadillac Escalade.
 
@@ -201,7 +201,7 @@ I initially made source-code modifications myself, working through the changes w
 
 ### Refining the round gauges
 
-**User Guide:** [Round gauge configuration](docs/USER_GUIDE.md#round-gauges).
+**User Guide:** [Round gauge configuration](docs/USER_GUIDE.md#guide-round-gauges).
 
 The first recorded change, in October 2026, modified `TorqueGauge.kt` to reduce the gauge tick count from nine to five.
 
@@ -213,7 +213,7 @@ The objective was not simply to fit more information on the screen. I wanted a c
 
 ### Establishing the V-Sport identity
 
-**User Guide:** [Cadillac theme](docs/USER_GUIDE.md#cadillac-theme-and-font).
+**User Guide:** [Cadillac theme](docs/USER_GUIDE.md#guide-cadillac-theme-and-font).
 
 As the work continued, I was modifying application strings to reflect the V-Sport customization.
 
@@ -223,7 +223,7 @@ The project was beginning to develop an identity distinct from the original appl
 
 ### Introducing configurable refresh behavior
 
-**User Guide:** [Polling and refresh](docs/USER_GUIDE.md#polling-refresh-and-dashboard-exports).
+**User Guide:** [Polling and refresh](docs/USER_GUIDE.md#guide-polling-refresh-and-dashboard-exports).
 
 This period also marked an important step beyond appearance.
 
@@ -235,7 +235,7 @@ It became the starting point for a much larger investigation into gauge responsi
 
 ### What this phase established
 
-**User Guide:** [Gauge configuration](docs/USER_GUIDE.md#3-gauge-configuration).
+**User Guide:** [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration).
 
 These early manual changes defined the principles that would guide the project:
 
@@ -254,7 +254,7 @@ That was about to change.
 ## Phase 2 — Establishing V-Sport Gauges
 ### October 2026 | Versions 3.0–3.1
 
-**Illustrated User Guide:** [Dashboard overview](docs/USER_GUIDE.md#dashboard-navigation-and-startup) · [Horizontal gauge](docs/USER_GUIDE.md#horizontal-gauge--one-per-dashboard).
+**Illustrated User Guide:** [Dashboard overview](docs/USER_GUIDE.md#guide-dashboard-navigation-and-startup) · [Horizontal gauge](docs/USER_GUIDE.md#guide-horizontal-gauge-one-per-dashboard).
 
 As my manual changes expanded, the work became a structured GitHub development project. I continued defining requirements and testing in the Escalade, while ChatGPT increasingly assisted with code changes, troubleshooting, and builds.
 
@@ -264,7 +264,7 @@ Versioned builds and separate test identities helped isolate experiments. The `m
 
 ### Introducing the Horizontal Performance Gauge — October 2026
 
-**User Guide:** [Horizontal gauge](docs/USER_GUIDE.md#horizontal-gauge--one-per-dashboard).
+**User Guide:** [Horizontal gauge](docs/USER_GUIDE.md#guide-horizontal-gauge-one-per-dashboard).
 
 One of the first major additions that distinguished V-Sport Gauges from the original AA Torque application was the introduction of a **custom horizontal performance gauge**.
 
@@ -283,7 +283,7 @@ Initial development began in late October 2026, with the feature established in 
 ## Phase 3 — Persistent Peaks and Gauge Refinements
 ### November 2026 | Versions 3.2.0–3.2.3
 
-**Illustrated User Guide:** [All-time PEAK records](docs/USER_GUIDE.md#saved-all-time-peak-and-the-peak-label).
+**Illustrated User Guide:** [All-time PEAK records](docs/USER_GUIDE.md#guide-saved-all-time-peak-and-the-peak-label).
 
 **3.2.0:** I introduced persistent all-time peak tracking for round gauges. A white triangular marker identified the recorded maximum, with storage keyed to the selected PID so values survived dashboard switches and application restarts. Recording could remain active even when the marker was hidden. This work also included restoring existing records and allowing peak values to be edited or reset in settings.
 
@@ -300,7 +300,7 @@ The development of smooth needle movement also distinguished **PID polling** (ho
 ## Phase 4 — Calibration Experiments and Live Controls
 ### November 2026 | Versions 3.3.0–3.3.8
 
-**Illustrated User Guide:** [Polling versus screen refresh](docs/USER_GUIDE.md#polling-refresh-and-dashboard-exports).
+**Illustrated User Guide:** [Polling versus screen refresh](docs/USER_GUIDE.md#guide-polling-refresh-and-dashboard-exports).
 
 **3.3.0 — Automatic calibration:** An experimental first-connection process measured diagnostic polling behavior and saved a recommended interval, rather than assuming every phone, adapter, and vehicle could support the same rate.
 
@@ -319,7 +319,7 @@ These iterations reinforced the value of testing actual ECU communication and ke
 ## Phase 5 — Peak Visibility, Clock, Compass, and Header
 ### November 2026 | Versions 3.3.9–3.3.14
 
-**Illustrated User Guide:** [Clock and direction](docs/USER_GUIDE.md#clock-travel-direction-and-startup) · [Shared header indicators](docs/USER_GUIDE.md#connection-indicators).
+**Illustrated User Guide:** [All-time PEAK label](docs/USER_GUIDE.md#guide-saved-all-time-peak-and-the-peak-label) · [Clock and direction](docs/USER_GUIDE.md#guide-clock-travel-direction-and-startup) · [Shared header indicators](docs/USER_GUIDE.md#guide-connection-indicators).
 
 **3.3.9–3.3.10:** Peak-label behavior was refined so newly achieved all-time peaks could remain visible until the dashboard changed.
 
@@ -334,7 +334,7 @@ The clock, compass, and Cadillac-inspired branding made the display feel more li
 ## Phase 6 — Per-Dashboard Horizontal Gauges
 ### November 2026 | Versions 3.4.0–3.4.4
 
-**Illustrated User Guide:** [Horizontal gauge configuration](docs/USER_GUIDE.md#horizontal-gauge--one-per-dashboard).
+**Illustrated User Guide:** [Horizontal gauge configuration](docs/USER_GUIDE.md#guide-horizontal-gauge-one-per-dashboard).
 
 **3.4.0:** The horizontal gauge moved into **individual dashboard configuration**. Each dashboard could select its own horizontal PID and reuse relevant round-gauge display options. The renderer gained support for dashboard-specific label, numeric value, tick, and peak-display settings.
 
@@ -351,7 +351,7 @@ This sequence completed the transition from a globally configured bar to a gauge
 ## Phase 7 — Direction Persistence and Horizontal Peak Markers
 ### November 2026 | Versions 3.4.5–3.4.6
 
-**Illustrated User Guide:** [Horizontal MIN/MAX and PEAK markers](docs/USER_GUIDE.md#horizontal-gauge--one-per-dashboard).
+**Illustrated User Guide:** [Clock and travel direction](docs/USER_GUIDE.md#guide-clock-travel-direction-and-startup) · [Horizontal MIN/MAX and PEAK markers](docs/USER_GUIDE.md#guide-horizontal-gauge-one-per-dashboard).
 
 **3.4.5:** The last known GPS travel direction was persisted and restored, so the compass could continue showing the previous heading while a fresh direction was unavailable.
 
@@ -362,7 +362,7 @@ This sequence completed the transition from a globally configured bar to a gauge
 ## Phase 8 — Diagnostic Validation and Stable Startup Layout
 ### November 2026 | Refinements after 3.4.6, before 3.5.0
 
-**Illustrated User Guide:** [PID data quality](docs/USER_GUIDE.md#data-quality-and-calculated-power) · [Troubleshooting](docs/USER_GUIDE.md#5-troubleshooting).
+**Illustrated User Guide:** [PID data quality](docs/USER_GUIDE.md#guide-data-quality-and-calculated-power) · [Troubleshooting](docs/USER_GUIDE.md#guide-troubleshooting).
 
 Testing the Escalade revealed that shutdown and ECU communication changes could produce implausibly large PID values, corrupting gauge readings or recorded peaks.
 
@@ -377,7 +377,7 @@ These changes were aimed at making the instrumentation both more trustworthy and
 ## Phase 9 — Daily Peak Tracking
 ### November 2026 | Versions 3.5.0–3.5.2
 
-**Illustrated User Guide:** [Round gauge daily and all-time markers](docs/USER_GUIDE.md#round-gauges).
+**Illustrated User Guide:** [Round gauge daily and all-time markers](docs/USER_GUIDE.md#guide-round-gauges) · [Daily minimum startup protection](docs/USER_GUIDE.md#guide-daily-minimum-startup-protection) · [Horizontal gauge markers](docs/USER_GUIDE.md#guide-horizontal-gauge-one-per-dashboard).
 
 **3.5.0:** The next development series began, preserving the working foreground polling baseline.
 
@@ -392,7 +392,7 @@ This extended the original all-time peak idea into a more useful record of **tod
 ## Phase 10 — Making Daily Records Useful on the Road
 ### November 2026 | Versions 3.5.3–3.6.6
 
-**Illustrated User Guide:** [Daily MIN validation](docs/USER_GUIDE.md#daily-minimum-startup-protection) · [Daily record notifications](docs/USER_GUIDE.md#daily-record-notification) · [Cadillac theme](docs/USER_GUIDE.md#cadillac-theme-and-font) · [Views 1–4](docs/USER_GUIDE.md#change-dashboards-and-views).
+**Illustrated User Guide:** [Daily MIN validation](docs/USER_GUIDE.md#guide-daily-minimum-startup-protection) · [Daily record notifications](docs/USER_GUIDE.md#guide-daily-record-notification) · [Cadillac theme](docs/USER_GUIDE.md#guide-cadillac-theme-and-font) · [Views 1–4](docs/USER_GUIDE.md#guide-change-dashboards-and-views).
 
 Recording a high or low is only useful if it represents the engine actually running. As daily MIN tracking evolved, that became particularly important for oil pressure: the reading naturally falls toward zero when the engine stops, but an engine-off zero is not a meaningful running minimum.
 
@@ -400,17 +400,17 @@ The daily MIN feature therefore uses a simple two-part check: engine speed must 
 
 ### Refining the instrument panel
 
-**User Guide:** [Gauge configuration](docs/USER_GUIDE.md#3-gauge-configuration).
+**User Guide:** [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration).
 
 **3.5.4–3.5.6** brought a dedicated About screen and selectable **Cadillac V-Sport** theme and **Cadillac Escalade** font. The V-Series emblem in the header is associated with the Cadillac theme, giving the display a more distinct identity without changing the underlying gauge data.
 
-**3.5.7–3.5.8** introduced larger round-gauge layouts and refined the positioning of the four smaller data views between them. The dashboard can present all three gauges at normal size, enlarge only the center, or enlarge all three. The horizontal gauge retains its own proportions. The current sizing controls are described in the [User Guide](docs/USER_GUIDE.md#quick-controls).
+**3.5.7–3.5.8** introduced larger round-gauge layouts and refined the positioning of the four smaller data views between them. The dashboard can present all three gauges at normal size, enlarge only the center, or enlarge all three. The horizontal gauge retains its own proportions. The current sizing controls are described in the [User Guide](docs/USER_GUIDE.md#guide-gauge-fonts-and-sizes).
 
 **3.5.17** added the manually selected PID polling interval to settings export and import, so an established configuration can be carried between installations without resetting that adjustment.
 
 ### Notifications that matter
 
-**User Guide:** [Daily record notification](docs/USER_GUIDE.md#daily-record-notification).
+**User Guide:** [Daily record notification](docs/USER_GUIDE.md#guide-daily-record-notification).
 
 **3.6.4–3.6.6** added and refined a visual notification for new daily records. Rather than drawing attention to every incremental change as an engine warms up or load increases, the round gauge's unit label signals a new high or low only after a meaningful improvement: **5% of the configured gauge range**, subject to a **60-second interval** for that PID and direction. The record itself still updates as readings improve. The notification does not interrupt the live number, needle, or all-time `PEAK:` display.
 
@@ -421,7 +421,7 @@ This phase made the daily markers more than decorative pointers: they became a w
 ## Phase 11 — Quick Controls: Adjusting the Dashboard from the Driver's Seat
 ### November 2026 | Version 3.7.0
 
-**Illustrated User Guide:** [Quick Controls](docs/USER_GUIDE.md#quick-controls).
+**Illustrated User Guide:** [Quick Controls](docs/USER_GUIDE.md#guide-quick-controls).
 
 As the dashboard gained more options, repeatedly returning to the phone's settings became less appealing. **Quick Controls** brought the most useful adjustments onto the Android Auto display itself.
 
@@ -438,7 +438,7 @@ This was an important shift in how V-Sport Gauges operates. The screen was no lo
 ## Phase 12 — Live Diagnostics: Seeing How the Gauges Are Performing
 ### November 2026 | Version 3.7.6
 
-**Illustrated User Guide:** [Live Diagnostics display](docs/USER_GUIDE.md#live-diagnostics-display).
+**Illustrated User Guide:** [Live Diagnostics display](docs/USER_GUIDE.md#guide-live-diagnostics-display).
 
 A gauge can look convincing while the underlying data is delayed, intermittent, or unavailable. **Live Diagnostics** was introduced to make the data path more visible without requiring a separate debugging session.
 
@@ -446,7 +446,7 @@ At its introduction, the diagnostic panel accessible through Quick Controls pres
 
 The distinction between a *configured* polling interval and the *rate actually achieved* is particularly useful. It helps explain why a gauge may respond differently from what its settings suggest. The panel observes existing activity rather than issuing extra ECU requests.
 
-The 3.19.23 display uses larger polling and timing values, a yellow rolling expired-data bar and a red cumulative suspect-data bar (one decimal place), and removes the redundant connection row. Missing observations are shown as a dash rather than zero. [Current layout](docs/USER_GUIDE.md#live-diagnostics-display).
+The 3.19.23 display uses larger polling and timing values, a yellow rolling expired-data bar and a red cumulative suspect-data bar (one decimal place), and removes the redundant connection row. Missing observations are shown as a dash rather than zero. [Current layout](docs/USER_GUIDE.md#guide-live-diagnostics-display).
 
 Unlike the brief Quick Controls pages, **Live Diagnostics remains displayed until explicitly dismissed**, allowing the readings to be observed over time.
 
@@ -455,7 +455,7 @@ Unlike the brief Quick Controls pages, **Live Diagnostics remains displayed unti
 ## Phase 13 — Persistent Diagnostic Logging: Understanding What Happened During a Drive
 ### November 2026 | Version 3.8.0
 
-**Illustrated User Guide:** [Log naming and continuity](docs/USER_GUIDE.md#persistent-diagnostic-logs).
+**Illustrated User Guide:** [Log naming and continuity](docs/USER_GUIDE.md#guide-persistent-diagnostic-logs).
 
 Live Diagnostics answers an immediate question: *What is the app doing right now?* Persistent logging addresses the next one: *What happened a few minutes ago, when a reading changed unexpectedly?*
 
@@ -463,14 +463,14 @@ Live Diagnostics answers an immediate question: *What is the app doing right now
 
 The logs provide a record of events that can be difficult to catch on the screen: PID request failures, Torque and ECU connection changes, daily MIN qualification, daily MIN/MAX and all-time PEAK changes, dashboard changes, and selected adjustments. Repetitive high-frequency events are summarized so the useful sequence is easier to follow.
 
-Together, the live panel and persistent logs provide two complementary views: one for understanding the system *as it runs*, and another for investigating an event *after it occurs*. See the [User Guide](docs/USER_GUIDE.md#persistent-diagnostic-logs) for where to find the files and what they contain.
+Together, the live panel and persistent logs provide two complementary views: one for understanding the system *as it runs*, and another for investigating an event *after it occurs*. See the [User Guide](docs/USER_GUIDE.md#guide-persistent-diagnostic-logs) for where to find the files and what they contain.
 
 ---
 
 ## Phase 14 — Automatic Trip and Fuel Tank Tracking
 ### November 2026 | Versions 3.9–3.12
 
-**Illustrated User Guide:** [Refill detection and fuel summaries](docs/USER_GUIDE.md#trip-and-fuel-tank-tracking).
+**Illustrated User Guide:** [Refill detection and fuel summaries](docs/USER_GUIDE.md#guide-trip-and-fuel-tank-tracking).
 
 As V-Sport Gauges became more useful during individual drives, I wanted it to capture the larger picture: how far the Escalade traveled on a tank, how long the driving took, and what fuel economy it achieved.
 
@@ -478,20 +478,20 @@ As V-Sport Gauges became more useful during individual drives, I wanted it to ca
 
 ### Monitoring beyond the dashboard
 
-**User Guide:** [Background recording](docs/USER_GUIDE.md#background-performance-recording).
+**User Guide:** [Background recording](docs/USER_GUIDE.md#guide-background-performance-recording).
 
 The next step was keeping the host Android phone ready to collect trip information even when Android Auto was not displaying the gauges. Background monitoring maintains that continuity while the vehicle is parked, and available trip readings are accumulated when Torque and ECU data return.
 
 After a confirmed refill, a **Last Tank** summary displays accumulated miles, driving time, and average MPG. Completed tanks are retained in the fuel-up history. A **Fuel Summary Preview** in Quick Controls also provides an immediate view of the current tank without waiting for the next refill.
 
-This was the transition from watching a drive unfold to building a record across many drives. The [User Guide](docs/USER_GUIDE.md#trip-and-fuel-tank-tracking) explains how the tracking and summary screens work.
+This was the transition from watching a drive unfold to building a record across many drives. The [User Guide](docs/USER_GUIDE.md#guide-trip-and-fuel-tank-tracking) explains how the tracking and summary screens work.
 
 ---
 
 ## Phase 15 — Application Persistence and Recovery
 ### November 2026 | Versions 3.11–3.12
 
-**Illustrated User Guide:** [Documents folder authorization and recovery](docs/USER_GUIDE.md#1-first-time-setup-and-documents-folder-access).
+**Illustrated User Guide:** [Documents folder authorization and recovery](docs/USER_GUIDE.md#guide-first-time-setup-and-documents-folder-access).
 
 As the application collected information over longer periods, I wanted that information to survive not only individual drives but also the frequent updates made during development.
 
@@ -499,14 +499,14 @@ As the application collected information over longer periods, I wanted that info
 
 I also brought the application's user-accessible files together under **Documents/V-Sport Gauges** on the host Android phone. Tank tracking, fuel-up history, application state, dashboard exports, and diagnostic logs now have recognizable locations. Folder authorization allows existing files to be recovered after reinstalling, without selecting each file individually.
 
-These changes made the application easier to update without starting over. The [User Guide](docs/USER_GUIDE.md#1-first-time-setup-and-documents-folder-access) describes the folder layout and recovery process.
+These changes made the application easier to update without starting over. The [User Guide](docs/USER_GUIDE.md#guide-first-time-setup-and-documents-folder-access) describes the folder layout and recovery process.
 
 ---
 
 ## Phase 16 — Host Android Phone Battery Monitoring
 ### November 2026 | Versions 3.11–3.12
 
-**Illustrated User Guide:** [Phone Battery Stats](docs/USER_GUIDE.md#host-android-phone-battery-monitoring).
+**Illustrated User Guide:** [Phone Battery Stats](docs/USER_GUIDE.md#guide-host-android-phone-battery-monitoring).
 
 Background monitoring raised a practical question: how long could the Samsung S10 remain ready for the next drive while the Escalade was parked? The host phone might remain in the vehicle for days, making battery consumption an important part of the design.
 
@@ -516,14 +516,14 @@ V-Sport Gauges now displays the **host Android phone's** charge level and chargi
 
 In 3.20.8, the shared header shows a pulsing battery outline during the first ECU connection wait of each Android Auto session. It uses the retained qualified discharge rate: green at or below 0.50%/hour, red above target, gray without qualified data. It disappears for the rest of the projection once the initial wait ends or the driver leaves Gauges after seeing it; it does not return for ECU reconnects or dashboard navigation. No additional battery sampling or polling is needed. Version 3.20.9 also enables the same startup indicator in both phone preview layouts, with independent once-per-opening eligibility that does not affect the real Android Auto session. Version 3.20.10 strengthens the battery, APL and engine status artwork within the unchanged 24 dp header slot; Broken Link is unchanged. Version 3.20.11 separates successful PID transport from rejected sample values and provides one brief startup battery presentation even if the ECU is already connected. Version 3.20.12 restores uniform Torque-provided PID bounds without PID-specific overrides. Incorrect PID metadata (including FF1266 trip-time bounds) must be corrected in Torque Pro; rejected data is not itself a communication failure.
 
-Together, these features make it easier to balance persistent trip monitoring with the phone's available battery life. The [User Guide](docs/USER_GUIDE.md#host-android-phone-battery-monitoring) explains the displayed measurements.
+Together, these features make it easier to balance persistent trip monitoring with the phone's available battery life. The [User Guide](docs/USER_GUIDE.md#guide-host-android-phone-battery-monitoring) explains the displayed measurements.
 
 ---
 
 ## Phase 17 — Background Performance Recording
 ### November 2026 | Version 3.13.0
 
-**Illustrated User Guide:** [Background Dashboard 1 monitoring](docs/USER_GUIDE.md#background-performance-recording).
+**Illustrated User Guide:** [Background Dashboard 1 monitoring](docs/USER_GUIDE.md#guide-background-performance-recording).
 
 V-Sport Gauges extends its background monitoring beyond fuel and trip information to **performance records from Dashboard 1**. When Android Auto is showing Maps or the Gauges dashboard is otherwise not visible, the app can continue requesting the configured Dashboard 1 performance PIDs while Torque Pro and the ECU are connected.
 
@@ -531,55 +531,55 @@ The same daily **MIN/MAX** rules apply to those readings, including RPM qualific
 
 Foreground and background performance polling are coordinated so the visible dashboard takes precedence; performance polling pauses when ECU data is unavailable. The existing fuel, trip, and host-phone battery monitoring remain separate.
 
-The [User Guide](docs/USER_GUIDE.md#background-performance-recording) explains which dashboard is monitored and when recording runs.
+The [User Guide](docs/USER_GUIDE.md#guide-background-performance-recording) explains which dashboard is monitored and when recording runs.
 
 ---
 
 ## Phase 18 — Daily Trip Statistics with Virtual PIDs
 ### November 2026 | Version 3.14.0
 
-**Illustrated User Guide:** [Session and daily virtual PIDs](docs/USER_GUIDE.md#torque-session-trips-and-v-sport-daily-statistics).
+**Illustrated User Guide:** [Session and daily virtual PIDs](docs/USER_GUIDE.md#guide-torque-session-trips-and-v-sport-daily-statistics).
 
 To complement Torque Pro's session trip readings, V-Sport Gauges adds four selectable **daily virtual PIDs**: **Daily Distance**, **Daily Drive Time**, **Daily MPG**, and **Daily Fuel Used**. These can be assigned to gauges or data views on a separate dashboard, while the original Torque session trip PIDs remain available.
 
-The daily readings accumulate trip information across sessions and reset at the phone's local midnight, independently of fuel-tank totals and refill detection. They use existing Torque trip data rather than additional ECU requests. Daily Distance and Daily Drive Time use Torque-compatible units (kilometers and seconds); Daily MPG is expressed in MPG and Daily Fuel Used in gallons. The [User Guide](docs/USER_GUIDE.md#torque-session-trips-and-v-sport-daily-statistics) describes the selections and display conversions.
+The daily readings accumulate trip information across sessions and reset at the phone's local midnight, independently of fuel-tank totals and refill detection. They use existing Torque trip data rather than additional ECU requests. Daily Distance and Daily Drive Time use Torque-compatible units (kilometers and seconds); Daily MPG is expressed in MPG and Daily Fuel Used in gallons. The [User Guide](docs/USER_GUIDE.md#guide-torque-session-trips-and-v-sport-daily-statistics) describes the selections and display conversions.
 
 ---
 
 ## Phase 19 — Per-Gauge Trend and Average Modifiers
 ### November 2026 | Version 3.15
 
-**Illustrated User Guide:** [Trend and Rolling Average](docs/USER_GUIDE.md#statistical-modifiers--trend-and-rolling-average-315).
+**Illustrated User Guide:** [Trend and Rolling Average](docs/USER_GUIDE.md#guide-statistical-modifiers-trend-and-rolling-average).
 
 V-Sport Gauges adds configurable **Trend** and **Average** modifiers to individual gauges. A Trend displays the difference between the current reading and its rolling average over a selected time window; Average displays the rolling mean over its configured window. The modifier type and duration are set per gauge, after the gauge's unit-conversion settings, and are retained with the dashboard configuration.
 
-The modified numeric reading can be distinguished from the unmodified value while its statistical window fills. These options allow gauges to show how a measurement is changing over time or to smooth short-term fluctuations, without requiring additional ECU PIDs. The [User Guide](docs/USER_GUIDE.md#statistical-modifiers--trend-and-rolling-average-315) explains modifier setup, window selection, and warm-up behavior.
+The modified numeric reading can be distinguished from the unmodified value while its statistical window fills. These options allow gauges to show how a measurement is changing over time or to smooth short-term fluctuations, without requiring additional ECU PIDs. The [User Guide](docs/USER_GUIDE.md#guide-statistical-modifiers-trend-and-rolling-average) explains modifier setup, window selection, and warm-up behavior.
 
 ---
 
 ## Phase 20 — Bidirectional Horizontal Gauges
 ### November 2026 | Version 3.16
 
-**Illustrated User Guide:** [Bidirectional horizontal ranges](docs/USER_GUIDE.md#bidirectional-horizontal-gauge-ranges-316).
+**Illustrated User Guide:** [Bidirectional horizontal ranges](docs/USER_GUIDE.md#guide-bidirectional-horizontal-gauge-ranges).
 
 The horizontal gauge supports **zero-origin bidirectional ranges**. When a PID's configured range extends below zero, the bar fills outward from zero toward the current positive or negative reading rather than filling from the negative minimum. A visible zero tick provides a reference between the two directions.
 
-This makes the horizontal gauge useful for measurements that can cross zero, while preserving the existing horizontal layout and per-gauge settings. The [User Guide](docs/USER_GUIDE.md#bidirectional-horizontal-gauge-ranges-316) explains range configuration, zero-origin filling, and the zero tick.
+This makes the horizontal gauge useful for measurements that can cross zero, while preserving the existing horizontal layout and per-gauge settings. The [User Guide](docs/USER_GUIDE.md#guide-bidirectional-horizontal-gauge-ranges) explains range configuration, zero-origin filling, and the zero tick.
 
 ---
 
 ## Phase 21 — Trip 3 Persistent Trip Statistics
 ### November 2026 | Version 3.17
 
-**Illustrated User Guide:** [Trip 3](docs/USER_GUIDE.md#trip-3--manually-resettable-trip-totals) · [Gauge typography](docs/USER_GUIDE.md#quick-controls).
+**Illustrated User Guide:** [Trip 3](docs/USER_GUIDE.md#guide-trip-3-manually-resettable-trip-totals) · [Gauge typography](docs/USER_GUIDE.md#guide-gauge-fonts-and-sizes).
 
 **Trip 3** provides a manually resettable set of four selectable virtual PIDs: **Trip 3 Distance**, **Trip 3 Drive Time**, **Trip 3 MPG**, and **Trip 3 Fuel Used**. Unlike the daily statistics, Trip 3 accumulates across sessions and midnight until explicitly reset. Distance and time use kilometers and seconds, while fuel used is expressed in gallons and fuel economy in MPG.
 
-Trip 3 uses the existing fuel tracker's accepted trip samples and persistent `Fuel-Tracker.json` totals, without adding ECU PID requests. The [User Guide](docs/USER_GUIDE.md#trip-3--manually-resettable-trip-totals) describes the available PIDs, conversions, and reset confirmation.
+Trip 3 uses the existing fuel tracker's accepted trip samples and persistent `Fuel-Tracker.json` totals, without adding ECU PID requests. The [User Guide](docs/USER_GUIDE.md#guide-trip-3-manually-resettable-trip-totals) describes the available PIDs, conversions, and reset confirmation.
 
 ### Additional instrumentation refinements
 
-**User Guide:** [Quick Controls](docs/USER_GUIDE.md#quick-controls).
+**User Guide:** [Gauge fonts and sizes](docs/USER_GUIDE.md#guide-gauge-fonts-and-sizes) · [Cadillac theme](docs/USER_GUIDE.md#guide-cadillac-theme-and-font).
 
 Version 3.17 also introduces adjustable gauge typography through Quick Controls, including round and horizontal font sizes and round tick-label positioning. The Cadillac V-Sport theme evolved toward white round-gauge marks, labels and units, with ice-blue horizontal marks and framing, white horizontal labels, and ice-blue View 1–4 labels.
 
@@ -588,18 +588,18 @@ Version 3.17 also introduces adjustable gauge typography through Quick Controls,
 ## Phase 22 — Android Auto Test Screen
 ### November 2026 | Version 3.18
 
-**Illustrated User Guide:** [Android Auto Test Screen](docs/USER_GUIDE.md#android-auto-test-screen-318).
+**Illustrated User Guide:** [Android Auto Test Screen](docs/USER_GUIDE.md#guide-android-auto-test-screen).
 
 The phone's **Android Auto Test Screen** reproduces the proportions of the dashboard displayed in the vehicle, using the allocated Android Auto screen dimensions, display density, and font scale captured during a connection. The entire dashboard scales uniformly to fit the phone while retaining its aspect ratio, making it easier to evaluate gauge placement, typography, and spacing away from the vehicle.
 
-The original phone preview remains available through **Reset Test Screen**. The [User Guide](docs/USER_GUIDE.md#android-auto-test-screen-318) explains how to capture the vehicle's display characteristics, use the scaled preview, and return to the original phone preview.
+The original phone preview remains available through **Reset Test Screen**. The [User Guide](docs/USER_GUIDE.md#guide-android-auto-test-screen) explains how to capture the vehicle's display characteristics, use the scaled preview, and return to the original phone preview.
 
 ---
 
 ## Phase 23 — Automatic Performance Logging and Monitoring Refinements
 ### November 2026 | Version 3.19
 
-**Illustrated User Guide:** [Automatic Performance Logging](docs/USER_GUIDE.md#automatic-performance-logging-319) · [Status indicators](docs/USER_GUIDE.md#connection-indicators) · [Current diagnostic logging](docs/USER_GUIDE.md#persistent-diagnostic-logs) · [Shared fuel accounting](docs/USER_GUIDE.md#torque-session-trips-and-v-sport-daily-statistics).
+**Illustrated User Guide:** [Automatic Performance Logging](docs/USER_GUIDE.md#guide-automatic-performance-logging) · [Status indicators](docs/USER_GUIDE.md#guide-connection-indicators) · [Current diagnostic logging](docs/USER_GUIDE.md#guide-persistent-diagnostic-logs) · [Shared fuel accounting](docs/USER_GUIDE.md#guide-torque-session-trips-and-v-sport-daily-statistics).
 
 While daily MIN/MAX and all-time PEAK records capture important individual readings, they do not tell the whole story of an acceleration event. I wanted to preserve the sequence leading into an event, the event itself, and the return to ordinary driving, without manually starting a recording.
 
@@ -609,7 +609,7 @@ When the engine speed, accelerator pedal position and engine load satisfy the co
 
 One of the important design considerations was protecting normal gauge responsiveness. Supplemental acquisition adapts to the observed source update cadence and can reduce or suspend its requests when gauge polling performance deteriorates. APL also responds to ECU connection, engine state and folder authorization. The shared header indicator communicates readiness or recording status without adding several competing icons to the instrument panel.
 
-In 3.19.22–3.19.23, the APL Status menu separates Recording Stats from readiness and shows qualified buffer percentage as a live bar. A row qualifies only when all ten readings are usable; raw fullness is not a readiness metric. The ordinary event trigger remains independent of full telemetry qualification. [APL controls and recording stats](docs/USER_GUIDE.md#automatic-performance-logging-319).
+In 3.19.22–3.19.23, the APL Status menu separates Recording Stats from readiness and shows qualified buffer percentage as a live bar. A row qualifies only when all ten readings are usable; raw fullness is not a readiness metric. The ordinary event trigger remains independent of full telemetry qualification. [APL controls and recording stats](docs/USER_GUIDE.md#guide-apl-recording-stats).
 
 The 3.19 development series also refined cumulative-fuel accounting, diagnostic freshness reporting, battery monitoring and daily log continuity. These improvements continue the same approach established in earlier phases: preserve meaningful data, understand the behavior of the underlying diagnostic system, and keep the display usable.
 
@@ -618,7 +618,7 @@ The 3.19 development series also refined cumulative-fuel accounting, diagnostic 
 ## Phase 24 — Automatic Android Auto Launch
 ### December 2026 | Version 3.20
 
-**Illustrated User Guide:** [Automatic Android Auto launch](docs/USER_GUIDE.md#automatic-android-auto-launch-320).
+**Illustrated User Guide:** [Automatic Android Auto launch](docs/USER_GUIDE.md#guide-automatic-android-auto-launch).
 
 The goal of the original CTS-V installation was to have instrumentation ready without repeating a series of manual startup steps. Android Auto introduced a different challenge: starting a phone application or a background service is not the same as bringing its projected dashboard to the vehicle display.
 
@@ -635,7 +635,7 @@ Version 3.20.0 marks the introduction of Automatic Android Auto Launch as a majo
 ## Phase 25 — Configurable Gauge Scales
 ### December 2026 | Version 3.21
 
-**Illustrated User Guide:** [Selectable scales and Center Zero](docs/USER_GUIDE.md#selectable-gauge-scales-and-center-zero-321322).
+**Illustrated User Guide:** [Selectable scales and Center Zero](docs/USER_GUIDE.md#guide-selectable-gauge-scales-and-center-zero).
 
 I wanted each instrument's numeric labels and tick marks to suit the quantity being monitored. Selectable scales replace fixed Cadillac round-gauge ticks and provide configurable horizontal scales. The choices belong to each gauge, not a global setting. Negative-to-positive scales accommodate zero at the center; the subsequent 3.22 series adds the choice of a proportional scale.
 
@@ -644,13 +644,13 @@ I wanted each instrument's numeric labels and tick marks to suit the quantity be
 ## Phase 26 — Road Awareness and Trip Instrumentation
 ### December 2026 | Versions 3.22.0–3.22.18
 
-**Illustrated User Guide:** [Road awareness](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline archive](docs/USER_GUIDE.md#offline-road-archive) · [Average speed and rolling efficiency](docs/USER_GUIDE.md#average-speed-and-rolling-efficiency).
+**Illustrated User Guide:** [Road awareness](docs/USER_GUIDE.md#guide-posted-speed-limit-and-limit-delta) · [Offline archive](docs/USER_GUIDE.md#guide-offline-road-archive) · [Average speed and rolling efficiency](docs/USER_GUIDE.md#guide-average-speed-and-rolling-efficiency).
 
 The dashboard now uses phone GPS and OpenStreetMap road geometry to provide a posted speed-limit sign, while the Speed Limit Delta virtual PID compares the mapped limit with validated OBD vehicle speed. A confirmed change in the posted limit pulses the sign for fifteen seconds. Shared GPS acquisition also supplies direction and a rolling mean-sea-level elevation reading. A steady yellow exclamation mark distinguishes unavailable road-data coverage after a failed download from the ordinary white unknown-limit sign. In 3.22, usable cached limits retained the white sign. The 3.23 series adds source-specific inset colors. Actual roadside signs remain authoritative.
 
 Geographic coverage is cached to support driving without internet access. The archive uses compressed binary storage, capacity-based retention, and the authorized Documents folder for recovery across installations. Coverage becomes due for refresh after 24 hours, but continues to support offline matching until successfully replaced or evicted by capacity. See the User Guide for the archive filename and synchronization options.
 
-The existing per-display Modifier Type and Time Window settings offer Smooth Transition, providing adjustable linear smoothing for fuel and trip virtual PIDs, with a suggested two-second transition for Rolling MPG, Trip 3 Efficiency Delta, Daily and Trip 3 MPG, and Daily, Trip 3 and Tank Average Speed. Modifiers are disabled by default and enabled only through the individual display configuration. It does not alter recorded values or request additional Torque data. [Presentation smoothing](docs/USER_GUIDE.md#presentation-smoothing).
+The existing per-display Modifier Type and Time Window settings offer Smooth Transition, providing adjustable linear smoothing for fuel and trip virtual PIDs, with a suggested two-second transition for Rolling MPG, Trip 3 Efficiency Delta, Daily and Trip 3 MPG, and Daily, Trip 3 and Tank Average Speed. Modifiers are disabled by default and enabled only through the individual display configuration. It does not alter recorded values or request additional Torque data. [Presentation smoothing](docs/USER_GUIDE.md#guide-presentation-smoothing).
 
 Trip instrumentation extends the existing cumulative accounting with Daily, Trip 3 and Tank average speed, a sixty-second rolling MPG calculation and Trip 3 Efficiency Delta. The latter compares recent economy with the accumulated trip, making changes in driving efficiency easier to see. Rolling MPG progressively fills its sixty-second window and continues during validated stationary operation using the existing cumulative fuel and distance readings.
 
@@ -661,7 +661,7 @@ Live Diagnostics now reports cached, expired and suspect data over rolling windo
 ## Phase 27 — Official Road Databases and Source Comparison
 ### December 2026 | Versions 3.22.19–3.23.26
 
-**Illustrated User Guide:** [Road Data settings](docs/USER_GUIDE.md#road-data-settings) · [Source comparison](docs/USER_GUIDE.md#posted-speed-limit-and-limit-delta) · [Offline storage](docs/USER_GUIDE.md#offline-road-archive).
+**Illustrated User Guide:** [Road Data settings](docs/USER_GUIDE.md#guide-road-data-settings) · [Source comparison](docs/USER_GUIDE.md#guide-road-source-comparison) · [Offline storage](docs/USER_GUIDE.md#guide-offline-road-archive).
 
 - 3.22.19–3.23.4: shared download status, SQLite staging, indexed geographic lookup, persistent Road Data folder and Delaware acquisition.
 - 3.23.5–3.23.17: Delaware live matching, Pennsylvania acquisition, bounded retries, missing-geometry rechecks and reference-coordinate checks.
@@ -678,7 +678,7 @@ State downloads share one worker. Local matching and OSM matching run in paralle
 ## Phase 28 — Performance Recording Playback
 ### December 2026 | Version 3.24
 
-**Illustrated User Guide:** [Automatic Performance Logging, recording statistics and playback](docs/USER_GUIDE.md#automatic-performance-logging-319) · [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display).
+**Illustrated User Guide:** [Performance Playback](docs/USER_GUIDE.md#guide-apl-performance-playback) · [Recording Stats](docs/USER_GUIDE.md#guide-apl-recording-stats) · [Live Diagnostics](docs/USER_GUIDE.md#guide-live-diagnostics-display).
 
 Saved APL recordings became viewable directly on the dashboard while stationary. Recording Stats provides an inventory of saved events; a green header pulse identifies a new recording until APL is selected. Playback presents power, torque, RPM, speed and gear along a shared timeline, with selectable channels, pause, replay and a rotary-controlled scrub track. Directional presses navigate the playback controls, and the scrub track advances by recorded samples. This brings the recorded sequence into the same instrumentation environment as the live gauges.
 
@@ -687,7 +687,7 @@ Saved APL recordings became viewable directly on the dashboard while stationary.
 ## Phase 29 — Background Instrumentation and Trip Accounting
 ### December 2026 | Version 3.25
 
-**Illustrated User Guide:** [Background performance recording](docs/USER_GUIDE.md#background-performance-recording) · [Trip and fuel tank tracking](docs/USER_GUIDE.md#trip-and-fuel-tank-tracking) · [Phone battery monitoring](docs/USER_GUIDE.md#host-android-phone-battery-monitoring).
+**Illustrated User Guide:** [Background performance recording](docs/USER_GUIDE.md#guide-background-performance-recording) · [Fuel Summary Preview and remote starts](docs/USER_GUIDE.md#guide-fuel-summary-preview) · [Phone battery monitoring](docs/USER_GUIDE.md#guide-host-android-phone-battery-monitoring).
 
 The goal of a dedicated Android phone is to preserve meaningful instrumentation even when another Android Auto application is visible. Dashboard 1 remains the background instrumentation source, and trip and fuel totals continue to share a persistent tracker. The current-tank preview brings those totals together without completing or resetting a tank. The preview includes a remote-start summary and notification preference.
 
@@ -696,7 +696,7 @@ The goal of a dedicated Android phone is to preserve meaningful instrumentation 
 ## Phase 30 — Live Diagnostics and Acquisition Health
 ### December 2026 | Version 3.26
 
-**Illustrated User Guide:** [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display) · [Data quality and calculated power](docs/USER_GUIDE.md#data-quality-and-calculated-power) · [Persistent diagnostic logs](docs/USER_GUIDE.md#persistent-diagnostic-logs).
+**Illustrated User Guide:** [Live Diagnostics](docs/USER_GUIDE.md#guide-live-diagnostics-display) · [Data quality and calculated power](docs/USER_GUIDE.md#guide-data-quality-and-calculated-power) · [Persistent diagnostic logs](docs/USER_GUIDE.md#guide-persistent-diagnostic-logs).
 
 Live Diagnostics evolved from polling totals and individual timing measures to a view of the data stream, normalized PID health, learned timing and road-source agreement. The display distinguishes V-Sport's acquisition rate from Torque's reported peak read rate. Engine Run Time provides an additional diagnostic reading when supplied by Torque; the centered panel keeps the surrounding dashboard visible.
 
@@ -705,7 +705,7 @@ Live Diagnostics evolved from polling totals and individual timing measures to a
 ## Phase 31 — QueenInstaller: Bringing the Update Process Inside V-Sport Gauges
 ### December 2026 | Version 3.27
 
-**Illustrated User Guide:** [QueenInstaller updates](docs/USER_GUIDE.md#queeninstaller--updating-the-application) · [Quick Controls](docs/USER_GUIDE.md#quick-controls).
+**Illustrated User Guide:** [QueenInstaller updates](docs/USER_GUIDE.md#guide-queeninstaller-updating-the-application) · [Quick Controls version selector](docs/USER_GUIDE.md#guide-version-footer).
 
 ### From an installation problem to an integrated feature
 
@@ -736,7 +736,7 @@ QueenInstaller represents a significant progression in the project: V-Sport Gaug
 
 # My Development and Testing Environment
 
-**User Guide:** [Setup and troubleshooting](docs/USER_GUIDE.md#5-troubleshooting).
+**User Guide:** [Setup and troubleshooting](docs/USER_GUIDE.md#guide-troubleshooting).
 
 | Component | Configuration |
 |---|---|
@@ -765,15 +765,15 @@ V-Sport Gauges builds upon AA Torque and requires Torque Pro and a compatible OB
 5. Configure the desired dashboards, gauges, PIDs, and display settings.
 6. Verify the displayed data against known vehicle readings before relying on calculated parameters.
 
-For current setup steps, including folder authorization and file recovery, see [First-time setup and Documents folder access](docs/USER_GUIDE.md#1-first-time-setup-and-documents-folder-access). For configuring instruments, see [Gauge configuration](docs/USER_GUIDE.md#3-gauge-configuration).
+For current setup steps, including folder authorization and file recovery, see [First-time setup and Documents folder access](docs/USER_GUIDE.md#guide-first-time-setup-and-documents-folder-access). For configuring instruments, see [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration).
 
-For updates to an existing installation, see [QueenInstaller](docs/USER_GUIDE.md#queeninstaller--updating-the-application). Android Auto installation requirements vary by Android version and device. The [original AA Torque documentation](https://github.com/agronick/aa-torque) provides additional background on installation and configuration.
+For updates to an existing installation, see [QueenInstaller](docs/USER_GUIDE.md#guide-queeninstaller-updating-the-application). Android Auto installation requirements vary by Android version and device. The [original AA Torque documentation](https://github.com/agronick/aa-torque) provides additional background on installation and configuration.
 
 ---
 
 # Development Philosophy
 
-**User Guide:** [Data quality and calculated power](docs/USER_GUIDE.md#data-quality-and-calculated-power).
+**User Guide:** [Data quality and calculated power](docs/USER_GUIDE.md#guide-data-quality-and-calculated-power).
 
 This project began because I wanted something more personalized than the original AA Torque display.
 
@@ -793,7 +793,7 @@ The development continues through a collaboration in which I define and evaluate
 
 # Credits, Licensing & Disclaimer
 
-**User Guide:** [Guide scope](docs/USER_GUIDE.md#scope).
+**User Guide:** [Guide scope](docs/USER_GUIDE.md#guide-scope).
 
 **Original software foundation:** [Kevin Agronick — AA Torque](https://github.com/agronick/aa-torque)
 
