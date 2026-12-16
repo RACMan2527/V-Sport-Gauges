@@ -20,4 +20,14 @@ internal object QueenAutoApprovePolicy {
             visibleText.any { it.trim().equals("update", ignoreCase = true) } &&
             visibleText.any { it.trim().equals("cancel", ignoreCase = true) }
     }
+
+    fun permitsCompletion(
+        nowMs: Long, armedUntilMs: Long, expectedInstaller: String?, eventPackage: String?,
+        visibleText: Collection<String>
+    ): Boolean {
+        if (nowMs > armedUntilMs || expectedInstaller.isNullOrBlank() || eventPackage != expectedInstaller) return false
+        val labels = visibleText.map { it.trim().trimEnd('.').lowercase() }
+        return "v-sport gauges" in labels && "app installed" in labels &&
+            "done" in labels && "open" in labels && "update" !in labels && "cancel" !in labels
+    }
 }
