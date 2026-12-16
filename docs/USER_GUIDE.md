@@ -93,6 +93,8 @@ On the Android phone, open **V-Sport Gauges → Settings → Appearance**.
 - **Font → Cadillac Escalade** selects the Cadillac-named font option, based on Volkswagen Thesis.
 - The header's **V-Series logo** appears with the Cadillac V-Sport theme. Choosing the font alone does not turn the logo on.
 
+The **Dashboards** group is directly below **Appearance**. Set the number of dashboards in Appearance, then select the desired dashboard in the Dashboards group.
+
 <a name="guide-automatic-android-auto-launch"></a>
 
 ### Automatic Android Auto Launch (3.20)

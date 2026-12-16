@@ -155,17 +155,6 @@
     <string name="pref_chart_title">Couleur des lignes du graphique</string>
     <string name="pref_chart_summary">Couleur à utiliser pour tracer des lignes sur le graphique</string>
     <string name="bg_ev">Electro Véhicule</string>
-    <string name="minmax_below">Min/Max gauge en bas</string>
-    <string name="minmax_below_desc">Placer les valeurs min/max sous la gauge au lieu de les chevaucher en bas de la gauge</string>
-    <string name="media">Média</string>
-    <string name="media_background_title">Média Fond d\'écran</string>
-    <string name="media_background_summary">Utilisez le couvert d\'album comme fond d\'écran (béta)</string>
-    <string name="opacity_title">Gauge opacité</string>
-    <string name="opacity_summary">Assombrir la gauge pour faire apparaitre le fond d\'écran</string>
-    <string name="media_blur_title">Flouter l\'image</string>
-    <string name="media_blur_summary">Flouter l\'image pour améliorer le lisibilité</string>
-    <string name="media_darken_title">Assombrir l\'image</string>
-    <string name="media_darken_summary">Assombrir l\'image pour améliorer la lisibilité</string>
     <string name="enabled">Activé</string>
     <string name="enabled_desc_on">Afficher cet élément</string>
     <string name="enabled_desc_off">Cacher cet élément</string>

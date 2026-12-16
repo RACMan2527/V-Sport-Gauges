@@ -1,7 +1,6 @@
 package com.aatorque.stats
 
 import android.content.res.Resources
-import android.graphics.Bitmap
 import android.util.DisplayMetrics
 import android.view.View
 import android.view.ViewGroup
@@ -116,15 +115,9 @@ fun setLayoutMargin(view: Guideline, end: Int?, begin: Int?) {
     convertDp(begin)?.let { view.setGuidelineBegin(it) }
 }
 
-@BindingAdapter("bitmap", "resource", requireAll = false)
-fun bitmapOrResource(view: ImageView, bitmap: Bitmap?, resource: Int?) {
-    if (bitmap != null) {
-        view.setImageBitmap(bitmap)
-    } else if (resource != null) {
-        view.setImageResource(resource)
-    } else {
-        view.setImageResource(0)
-    }
+@BindingAdapter("resource")
+fun imageResource(view: ImageView, resource: Int?) {
+    view.setImageResource(resource ?: 0)
 }
 
 @BindingAdapter("reversed")

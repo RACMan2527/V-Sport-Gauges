@@ -8,12 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Matrix
 import android.graphics.Color
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
 import android.graphics.drawable.GradientDrawable
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import android.media.MediaMetadata
 import android.os.Build
 import android.os.Bundle
 import android.view.GestureDetector
@@ -62,7 +57,7 @@ import timber.log.Timber
 import kotlin.math.abs
 
 
-open class DashboardFragment : AlbumArt() {
+open class DashboardFragment : CarFragment() {
     private val overlayDimColor = Color.argb(110, 0, 0, 0)
 
     // Configuration resources can still expose physical display width.
@@ -635,29 +630,6 @@ open class DashboardFragment : AlbumArt() {
 
     val viewReady = CountDownLatch(1)
     private var lastBackground: Int = 0
-    val albumArtReady = CountDownLatch(2)
-    var shouldDisplayArtwork = false
-    var displayingArtwork = false
-    var albumBlurEffect: RenderEffect? = null
-        set(value) {
-            if (Build.VERSION.SDK_INT >= 31) {
-                if (displayingArtwork) {
-                    binding.blurEffect = value
-                }
-                field = value
-            }
-        }
-        get() {
-            return if (Build.VERSION.SDK_INT >= 31) field else null
-        }
-    var albumColorFilter: PorterDuffColorFilter? = null
-        set(value) {
-            field = value
-            if (displayingArtwork) {
-                binding.colorFilter = value
-            }
-        }
-
     companion object {
         const val DISPLAY_OFFSET = 3
     }
@@ -683,7 +655,6 @@ open class DashboardFragment : AlbumArt() {
                 it.selectedBackground
             }.distinctUntilChanged().collect {
                 setupBackground(it)
-                albumArtReady.countDown()
             }
         }
         registerWithView {
@@ -701,11 +672,6 @@ open class DashboardFragment : AlbumArt() {
                 binding.title = screens.title
             binding.showBtns = false
             settingsViewModel.chartVisible.value = it.showChart
-                settingsViewModel.minMaxBelow.value = it.minMaxBelow
-                shouldDisplayArtwork = it.albumArt
-
-                albumArtReady.countDown()
-
                 if (it.showChart) {
                     torqueChart.setupItems(
                         screens.gaugesList.mapIndexed { index, display ->
@@ -735,40 +701,6 @@ open class DashboardFragment : AlbumArt() {
                 if (isResumed) {
                     PerformancePollingOwnership.foregroundPollingStarting()
                     torqueRefresher.makeExecutors(torqueService)
-                }
-            }
-        }
-        registerWithView {
-            data -> data.map {
-                it.opacity
-            }.distinctUntilChanged().collect {
-                binding.gaugeAlpha = if (it == 0) 1f else 0.01f * it
-            }
-        }
-        registerWithView {
-            data -> data.map {
-                it.darkenArt
-            }.distinctUntilChanged().collect {
-                albumColorFilter = if (it != 0) {
-                    PorterDuffColorFilter(
-                        Color.valueOf(0f, 0f, 0f, it * 0.01f).toArgb(),
-                        PorterDuff.Mode.DARKEN,
-                    )
-                } else null
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            registerWithView {
-                data -> data.map {
-                    it.blurArt
-                }.distinctUntilChanged().collect {
-                    albumBlurEffect = if (it != 0) {
-                        val blurFloat = it.toFloat()
-                        RenderEffect.createBlurEffect(
-                            blurFloat, blurFloat,
-                            Shader.TileMode.MIRROR
-                        )
-                    } else null
                 }
             }
         }
@@ -847,9 +779,6 @@ open class DashboardFragment : AlbumArt() {
             binding.showChart = it
             binding.dashContent.translationY = if (it) 0f else -10f * resources.displayMetrics.density
             scheduleDisplayAlignment()
-        }
-        settingsViewModel.minMaxBelow.observe(viewLifecycleOwner) {
-            binding.minMaxBelow = it
         }
 
         rootView = binding.root
@@ -1468,22 +1397,6 @@ open class DashboardFragment : AlbumArt() {
         DiagnosticLog.endSession()
     }
 
-    override suspend fun onMediaChanged(medadata: MediaMetadata?) {
-        Timber.i("Got new metadata $medadata shouldDisplay: $shouldDisplayArtwork")
-        albumArtReady.await()
-        if (!shouldDisplayArtwork) return
-        if (medadata != null) {
-            binding.backgroundBitmap = metaDataToArt(medadata)
-            if (binding.backgroundBitmap != null) {
-                binding.blurEffect = albumBlurEffect
-                binding.colorFilter = albumColorFilter
-                displayingArtwork = true
-                return
-            }
-        }
-        setupBackground(lastBackground)
-    }
-
     private fun updateScale(largeCenter: Boolean) {
         centerGaugeLarge = largeCenter
         applyRoundGaugeScale()
@@ -1501,9 +1414,6 @@ open class DashboardFragment : AlbumArt() {
     }
 
     private fun setupBackground(resource: Int) {
-        binding.blurEffect = null
-        binding.colorFilter = null
-        displayingArtwork = false
         binding.backgroundResource = resource
     }
 

@@ -42,14 +42,6 @@
             android:title="@string/pref_shrink_gauge"
              />
 
-        <CheckBoxPreference
-            android:defaultValue="false"
-            android:key="minMaxBelow"
-            android:summary="@string/minmax_below_desc"
-            android:persistent="false"
-            android:title="@string/minmax_below"
-            />
-
         <EditTextPreference
             android:inputType="number"
             android:key="dashboardCount"
@@ -58,6 +50,13 @@
             android:persistent="false"
 
             />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:singleLineTitle="false"
+        android:title="@string/dashboards"
+        android:key="dashboardsCat">
 
     </PreferenceCategory>
 
@@ -112,51 +111,6 @@
             android:summary="Show simulated gauge readings when the app is not connected to an ECU. Values are not live vehicle data."
             android:defaultValue="false"
             android:persistent="false" />
-    </PreferenceCategory>
-
-    <PreferenceCategory android:title="@string/media">
-        <CheckBoxPreference
-            android:key="mediaBg"
-            android:persistent="false"
-            android:summary="@string/media_background_summary"
-            android:title="@string/media_background_title" />
-        <SeekBarPreference
-            android:defaultValue="0"
-            android:dependency="mediaBg"
-            android:key="blurArtwork"
-            android:max="30"
-            android:persistent="false"
-            android:summary="@string/media_blur_summary"
-            android:title="@string/media_blur_title"
-            app:min="0"
-            app:showSeekBarValue="true" />
-        <SeekBarPreference
-            android:defaultValue="0"
-            android:dependency="mediaBg"
-            android:key="darkenArtwork"
-            android:max="100"
-            android:persistent="false"
-            android:summary="@string/media_darken_summary"
-            android:title="@string/media_darken_title"
-            app:min="0"
-            app:showSeekBarValue="true" />
-        <SeekBarPreference
-            android:defaultValue="100"
-            android:key="gaugeOpacity"
-            android:max="100"
-            android:persistent="false"
-            android:summary="@string/opacity_summary"
-            android:title="@string/opacity_title"
-            app:min="50"
-            app:showSeekBarValue="true" />
-        
-    </PreferenceCategory>
-
-    <PreferenceCategory
-        android:singleLineTitle="false"
-        android:title="@string/dashboards"
-        android:key="dashboardsCat">
-
     </PreferenceCategory>
 
 </PreferenceScreen>

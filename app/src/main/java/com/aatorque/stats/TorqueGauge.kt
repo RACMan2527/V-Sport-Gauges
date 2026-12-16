@@ -109,9 +109,6 @@ class TorqueGauge : DashboardRenderFragment() {
         Timber.i("onCreateView")
         binding = FragmentGaugeBinding.inflate(inflater, container, false)
         settingsViewModel.typefaceLiveData.observe(viewLifecycleOwner, this::setupTypeface)
-        settingsViewModel.minMaxBelow.observe(viewLifecycleOwner) {
-            binding.minMaxBelow = it
-        }
         val view = binding.root
         rootView = view
        return rootView

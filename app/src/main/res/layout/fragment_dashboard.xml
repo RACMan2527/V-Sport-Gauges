@@ -8,33 +8,11 @@
 
         <import type="android.graphics.Typeface" />
 
-        <import type="android.graphics.Bitmap" />
-
         <import type="androidx.constraintlayout.widget.ConstraintLayout.LayoutParams" />
-
-        <import type="android.graphics.RenderEffect" />
-
-        <import type="android.graphics.ColorFilter" />
-
-        <variable
-            name="backgroundBitmap"
-            type="Bitmap" />
 
         <variable
             name="backgroundResource"
             type="Integer" />
-
-        <variable
-            name="blurEffect"
-            type="RenderEffect" />
-
-        <variable
-            name="colorFilter"
-            type="ColorFilter" />
-
-        <variable
-            name="gaugeAlpha"
-            type="Float" />
 
         <variable
             name="title"
@@ -76,10 +54,6 @@
             name="showChart"
             type="Boolean" />
 
-        <variable
-            name="minMaxBelow"
-            type="Boolean" />
-
 
     </data>
 
@@ -99,12 +73,9 @@
             app:layout_constraintLeft_toLeftOf="parent"
             app:layout_constraintRight_toRightOf="parent"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:colorFilter="@{colorFilter}"
             android:elevation="0dp"
             android:adjustViewBounds="true"
-            app:bitmap="@{backgroundBitmap}"
-            app:resource="@{backgroundResource}"
-            app:renderEffect="@{blurEffect}" />
+            app:resource="@{backgroundResource}" />
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/headers_wrap"
@@ -381,7 +352,6 @@
                     android:translationY="18dp"
                     android:scaleX="@{allRoundLarge ? 1.1f : 1f}"
                     android:scaleY="@{allRoundLarge ? 1.1f : 1f}"
-                    app:alpha="@{gaugeAlpha}"
                     app:layout_constraintBottom_toTopOf="@id/loadBar" />
 
 
@@ -402,8 +372,7 @@
                     android:translationY="18dp"
                     android:visibility="@{!showChart ? View.VISIBLE : View.GONE}"
                     android:scaleX="@{largeCenter ? 1.1f : 1f}"
-                    android:scaleY="@{largeCenter ? 1.1f : 1f}"
-                    app:alpha="@{gaugeAlpha}" />
+                    android:scaleY="@{largeCenter ? 1.1f : 1f}" />
 
                 <androidx.fragment.app.FragmentContainerView
                     android:id="@+id/gaugeRight"
@@ -418,7 +387,6 @@
                     app:layout_constraintBottom_toTopOf="@id/loadBar"
                     app:layout_constraintLeft_toRightOf="@+id/guideline2"
                     app:layout_constraintRight_toRightOf="parent"
-                    app:alpha="@{gaugeAlpha}"
                     app:layout_constraintTop_toTopOf="parent"
                     android:translationY="18dp"
                     android:scaleX="@{allRoundLarge ? 1.1f : 1f}"
@@ -477,7 +445,7 @@
                     android:layout_height="0dp"
                     android:layout="@layout/fragment_display"
                     android:clipChildren="false"
-                    android:translationY="@{minMaxBelow ? -100 : -50}"
+                    android:translationY="-100px"
                     app:layout_constraintRight_toRightOf="@{showChart ? @id/display2 : @id/line50}"
                     app:layout_constraintLeft_toLeftOf="@{showChart ? @id/display2  : @id/line25}"
                     app:layout_constraintTop_toBottomOf="@{showChart ? @id/display2 : LayoutParams.UNSET}"
@@ -496,7 +464,7 @@
                     
                     app:layout_constraintRight_toRightOf="@{showChart ? @id/display3 : @id/line75}"
                     app:layout_constraintLeft_toLeftOf="@{showChart ? @id/display3 : @id/line50}"
-                    android:translationY="@{minMaxBelow ? -100 : -50}"/>
+                    android:translationY="-100px"/>
 
                 <androidx.constraintlayout.widget.Guideline
                     android:id="@+id/horizTop"

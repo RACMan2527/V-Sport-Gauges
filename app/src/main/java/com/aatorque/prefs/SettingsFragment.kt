@@ -1,9 +1,7 @@
 package com.aatorque.prefs
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.text.InputType
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.CheckBoxPreference
@@ -15,7 +13,6 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SeekBarPreference
 import com.aatorque.datastore.UserPreference
 import com.aatorque.stats.AndroidAutoDisplayController
-import com.aatorque.stats.NotiService
 import com.aatorque.stats.TorqueRefresher
 import com.aatorque.stats.R
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -34,11 +31,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
     lateinit var themePref: ImageListPreference
     lateinit var fontPref: ImageListPreference
     lateinit var centerGaugeLargePref: CheckBoxPreference
-    lateinit var minMaxBelowPref: CheckBoxPreference
-    lateinit var mediaBgPref: CheckBoxPreference
-    lateinit var opacityPref: SeekBarPreference
-    lateinit var darkenArtPref: SeekBarPreference
-    lateinit var blurArtPref: SeekBarPreference
     lateinit var refreshIntervalPref: SeekBarPreference
     lateinit var pollingIntervalPref: SeekBarPreference
     private lateinit var autoLaunchEnabledPref: CheckBoxPreference
@@ -78,11 +70,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
         themePref = findPreference("selectedTheme")!!
         fontPref = findPreference("selectedFont")!!
         centerGaugeLargePref = findPreference("centerGaugeLarge")!!
-        minMaxBelowPref = findPreference("minMaxBelow")!!
-        mediaBgPref = findPreference("mediaBg")!!
-        opacityPref = findPreference("gaugeOpacity")!!
-        blurArtPref = findPreference("blurArtwork")!!
-        darkenArtPref = findPreference("darkenArtwork")!!
         refreshIntervalPref = findPreference("refreshIntervalMs")!!
         pollingIntervalPref = findPreference("pidPollingIntervalMs")!!
         val simulateEcuDataPref = findPreference<CheckBoxPreference>("simulateEcuData")!!
@@ -158,50 +145,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
             }
             return@setOnPreferenceChangeListener true
         }
-        minMaxBelowPref.setOnPreferenceChangeListener { preference, newValue ->
-            updateDatastorePref {
-                it.setMinMaxBelow(newValue as Boolean)
-            }
-            return@setOnPreferenceChangeListener true
-        }
-        mediaBgPref.setOnPreferenceChangeListener { preference, newValue ->
-            updateDatastorePref {
-                if (newValue as Boolean && !NotiService.isNotificationAccessEnabled(requireContext())) {
-                    startActivity(
-                        Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").apply {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                putExtra(
-                                    Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                                    NotiService::class.java.canonicalName
-                                )
-                            }
-                        }
-                    )
-                }
-                it.setAlbumArt(newValue)
-            }
-            return@setOnPreferenceChangeListener true
-        }
-        opacityPref.setOnPreferenceChangeListener { preference, newValue ->
-            updateDatastorePref {
-                it.setOpacity(newValue as Int)
-            }
-            return@setOnPreferenceChangeListener true
-        }
-        darkenArtPref.setOnPreferenceChangeListener { preference, newValue ->
-            updateDatastorePref {
-                it.setDarkenArt(newValue as Int)
-            }
-            return@setOnPreferenceChangeListener true
-        }
-        blurArtPref.setOnPreferenceChangeListener { preference, newValue ->
-            updateDatastorePref {
-                it.setBlurArt(newValue as Int)
-            }
-            return@setOnPreferenceChangeListener true
-        }
-        blurArtPref.isVisible = Build.VERSION.SDK_INT >= 31
-
         refreshIntervalPref.setOnPreferenceChangeListener { _, newValue ->
             updateDatastorePref {
                 it.setRefreshIntervalMs(newValue as Int)
@@ -226,12 +169,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 fontPref.value = it.selectedFont
                 backgroundPref.value = it.selectedBackground
                 centerGaugeLargePref.isChecked = it.centerGaugeLarge
-                minMaxBelowPref.isChecked = it.minMaxBelow
-                mediaBgPref.isChecked =
-                    it.albumArt && NotiService.isNotificationAccessEnabled(requireContext())
-                opacityPref.value = if (it.opacity == 0) 100 else it.opacity
-                blurArtPref.value = it.blurArt
-                darkenArtPref.value = it.darkenArt
                 val refreshInterval =
                     if (it.refreshIntervalMs == 0) 300 else it.refreshIntervalMs
                 

@@ -163,17 +163,6 @@
     <string name="pref_chart_title">Kolor linii wykresu</string>
     <string name="pref_chart_summary">Kolor, który będzie używany do rysowania linii na wykresie</string>
     <string name="bg_ev">Pojazd elektryczny</string>
-    <string name="minmax_below">Min/maks. poniżej skrajni</string>
-    <string name="minmax_below_desc">Umieść wartości min./maks. poniżej wskaźnika, zamiast nakładać je na dolną część wskaźnika.</string>
-    <string name="media">Głoska bezdźwięczna</string>
-    <string name="media_background_title">Tło medialne</string>
-    <string name="media_background_summary">Użyj okładki albumu jako tła (wersja beta)</string>
-    <string name="opacity_title">Wskaźnik nieprzezroczystości</string>
-    <string name="opacity_summary">Przyciemnij wskaźniki, aby pokazać więcej tła</string>
-    <string name="media_blur_title">Rozmycie dzieła sztuki</string>
-    <string name="media_blur_summary">Rozmyj grafikę, aby zwiększyć czytelność</string>
-    <string name="media_darken_title">Przyciemnij dzieło sztuki</string>
-    <string name="media_darken_summary">Przyciemnij grafikę, aby poprawić czytelność</string>
     <string name="enabled">Włączony</string>
     <string name="enabled_desc_on">Pokaż ten element</string>
     <string name="enabled_desc_off">Ukryj ten element</string>

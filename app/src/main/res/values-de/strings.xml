@@ -161,27 +161,16 @@
     <string name="pref_chart_title">Farbe der Diagrammlinie</string>
     <string name="pref_chart_summary">Farbe zum Zeichnen der Linie im Diagramm</string>
     <string name="bg_ev">Elektro-Fahrzeug</string>
-    <string name="minmax_below">Min. / max. Werte unterhalb des Instruments</string>
-    <string name="minmax_below_desc">Min. / max. Werte unterhalb des Instruments anzeigen anstatt dessen unteren Teil zu überdecken</string>
-    <string name="media">Medien</string>
 
     <!-- Fuzzy -->
-    <string name="media_background_title">Medien-Hintergrund</string>
-    <string name="media_background_summary">Album-Cover als Hintergrund verwenden (Beta)</string>
-    <string name="opacity_title">Durchsichtigkeit des Messinstruments</string>
-    <string name="opacity_summary">Instrumente verblassen um mehr vom Hintergrund zu sehen</string>
 
     <!-- Fuzzy -->
-    <string name="media_blur_title">Bild verwaschen</string>
 
     <!-- Fuzzy -->
-    <string name="media_blur_summary">Bild verwaschen um Lesbarkeit zu verbessern</string>
 
     <!-- Fuzzy -->
-    <string name="media_darken_title">Bild abdunkeln</string>
 
     <!-- Fuzzy -->
-    <string name="media_darken_summary">Bild abdunkeln um Lesbarkeit zu verbessern</string>
     <string name="enabled">Aktiviert</string>
     <string name="enabled_desc_on">Element anzeigen</string>
     <string name="enabled_desc_off">Element ausblenden</string>

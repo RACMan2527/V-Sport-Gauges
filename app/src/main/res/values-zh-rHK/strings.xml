@@ -162,19 +162,8 @@
     <string name="pref_chart_title">圖表線條顏色</string>
     <string name="pref_chart_summary">用於在圖表上繪製線條的顏色</string>
     <string name="bg_ev">電動車</string>
-    <string name="minmax_below">最小/最大低於表壓</string>
-    <string name="minmax_below_desc">將最小/最大值放置在儀表下方，而不是與儀表底部重疊</string>
-    <string name="media">媒體</string>
 
     <!-- Fuzzy -->
-    <string name="media_background_title">媒體背景</string>
-    <string name="media_background_summary">使用專輯封面作為背景（測試版）</string>
 
     <!-- Fuzzy -->
-    <string name="opacity_title">測量不透明度</string>
-    <string name="opacity_summary">調暗儀表以顯示更多背景</string>
-    <string name="media_blur_title">模糊圖稿</string>
-    <string name="media_blur_summary">模糊圖稿以幫助提高可讀性</string>
-    <string name="media_darken_title">使圖稿變暗</string>
-    <string name="media_darken_summary">使圖稿變暗以幫助提高可讀性</string>
 </resources>

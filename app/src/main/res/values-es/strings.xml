@@ -191,17 +191,6 @@
     <string name="pref_chart_title">Color de linea de gráfico</string>
     <string name="pref_chart_summary">Color a usar para dibujar lineas en el gráfico</string>
     <string name="bg_ev">Vehículo Electrico</string>
-    <string name="minmax_below">Min/Max debajo de aguja</string>
-    <string name="minmax_below_desc">Colocar valores min/max debajo del indicador en lugar de superponer en el fondo del indicador</string>
-    <string name="media">Medios</string>
-    <string name="media_background_title">Medios como fondo</string>
-    <string name="media_background_summary">Usar portada de album como fondo (beta)</string>
-    <string name="opacity_title">Opacidad de indicador</string>
-    <string name="opacity_summary">Oscurecer agujas para mostrar mas del fondo</string>
-    <string name="media_blur_title">Difuminar portada de medios</string>
-    <string name="media_blur_summary">Difuminar portada para mejorar la lectura</string>
-    <string name="media_darken_title">Obscurecer portada de medios</string>
-    <string name="media_darken_summary">Obscurecer portada de medios para ayudar a facilitar la lectura</string>
     <string name="enabled">Habilitado</string>
     <string name="enabled_desc_on">Mostrar este elemento</string>
     <string name="enabled_desc_off">Ocultar este elemento</string>

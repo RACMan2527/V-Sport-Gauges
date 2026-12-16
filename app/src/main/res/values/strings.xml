@@ -184,17 +184,6 @@
     <string name="pref_chart_summary">Color to be used to draw lines on the chart</string>
     <string name="font_ev" translatable="false">Electro Vehicle</string>
     <string name="bg_ev">Electro Vehicle</string>
-    <string name="minmax_below">Min/Max below gauge</string>
-    <string name="minmax_below_desc">Place min/max values below gauge instead of overlapping the bottom of the gauge</string>
-    <string name="media">Media</string>
-    <string name="media_background_title">Media background</string>
-    <string name="media_background_summary">Use album art as background (beta)</string>
-    <string name="opacity_title">Gauge opacity</string>
-    <string name="opacity_summary">Dim gauges to show more of background</string>
-    <string name="media_blur_title">Blur artwork</string>
-    <string name="media_blur_summary">Blur artwork to help improve readability</string>
-    <string name="media_darken_title">Darken artwork</string>
-    <string name="media_darken_summary">Darken artwork to help improve readability</string>
     <string name="enabled">Enabled</string>
     <string name="enabled_desc_on">Show this item</string>
     <string name="enabled_desc_off">Hide this item</string>

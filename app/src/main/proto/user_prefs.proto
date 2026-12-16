@@ -84,11 +84,13 @@ message UserPreference {
   string selectedBackground = 18;
   bool rotaryInput = 20;
   bool centerGaugeLarge = 21;
-  bool minMaxBelow = 23;
-  bool albumArt = 24;
-  uint32 opacity = 25;
-  uint32 blurArt = 26;
-  uint32 darkenArt = 27;
+  // Legacy backup fields: retained for wire compatibility only. The renderer
+  // always uses the former enabled layout and opaque, non-media backgrounds.
+  bool minMaxBelow = 23 [deprecated = true];
+  bool albumArt = 24 [deprecated = true];
+  uint32 opacity = 25 [deprecated = true];
+  uint32 blurArt = 26 [deprecated = true];
+  uint32 darkenArt = 27 [deprecated = true];
   uint32 refreshIntervalMs = 28;
   string horizontalBarPid = 29;
   string horizontalBarTitle = 30;
