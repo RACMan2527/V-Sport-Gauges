@@ -227,45 +227,34 @@ open class DashboardFragment : AlbumArt() {
         val panel = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(12), dp(18), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(32, 37, 44))
-                cornerRadius = dp(12).toFloat()
-            }
+            background = QuickControlsTheme.surface(ctx, QuickControlsTheme.PANEL, 12)
         }
         fun row(label: String, value: String, large: Boolean = false) {
             val line = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = if (large) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                gravity = if (large) Gravity.CENTER else Gravity.CENTER_VERTICAL
+                if (!large) background = QuickControlsTheme.surface(ctx, QuickControlsTheme.DATA, 7)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
             }
             line.addView(TextView(ctx).apply {
                 text = label
                 textSize = if (large) 22f else 16f
-                setTextColor(if (large) Color.rgb(232, 61, 61) else Color.WHITE)
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+                setTextColor(QuickControlsTheme.ICE)
+                if (large) gravity = Gravity.CENTER
+            }, if (large) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f))
             line.addView(TextView(ctx).apply {
                 text = value
-                textSize = if (large) 27f else 17f
+                textSize = if (large) 30f else 17f
+                if (large) { gravity = Gravity.CENTER; setTypeface(typeface, android.graphics.Typeface.BOLD) }
                 setTextColor(Color.WHITE)
             })
-            panel.addView(line)
+            panel.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
         }
         val hours = summary.seconds / 3600
         val minutes = (summary.seconds % 3600) / 60
-        val heading = TextView(ctx).apply {
-            text = if (remote != null) "REMOTE START COMPLETED" else if (preview) "FUEL SUMMARY PREVIEW" else "LAST TANK"
-            textSize = 17f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(40, 46, 54))
-                cornerRadius = dp(5).toFloat()
-            }
-        }
-        panel.addView(heading, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(4)
-        })
+        panel.addView(QuickControlsTheme.heading(ctx,
+            if (remote != null) "REMOTE START COMPLETED" else if (preview) "FUEL SUMMARY PREVIEW" else "LAST TANK"),
+            LinearLayout.LayoutParams(-1, -2))
         fun duration(ms: Long): String = "${ms / 60000}m ${ms / 1000 % 60}s"
         if (remote != null) {
             row("Remote starts", remote.count.toString())
@@ -299,10 +288,7 @@ open class DashboardFragment : AlbumArt() {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setPadding(dp(15), dp(12), dp(15), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(57, 85, 115))
-                cornerRadius = dp(6).toFloat()
-            }
+            background = QuickControlsTheme.surface(ctx, QuickControlsTheme.SELECTED, 6)
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -379,6 +365,7 @@ open class DashboardFragment : AlbumArt() {
     private var quickResetSelection = 0
     private val diagnosticsHandler = Handler(Looper.getMainLooper())
     private var aplLiveText: TextView? = null
+    private var aplSummaryValues = emptyList<Pair<TextView, TextView>>()
     private var aplBufferBar: DiagnosticBar? = null
     private var aplBufferHeading: TextView? = null
     private val diagnosticRuntimeOwner = Any()
@@ -458,22 +445,61 @@ open class DashboardFragment : AlbumArt() {
             setTextColor(color)
         }
     }
-    private fun aplStyledSummary(): CharSequence {
-        val summary = if (quickPage == "aplStats") aplRecordingSummary() else aplSummary()
-        val styled = android.text.SpannableString(summary)
-        val blue = Color.rgb(141, 188, 232)
-        var offset = 0
-        summary.lines().forEach { line ->
-            val colon = line.indexOf(':')
-            if (colon >= 0) styled.setSpan(android.text.style.ForegroundColorSpan(blue), offset, offset + colon + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (line.startsWith("Qualified buffer:")) {
-                val full = line.endsWith("100%")
-                styled.setSpan(android.text.style.ForegroundColorSpan(if (line.endsWith("—")) Color.GRAY else if (full) Color.GREEN else Color.rgb(255, 204, 80)), offset + colon + 1, offset + line.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    private fun aplSummaryRows(context: Context): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        val recordingStats = quickPage == "aplStats"
+        val lines = (if (recordingStats) aplRecordingSummary() else aplSummary()).lines()
+        aplSummaryValues = lines.map {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                val vertical = QuickControlsTheme.dp(context, if (recordingStats) 3 else 1)
+                setPadding(QuickControlsTheme.dp(context, 10), vertical,
+                    QuickControlsTheme.dp(context, 10), vertical)
+                if (recordingStats) background = QuickControlsTheme.surface(context, QuickControlsTheme.DATA)
             }
-            offset += line.length + 1
+            val label = TextView(context).apply {
+                textSize = 17f
+                setTextColor(QuickControlsTheme.ICE)
+            }
+            val value = TextView(context).apply {
+                textSize = 17f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.END
+            }
+            row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = QuickControlsTheme.dp(context, 2)
+            })
+            label to value
         }
-        return styled
+        refreshAplSummaryRows(lines)
     }
+
+    private fun refreshAplSummaryRows(lines: List<String> =
+        (if (quickPage == "aplStats") aplRecordingSummary() else aplSummary()).lines()) {
+        aplSummaryValues.zip(lines).forEach { (views, line) ->
+            views.first.text = line.substringBefore(':')
+            val value = line.substringAfter(':', "").trimStart()
+            views.second.text = value
+            views.second.setTextColor(if (views.first.text == "Status") when (value) {
+                "ARMED" -> QuickControlsTheme.ICE
+                "RECORDING" -> QuickControlsTheme.RED
+                "OFF", "STANDBY" -> QuickControlsTheme.MUTED
+                else -> Color.WHITE
+            } else Color.WHITE)
+        }
+    }
+
+    private fun styledAplLive(): CharSequence {
+        val text = aplLive()
+        return android.text.SpannableString(text).apply {
+            setSpan(android.text.style.ForegroundColorSpan(QuickControlsTheme.ICE), 0,
+                text.indexOf('\n').takeIf { it >= 0 } ?: text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
     private fun aplSummary(): String {
         val stats = AplStatus.recorderStats()
         val acq = AplStatus.acquisitionStats()
@@ -532,7 +558,7 @@ open class DashboardFragment : AlbumArt() {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
             if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
-                aplLiveText?.text = if (quickPage == "aplLive") aplLive() else aplStyledSummary()
+                if (quickPage == "aplLive") aplLiveText?.text = styledAplLive() else refreshAplSummaryRows()
                 if (quickPage == "apl") updateAplBar()
                 diagnosticsHandler.postDelayed(this, 1000L)
                 return
@@ -1067,32 +1093,25 @@ open class DashboardFragment : AlbumArt() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(28), dp(22), dp(28), dp(20))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(34, 34, 34))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.LTGRAY)
-            }
+            background = QuickControlsTheme.surface(context, QuickControlsTheme.PANEL, 12)
             isClickable = true
             isFocusable = true
             setOnClickListener { }
         }
 
-        val title = TextView(context).apply {
-            text = "Gauge Refresh Interval"
-            textSize = 21f
-            setTextColor(Color.WHITE)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
+        val title = QuickControlsTheme.heading(context, "Gauge Refresh Interval")
         val valueLabel = TextView(context).apply {
             text = "Gauge refresh: $initialValue ms"
-            textSize = 18f
+            textSize = 27f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
         val slider = SeekBar(context).apply {
             max = 450
             progress = initialValue - 50
+            progressTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
+            thumbTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
             contentDescription = "Gauge refresh interval, 50 to 500 milliseconds"
         }
 
@@ -1115,10 +1134,7 @@ open class DashboardFragment : AlbumArt() {
             textSize = 15f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.DKGRAY)
-                cornerRadius = dp(6).toFloat()
-            }
+            background = QuickControlsTheme.surface(context, QuickControlsTheme.ROW, 6)
             isClickable = true
             isFocusable = true
             setOnClickListener { dismissRefreshIntervalOverlay(restore = true) }
@@ -1128,10 +1144,7 @@ open class DashboardFragment : AlbumArt() {
             textSize = 15f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(40, 95, 145))
-                cornerRadius = dp(6).toFloat()
-            }
+            background = QuickControlsTheme.surface(context, QuickControlsTheme.SELECTED, 6)
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -1210,30 +1223,23 @@ open class DashboardFragment : AlbumArt() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(28), dp(22), dp(28), dp(20))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(34, 34, 34))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.LTGRAY)
-            }
+            background = QuickControlsTheme.surface(context, QuickControlsTheme.PANEL, 12)
             isClickable = true
             setOnClickListener { }
         }
-        val title = TextView(context).apply {
-            text = "PID Polling Interval"
-            textSize = 21f
-            setTextColor(Color.WHITE)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
+        val title = QuickControlsTheme.heading(context, "PID Polling Interval")
         val valueLabel = TextView(context).apply {
             text = "PID polling: $initialValue ms"
-            textSize = 18f
+            textSize = 27f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
         val slider = SeekBar(context).apply {
             max = 450
             progress = initialValue - 50
+            progressTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
+            thumbTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
             contentDescription = "PID polling interval, 50 to 500 milliseconds"
         }
         panel.addView(title, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
@@ -1248,10 +1254,7 @@ open class DashboardFragment : AlbumArt() {
             textSize = 15f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.DKGRAY)
-                cornerRadius = dp(6).toFloat()
-            }
+            background = QuickControlsTheme.surface(context, QuickControlsTheme.ROW, 6)
             isClickable = true
             setOnClickListener { dismissPollingIntervalOverlay(restore = true) }
         }
@@ -1260,10 +1263,7 @@ open class DashboardFragment : AlbumArt() {
             textSize = 15f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(40, 95, 145))
-                cornerRadius = dp(6).toFloat()
-            }
+            background = QuickControlsTheme.surface(context, QuickControlsTheme.SELECTED, 6)
             isClickable = true
             setOnClickListener { dismissPollingIntervalOverlay(restore = false) }
         }
@@ -1569,6 +1569,7 @@ open class DashboardFragment : AlbumArt() {
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
         aplLiveText = null
+        aplSummaryValues = emptyList()
         aplBufferBar = null
         aplBufferHeading = null
         quickHandler.removeCallbacks(quickTimeout)
@@ -1589,6 +1590,7 @@ open class DashboardFragment : AlbumArt() {
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
         aplLiveText = null
+        aplSummaryValues = emptyList()
         aplBufferBar = null
         aplBufferHeading = null
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -1984,26 +1986,24 @@ open class DashboardFragment : AlbumArt() {
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(panelVerticalPadding), dp(18), dp(panelVerticalPadding))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(32, 37, 44))
-                cornerRadius = dp(12).toFloat()
-            }
+            background = QuickControlsTheme.surface(context, QuickControlsTheme.PANEL, 12)
             isClickable = true
         }
         var selectedView: View? = null
         fun row(label: String, selected: Boolean = false, parent: LinearLayout = panel,
                 weight: Float = 0f, tint: Int = Color.WHITE, action: () -> Unit) {
             val view = TextView(context).apply {
-                text = label
+                text = if (label == "APL: ON" || label == "APL: OFF") android.text.SpannableString(label).apply {
+                    setSpan(android.text.style.ForegroundColorSpan(
+                        if (label.endsWith("ON")) QuickControlsTheme.GREEN else QuickControlsTheme.MUTED),
+                        5, label.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                } else label
                 textSize = 17f
                 setTextColor(tint)
                 gravity = if (weight > 0f) Gravity.CENTER else Gravity.CENTER_VERTICAL
                 val verticalPadding = if (compactApl) 8 else 9
                 setPadding(dp(14), dp(verticalPadding), dp(14), dp(verticalPadding))
-                background = GradientDrawable().apply {
-                    setColor(if (selected) Color.rgb(57, 85, 115) else Color.rgb(40, 46, 54))
-                    cornerRadius = dp(5).toFloat()
-                }
+                background = QuickControlsTheme.surface(context, if (selected) QuickControlsTheme.SELECTED else QuickControlsTheme.ROW)
                 isClickable = true
                 setOnClickListener { quickTouch(); action() }
             }
@@ -2018,7 +2018,11 @@ open class DashboardFragment : AlbumArt() {
             "dailyReset" -> "RESET MIN/MAX"
             "sizes" -> "GAUGE SIZES"
             "fonts" -> "GAUGE FONTS"
-            "fontLevels" -> if (quickFontTarget == "round_font") "ROUND FONT" else "HORIZONTAL FONT"
+            "fontLevels" -> when (quickFontTarget) {
+                "round_font" -> "ROUND FONT"
+                "view_font" -> "VIEW 1–4 FONT"
+                else -> "HORIZONTAL FONT"
+            }
             "fontOffset" -> "ROUND TICK OFFSET"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
@@ -2030,7 +2034,7 @@ open class DashboardFragment : AlbumArt() {
             "queen" -> "QUEEN INSTALLER"
             else -> "LIVE DIAGNOSTICS"
         }
-        row(heading) { quickTouch() }
+        panel.addView(QuickControlsTheme.heading(context, heading), LinearLayout.LayoutParams(-1, -2))
         when (quickPage) {
             "main" -> {
                 quickMain.dropLast(2).forEachIndexed { i, label ->
@@ -2047,7 +2051,7 @@ open class DashboardFragment : AlbumArt() {
                 }
                 row("Close Menu", quickIndex == 7, footer, 0.4f) { quickIndex = 7; quickSelect() }
                 row(versionText, quickIndex == 8, footer, 0.6f,
-                    if (available != null) Color.rgb(112, 217, 156) else Color.rgb(141, 188, 232)) { quickIndex = 8; quickSelect() }
+                    if (available != null) QuickControlsTheme.GREEN else QuickControlsTheme.ICE) { quickIndex = 8; quickSelect() }
                 panel.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
             }
             "apl" -> {
@@ -2071,9 +2075,7 @@ open class DashboardFragment : AlbumArt() {
                     panel.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply { setMargins(dp(10), 0, dp(10), dp(3)) })
                 }
                 updateAplBar()
-                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(3), dp(10), dp(3)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
-                aplLiveText = stats
-                panel.addView(stats)
+                panel.addView(aplSummaryRows(context))
                 row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
                 row("Live PID Diagnostics", quickIndex == 2) { quickIndex = 2; quickSelect() }
                 row("Performance Playback", quickIndex == 3) { quickIndex = 3; quickSelect() }
@@ -2101,19 +2103,22 @@ open class DashboardFragment : AlbumArt() {
                 row("Cancel", quickIndex == 1) { quickIndex = 1; quickSelect() }
             }
             "aplFiles" -> {
-                if (aplFileMessage.isNotEmpty()) row(aplFileMessage) { }
+                if (aplFileMessage.isNotEmpty()) panel.addView(TextView(context).apply {
+                    text = aplFileMessage
+                    textSize = 17f
+                    setTextColor(QuickControlsTheme.ICE)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                })
                 aplFiles.forEachIndexed { i, file -> row(file.label, quickIndex == i) { quickIndex = i; quickSelect() } }
                 row("BACK", quickIndex == aplFiles.size) { quickIndex = aplFiles.size; quickSelect() }
             }
             "aplStats" -> {
                 AplRecordingStatsStore.refresh(context)
-                val stats = TextView(context).apply { textSize = 19f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6)); setLineSpacing(dp(2).toFloat(), 1f); text = aplStyledSummary() }
-                aplLiveText = stats
-                panel.addView(stats)
+                panel.addView(aplSummaryRows(context))
                 row("BACK", true) { quickSelect() }
             }
             "aplLive" -> {
-                val stats = TextView(context).apply { textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE; setTextColor(Color.WHITE); setPadding(dp(6), dp(4), dp(6), dp(4)); setHorizontallyScrolling(true); text = aplLive() }
+                val stats = TextView(context).apply { textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE; setTextColor(Color.WHITE); setPadding(dp(6), dp(4), dp(6), dp(4)); setHorizontallyScrolling(true); text = styledAplLive() }
                 aplLiveText = stats
                 panel.addView(android.widget.HorizontalScrollView(context).apply { addView(stats) })
                 row("BACK", true) { quickSelect() }
@@ -2152,29 +2157,36 @@ open class DashboardFragment : AlbumArt() {
                 row(label + if (i < 2) " [${typographyPrefs.getInt("round_tick_offset", 0)}dp]" else "", i == quickIndex) { quickIndex = i; quickSelect() }
             }
             "confirm" -> {
-                row(if (quickResetSelection == 3) "Clear Trip 3 distance, time, MPG and fuel used?"
-                    else "Clear today's " + listOf("MAX", "MIN", "MIN and MAX")[quickResetSelection] + "?") {}
+                panel.addView(TextView(context).apply {
+                    text = if (quickResetSelection == 3) "Clear Trip 3 distance, time, MPG and fuel used?"
+                        else "Clear today's " + listOf("MAX", "MIN", "MIN and MAX")[quickResetSelection] + "?"
+                    textSize = 17f
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                })
                 row("CONFIRM", quickIndex == 0) { quickIndex = 0; quickSelect() }
                 row("CANCEL", quickIndex == 1) { quickIndex = 1; quickSelect() }
             }
             "battery" -> {
                 val battery = BatteryStats.display(context)
                 val headline = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(4), dp(12), dp(6))
                 }
                 headline.addView(TextView(context).apply {
                     text = "Discharge Rate"
-                    textSize = 22f
-                    setTextColor(Color.rgb(232, 61, 61))
-                }, LinearLayout.LayoutParams(0, -2, 1f))
+                    gravity = Gravity.CENTER
+                    textSize = 17f
+                    setTextColor(QuickControlsTheme.ICE)
+                }, LinearLayout.LayoutParams(-1, -2).apply { gravity = Gravity.CENTER })
                 headline.addView(TextView(context).apply {
                     text = battery.rate?.let {
                         String.format(java.util.Locale.US, "%.2f%%/hour", it)
                     } ?: "—"
-                    textSize = 27f
-                    setTextColor(Color.WHITE)
+                    textSize = 30f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(QuickControlsTheme.dischargeColor(battery.rate))
                 })
                 panel.addView(headline)
                 val rows = listOf(
@@ -2199,15 +2211,12 @@ open class DashboardFragment : AlbumArt() {
                     val line = LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL
                         setPadding(dp(10), dp(7), dp(10), dp(7))
-                        background = GradientDrawable().apply {
-                            setColor(Color.rgb(32, 47, 63))
-                            cornerRadius = dp(7).toFloat()
-                        }
+                        background = QuickControlsTheme.surface(context, QuickControlsTheme.DATA, 7)
                     }
                     line.addView(TextView(context).apply {
                         text = label
                         textSize = 13f
-                        setTextColor(Color.rgb(170, 200, 225))
+                        setTextColor(QuickControlsTheme.ICE)
                     }, LinearLayout.LayoutParams(0, -2, 1f))
                     line.addView(TextView(context).apply {
                         text = value

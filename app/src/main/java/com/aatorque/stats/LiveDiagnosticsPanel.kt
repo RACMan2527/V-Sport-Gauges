@@ -125,6 +125,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val d=data; val h=d.health; val right=Paint.Align.RIGHT; val center=Paint.Align.CENTER
             rect(c,0f,0f,1280f,555f,BG,8f)
             text(c,"LIVE DIAGNOSTICS",640f,30f,25f,ICE,center,true)
+            rect(c,20f,37f,1240f,1.5f,ICE)
             rect(c,20f,45f,1240f,45f,BOX,7f)
             p.color=if(d.connected) GREEN else YELLOW
             // Keep the ECU indicator round despite the narrower layout.
@@ -218,7 +219,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         private val BG=Color.rgb(9,13,18)
         private val BOX=Color.rgb(32,47,63)
         private val TRACK=Color.rgb(64,86,108)
-        private val ICE=Color.rgb(141,188,232)
+        private val ICE=QuickControlsTheme.ICE
         private val BLUE=Color.rgb(87,148,208)
         private val GREEN=Color.rgb(83,220,143)
         private val YELLOW=Color.rgb(255,204,80)
