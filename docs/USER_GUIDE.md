@@ -40,7 +40,7 @@ Official state databases additionally require Android **All files access** (Andr
 
 Choosing **Later** postpones folder authorization and can prevent persistent file recovery or background fuel tracking until the necessary files are accessible.
 
-![B.01 — Storage authorization and recovery](images/storage-and-recovery.svg)
+<img src="images/storage-and-recovery.svg" alt="B.01 — Storage authorization and recovery" width="1400" height="740" style="max-width:100%;height:auto;">
 
 | Location | Purpose |
 | --- | --- |
@@ -62,7 +62,7 @@ The fuel tracker also maintains private recovery data. **Do not delete existing 
 
 QueenInstaller downloads the released V-Sport Gauges APK from the project's GitHub release and checks the package, signing certificate and version before passing the APK to Android's installer. Keep the existing installation and Documents folder; an in-place update does not require uninstalling. Internet access and sufficient free storage on the phone are needed.
 
-![A.02 — QueenInstaller update controls](images/queen-installer.svg)
+<img src="images/queen-installer.svg" alt="A.02 — QueenInstaller update controls" width="1400" height="740" style="max-width:100%;height:auto;">
 
 **On the host Android phone:**
 
@@ -97,7 +97,7 @@ On the Android phone, open **V-Sport Gauges → Settings → Appearance**.
 
 ### Automatic Android Auto Launch (3.20)
 
-![C.05 — Automatic launch settings and connection sequence](images/aa-auto-launch.svg)
+<img src="images/aa-auto-launch.svg" alt="C.05 — Automatic launch settings and connection sequence" width="1400" height="740" style="max-width:100%;height:auto;">
 
 Auto-Launch requests the V-Sport dashboard on the Android Auto display without requiring a manual selection from the Android Auto app launcher. It does not start Android Auto itself, and does not require Torque or ECU data to be available for the launch request.
 
@@ -129,7 +129,7 @@ Switching to another Android Auto app afterward does not cause repeated automati
 
 ### Polling, refresh, and dashboard exports
 
-![C.02 — Polling versus refresh](images/polling-refresh.svg)
+<img src="images/polling-refresh.svg" alt="C.02 — Polling versus refresh" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The phone settings group **Gauge refresh interval (ms)** and **PID polling interval (ms)** together under **Performance**, in that order. **PID Polling** controls the configured Torque request interval (50–500 ms; default 200 ms). **Screen Refresh** controls gauge animation timing (50–500 ms; default 300 ms), not the PID request rate. Both can also be adjusted through Quick Controls.
 
@@ -141,7 +141,7 @@ The dashboard export/import feature preserves configured polling and refresh set
 
 ### Android Auto Test Screen (3.18)
 
-![F.03 — Captured viewport and scaled preview](images/android-auto-test-screen.svg)
+<img src="images/android-auto-test-screen.svg" alt="F.03 — Captured viewport and scaled preview" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The scaled Test Screen lets you inspect the dashboard on the Android phone using the vehicle's Android Auto display proportions rather than the phone's native display proportions.
 
@@ -164,7 +164,7 @@ These instructions cover the gauge settings and indicators added to the original
 
 ### Round gauges
 
-![B.02 — Round gauge anatomy](images/round-gauge-anatomy.svg)
+<img src="images/round-gauge-anatomy.svg" alt="B.02 — Round gauge anatomy" width="1400" height="740" style="max-width:100%;height:auto;">
 
 A round gauge displays its configured Torque Pro PID, label, units, scale, live numeric value and animated needle. The Cadillac V-Sport round gauge uses programmatically drawn selectable ticks. Other round themes retain their existing artwork and scale behavior.
 
@@ -206,7 +206,7 @@ The **High/low markers** selector is also available for the horizontal gauge. It
 
 #### Daily minimum startup protection
 
-![B.05 — Record markers and minimum validation](images/record-markers-and-validation.svg)
+<img src="images/record-markers-and-validation.svg" alt="B.05 — Record markers and minimum validation" width="1400" height="740" style="max-width:100%;height:auto;">
 
 A candidate daily minimum is not accepted immediately. The app qualifies fresh RPM above 300 (and at most 7000), collects subsequent normal polling readings over a fixed five-second window, and then checks fresh RPM again. The final RPM value and source timestamp must differ from the initial check. The lowest accepted intervening sample is recorded only if the checks succeed and the polling session/date remain valid. A confirmed engine-off state blocks new minimum validation.
 
@@ -222,7 +222,7 @@ Daily MIN/MAX records continue updating with every accepted improvement. The rou
 
 ### Selectable gauge scales and Center Zero (3.21–3.22)
 
-![G.01 — Centered and proportional scales](images/selectable-scales.svg)
+<img src="images/selectable-scales.svg" alt="G.01 — Centered and proportional scales" width="1400" height="740" style="max-width:100%;height:auto;">
 
 Open the individual round or horizontal gauge in **Settings → Dashboards**. Under gauge settings, select **Tick count**, **Numeric label count**, and **Center Zero**. Tick counts include both endpoints. Compatible label choices depend on the tick count and range; the app adjusts incompatible combinations. These settings are saved separately for each gauge and included in dashboard export/import.
 
@@ -235,7 +235,7 @@ Open the individual round or horizontal gauge in **Settings → Dashboards**. Un
 
 ### Statistical modifiers — Trend and Rolling Average (3.15)
 
-![F.01 — Statistical modifiers](images/statistical-modifiers.svg)
+<img src="images/statistical-modifiers.svg" alt="F.01 — Statistical modifiers" width="1400" height="740" style="max-width:100%;height:auto;">
 
 Each gauge can optionally apply a time-based modifier to its selected PID. **Trend** shows the current reading minus the time-weighted mean over the selected time window; **Rolling Average** displays the arithmetic mean of accepted samples in that window. The modifier operates on the reading after the gauge's configured unit conversion, so the result uses those configured units.
 
@@ -251,7 +251,7 @@ While a statistical modifier's observation window is still filling, the displaye
 
 ### Presentation smoothing
 
-![G.05 — Presentation-only smoothing](images/presentation-smoothing.svg)
+<img src="images/presentation-smoothing.svg" alt="G.05 — Presentation-only smoothing" width="1400" height="740" style="max-width:100%;height:auto;">
 
 In the individual gauge or View configuration, enable **Modifier**, select **Smooth Transition** as the **Modifier Type**, and set the existing **Time Window (seconds)** to 1–3600 seconds. Disable **Enable Modifier** to turn it off. Modifiers are off by default for all PIDs. Recommended manual Smooth Transition settings are 2 seconds for Rolling MPG (60s), Trip 3 Efficiency Delta, Daily MPG, Trip 3 MPG, Daily Average Speed, Trip 3 Average Speed and Tank Average Speed. Increase the duration if more damping is desired. Previously saved modifier selections are retained when opening the same PID; choosing a different PID resets the modifier to off. Speed Limit Delta and physical Torque PIDs retain their normal rendering.
 
@@ -261,7 +261,7 @@ Smooth Transition is an alternative to Trend and Rolling Average, not an additio
 
 ### Horizontal gauge — one per dashboard
 
-![B.03 — Horizontal gauge anatomy](images/horizontal-gauge-anatomy.svg)
+<img src="images/horizontal-gauge-anatomy.svg" alt="B.03 — Horizontal gauge anatomy" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The horizontal gauge has its **own configuration on each dashboard**, rather than a global horizontal-gauge setting.
 
@@ -275,7 +275,7 @@ The horizontal gauge has its **own configuration on each dashboard**, rather tha
 
 #### Bidirectional horizontal gauge ranges (3.16)
 
-![F.02 — Zero-origin horizontal fill](images/bidirectional-gauges.svg)
+<img src="images/bidirectional-gauges.svg" alt="F.02 — Zero-origin horizontal fill" width="1400" height="740" style="max-width:100%;height:auto;">
 
 If the horizontal gauge's **Minimum** is negative and its **Maximum** is positive, the fill starts at **zero** and extends right for positive readings or left for negative readings. With **Center Zero** enabled, zero is a center tick. With Center Zero disabled, the zero origin follows the proportional scale. A range of **0 to 100** retains normal left-to-right fill.
 
@@ -289,7 +289,7 @@ The bar's appearance, tick marks and colored markers are theme/rendering depende
 
 ### Dashboard navigation and startup
 
-![A.01 — Dashboard 1 overview](images/dashboard-overview.svg)
+<img src="images/dashboard-overview.svg" alt="A.01 — Dashboard 1 overview" width="1400" height="900" style="max-width:100%;height:auto;">
 
 The illustration uses an example performance dashboard. Actual values, configured PIDs and title vary by dashboard; the Android Auto navigation bar is illustrative.
 
@@ -297,7 +297,7 @@ The illustration uses an example performance dashboard. Actual values, configure
 
 #### Change dashboards and views
 
-![B.04 — Views 1–4](images/views-1-4.svg)
+<img src="images/views-1-4.svg" alt="B.04 — Views 1–4" width="1400" height="940" style="max-width:100%;height:auto;">
 
 - **Swipe horizontally** across the dashboard to switch between configured dashboards.
 - **Rotary/directional inputs** can also change dashboards: left/up and right/down navigate in opposite directions.
@@ -322,7 +322,7 @@ For automatic dashboard startup, see [Automatic Android Auto Launch](#guide-auto
 
 ### Posted speed limit and Limit Delta
 
-![G.02 — Road awareness header and speed comparison](images/road-awareness.svg)
+<img src="images/road-awareness.svg" alt="G.02 — Road awareness header and speed comparison" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The posted-speed sign uses phone GPS independently of OBD speed. It matches enabled, ready official state databases and OSM road geometry obtained using Overpass. Both use the same qualified GPS fix and available bearing, with parallel lookup workers. Where state coverage overlaps, eligible state matches are evaluated independently; conflicting state limits can leave OSM as fallback. No speed is invented for an untagged road.
 
@@ -330,7 +330,7 @@ The posted-speed sign uses phone GPS independently of OBD speed. It matches enab
 
 #### Road-source comparison
 
-![G.05 — Speed-limit source indicators and disagreement buffer](images/road-source-comparison.svg)
+<img src="images/road-source-comparison.svg" alt="G.05 — Speed-limit source indicators and disagreement buffer" width="1400" height="740" style="max-width:100%;height:auto;">
 
 | Appearance | Meaning |
 | --- | --- |
@@ -366,7 +366,7 @@ The header displays elevation in feet above mean sea level (MSL), derived from G
 
 #### Road Data settings
 
-![G.06 — Road Data settings and reference results](images/road-data-settings.svg)
+<img src="images/road-data-settings.svg" alt="G.06 — Road Data settings and reference results" width="1400" height="740" style="max-width:100%;height:auto;">
 
 On the host phone, open **V-Sport Gauges → Settings → Road Data**.
 
@@ -392,7 +392,7 @@ Enabled states, automatic updates and interval are included in dashboard export/
 
 #### Offline road archive
 
-![G.03 — Road cache storage and recovery](images/road-cache-storage.svg)
+<img src="images/road-cache-storage.svg" alt="G.03 — Road cache storage and recovery" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The authorized **Documents/V-Sport Gauges/Road Data/** folder contains the compressed OSM archive, indexed state SQLite databases and acquisition metadata. OSM also maintains a private atomic copy. A usable legacy root-level OSM archive may be recovered and copied forward; the original is retained.
 
@@ -406,11 +406,11 @@ For FolderSync, optionally exclude `road-cache.gz`, `road-cache-DE.db`, `road-ca
 
 ### Quick Controls
 
-![C.01 — Quick Controls](images/quick-controls-illustrated.svg)
+<img src="images/quick-controls-illustrated.svg" alt="C.01 — Quick Controls" width="1400" height="740" style="max-width:100%;height:auto;">
 
 Press the rotary controller to open Quick Controls, rotate clockwise to move down or counterclockwise to move up in every Quick Controls menu and submenu, and press to select. Entering a menu starts at its first selectable option; returning to the Quick Controls main menu highlights Close Menu at the bottom for immediate exit. Dashboard rotation and slider adjustment retain their existing direction. In the test screen, hold the clock for three seconds to open the same menu, then tap items. The previous logo and round-gauge long holds are no longer assigned.
 
-![C.01a — Quick Controls configuration submenus](images/quick-controls-submenus.svg)
+<img src="images/quick-controls-submenus.svg" alt="C.01a — Quick Controls configuration submenus" width="1400" height="900" style="max-width:100%;height:auto;">
 
 <a name="guide-polling-refresh-controls"></a>
 
@@ -420,7 +420,7 @@ Press the rotary controller to open Quick Controls, rotate clockwise to move dow
 
 **Polling & Refresh → Screen Refresh** opens the existing 50–500 ms gauge animation slider (default 300 ms). It changes needle transition timing, not ECU polling. SAVE retains a value and CANCEL restores the previous one.
 
-![C.02a — Polling and refresh sliders](images/polling-refresh-controls.svg)
+<img src="images/polling-refresh-controls.svg" alt="C.02a — Polling and refresh sliders" width="1400" height="740" style="max-width:100%;height:auto;">
 
 <a name="guide-gauge-fonts-and-sizes"></a>
 
@@ -456,7 +456,7 @@ Settings export includes the manually selected **PID Polling Interval** as well 
 
 ### Live Diagnostics display
 
-![C.03 — Live Diagnostics](images/live-diagnostics-illustrated.svg)
+<img src="images/live-diagnostics-illustrated.svg" alt="C.03 — Live Diagnostics" width="1400" height="740" style="max-width:100%;height:auto;">
 
 Select **Live Diagnostics** from Quick Controls. The centered panel leaves the surrounding dashboard visible, with a 27.5% narrower content width than the full 1280 × 555 design. Its values refresh approximately once per second while the panel is open.
 
@@ -485,7 +485,7 @@ The app version appears in the Quick Controls footer rather than on this diagnos
 
 ### Torque session trips and V-Sport daily statistics
 
-![E.01 — Shared trip and fuel accounting](images/trip-fuel-accounting.svg)
+<img src="images/trip-fuel-accounting.svg" alt="E.01 — Shared trip and fuel accounting" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The existing **Torque Pro Trip Distance, Trip Time, and Trip MPG** PIDs continue to represent Torque's own trip session. To show totals accumulated throughout the local calendar day, configure another dashboard with the **V-Sport daily** PIDs from the same gauge PID selector. These are app-generated readings, not additional ECU requests.
 
@@ -495,7 +495,7 @@ Daily Distance and Daily Drive Time accumulate accepted trip-distance and trip-t
 
 ### Trip 3 — manually resettable trip totals
 
-![E.02 — Example Trip 3 dashboard](images/trip-3-dashboard.svg)
+<img src="images/trip-3-dashboard.svg" alt="E.02 — Example Trip 3 dashboard" width="1400" height="740" style="max-width:100%;height:auto;">
 
 Trip 3 is separate from Torque Pro's session trip readings and V-Sport's midnight-reset daily totals. Select **Trip 3 Distance (km)**, **Trip 3 Drive Time (s)**, **Trip 3 MPG**, **Trip 3 Fuel Used (gal)**, or **Trip 3 Average Speed (mph)** in a gauge's PID selector. Trip 3 retains its accumulated totals across driving sessions and midnight boundaries. The fuel-used reading comes from the existing Trip 3 gallons total in `Fuel-Tracker.json`; Trip 3 MPG is calculated from accumulated paired distance and fuel used. To show miles or minutes, use the gauge conversions `a * 0.621371192` and `a / 60`, respectively.
 
@@ -505,7 +505,7 @@ To reset Trip 3, open **Quick Controls → Reset Records → Reset TRIP 3** and 
 
 ### Average speed and rolling efficiency
 
-![G.04 — Accumulated and rolling trip metrics](images/trip-efficiency.svg)
+<img src="images/trip-efficiency.svg" alt="G.04 — Accumulated and rolling trip metrics" width="1400" height="740" style="max-width:100%;height:auto;">
 
 Select these application-owned metrics from the normal gauge PID selector. They reuse the existing fuel/trip accounting, rather than requesting additional ECU data.
 
@@ -523,7 +523,7 @@ Average speeds are already in MPH; do not apply the kilometers-to-miles conversi
 
 ### Trip and fuel tank tracking
 
-![E.03 — Refill detection](images/refill-detection.svg)
+<img src="images/refill-detection.svg" alt="E.03 — Refill detection" width="1400" height="740" style="max-width:100%;height:auto;">
 
 V-Sport Gauges accumulates tank information from **Torque Pro trip distance (FF1204), trip time (FF1266), and verified cumulative fuel (FF1271)**. Until the direct source is established, the tracker may use the legacy distance/MPG method (FF1205); after establishment, missing direct fuel does not silently switch back. Session MPG remains Torque-owned. The comparison is logged approximately every 60 seconds. Fuel level (012F) gates refill detection only.
 
@@ -535,7 +535,7 @@ After a confirmed refill, the completed tank is retained in the history and a **
 
 #### Fuel Summary Preview and remote starts
 
-![E.03a — Current tank preview](images/fuel-summary-preview.svg)
+<img src="images/fuel-summary-preview.svg" alt="E.03a — Current tank preview" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The preview includes Tank MPG, Distance, Fuel Consumed, Driving Time and remote-start summary fields. The **Disable Remote Start Popup** checkbox controls the completion notification (enabled by default); the preference is saved in AppState.json. When a remote-start estimate is recorded, it is included in the tank, daily and Trip 3 fuel totals. The notification reports the estimated duration and fuel added. These are calculated estimates rather than direct injector measurements; disabling the notification does not disable accounting or reset accumulated fuel.
 
@@ -545,7 +545,7 @@ The refill detector requires a rise of at least 25 percentage points above the p
 
 ### Background performance recording
 
-![E.04 — Background monitoring](images/background-monitoring.svg)
+<img src="images/background-monitoring.svg" alt="E.04 — Background monitoring" width="1400" height="740" style="max-width:100%;height:auto;">
 
 **Dashboard 1** is the source for background performance monitoring. The app uses the PIDs configured in its three round gauges, four smaller displays, and horizontal gauge, where enabled. It does not switch background monitoring to whichever dashboard was last viewed.
 
@@ -561,7 +561,7 @@ This feature does not require opening Dashboard 1 before a drive, provided the b
 
 ### Host Android phone battery monitoring
 
-![E.05 — Phone Battery Stats](images/battery-stats-illustrated.svg)
+<img src="images/battery-stats-illustrated.svg" alt="E.05 — Phone Battery Stats" width="1400" height="740" style="max-width:100%;height:auto;">
 
 **Battery Stats monitors the Android phone running V-Sport Gauges, not the Escalade's 12-volt battery.**
 
@@ -573,7 +573,7 @@ Battery consumption is measured when the phone is not charging and its level has
 
 ### Automatic Performance Logging (3.19)
 
-![D.01 — APL controls](images/apl-controls.svg)
+<img src="images/apl-controls.svg" alt="D.01 — APL controls" width="1400" height="740" style="max-width:100%;height:auto;">
 
 APL is enabled by default. After a real event is successfully saved, its green header icon fades continuously until APL is selected in Quick Controls. The unread indication survives ignition and app restarts; test files do not activate it. Active recording and higher-priority header indicators retain their normal appearance. Open **Quick Controls → APL** to toggle it or inspect status, qualified buffer percentage, valid PID count, recording frequency, acquisition mode and supplemental request rate. Qualified buffer is the percentage of the required 50 rows that contain usable readings from all ten PIDs; raw buffer fullness is not displayed. The graphical qualified buffer bar appears immediately below its percentage, above the other status metrics, with a visible gray track. It is yellow below 100%, green at 100%, and gray with a dash when unavailable, disabled or in standby. A valid cached reading within its own age limit qualifies. The first-ready test requires a complete qualified window and current usable data from all ten PIDs; ordinary event triggering retains the three-PID readiness rule.
 
@@ -581,7 +581,7 @@ APL is enabled by default. After a real event is successfully saved, its green h
 
 #### Recording Stats
 
-![D.01a — Recording Stats](images/apl-recording-stats.svg)
+<img src="images/apl-recording-stats.svg" alt="D.01a — Recording Stats" width="1400" height="740" style="max-width:100%;height:auto;">
 
 **Recording Stats** shows current event duration, saved-recording count, last save date/time, last recording duration (including pre-trigger capture) and last recording sample count. Finalized non-test CSVs in Performance are authoritative; the APL-Recording-Stats.json cache is rebuilt on startup, refreshed when this menu opens and after a successful save. Counts survive engine shutdown, ECU disconnect and app restarts. If storage is temporarily unavailable, the last known count is marked cached; an unknown count is shown as a dash. Test and partial files are excluded. Both this screen and Live PID Diagnostics update while open.
 
@@ -591,13 +591,13 @@ APL is enabled by default. After a real event is successfully saved, its green h
 
 **Performance Playback** (3.24.5) is available from Quick Controls → APL → Performance Playback while stationary. Select a finalized non-test recording. Playback begins at the first saved row and progresses using original relative timestamps. The final frame is identified as COMPLETE; choose Replay or Back to continue. The trigger is at zero; negative time is pre-trigger. The default view has five color-coded numeric readouts above three aligned graph bands (HP/torque, RPM/speed, stepped gear), with a shared signed time axis. The bottom includes Play/Pause/Replay, elapsed time/speed (select to cycle 0.5×/1×/2×), Back, restart, scrub track and skip to end. Playback defaults to scrub focus: rotate clockwise to advance or counterclockwise to rewind one recorded sample per detent (automatically pauses); press center to play/pause. Use the four directional knob presses to move the highlight between the transport controls, scrub track and title; rotate to cycle controls when a control other than the scrub track is focused. Return to the scrub track to resume rotary scrubbing. Directional navigation is confined to playback and requires Android Auto to deliver those key events to the app. Select the APL PLAYBACK title to toggle individual PIDs, restore the default layout or enable optional peak markers. Usable cached readings are plotted normally; invalid or expired readings create gaps. Optional peak triangles identify the maximum VALID values revealed so far. Playback stops if stationary evidence is lost. The normal rolling graph fills the available dashboard content area and uses a fixed 22-second scrolling viewport; playback is independent of live polling and records.
 
-![D.01b — APL Performance Playback](images/apl-performance-playback.svg)
+<img src="images/apl-performance-playback.svg" alt="D.01b — APL Performance Playback" width="1400" height="740" style="max-width:100%;height:auto;">
 
 <a name="guide-apl-live-pids"></a>
 
 #### Live PID Diagnostics
 
-![D.02 — Live PID values](images/apl-live-pids.svg)
+<img src="images/apl-live-pids.svg" alt="D.02 — Live PID values" width="1400" height="740" style="max-width:100%;height:auto;">
 
 **Live PID Diagnostics** shows the fixed ten-PID inventory: horsepower, torque, RPM, OBD vehicle speed, gear, accelerator pedal, throttle, engine load, timing advance and oil pressure. Values are raw Torque readings; consult the PID definition for units. Quality, source age and observed cadence help distinguish current values from cached, missing, expired or suspect data. The recorder's 5 Hz target does not imply that all ten ECU values update at 5 Hz.
 
@@ -605,11 +605,11 @@ APL is enabled by default. After a real event is successfully saved, its green h
 
 #### Event recording and timeline
 
-![D.03 — Event timeline](images/apl-timeline.svg)
+<img src="images/apl-timeline.svg" alt="D.03 — Event timeline" width="1400" height="740" style="max-width:100%;height:auto;">
 
 APL maintains a 50-row rolling buffer at a 200 ms recording target (approximately ten seconds). To arm, the buffer must span at least 9.5 seconds and the RPM, pedal and load inputs must have verified metadata and acceptable freshness. Optional telemetry need not all be fresh. A trigger requires RPM above 300, pedal at least 60%, load at least 75%, and distinct source timestamps corroborating the condition over at least 400 ms. Release requires RPM at most 300, pedal below 35%, or load below 50%, corroborated for at least one second; five seconds of post-event capture follows. Renewed qualifying acceleration may extend the event. Active recording is capped at 120 seconds and total rows at 660.
 
-![D.04 — Readiness and storage](images/apl-readiness-storage.svg)
+<img src="images/apl-readiness-storage.svg" alt="D.04 — Readiness and storage" width="1400" height="740" style="max-width:100%;height:auto;">
 
 APL runs independently of the visible dashboard and reuses existing PID samples where possible. Supplemental acquisition adapts to source cadence; a polling guard reduces or suspends supplemental requests if gauge performance deteriorates. APL requires enabled status, authorized storage, ECU connection and a confirmed running engine. A brief readiness display grace period reduces indicator flicker without relaxing trigger qualification. Stopping clears the rolling buffer; an in-progress event is submitted with its end reason.
 
@@ -619,7 +619,7 @@ Completed events are written asynchronously to `Documents/V-Sport Gauges/Perform
 
 ### Persistent diagnostic logs
 
-![F.04 — Daily log continuity](images/diagnostic-logging.svg)
+<img src="images/diagnostic-logging.svg" alt="F.04 — Daily log continuity" width="1400" height="740" style="max-width:100%;height:auto;">
 
 V-Sport Gauges automatically writes diagnostic logs to **Documents/V-Sport Gauges/Logs** on the host Android phone. Logging starts when the application starts; it does not wait for the folder-selection prompt. Android 10 and later uses the system media storage service for log files.
 
@@ -640,7 +640,7 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 
 ## 5. Troubleshooting
 
-![F.05 — Troubleshooting and recovery](images/troubleshooting-illustrated.svg)
+<img src="images/troubleshooting-illustrated.svg" alt="F.05 — Troubleshooting and recovery" width="1400" height="740" style="max-width:100%;height:auto;">
 
 | Symptom | Check |
 | --- | --- |
@@ -677,7 +677,7 @@ When switching from DHU to the vehicle, close DHU and stop the Android Auto Head
 
 ### Connection indicators
 
-![C.04 — Shared header status slot](images/header-status-indicators.svg)
+<img src="images/header-status-indicators.svg" alt="C.04 — Shared header status slot" width="1400" height="740" style="max-width:100%;height:auto;">
 
 The header uses one shared status icon slot. Road database acquisition or its brief result has highest priority, then Broken Link unless engine shutdown is confirmed, startup battery, engine OFF, engine UNKNOWN, and APL when enabled and applicable. Road acquisition pulses ice blue; success is green and failure red for 15 seconds. This icon is separate from the speed-limit sign. Engine UNKNOWN pulses. A confirmed OFF symbol is an operating status, not a diagnostic trouble code. APL colors are gray waiting, yellow initializing, ice blue armed, red recording and green saved.
 
