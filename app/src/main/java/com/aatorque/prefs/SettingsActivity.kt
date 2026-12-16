@@ -14,7 +14,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.provider.DocumentsContract
 import android.view.Menu
 import android.widget.Toast
@@ -25,6 +24,7 @@ import androidx.core.text.isDigitsOnly
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
@@ -65,36 +65,15 @@ import javax.net.ssl.SSLException
 class SettingsActivity : AppCompatActivity(),
     PreferenceFragmentCompat.OnPreferenceStartFragmentCallback {
 
-    val br: BroadcastReceiver = object : BroadcastReceiver() {
+    private var queenReceiverRegistered = false
+    private var queenInspectionInProgress = false
+
+    private val queenInstallerReceiver: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.`package` == BuildConfig.APPLICATION_ID) {
-                AlertDialog.Builder(this@SettingsActivity).setTitle(R.string.download_complete)
-                    .setMessage(R.string.download_dialog)
-                    .setPositiveButton(android.R.string.ok, object: DialogInterface.OnClickListener{
-                        override fun onClick(p0: DialogInterface?, p1: Int) {
-                            val downloadId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                            if (downloadId == -1L) return
-                            val uri = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).getUriForDownloadedFile(downloadId)
-                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                                Intent(Intent.ACTION_INSTALL_PACKAGE).also {
-                                    it.data = uri
-                                    it.flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
-                                }
-                            } else {
-                                Intent(Intent.ACTION_VIEW).also {
-                                    it.setDataAndTypeAndNormalize(
-                                        uri,
-                                        "application/vnd.android.package-archive"
-                                    )
-                                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                            }
-                            intent.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                            intent.putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, "com.android.vending")
-                            applicationContext.startActivity(intent)
-                        }
-                    }).setNegativeButton(android.R.string.cancel
-                    ) { p0, p1 -> p0?.dismiss() }.show()
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (QueenInstaller.isPendingDownload(this@SettingsActivity, id)) {
+                inspectQueenInstallerDownload()
             }
         }
     }
@@ -148,6 +127,27 @@ class SettingsActivity : AppCompatActivity(),
                 }
             }, false
         )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!queenReceiverRegistered) {
+            ContextCompat.registerReceiver(
+                this,
+                queenInstallerReceiver,
+                IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            queenReceiverRegistered = true
+        }
+    }
+
+    override fun onStop() {
+        if (queenReceiverRegistered) {
+            unregisterReceiver(queenInstallerReceiver)
+            queenReceiverRegistered = false
+        }
+        super.onStop()
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
@@ -725,6 +725,11 @@ class SettingsActivity : AppCompatActivity(),
 
     override fun onResume() {
         super.onResume()
+        if (!QueenInstaller.resumeAfterPermission(this) &&
+            !QueenInstaller.isAwaitingPermission(this)
+        ) {
+            inspectQueenInstallerDownload()
+        }
         RoadDataManager.refresh()
         if (com.aatorque.stats.AplStatus.enabled(this) && PublicDocuments.hasFolderAccess(this)) com.aatorque.stats.AplStatus.requestService(this)
         val permissionsToRequest: MutableList<String> = ArrayList()
@@ -833,21 +838,8 @@ class SettingsActivity : AppCompatActivity(),
             )
                 .setDuration(10000)
                 .setActionTextColor(resources.getColor(R.color.snackbarBtnText, theme))
-                .setAction(R.string.download) {
-                    ContextCompat.registerReceiver(
-                        baseContext,
-                        br,
-                        IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-                        ContextCompat.RECEIVER_EXPORTED
-                    )
-                    val downloadRequest = DownloadManager.Request(Uri.parse(downloadItem))
-                    downloadRequest.setDestinationInExternalPublicDir(
-                        Environment.DIRECTORY_DOWNLOADS,
-                        "v-sport-gauges.apk"
-                    )
-                    downloadRequest.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                    dm.enqueue(downloadRequest)
+                .setAction(R.string.queen_installer) {
+                    QueenInstaller.enqueue(this, downloadItem!!)
 
                     Toast.makeText(
                         baseContext,
@@ -858,6 +850,37 @@ class SettingsActivity : AppCompatActivity(),
         }
 
         return true
+    }
+
+    private fun inspectQueenInstallerDownload() {
+        if (queenInspectionInProgress || QueenInstaller.isAwaitingPermission(this)) return
+        queenInspectionInProgress = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            when (val state = QueenInstaller.inspect(this@SettingsActivity)) {
+                QueenInstaller.DownloadState.None,
+                QueenInstaller.DownloadState.Pending -> withContext(Dispatchers.Main) {
+                    queenInspectionInProgress = false
+                }
+
+                is QueenInstaller.DownloadState.Failed -> withContext(Dispatchers.Main) {
+                    queenInspectionInProgress = false
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        getString(R.string.queen_installer_failed, state.reason),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+
+                is QueenInstaller.DownloadState.Ready -> withContext(Dispatchers.Main) {
+                    queenInspectionInProgress = false
+                    if (!isFinishing && !isDestroyed &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    ) {
+                        QueenInstaller.launch(this@SettingsActivity, state.apk)
+                    }
+                }
+            }
+        }
     }
 
     private fun logsToClipboard() {

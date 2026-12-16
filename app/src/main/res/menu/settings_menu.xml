@@ -57,6 +57,6 @@
     </item>
     <item
         android:id="@+id/force_update"
-        android:title="@string/force_update"
+        android:title="@string/queen_installer"
         app:showAsAction="never" />
 </menu>
