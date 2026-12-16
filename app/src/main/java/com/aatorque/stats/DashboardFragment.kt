@@ -328,6 +328,7 @@ open class DashboardFragment : CarFragment() {
     private var queenMessage = ""
     private var queenBusy = false
     private var queenDownloading = false
+    private var queenCancellable = false
     private var queenCheckedAt = -1L
     private var queenCheckFailed = false
     private var queenJob: Job? = null
@@ -1334,6 +1335,7 @@ open class DashboardFragment : CarFragment() {
                     observedQueenStatus = status
                     queenBusy = status.busy
                     queenDownloading = status.downloading
+                    queenCancellable = status.cancellable
                     queenMessage = status.message
                     refreshQueenMenu()
                 }
@@ -1536,7 +1538,7 @@ open class DashboardFragment : CarFragment() {
             else dismissRefreshIntervalOverlay(true)
             // The slider dismissal already returns to Quick Controls.
         } else if (quickPage == "main") closeQuickControls()
-        else if (quickPage == "queen" && queenDownloading) cancelQueenUpdate()
+        else if (quickPage == "queen" && queenCancellable) cancelQueenUpdate()
         else openQuickControls(when (quickPage) {
             "confirm" -> if (quickResetSelection == 3) "reset" else "dailyReset"
             "dailyReset" -> "reset"
@@ -1656,7 +1658,7 @@ open class DashboardFragment : CarFragment() {
             "aplFiles" -> if (quickIndex in aplFiles.indices) openAplRecording(aplFiles[quickIndex]) else openQuickControls("apl")
             "queen" -> when (quickIndex) {
                 0 -> queenPrimaryAction()
-                else -> if (queenDownloading) cancelQueenUpdate() else openQuickControls()
+                else -> if (queenCancellable) cancelQueenUpdate() else openQuickControls()
             }
             "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
@@ -1905,7 +1907,7 @@ open class DashboardFragment : CarFragment() {
                 val available = queenRelease?.takeUnless { it.reinstall }
                 val versionText = when {
                     queenDownloading -> "Downloading…"
-                    queenBusy -> "Checking…"
+                    queenBusy -> if (queenMessage.startsWith("Checking")) "Checking…" else "Updating…"
                     queenCheckFailed -> "Check Failed"
                     available != null -> "Ver ${available.versionName} Available"
                     else -> "Ver ${BuildConfig.VERSION_NAME}"
@@ -1955,7 +1957,7 @@ open class DashboardFragment : CarFragment() {
                     }, LinearLayout.LayoutParams(-1, -2))
                 }
                 val action = when {
-                    queenBusy -> if (queenDownloading) "Please wait…" else "Checking…"
+                    queenBusy -> if (queenMessage.startsWith("Checking")) "Checking…" else "Please wait…"
                     !enabled -> "Enable hands-free service on S10"
                     release != null -> if (release.reinstall) "Reinstall ${release.versionName}" else "Install ${release.versionName}"
                     else -> "Check for Update"
