@@ -66,6 +66,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="com.aatorque.prefs.QueenInstallHostActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.queeninstall" />
+
         <service
             android:name="com.aatorque.prefs.QueenUpdateAccessibilityService"
             android:exported="true"
