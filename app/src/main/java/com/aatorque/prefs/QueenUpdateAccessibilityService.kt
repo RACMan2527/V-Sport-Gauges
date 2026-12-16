@@ -1,6 +1,13 @@
 package com.aatorque.prefs
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.aatorque.stats.DiagnosticLog
@@ -10,30 +17,79 @@ import com.aatorque.stats.DiagnosticLog
  * It never acts unless QueenInstaller has armed the exact resolved system installer package.
  */
 class QueenUpdateAccessibilityService : AccessibilityService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var registered = false
+    private val rescan = Runnable { inspectInstaller() }
+    private val phonePresent = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            inspectInstaller()
+            handler.removeCallbacks(rescan)
+            handler.postDelayed(rescan, 750L)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        if (!registered) {
+            ContextCompat.registerReceiver(this, phonePresent,
+                IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
+            registered = true
+        }
+        inspectInstaller()
+        handler.postDelayed(rescan, 750L)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val packageName = event?.packageName?.toString() ?: return
-        val arm = QueenInstaller.autoApproveArm(this) ?: return
+        if (event?.packageName == null) return
+        inspectInstaller(event.packageName.toString())
+    }
+
+    private fun inspectInstaller(eventPackage: String? = null) {
+        if (!QueenInstaller.phoneUnlocked(this)) return
+        val arm = QueenInstaller.autoApproveArm(this)
+        val completion = QueenInstaller.completionArm()
+        if (arm == null && completion == null) return
         val root = rootInActiveWindow ?: return
+        val packageName = root.packageName?.toString() ?: return
+        if (eventPackage != null && eventPackage != packageName) return
         val texts = mutableListOf<String>()
         collectText(root, texts)
-        if (!QueenAutoApprovePolicy.permits(
+        if (arm != null && QueenAutoApprovePolicy.permits(
                 System.currentTimeMillis(), arm.untilMs, arm.installerPackage, packageName, texts
-            )
-        ) return
+            )) {
+            val update = findNode(root) {
+                it.isEnabled && it.isClickable && it.isVisibleToUser &&
+                    it.text?.toString()?.trim()?.equals("Update", ignoreCase = true) == true
+            } ?: return
+            QueenInstaller.disarmAutoApprove(this)
+            val clicked = update.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            DiagnosticLog.event("QUEEN_AUTO_APPROVE", "installer=$packageName clicked=$clicked")
+            return
+        }
+        if (completion != null && QueenAutoApprovePolicy.permitsCompletion(
+                System.currentTimeMillis(), completion.untilMs, completion.installerPackage, packageName, texts
+            )) {
+            val done = findNode(root) {
+                it.isEnabled && it.isClickable && it.isVisibleToUser &&
+                    it.text?.toString()?.trim()?.equals("Done", ignoreCase = true) == true
+            } ?: return
+            QueenInstaller.clearCompletionArm()
+            val clicked = done.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            DiagnosticLog.event("QUEEN_INSTALLER_DONE", "installer=$packageName clicked=$clicked")
+        }
+    }
 
-        val update = findNode(root) {
-            it.isEnabled && it.isClickable && it.text?.toString()?.trim()
-                ?.equals("Update", ignoreCase = true) == true
-        } ?: return
-        // Consume before acting so repeated content-change events cannot approve anything else.
-        QueenInstaller.disarmAutoApprove(this)
-        val clicked = update.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        DiagnosticLog.event("QUEEN_AUTO_APPROVE", "installer=$packageName clicked=$clicked")
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (registered) unregisterReceiver(phonePresent)
+        registered = false
+        super.onDestroy()
     }
 
     override fun onInterrupt() = Unit
 
     private fun collectText(node: AccessibilityNodeInfo, output: MutableList<String>) {
+        if (!node.isVisibleToUser) return
         node.text?.toString()?.takeIf { it.isNotBlank() }?.let(output::add)
         node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(output::add)
         for (i in 0 until node.childCount) node.getChild(i)?.let { collectText(it, output) }
