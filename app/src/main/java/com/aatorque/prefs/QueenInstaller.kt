@@ -116,7 +116,10 @@ object QueenInstaller {
                 val installed = installedPackageInfo(app.packageManager, app.packageName)
                 transactionStore().edit().putLong("previous_update_time", installed.lastUpdateTime).commit()
                 clearCompletionArm()
-                checkpoint("selected", target)
+                val restoreLock = !phoneUnlocked(app) &&
+                    !(app.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardSecure
+                transactionStore().edit().putBoolean("restore_original_lock", restoreLock).commit()
+                checkpoint("selected", target, "restore_lock=$restoreLock")
                 check(isHandsFreeServiceEnabled(app)) { "Enable hands-free updates on the S10 first" }
                 check(app.packageManager.canRequestPackageInstalls()) { "Allow V-Sport Gauges to install apps on the S10 first" }
                 val id = withContext(Dispatchers.IO) {
@@ -196,7 +199,12 @@ object QueenInstaller {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 val host = withTimeoutOrNull(12_000L) { pending.await() }
                 if (host != null && !host.isFinishing && phoneUnlocked(phone)) {
-                    checkpoint("phone_ready", target, "source=native_host")
+                    // Only restore if this transaction actually woke/dismissed the swipe lock.
+                    val store = transactionStore()
+                    if (store.getBoolean("restore_original_lock", false)) {
+                        store.edit().putBoolean("relock_after_done", true).commit()
+                    }
+                    checkpoint("phone_ready", target, "source=native_host restore_lock=${store.getBoolean("relock_after_done", false)}")
                     return host
                 }
             } catch (e: CancellationException) {
@@ -258,8 +266,24 @@ object QueenInstaller {
         return AutoApproveArm(until, installer)
     }
 
+    // Snapshot the verified transaction before consuming the one-shot Done arm.
+    internal fun relockToken(): Long? {
+        val store = transactionStore()
+        if (completionArm() == null || !store.getBoolean("relock_after_done", false)) return null
+        return store.getLong("previous_update_time", -1L).takeIf { it >= 0L }
+    }
+
+    internal fun relockStillCurrent(token: Long): Boolean {
+        val store = transactionStore()
+        return store.getString("stage", null) == "verified" &&
+            store.getString("target", null) == BuildConfig.VERSION_NAME &&
+            store.getLong("previous_update_time", -1L) == token &&
+            !(phone.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardSecure
+    }
+
     internal fun clearCompletionArm() {
-        transactionStore().edit().remove("cleanup_installer").remove("cleanup_until").commit()
+        transactionStore().edit().remove("cleanup_installer").remove("cleanup_until")
+            .remove("restore_original_lock").remove("relock_after_done").commit()
     }
 
     data class AutoApproveArm(val untilMs: Long, val installerPackage: String)
