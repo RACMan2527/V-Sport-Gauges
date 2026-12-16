@@ -42,6 +42,7 @@ import com.aatorque.prefs.dataStore
 import com.aatorque.stats.databinding.FragmentDashboardBinding
 import com.aatorque.utils.CountDownLatch
 import com.google.android.apps.auto.sdk.StatusBarController
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -50,9 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import timber.log.Timber
 import kotlin.math.abs
 
@@ -333,6 +331,8 @@ open class DashboardFragment : CarFragment() {
     private var queenCheckedAt = -1L
     private var queenCheckFailed = false
     private var queenJob: Job? = null
+    private var queenObserver: Job? = null
+    private var observedQueenStatus: QueenInstaller.QuickStatus? = null
 
     private fun cancelAplFileRequest() {
         aplFileRequest++
@@ -1327,6 +1327,18 @@ open class DashboardFragment : CarFragment() {
         PerformancePollingOwnership.foregroundOpened()
         Timber.d("onResume")
         super.onResume()
+        queenObserver?.cancel()
+        queenObserver = viewLifecycleOwner.lifecycleScope.launch {
+            QueenInstaller.quickStatus.collect { status ->
+                if (status != null && status != observedQueenStatus) {
+                    observedQueenStatus = status
+                    queenBusy = status.busy
+                    queenDownloading = status.downloading
+                    queenMessage = status.message
+                    refreshQueenMenu()
+                }
+            }
+        }
         AplStatus.requestService(requireContext())
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         aplIndicatorHandler.post(aplIndicatorCheck)
@@ -1360,7 +1372,8 @@ open class DashboardFragment : CarFragment() {
     }
 
     override fun onPause() {
-        if (queenDownloading) queenJob?.cancel()
+        queenObserver?.cancel()
+        queenObserver = null
         val previewBattery = previewHost()?.startupBatterySession
         if (previewBattery != null) previewBattery.displayLeft() else HeaderStatus.displayLeft()
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
@@ -1381,6 +1394,8 @@ open class DashboardFragment : CarFragment() {
 
     override fun onDestroyView() {
         torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
+        queenObserver?.cancel()
+        queenObserver = null
         queenJob?.cancel()
         if (!queenDownloading) queenBusy = false
         super.onDestroyView()
@@ -1650,7 +1665,7 @@ open class DashboardFragment : CarFragment() {
 
     private fun queenPrimaryAction() {
         if (queenBusy) return
-        val context = requireContext()
+        val context = QueenInstaller.phoneContext()
         if (!QueenInstaller.isHandsFreeServiceEnabled(context)) {
             queenMessage = "Enable Queen Hands-Free Updates on the S10, then return"
             QueenInstaller.openHandsFreeSetup(context)
@@ -1699,76 +1714,12 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun cancelQueenUpdate() {
-        queenJob?.cancel()
-        queenMessage = "Cancelling download…"
-        refreshQueenMenu()
+        QueenInstaller.cancelQuickUpdate()
     }
 
     private fun downloadAndInstallQueenUpdate(release: QueenInstaller.ReleaseState.Available) {
-        val app = requireActivity().applicationContext
-        if (!app.packageManager.canRequestPackageInstalls()) {
-            queenMessage = "Allow V-Sport Gauges to install apps on the S10 first"
-            refreshQueenMenu()
-            return
-        }
-        queenBusy = true
-        queenDownloading = true
-        queenMessage = "Downloading ${release.versionName}…"
-        renderQuickControls()
-        queenJob?.cancel()
-        queenJob = viewLifecycleOwner.lifecycleScope.launch {
-            var launched = false
-            try {
-                withContext(Dispatchers.IO) { QueenInstaller.enqueue(app, release.downloadUrl, quickControls = true) }
-                var finalState: QueenInstaller.DownloadState = QueenInstaller.DownloadState.Pending()
-                for (attempt in 0 until 1_200) {
-                    delay(500L)
-                    val state = withContext(Dispatchers.IO) { QueenInstaller.inspect(app, quickControls = true) }
-                    finalState = state
-                    if (state !is QueenInstaller.DownloadState.Pending) break
-                    val status = "Downloading ${release.versionName}…" + (state.percent?.let { " $it%" } ?: "")
-                    if (status != queenMessage) {
-                        queenMessage = status
-                        refreshQueenMenu()
-                    }
-                }
-                when (val state = finalState) {
-                    is QueenInstaller.DownloadState.Ready -> {
-                        check(state.versionName == release.versionName) { "Downloaded version does not match selected release" }
-                        check(isAdded && isResumed) { "Dashboard is no longer active" }
-                        queenMessage = "Validated ${state.versionName} · opening installer"
-                        refreshQueenMenu()
-                        launched = QueenInstaller.launch(requireActivity(), state.apk, autoApprove = true)
-                        if (!launched) {
-                            queenMessage = "System installer unavailable"
-                            DiagnosticLog.event("QUEEN_AA_INSTALL", "state=launch_failed")
-                        } else {
-                            queenMessage = "Installer opened; awaiting Android"
-                            DiagnosticLog.event("QUEEN_AA_INSTALL", "state=launched version=${state.versionName}")
-                        }
-                    }
-                    is QueenInstaller.DownloadState.Failed -> {
-                        queenMessage = "Download failed: ${state.reason}"
-                        DiagnosticLog.event("QUEEN_AA_INSTALL", "state=failed reason=${state.reason}")
-                    }
-                    else -> {
-                        queenMessage = "Download timed out"
-                        DiagnosticLog.event("QUEEN_AA_INSTALL", "state=timeout")
-                    }
-                }
-            } catch (e: CancellationException) {
-                queenMessage = "Download cancelled"
-                throw e
-            } catch (e: Exception) {
-                queenMessage = "Install failed: ${e.message ?: "Unknown error"}"
-                DiagnosticLog.event("QUEEN_AA_INSTALL", "state=failed reason=${e.message}")
-            } finally {
-                if (!launched) withContext(NonCancellable + Dispatchers.IO) { runCatching { QueenInstaller.cancelQuickDownload(app) } }
-                queenDownloading = false
-                queenBusy = false
-                refreshQueenMenu()
-            }
-        }
+        // The transaction begins before rendering; projection is only an observer.
+        QueenInstaller.startQuickUpdate(release)
     }
 
     private fun refreshGaugeTypography() {
@@ -1992,7 +1943,7 @@ open class DashboardFragment : CarFragment() {
                 row("BACK", quickIndex == 4) { quickIndex = 4; quickSelect() }
             }
             "queen" -> {
-                val enabled = QueenInstaller.isHandsFreeServiceEnabled(context)
+                val enabled = QueenInstaller.isHandsFreeServiceEnabled(QueenInstaller.phoneContext())
                 val release = queenRelease
                 if (queenMessage.isNotBlank()) {
                     panel.addView(TextView(context).apply {
