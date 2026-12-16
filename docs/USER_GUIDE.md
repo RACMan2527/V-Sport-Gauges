@@ -1,6 +1,6 @@
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.27.3** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**For V-Sport Gauges 3.27.4** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 This guide covers the **features and controls added to the original AA Torque app**, in the order a new user needs them: first-time setup, global settings, gauge configuration, and then the driving and monitoring features. Illustrations are explanatory, source-based reconstructions with example values, not live screenshots. The README contains photographs of the actual vehicle installation.
 
@@ -56,8 +56,8 @@ QueenInstaller downloads the released V-Sport Gauges APK from the project's GitH
 
 **On the host Android phone:**
 
-1. Open the three-dot menu in V-Sport Gauges and select **Queen Installer** (the current on-screen label for QueenInstaller).
-2. When a newer version is available, select **Queen Installer** in the availability message to start downloading.
+1. Open the three-dot menu in V-Sport Gauges and select **QueenInstaller**.
+2. When a newer version is available, select **QueenInstaller** in the availability message to start downloading.
 3. If Android requires permission to install apps from V-Sport Gauges, grant it only if you intend to install this downloaded release. Follow the system's Update prompt.
 4. Open V-Sport Gauges again after Android completes the update. An update replaces the running application, so an automatic return to the dashboard is not implied.
 

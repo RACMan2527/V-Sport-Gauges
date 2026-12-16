@@ -27,7 +27,8 @@ The dashboard combines configurable Cadillac-inspired instrumentation with persi
 | Feature | Details in the User Guide |
 |---|---|
 | Cadillac-style instruments, scales and configurable dashboard fields | [Gauge configuration](docs/USER_GUIDE.md#3-gauge-configuration) |
-| Quick Controls, compact version footer and application updates | [Quick Controls](docs/USER_GUIDE.md#quick-controls) · [QueenInstaller](docs/USER_GUIDE.md#queeninstaller--updating-the-application) |
+| Quick Controls and compact version footer | [Quick Controls](docs/USER_GUIDE.md#quick-controls) |
+| **QueenInstaller** — in-app updates, current-version reinstall and optional hands-free confirmation | [QueenInstaller](docs/USER_GUIDE.md#queeninstaller--updating-the-application) |
 | Live Diagnostics — data stream, polling and PID health | [Live Diagnostics](docs/USER_GUIDE.md#live-diagnostics-display) |
 | Automatic Performance Logging and stationary playback | [APL controls and playback](docs/USER_GUIDE.md#automatic-performance-logging-319) |
 | Cumulative trip and fuel statistics; background instrumentation | [Trip and fuel tracking](docs/USER_GUIDE.md#trip-and-fuel-tank-tracking) · [Background monitoring](docs/USER_GUIDE.md#background-performance-recording) |

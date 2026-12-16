@@ -143,7 +143,7 @@
     <string name="pref_shrink_gauge_on">Emphasise center gauge</string>
     <string name="new_version">A new version is available</string>
     <string name="download">Download</string>
-    <string name="download_instructions">Queen Installer is downloading the update</string>
+    <string name="download_instructions">QueenInstaller is downloading the update</string>
     <string name="expressionDocumentation">View Documentation</string>
     <string name="copy_logs">Copy logs to clipboard</string>
     <string name="convert_f_to_c">Fahrenheit to Celsius</string>
@@ -170,12 +170,12 @@
     <string name="pref_view">View %1$d</string>
     <string name="pref_data_element_settings">Data element settings %1$d</string>
     <string name="pref_title_performance">Title %1$d</string>
-    <string name="download_dialog">Install this verified update with Queen Installer?</string>
-    <string name="force_update">Queen Installer</string>
-    <string name="queen_installer">Queen Installer</string>
-    <string name="queen_installer_failed">Queen Installer: %1$s</string>
+    <string name="download_dialog">Install this verified update with QueenInstaller?</string>
+    <string name="force_update">QueenInstaller</string>
+    <string name="queen_installer">QueenInstaller</string>
+    <string name="queen_installer_failed">QueenInstaller: %1$s</string>
     <string name="queen_accessibility_label">Queen Hands-Free Updates</string>
-    <string name="queen_accessibility_description">Approves only a validated V-Sport Gauges update opened by Queen Installer, then immediately disarms.</string>
+    <string name="queen_accessibility_description">Approves only a validated V-Sport Gauges update opened by QueenInstaller, then immediately disarms.</string>
     <string name="update_failed">Update check failed</string>
     <string name="convert_minutes_seconds">Seconds to Minutes:Seconds</string>
     <string name="donate">Please donate!</string>

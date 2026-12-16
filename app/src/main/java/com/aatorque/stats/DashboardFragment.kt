@@ -2031,7 +2031,7 @@ open class DashboardFragment : AlbumArt() {
             "aplStats" -> "RECORDING STATS"
             "aplLive" -> "APL LIVE PIDS"
             "aplFiles" -> "SELECT RECORDING"
-            "queen" -> "QUEEN INSTALLER"
+            "queen" -> "QueenInstaller"
             else -> "LIVE DIAGNOSTICS"
         }
         panel.addView(QuickControlsTheme.heading(context, heading), LinearLayout.LayoutParams(-1, -2))

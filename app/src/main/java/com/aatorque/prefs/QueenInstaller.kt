@@ -24,7 +24,7 @@ import javax.net.ssl.HttpsURLConnection
 /**
  * V-Sport's in-app, Play-attributed update path.
  *
- * Queen Installer deliberately handles only a single-package update of this application. It
+ * QueenInstaller deliberately handles only a single-package update of this application. It
  * validates package identity, version direction, and the APK signing certificate before exposing
  * the downloaded file to Android's system package installer.
  */
@@ -101,7 +101,7 @@ object QueenInstaller {
 
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle("V-Sport Gauges update")
-            .setDescription("Queen Installer")
+            .setDescription("QueenInstaller")
             .setMimeType(APK_MIME)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, DOWNLOAD_NAME)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

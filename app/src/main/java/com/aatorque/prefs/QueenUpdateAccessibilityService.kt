@@ -6,7 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.aatorque.stats.DiagnosticLog
 
 /**
- * Approves only the short-lived, validated Queen Installer update transaction.
+ * Approves only the short-lived, validated QueenInstaller update transaction.
  * It never acts unless QueenInstaller has armed the exact resolved system installer package.
  */
 class QueenUpdateAccessibilityService : AccessibilityService() {

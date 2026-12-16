@@ -5,7 +5,7 @@
 <text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">QueenInstaller — version selection and update</text>
 <text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE A.02</text>
 <rect x="105" y="160" width="550" height="245" rx="12" fill="#20252C"/>
-<text x="380.0" y="195" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">QUEEN INSTALLER</text>
+<text x="380.0" y="195" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">QueenInstaller</text>
 <line x1="121" y1="205" x2="639" y2="205" stroke="#8DBCE8" stroke-width="1.5"/>
 <text x="380.0" y="241" font-size="21" fill="#8DBCE8" text-anchor="middle">Version 3.27.3 is current.</text>
 <text x="380.0" y="268" font-size="21" fill="#8DBCE8" text-anchor="middle">Reinstall the current version?</text>
@@ -14,7 +14,7 @@
 <rect x="120" y="332" width="520" height="39" rx="5" fill="#282E36"/>
 <text x="133" y="358.5" font-size="20" fill="#F6F8FA" text-anchor="start">Cancel</text>
 <rect x="745" y="160" width="550" height="245" rx="12" fill="#20252C"/>
-<text x="1020.0" y="195" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">QUEEN INSTALLER</text>
+<text x="1020.0" y="195" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">QueenInstaller</text>
 <line x1="761" y1="205" x2="1279" y2="205" stroke="#8DBCE8" stroke-width="1.5"/>
 <text x="1020.0" y="241" font-size="21" fill="#8DBCE8" text-anchor="middle">Version 3.27.4 is available.</text>
 <text x="1020.0" y="268" font-size="21" fill="#8DBCE8" text-anchor="middle">Install the update?</text>
