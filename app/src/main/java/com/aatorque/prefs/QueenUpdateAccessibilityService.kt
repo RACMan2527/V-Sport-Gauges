@@ -1,6 +1,8 @@
 package com.aatorque.prefs
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.os.PowerManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -73,10 +75,34 @@ class QueenUpdateAccessibilityService : AccessibilityService() {
                 it.isEnabled && it.isClickable && it.isVisibleToUser &&
                     it.text?.toString()?.trim()?.equals("Done", ignoreCase = true) == true
             } ?: return
+            val relock = QueenInstaller.relockToken()
             QueenInstaller.clearCompletionArm()
             val clicked = done.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            DiagnosticLog.event("QUEEN_INSTALLER_DONE", "installer=$packageName clicked=$clicked")
+            DiagnosticLog.event("QUEEN_INSTALLER_DONE", "installer=$packageName clicked=$clicked restore_lock=${relock != null}")
+            if (clicked && relock != null) handler.postDelayed({ restorePhoneLock(relock, packageName, 0) }, 1500L)
         }
+    }
+
+    // Give Android time to dismiss the installer, then restore only the original swipe lock.
+    // Do not issue a delayed lock if another transaction has started.
+    private fun restorePhoneLock(token: Long, installer: String, attempt: Int) {
+        if (!QueenInstaller.relockStillCurrent(token)) return
+        if (!QueenInstaller.phoneUnlocked(this)) {
+            DiagnosticLog.event("QUEEN_PHONE_RELOCK", "state=already_locked_or_asleep")
+            return
+        }
+        if (rootInActiveWindow?.packageName?.toString() == installer) {
+            if (attempt < 6) handler.postDelayed({ restorePhoneLock(token, installer, attempt + 1) }, 500L)
+            else DiagnosticLog.event("QUEEN_PHONE_RELOCK_FAILED", "reason=installer_still_visible")
+            return
+        }
+        val accepted = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        DiagnosticLog.event("QUEEN_PHONE_RELOCK", "state=requested accepted=$accepted")
+        handler.postDelayed({
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            DiagnosticLog.event("QUEEN_PHONE_RELOCK", "state=observed interactive=${power.isInteractive} locked=${keyguard.isKeyguardLocked}")
+        }, 1000L)
     }
 
     override fun onDestroy() {
