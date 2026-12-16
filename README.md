@@ -702,15 +702,36 @@ Live Diagnostics evolved from polling totals and individual timing measures to a
 
 ---
 
-## Phase 31 — QueenInstaller and Compact Quick Controls
+## Phase 31 — QueenInstaller: Bringing the Update Process Inside V-Sport Gauges
 ### December 2026 | Version 3.27
 
 **Illustrated User Guide:** [QueenInstaller updates](docs/USER_GUIDE.md#queeninstaller--updating-the-application) · [Quick Controls](docs/USER_GUIDE.md#quick-controls).
 
-As development continued, repeatedly installing new versions on the dedicated phone became a significant part of the workflow. QueenInstaller provides an in-app route to the signed release APK, with an optional narrowly scoped hands-free update confirmation. The compact Quick Controls footer combines Close Menu with a version selector for checking releases and reinstalling the current version when needed. Centered ice-blue titles and thin separators distinguish the headings from selectable rows across the Quick Controls menus.
+### From an installation problem to an integrated feature
 
-After an in-place installation, reopen V-Sport Gauges. Manual installation remains an option.
+One of the most persistent challenges in developing V-Sport Gauges was not the instrumentation itself, but keeping the application updated on the dedicated Android Auto phone. With development moving rapidly, downloading an APK, opening a separate installer and working through phone-side prompts became a recurring interruption. Installing an update was only part of the challenge: the application also needed to remain available in the Android Auto launcher after the installation.
 
+KingInstaller had been an important part of my original installation workflow. I initially explored the idea of a bridge that would allow V-Sport Gauges to download an update and hand it to KingInstaller. The more ambitious idea was to bring that capability into V-Sport Gauges itself, eliminating the separate application handoff. That became **QueenInstaller**, named in recognition of KingInstaller's role in the original installation process.
+
+### Engineering a complete update experience
+
+QueenInstaller is more than a download link or a shortcut to an external installer. It brings the release check, download, package validation, installation request and user controls together within V-Sport Gauges. Android's system package installer still performs the actual installation. The objective is a coherent, repeatable update process that respects the identity of the existing application.
+
+Several considerations shaped the design:
+
+- **Release discovery and recovery:** Check the project's GitHub release directly, download the APK from that release, and offer a deliberate reinstall when the installed version is already current.
+- **Application identity and integrity:** Verify the downloaded APK belongs to V-Sport Gauges, matches the installed signing certificate and is not an older version before presenting it for installation.
+- **In-place updates:** Replace the existing installation rather than requiring an uninstall and a separate fresh installation, preserving the user's configuration and accumulated records.
+- **Optional hands-free confirmation:** With the user's explicit permission, confirm the selected, validated update without requiring an additional phone-screen tap. The confirmation is limited to the selected installation and does not approve unrelated installer prompts.
+- **User control:** Retain the manual Android installation path and provide clear version, download and failure messages rather than leaving the user to navigate an uncertain handoff.
+
+The persistence behind the development mattered. Each iteration had to address not just whether the APK installed, but whether V-Sport Gauges remained available to Android Auto afterward. On my dedicated Galaxy S10, the hands-free procedure worked through the Android Auto Test Screen; reopening V-Sport Gauges after installation was the remaining manual step. I subsequently rebooted the phone and confirmed that V-Sport Gauges was still present in the Android Auto launcher. That was an important milestone for the integrated approach.
+
+### Bringing QueenInstaller into Quick Controls
+
+The final experience is intentionally compact. Rather than adding another permanent menu entry, the bottom of Quick Controls is divided into **Close Menu** and a version selector. The selector displays the current version or highlights an available update; selecting it checks for updates and can offer installation or reinstallation. Centered ice-blue headings and thin separators distinguish titles from choices across the Quick Controls family.
+
+QueenInstaller represents a significant progression in the project: V-Sport Gauges is no longer just the application being updated. It also manages its own update workflow, from release discovery through validated handoff to Android, while retaining explicit user choice. It is a practical improvement born from persistent real-world use and the decision to solve the complete problem rather than assemble another bridge.
 ---
 
 # My Development and Testing Environment
