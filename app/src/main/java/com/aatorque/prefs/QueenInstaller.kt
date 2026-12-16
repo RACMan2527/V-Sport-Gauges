@@ -14,8 +14,12 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.aatorque.stats.BuildConfig
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * V-Sport's in-app, Play-attributed update path.
@@ -28,6 +32,8 @@ object QueenInstaller {
     private const val STORE = "queen_installer"
     private const val KEY_DOWNLOAD_ID = "download_id"
     private const val KEY_AWAITING_PERMISSION = "awaiting_permission"
+    private const val KEY_AUTO_APPROVE_UNTIL = "auto_approve_until"
+    private const val KEY_AUTO_APPROVE_INSTALLER = "auto_approve_installer"
     private const val DOWNLOAD_NAME = "queen-installer-update.apk"
     private const val VALIDATED_NAME = "validated-update.apk"
     private const val PLAY_STORE_PACKAGE = "com.android.vending"
@@ -38,6 +44,45 @@ object QueenInstaller {
         data object Pending : DownloadState()
         data class Ready(val apk: File, val versionName: String) : DownloadState()
         data class Failed(val reason: String) : DownloadState()
+    }
+
+    sealed class ReleaseState {
+        data class Available(val versionName: String, val downloadUrl: String) : ReleaseState()
+        data object Current : ReleaseState()
+        data class Failed(val reason: String) : ReleaseState()
+    }
+
+    data class AutoApproveArm(val untilMs: Long, val installerPackage: String)
+
+    fun checkLatestRelease(): ReleaseState {
+        var connection: HttpsURLConnection? = null
+        return try {
+            connection = URL(BuildConfig.RELEASE_URL).openConnection() as HttpsURLConnection
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                return ReleaseState.Failed("Update server returned ${connection.responseCode}")
+            }
+            val response = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            val version = response.getString("tag_name").removePrefix("v")
+            val remote = versionParts(version)
+                ?: return ReleaseState.Failed("Latest release version is invalid")
+            val installed = versionParts(BuildConfig.VERSION_NAME)
+                ?: return ReleaseState.Failed("Installed version is invalid")
+            if (compareVersions(remote, installed) <= 0) return ReleaseState.Current
+            val assets = response.getJSONArray("assets")
+            val url = (0 until assets.length()).asSequence()
+                .map { assets.getJSONObject(it) }
+                .firstOrNull { it.getString("name").endsWith(".apk", ignoreCase = true) }
+                ?.getString("browser_download_url")
+                ?: return ReleaseState.Failed("Latest release has no APK")
+            ReleaseState.Available(version, url)
+        } catch (e: Exception) {
+            ReleaseState.Failed(e.message ?: "Update check failed")
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     fun enqueue(context: Context, url: String): Long {
@@ -98,7 +143,7 @@ object QueenInstaller {
         return failed(context, "Unable to read the downloaded update")
     }
 
-    fun launch(activity: Activity, apk: File): Boolean {
+    fun launch(activity: Activity, apk: File, autoApprove: Boolean = false): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
         ) {
@@ -123,13 +168,52 @@ object QueenInstaller {
             putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, PLAY_STORE_PACKAGE)
             putExtra("installerPackageName", PLAY_STORE_PACKAGE)
         }
-        findSystemInstaller(activity, install)?.let { install.component = it }
+        val installer = findSystemInstaller(activity, install)
+            ?: return false
+        install.component = installer
+        if (autoApprove) armAutoApprove(activity, installer.packageName)
+        else disarmAutoApprove(activity)
         activity.startActivity(install)
         prefs(activity).edit()
             .remove(KEY_DOWNLOAD_ID)
             .putBoolean(KEY_AWAITING_PERMISSION, false)
             .apply()
         return true
+    }
+
+    fun isHandsFreeServiceEnabled(context: Context): Boolean {
+        val expected = ComponentName(context, QueenUpdateAccessibilityService::class.java)
+        val enabled = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabled.split(':')
+            .mapNotNull(ComponentName::unflattenFromString)
+            .any { it == expected }
+    }
+
+    fun openHandsFreeSetup(context: Context) {
+        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        })
+    }
+
+    internal fun autoApproveArm(context: Context): AutoApproveArm? {
+        val store = prefs(context)
+        val until = store.getLong(KEY_AUTO_APPROVE_UNTIL, 0L)
+        val installer = store.getString(KEY_AUTO_APPROVE_INSTALLER, null) ?: return null
+        if (System.currentTimeMillis() > until) {
+            disarmAutoApprove(context)
+            return null
+        }
+        return AutoApproveArm(until, installer)
+    }
+
+    internal fun disarmAutoApprove(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_AUTO_APPROVE_UNTIL)
+            .remove(KEY_AUTO_APPROVE_INSTALLER)
+            .apply()
     }
 
     fun resumeAfterPermission(activity: Activity): Boolean {
@@ -182,6 +266,29 @@ object QueenInstaller {
             .firstOrNull { it.activityInfo.applicationInfo.flags and systemFlags != 0 }
             ?.activityInfo
             ?.let { ComponentName(it.packageName, it.name) }
+    }
+
+    private fun armAutoApprove(context: Context, installerPackage: String) {
+        prefs(context).edit()
+            .putLong(
+                KEY_AUTO_APPROVE_UNTIL,
+                System.currentTimeMillis() + QueenAutoApprovePolicy.ARM_WINDOW_MS
+            )
+            .putString(KEY_AUTO_APPROVE_INSTALLER, installerPackage)
+            .apply()
+    }
+
+    private fun versionParts(value: String): List<Int>? {
+        val parts = value.split('.').map { it.toIntOrNull() ?: return null }
+        return parts.takeIf { it.size == 3 }
+    }
+
+    private fun compareVersions(left: List<Int>, right: List<Int>): Int {
+        for (index in 0..2) {
+            val comparison = left[index].compareTo(right[index])
+            if (comparison != 0) return comparison
+        }
+        return 0
     }
 
     @Suppress("DEPRECATION")

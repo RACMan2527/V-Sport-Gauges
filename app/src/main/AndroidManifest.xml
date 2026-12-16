@@ -67,6 +67,19 @@
         </activity>
 
         <service
+            android:name="com.aatorque.prefs.QueenUpdateAccessibilityService"
+            android:exported="true"
+            android:label="@string/queen_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/queen_accessibility_service" />
+        </service>
+
+        <service
             android:name="com.aatorque.stats.BackgroundFuelService"
             android:exported="true"
             android:foregroundServiceType="specialUse|location">

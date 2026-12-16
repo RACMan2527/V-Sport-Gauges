@@ -42,6 +42,7 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.aatorque.datastore.UserPreference
 import com.aatorque.datastore.Display
 import com.aatorque.prefs.SettingsViewModel
+import com.aatorque.prefs.QueenInstaller
 import com.aatorque.prefs.dataStore
 import com.aatorque.stats.databinding.FragmentDashboardBinding
 import com.aatorque.utils.CountDownLatch
@@ -54,6 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import timber.log.Timber
 import kotlin.math.abs
 
@@ -341,6 +343,10 @@ open class DashboardFragment : AlbumArt() {
     private var aplFileJob: Job? = null
     private var aplFileRequest = 0L
     private var aplLoadingFile: String? = null
+    private var queenRelease: QueenInstaller.ReleaseState.Available? = null
+    private var queenMessage = ""
+    private var queenBusy = false
+    private var queenJob: Job? = null
 
     private fun cancelAplFileRequest() {
         aplFileRequest++
@@ -352,10 +358,11 @@ open class DashboardFragment : AlbumArt() {
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles") closeQuickControls()
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
     }
     private val quickMain = listOf("Reset Records", "Gauge Sizes", "Polling & Refresh",
-        "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL", "Close Menu")
+        "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL",
+        "Queen Installer", "Close Menu")
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
     private val quickReset = listOf("Reset TRIP 3", "Reset MIN/MAX", "Back")
     private val quickDailyReset = listOf("Reset Daily MAX", "Reset Daily MIN", "Reset Both", "Back")
@@ -1544,7 +1551,7 @@ open class DashboardFragment : AlbumArt() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
@@ -1609,6 +1616,7 @@ open class DashboardFragment : AlbumArt() {
         val count = when (quickPage) {
             "main" -> quickMain.size
             "apl" -> 5
+            "queen" -> 2
             "aplFiles" -> aplFiles.size + 1
             "reset" -> quickReset.size
             "dailyReset" -> quickDailyReset.size
@@ -1642,7 +1650,8 @@ open class DashboardFragment : AlbumArt() {
                     openQuickControls("apl")
                     renderHeaderStatus()
                 }
-                7 -> closeQuickControls()
+                7 -> openQuickControls("queen")
+                8 -> closeQuickControls()
                 else -> closeQuickControls()
             }
             "timing" -> when (quickIndex) {
@@ -1702,8 +1711,99 @@ open class DashboardFragment : AlbumArt() {
             }
             "aplLive", "aplStats" -> openQuickControls("apl")
             "aplFiles" -> if (quickIndex in aplFiles.indices) openAplRecording(aplFiles[quickIndex]) else openQuickControls("apl")
+            "queen" -> when (quickIndex) {
+                0 -> queenPrimaryAction()
+                else -> openQuickControls()
+            }
             "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
+        }
+    }
+
+    private fun queenPrimaryAction() {
+        val context = requireContext()
+        if (!QueenInstaller.isHandsFreeServiceEnabled(context)) {
+            queenMessage = "Enable Queen Hands-Free Updates on the S10, then return"
+            QueenInstaller.openHandsFreeSetup(context)
+            renderQuickControls()
+            return
+        }
+        if (queenBusy) return
+        val release = queenRelease
+        if (release != null) {
+            downloadAndInstallQueenUpdate(release)
+            return
+        }
+
+        queenBusy = true
+        queenMessage = "Checking for update…"
+        renderQuickControls()
+        queenJob?.cancel()
+        queenJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { QueenInstaller.checkLatestRelease() }
+            queenBusy = false
+            when (result) {
+                is QueenInstaller.ReleaseState.Available -> {
+                    queenRelease = result
+                    queenMessage = "${result.versionName} is available"
+                    DiagnosticLog.event("QUEEN_AA_CHECK", "state=available version=${result.versionName}")
+                }
+                QueenInstaller.ReleaseState.Current -> {
+                    queenRelease = null
+                    queenMessage = "V-Sport Gauges is current"
+                    DiagnosticLog.event("QUEEN_AA_CHECK", "state=current")
+                }
+                is QueenInstaller.ReleaseState.Failed -> {
+                    queenRelease = null
+                    queenMessage = "Check failed: ${result.reason}"
+                    DiagnosticLog.event("QUEEN_AA_CHECK", "state=failed reason=${result.reason}")
+                }
+            }
+            if (quickPage == "queen" && quickOverlay != null) renderQuickControls()
+        }
+    }
+
+    private fun downloadAndInstallQueenUpdate(release: QueenInstaller.ReleaseState.Available) {
+        queenBusy = true
+        queenMessage = "Downloading ${release.versionName}…"
+        renderQuickControls()
+        queenJob?.cancel()
+        queenJob = lifecycleScope.launch {
+            val app = requireContext().applicationContext
+            withContext(Dispatchers.IO) { QueenInstaller.enqueue(app, release.downloadUrl) }
+            var finalState: QueenInstaller.DownloadState = QueenInstaller.DownloadState.Pending
+            for (attempt in 0 until 1_200) {
+                delay(500L)
+                finalState = withContext(Dispatchers.IO) { QueenInstaller.inspect(app) }
+                if (finalState !is QueenInstaller.DownloadState.Pending) break
+            }
+            when (val state = finalState) {
+                is QueenInstaller.DownloadState.Ready -> {
+                    queenMessage = "Validated ${state.versionName} · opening installer"
+                    if (quickPage == "queen" && quickOverlay != null) renderQuickControls()
+                    val launched = QueenInstaller.launch(requireActivity(), state.apk, autoApprove = true)
+                    queenBusy = false
+                    if (!launched) {
+                        queenMessage = "System installer unavailable"
+                        DiagnosticLog.event("QUEEN_AA_INSTALL", "state=launch_failed")
+                        if (quickPage == "queen" && quickOverlay != null) renderQuickControls()
+                    } else {
+                        DiagnosticLog.event("QUEEN_AA_INSTALL", "state=launched version=${state.versionName}")
+                    }
+                }
+                is QueenInstaller.DownloadState.Failed -> {
+                    queenBusy = false
+                    queenMessage = "Download failed: ${state.reason}"
+                    DiagnosticLog.event("QUEEN_AA_INSTALL", "state=failed reason=${state.reason}")
+                    if (quickPage == "queen" && quickOverlay != null) renderQuickControls()
+                }
+                else -> {
+                    queenBusy = false
+                    queenMessage = "Download timed out"
+                    DiagnosticLog.event("QUEEN_AA_INSTALL", "state=timeout")
+                    if (quickPage == "queen" && quickOverlay != null) renderQuickControls()
+                }
+            }
         }
     }
 
@@ -1872,6 +1972,7 @@ open class DashboardFragment : AlbumArt() {
             "aplStats" -> "RECORDING STATS"
             "aplLive" -> "APL LIVE PIDS"
             "aplFiles" -> "SELECT RECORDING"
+            "queen" -> "QUEEN INSTALLER"
             else -> "LIVE DIAGNOSTICS"
         }
         row(heading) { quickTouch() }
@@ -1907,6 +2008,18 @@ open class DashboardFragment : AlbumArt() {
                 row("Live PID Diagnostics", quickIndex == 2) { quickIndex = 2; quickSelect() }
                 row("Performance Playback", quickIndex == 3) { quickIndex = 3; quickSelect() }
                 row("BACK", quickIndex == 4) { quickIndex = 4; quickSelect() }
+            }
+            "queen" -> {
+                val enabled = QueenInstaller.isHandsFreeServiceEnabled(context)
+                val action = when {
+                    !enabled -> "Enable hands-free service on S10"
+                    queenBusy -> queenMessage.ifBlank { "Working…" }
+                    queenRelease != null -> "Install ${queenRelease!!.versionName}"
+                    queenMessage.isNotBlank() -> queenMessage
+                    else -> "Check for Update"
+                }
+                row(action, quickIndex == 0) { quickIndex = 0; quickSelect() }
+                row("Back", quickIndex == 1) { quickIndex = 1; quickSelect() }
             }
             "aplFiles" -> {
                 if (aplFileMessage.isNotEmpty()) row(aplFileMessage) { }
