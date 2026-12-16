@@ -214,6 +214,7 @@ object DiagnosticLog {
             try {
                 batch.add(BufferedRecord(day, line))
                 val urgent = kind == "APP_START" || kind == "APP_STOP" ||
+                    kind.startsWith("QUEEN_") ||
                     kind == "BACKGROUND_MONITOR_STOP" ||
                     (kind == "BACKGROUND_CONNECTION" && detail.contains("new=ECU_DISCONNECTED")) ||
                     kind.contains("FATAL", ignoreCase = true) ||
