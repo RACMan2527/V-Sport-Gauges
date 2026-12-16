@@ -5,7 +5,7 @@ import org.junit.Test
 
 class QuickMenuNavigationTest {
     @Test fun clockwiseAdvancesAllMenuSizes() {
-        for (count in 1..8) {
+        for (count in 1..9) {
             assertEquals(1 % count, QuickMenuNavigation.rotate(0, -1, count))
             assertEquals(count - 1, QuickMenuNavigation.rotate(0, 1, count))
             assertEquals(0, QuickMenuNavigation.rotate(count - 1, -1, count))
@@ -18,8 +18,10 @@ class QuickMenuNavigationTest {
         assertEquals(0, QuickMenuNavigation.sliderProgress(2, 1, 450))
     }
     @Test fun onlyReturningToMainSelectsClose() {
-        assertEquals(0, QuickMenuNavigation.initialIndex("main", false, 8))
-        assertEquals(7, QuickMenuNavigation.initialIndex("main", true, 8))
+        assertEquals(0, QuickMenuNavigation.initialIndex("main", false, 9))
+        assertEquals(7, QuickMenuNavigation.initialIndex("main", true, 9))
+        assertEquals(8, QuickMenuNavigation.rotate(7, -1, 9))
+        assertEquals(7, QuickMenuNavigation.rotate(8, 1, 9))
         for (page in listOf("apl", "aplStats", "aplLive", "reset", "dailyReset",
             "confirm", "timing", "sizes", "fonts", "fontLevels", "fontOffset",
             "diagnostics", "battery")) {

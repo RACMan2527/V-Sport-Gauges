@@ -839,7 +839,12 @@ class SettingsActivity : AppCompatActivity(),
                 .setDuration(10000)
                 .setActionTextColor(resources.getColor(R.color.snackbarBtnText, theme))
                 .setAction(R.string.queen_installer) {
-                    QueenInstaller.enqueue(this, downloadItem!!)
+                    try {
+                        QueenInstaller.enqueue(this, downloadItem!!)
+                    } catch (e: Exception) {
+                        Toast.makeText(this, getString(R.string.queen_installer_failed, e.message ?: "Download unavailable"), Toast.LENGTH_LONG).show()
+                        return@setAction
+                    }
 
                     Toast.makeText(
                         baseContext,
@@ -858,7 +863,7 @@ class SettingsActivity : AppCompatActivity(),
         lifecycleScope.launch(Dispatchers.IO) {
             when (val state = QueenInstaller.inspect(this@SettingsActivity)) {
                 QueenInstaller.DownloadState.None,
-                QueenInstaller.DownloadState.Pending -> withContext(Dispatchers.Main) {
+                is QueenInstaller.DownloadState.Pending -> withContext(Dispatchers.Main) {
                     queenInspectionInProgress = false
                 }
 

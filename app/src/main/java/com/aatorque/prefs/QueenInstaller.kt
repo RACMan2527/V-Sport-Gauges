@@ -31,6 +31,7 @@ import javax.net.ssl.HttpsURLConnection
 object QueenInstaller {
     private const val STORE = "queen_installer"
     private const val KEY_DOWNLOAD_ID = "download_id"
+    private const val KEY_QUICK_DOWNLOAD = "quick_download"
     private const val KEY_AWAITING_PERMISSION = "awaiting_permission"
     private const val KEY_AUTO_APPROVE_UNTIL = "auto_approve_until"
     private const val KEY_AUTO_APPROVE_INSTALLER = "auto_approve_installer"
@@ -41,14 +42,13 @@ object QueenInstaller {
 
     sealed class DownloadState {
         data object None : DownloadState()
-        data object Pending : DownloadState()
+        data class Pending(val percent: Int? = null) : DownloadState()
         data class Ready(val apk: File, val versionName: String) : DownloadState()
         data class Failed(val reason: String) : DownloadState()
     }
 
     sealed class ReleaseState {
-        data class Available(val versionName: String, val downloadUrl: String) : ReleaseState()
-        data object Current : ReleaseState()
+        data class Available(val versionName: String, val downloadUrl: String, val reinstall: Boolean) : ReleaseState()
         data class Failed(val reason: String) : ReleaseState()
     }
 
@@ -66,18 +66,16 @@ object QueenInstaller {
             }
             val response = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
             val version = response.getString("tag_name").removePrefix("v")
-            val remote = versionParts(version)
-                ?: return ReleaseState.Failed("Latest release version is invalid")
-            val installed = versionParts(BuildConfig.VERSION_NAME)
-                ?: return ReleaseState.Failed("Installed version is invalid")
-            if (compareVersions(remote, installed) <= 0) return ReleaseState.Current
+            val comparison = compareReleaseVersions(version, BuildConfig.VERSION_NAME)
+                ?: return ReleaseState.Failed("Release version is invalid")
+            if (comparison < 0) return ReleaseState.Failed("Latest release is older than installed version")
             val assets = response.getJSONArray("assets")
             val url = (0 until assets.length()).asSequence()
                 .map { assets.getJSONObject(it) }
                 .firstOrNull { it.getString("name").endsWith(".apk", ignoreCase = true) }
                 ?.getString("browser_download_url")
                 ?: return ReleaseState.Failed("Latest release has no APK")
-            ReleaseState.Available(version, url)
+            ReleaseState.Available(version, url, reinstall = comparison == 0)
         } catch (e: Exception) {
             ReleaseState.Failed(e.message ?: "Update check failed")
         } finally {
@@ -85,7 +83,15 @@ object QueenInstaller {
         }
     }
 
-    fun enqueue(context: Context, url: String): Long {
+    @Synchronized
+    fun enqueue(context: Context, url: String, quickControls: Boolean = false): Long {
+        val store = prefs(context)
+        val previous = store.getLong(KEY_DOWNLOAD_ID, -1L)
+        if (previous >= 0L) {
+            check(store.getBoolean(KEY_QUICK_DOWNLOAD, false) == quickControls) { "Another Queen download is in progress" }
+            (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(previous)
+        }
+        disarmAutoApprove(context)
         val destination = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
             DOWNLOAD_NAME
@@ -103,13 +109,15 @@ object QueenInstaller {
         val id = (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
         prefs(context).edit()
             .putLong(KEY_DOWNLOAD_ID, id)
+            .putBoolean(KEY_QUICK_DOWNLOAD, quickControls)
             .putBoolean(KEY_AWAITING_PERMISSION, false)
             .apply()
         return id
     }
 
     fun isPendingDownload(context: Context, id: Long): Boolean =
-        id >= 0L && prefs(context).getLong(KEY_DOWNLOAD_ID, -1L) == id
+        id >= 0L && prefs(context).getLong(KEY_DOWNLOAD_ID, -1L) == id &&
+            !prefs(context).getBoolean(KEY_QUICK_DOWNLOAD, false)
 
     fun isAwaitingPermission(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AWAITING_PERMISSION, false)
@@ -124,7 +132,14 @@ object QueenInstaller {
         store.edit().clear().apply()
     }
 
-    fun inspect(context: Context): DownloadState {
+    @Synchronized
+    fun cancelQuickDownload(context: Context) {
+        if (prefs(context).getBoolean(KEY_QUICK_DOWNLOAD, false)) cancel(context)
+    }
+
+    @Synchronized
+    fun inspect(context: Context, quickControls: Boolean = false): DownloadState {
+        if (prefs(context).getBoolean(KEY_QUICK_DOWNLOAD, false) != quickControls) return DownloadState.None
         val id = prefs(context).getLong(KEY_DOWNLOAD_ID, -1L)
         if (id < 0L) return DownloadState.None
 
@@ -134,7 +149,11 @@ object QueenInstaller {
             return when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
                 DownloadManager.STATUS_PENDING,
                 DownloadManager.STATUS_PAUSED,
-                DownloadManager.STATUS_RUNNING -> DownloadState.Pending
+                DownloadManager.STATUS_RUNNING -> {
+                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    val bytes = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    DownloadState.Pending(if (total > 0 && bytes >= 0) ((bytes.toDouble() / total) * 100).toInt().coerceIn(0, 100) else null)
+                }
 
                 DownloadManager.STATUS_SUCCESSFUL -> validateDownload(context, manager.getUriForDownloadedFile(id))
                 else -> failed(context, "Update download failed")
@@ -144,9 +163,11 @@ object QueenInstaller {
     }
 
     fun launch(activity: Activity, apk: File, autoApprove: Boolean = false): Boolean {
+        if (autoApprove && !isHandsFreeServiceEnabled(activity)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
         ) {
+            if (autoApprove) return false
             prefs(activity).edit().putBoolean(KEY_AWAITING_PERMISSION, true).apply()
             activity.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
@@ -173,9 +194,15 @@ object QueenInstaller {
         install.component = installer
         if (autoApprove) armAutoApprove(activity, installer.packageName)
         else disarmAutoApprove(activity)
-        activity.startActivity(install)
+        try {
+            activity.startActivity(install)
+        } catch (e: Exception) {
+            disarmAutoApprove(activity)
+            return false
+        }
         prefs(activity).edit()
             .remove(KEY_DOWNLOAD_ID)
+            .remove(KEY_QUICK_DOWNLOAD)
             .putBoolean(KEY_AWAITING_PERMISSION, false)
             .apply()
         return true
@@ -218,6 +245,7 @@ object QueenInstaller {
 
     fun resumeAfterPermission(activity: Activity): Boolean {
         val store = prefs(activity)
+        if (store.getBoolean(KEY_QUICK_DOWNLOAD, false)) return false
         if (!store.getBoolean(KEY_AWAITING_PERMISSION, false)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
@@ -283,7 +311,9 @@ object QueenInstaller {
         return parts.takeIf { it.size == 3 }
     }
 
-    private fun compareVersions(left: List<Int>, right: List<Int>): Int {
+    internal fun compareReleaseVersions(remote: String, installed: String): Int? {
+        val left = versionParts(remote) ?: return null
+        val right = versionParts(installed) ?: return null
         for (index in 0..2) {
             val comparison = left[index].compareTo(right[index])
             if (comparison != 0) return comparison
@@ -330,6 +360,7 @@ object QueenInstaller {
         validatedApk(context).delete()
         prefs(context).edit()
             .remove(KEY_DOWNLOAD_ID)
+            .remove(KEY_QUICK_DOWNLOAD)
             .putBoolean(KEY_AWAITING_PERMISSION, false)
             .apply()
         return DownloadState.Failed(reason)
