@@ -46,9 +46,29 @@ internal object AcquisitionDiagnostics {
         validated(pid,token,qualified,owner)
         monitor.observe(SystemClock.elapsedRealtime(),System.currentTimeMillis(),pid,token,qualified,owner)
     }
+    private var lastDelivery = PollingPerformanceMonitor.Mode.HIDDEN
+    private var lastPolling = PollingPerformanceMonitor.Mode.HIDDEN
+    @Synchronized fun updateHealth(now: Long, gauges: Set<String>): NormalizedPidMonitor.Snapshot {
+        val s = health.snapshot(now,gauges)
+        if (s.mode != lastDelivery) {
+            val responsible = s.rows.filter { it.badForMs >= 2000L || (it.efficiency ?: 100.0) < 98.0 }
+                .sortedBy { it.efficiency ?: 100.0 }.joinToString(";") {
+                    "${it.id}:eff=${it.efficiency},ref=${it.referenceMs},freshMs=${it.freshMs},badForMs=${it.badForMs}"
+                }
+            DiagnosticLog.event("PID_ALERT_TRANSITION","indicator=delivery old=$lastDelivery new=${s.mode} reason=${s.deliveryReason} durationMs=${s.deliveryDurationMs} efficiency=${s.efficiency} responsible=$responsible")
+            lastDelivery = s.mode
+        }
+        if (s.pollingMode != lastPolling) {
+            val responsible = s.rows.filter { it.gauge && it.delayMs != null && it.actualMs != null && it.actualMs > it.delayMs / 0.98 }
+                .joinToString(";") { "${it.id}:configured=${it.delayMs},actual=${it.actualMs}" }
+            DiagnosticLog.event("PID_ALERT_TRANSITION","indicator=polling old=$lastPolling new=${s.pollingMode} reason=${s.pollingReason} durationMs=${s.pollingDurationMs} efficiency=${s.pollingEfficiency} responsible=$responsible")
+            lastPolling = s.pollingMode
+        }
+        return s
+    }
     fun reportHealth(now: Long) {
-        val s = health.snapshot(now,TorqueRefresher.activePhysicalPids())
-        DiagnosticLog.event("PID_NORMALIZED_HEALTH","active=${s.active} readsPerSec=${s.readsPerSec} intervalScored=${s.intervalScored}/${s.periodic} qualityScored=${s.qualityScored}/${s.rows.size} efficiency=${s.efficiency} fresh=${s.fresh} cached=${s.cached} bad=${s.bad} fastest=${s.fastest?.id} mode=${s.mode}")
+        val s = updateHealth(now,TorqueRefresher.activePhysicalPids())
+        DiagnosticLog.event("PID_NORMALIZED_HEALTH","active=${s.active} readsPerSec=${s.readsPerSec} intervalScored=${s.intervalScored}/${s.periodic} qualityScored=${s.qualityScored}/${s.rows.size} efficiency=${s.efficiency} fresh=${s.fresh} cached=${s.cached} bad=${s.bad} fastest=${s.fastest?.id} mode=${s.mode} pollingEfficiency=${s.pollingEfficiency} pollingMode=${s.pollingMode} deliveryReason=${s.deliveryReason} pollingReason=${s.pollingReason}")
         for (p in s.rows) DiagnosticLog.event("PID_NORMALIZED_DETAIL","pid=${p.id} attempts=${p.attempts} referenceMs=${p.referenceMs} freshMs=${p.freshMs} actualMs=${p.actualMs} delayMs=${p.delayMs} efficiency=${p.efficiency} fresh=${p.fresh} cached=${p.cached} bad=${p.bad} gauge=${p.gauge} periodic=${p.periodic} badForMs=${p.badForMs}")
     }
 }

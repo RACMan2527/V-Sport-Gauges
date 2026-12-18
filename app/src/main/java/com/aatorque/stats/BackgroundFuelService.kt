@@ -205,7 +205,7 @@ class BackgroundFuelService : Service() {
         val required = if (!connected) emptySet() else CorePidInventory.ids + gaugePids +
             (if (full && fuelOpened) setOf("2f,0", "ff1204,0", "ff1266,0", "ff1271,0") else emptySet())
         AcquisitionDiagnostics.health.operating(now, connected && engine == EngineState.State.RUNNING, required)
-        AcquisitionDiagnostics.health.snapshot(now, gaugePids)
+        AcquisitionDiagnostics.updateHealth(now, gaugePids)
         if (required != requiredGaugePids) {
             recoveryGeneration++
             requiredGaugePids = required

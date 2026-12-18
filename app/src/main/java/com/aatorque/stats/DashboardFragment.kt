@@ -174,20 +174,23 @@ open class DashboardFragment : CarFragment() {
 
     private fun renderPollingPerformance(now: Long, engine: EngineState.State, connected: Boolean) {
         val snapshot = AcquisitionDiagnostics.health.latest()
-        val indicator = binding.pollPerformanceIndicator
-        val mode = snapshot.mode
-        val show = connected && engine == EngineState.State.RUNNING && mode != PollingPerformanceMonitor.Mode.HIDDEN
-        indicator.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show) return
-        indicator.setColorFilter(when (mode) {
-            PollingPerformanceMonitor.Mode.BLUE -> Color.rgb(141, 188, 232)
-            PollingPerformanceMonitor.Mode.YELLOW -> Color.rgb(255, 211, 78)
-            PollingPerformanceMonitor.Mode.RED -> Color.rgb(255, 69, 69)
-            else -> Color.TRANSPARENT
-        })
-        indicator.alpha = if (mode != PollingPerformanceMonitor.Mode.BLUE && now - snapshot.changedAt in 0L until 15_000L)
-            HeaderStatus.pulseAlpha(now - snapshot.changedAt) else 1f
-        indicator.contentDescription = "PID acquisition health: " + mode.name
+        fun render(indicator: android.widget.ImageView, mode: PollingPerformanceMonitor.Mode,
+                   changedAt: Long, label: String) {
+            val show = connected && engine == EngineState.State.RUNNING && mode != PollingPerformanceMonitor.Mode.HIDDEN
+            indicator.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show) return
+            indicator.setColorFilter(when (mode) {
+                PollingPerformanceMonitor.Mode.BLUE -> Color.rgb(141, 188, 232)
+                PollingPerformanceMonitor.Mode.YELLOW -> Color.rgb(255, 211, 78)
+                PollingPerformanceMonitor.Mode.RED -> Color.rgb(255, 69, 69)
+                else -> Color.TRANSPARENT
+            })
+            indicator.alpha = if (mode != PollingPerformanceMonitor.Mode.BLUE && now - changedAt in 0L until 15_000L)
+                HeaderStatus.pulseAlpha(now - changedAt) else 1f
+            indicator.contentDescription = "$label: " + mode.name
+        }
+        render(binding.pollPerformanceIndicator, snapshot.pollingMode, snapshot.pollingChangedAt, "Polling efficiency")
+        render(binding.pidDeliveryIndicator, snapshot.mode, snapshot.changedAt, "Global PID delivery")
     }
 
     private val tankSummaryCheck = object : Runnable {

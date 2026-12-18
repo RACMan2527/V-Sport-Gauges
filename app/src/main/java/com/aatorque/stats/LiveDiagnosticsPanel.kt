@@ -71,8 +71,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
-            "Global interval efficiency: ${percent(h.efficiency)}, ${h.intervalScored} of ${h.periodic} periodic PIDs measured. " +
-            "Fresh: ${percent(h.fresh)}. Cached: ${percent(h.cached)}. Bad: ${percent(h.bad)}. " +
+            "Global PID delivery: ${percent(h.efficiency)}, ${h.intervalScored} of ${h.periodic} periodic PIDs measured. " +
+            "Polling efficiency: ${percent(h.pollingEfficiency)}. Fastest PID: ${h.fastest?.id ?: "unknown"}. Source interval: ${ms(h.fastest?.referenceMs)}. Configured: ${ms(h.fastest?.delayMs)}. Actual: ${ms(h.fastest?.actualMs)}. Fresh: ${percent(h.fresh)}. Cached: ${percent(h.cached)}. Bad: ${percent(h.bad)}. " +
             "Roads Agree: ${percent(value.roads)}."
         content.invalidate()
     }
@@ -148,8 +148,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             }
             rect(c,660f,140f,1f,79f,TRACK)
             val eff=h.efficiency
-            text(c,"Global Interval Efficiency",685f,155f,23f,max=365f)
-            text(c,percent(eff),1238f,155f,29f,if(eff==null) MUTED else alarmColor(h.mode),right,true,max=165f)
+            text(c,"Global PID Delivery",685f,155f,23f,max=365f)
+            text(c,percent(eff),1238f,155f,29f,if(eff==null) MUTED else alarmColor(NormalizedPidMonitor.mode(eff)),right,true,max=165f)
             val bx=685f; val bw=553f
             if (eff==null) rect(c,bx,171f,bw,25f,TRACK,3f)
             else {
@@ -169,7 +169,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             // Indicate a partial learning window without presenting it as a full
             // aggregate; indicate a per-PID alarm override independently of score.
             val note=when {
-                h.mode!=NormalizedPidMonitor.mode(eff) && h.mode!=PollingPerformanceMonitor.Mode.HIDDEN -> "PID fault"
+                h.deliveryReason=="sustained_pid_fault" -> "PID fault"
                 h.intervalScored<h.periodic -> "Learning ${h.intervalScored}/${h.periodic}"
                 h.qualityScored<h.rows.size && h.rows.isNotEmpty() -> "Quality learning"
                 else -> ""
@@ -181,24 +181,36 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val name=fast?.id?.let { PidValidator.displayName(it) }
             val reference=fast?.referenceMs
             val actual=fast?.takeIf { it.gauge }?.actualMs
-            text(c,"Fastest PID: "+(name ?: "—"),38f,312f,23f,max=420f)
-            text(c,ms(reference),635f,312f,27f,ICE,right,true,max=165f)
-            text(c,"Actual polling interval",38f,350f,23f,max=420f)
-            text(c,ms(actual),635f,350f,27f,Color.WHITE,right,max=165f)
-            rect(c,38f,364f,597f,26f,TRACK,4f)
-            if (reference!=null && reference>0 && actual!=null) {
-                val delay=(fast?.delayMs ?: actual).coerceIn(0.0,actual)
-                val blue=(597*delay/reference).coerceIn(0.0,597.0).toFloat()
-                val total=(597*actual/reference).coerceIn(0.0,597.0).toFloat()
-                rect(c,38f,364f,blue,26f,BLUE,4f)
-                rect(c,38f+blue,364f,total-blue,26f,YELLOW)
-                if (actual>reference) rect(c,630f,361f,5f,32f,RED,1f)
+            val configured=fast?.delayMs
+            val polling=h.pollingEfficiency
+            text(c,"Polling Efficiency",38f,305f,22f,max=380f)
+            text(c,percent(polling),635f,305f,26f,if(polling==null) MUTED else alarmColor(NormalizedPidMonitor.mode(polling)),right,true,max=165f)
+            val px=38f; val pw=597f
+            if(polling==null) rect(c,px,315f,pw,16f,TRACK,3f)
+            else {
+                rect(c,px,315f,pw*.5f,16f,RED)
+                rect(c,px+pw*.5f,315f,pw*.25f,16f,YELLOW)
+                rect(c,px+pw*.75f,315f,pw*.15f,16f,BLUE)
+                rect(c,px+pw*.9f,315f,pw*.1f,16f,GREEN)
+                val mark=px+pw*((polling-80.0)/20.0).coerceIn(0.0,1.0).toFloat()
+                rect(c,mark-2f,310f,4f,26f,Color.WHITE)
             }
-            text(c,"0 ms",38f,411f,17f,MUTED)
-            text(c,ms(reference),635f,411f,17f,MUTED,right)
+            for(v in listOf(80,90,95,98,100)) {
+                text(c,if(v==80) "≤80%" else "$v%",px+pw*(v-80)/20f,
+                    if(v==98) 341f else 352f,15f,MUTED,
+                    when(v){80->Paint.Align.LEFT;100->right;else->center},max=55f)
+            }
+            text(c,"Fastest PID: "+(name ?: "—"),38f,374f,20f,max=597f)
+            text(c,"Source interval",38f,395f,20f)
+            text(c,ms(reference),635f,395f,22f,ICE,right,true,max=165f)
+            text(c,"Configured / Actual",38f,417f,20f,max=285f)
+            text(c,number(configured)+" / "+number(actual)+" ms",635f,417f,22f,Color.WHITE,right,true,max=300f)
+            val overhead=if(configured!=null && actual!=null) actual-configured else null
             val headroom=if(reference!=null && actual!=null) reference-actual else null
-            text(c,"Timing headroom",38f,439f,22f)
-            text(c,ms(headroom),635f,439f,26f,when{headroom==null->MUTED;headroom<0->RED;headroom<5->YELLOW;else->ICE},right,true)
+            text(c,"Overhead",38f,441f,19f,max=140f)
+            text(c,ms(overhead),290f,441f,20f,ICE,right,true,max=115f)
+            text(c,"Timing headroom",310f,441f,19f,max=195f)
+            text(c,ms(headroom),635f,441f,20f,when{headroom==null->MUTED;headroom<0->RED;headroom<5->YELLOW;else->ICE},right,true,max=125f)
             rect(c,660f,287f,1f,151f,TRACK)
             listOf(Triple("Fresh",h.fresh,GREEN),Triple("Cached",h.cached,ICE),Triple("Bad",h.bad,RED)).forEachIndexed { i,m ->
                 val y=295f+i*58f
