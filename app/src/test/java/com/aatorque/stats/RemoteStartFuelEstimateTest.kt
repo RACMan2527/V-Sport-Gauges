@@ -11,6 +11,7 @@ class RemoteStartFuelEstimateTest {
         assertNull(e.observe(1000, 10, false, false, false, null, false))
         val r = e.observe(3000, 10, true, false, true, null, false)!!
         assertEquals("acc_rejected", r.reason)
+        assertEquals(10L, r.connectionEpoch)
         assertEquals(0.0, r.gallons, 0.0)
     }
     @Test fun continuesUntilFuelRecoversEvenAfterRunningConfirmed() {
@@ -30,6 +31,7 @@ class RemoteStartFuelEstimateTest {
         assertNull(e.observe(3150, 10, false, false, false, 0.00009, true))
         val r = e.observe(3561, 10, false, true, false, null, false)!!
         assertEquals(2150L, r.durationMs)
+        assertEquals(10L, r.connectionEpoch)
         assertEquals(true, r.runningConfirmed)
         assertEquals(0.00009, r.recoveredGallons!!, 0.0)
     }

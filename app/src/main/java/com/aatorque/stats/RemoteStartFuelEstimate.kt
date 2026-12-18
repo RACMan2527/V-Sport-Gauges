@@ -24,11 +24,11 @@ internal class RemoteStartFuelEstimate {
             if (gap !in EngineRuntimeEvidence.SIGNIFICANT_MS..MAX_DURATION_MS ||
                 lead > MAX_DURATION_MS || startWall > epoch + 2_000L ||
                 maxOf(lead, rpmLead, if (unknownSeen && increasing) gap else 0L) < EngineRuntimeEvidence.SIGNIFICANT_MS) return null
-            return Result("runtime_confirmed", gap, gap / 60_000.0 * GALLONS_PER_MINUTE, true, recovered)
+            return Result("runtime_confirmed", gap, gap / 60_000.0 * GALLONS_PER_MINUTE, true, recovered, epoch)
         }
     }
     data class Result(val reason: String, val durationMs: Long, val gallons: Double,
-                      val runningConfirmed: Boolean, val recoveredGallons: Double?)
+                      val runningConfirmed: Boolean, val recoveredGallons: Double?, val connectionEpoch: Long = 0L)
     private var armed = false
     private var session = 0L
     private var started: Long? = null
@@ -78,7 +78,7 @@ internal class RemoteStartFuelEstimate {
         running = running || runningConfirmed
         if (freshZero && !running) {
             done = true
-            return Result("acc_rejected", 0L, 0.0, false, cumulativeGallons)
+            return Result("acc_rejected", 0L, 0.0, false, cumulativeGallons, session)
         }
         if (engineOff) return finish("engine_off")
         if (firstFuelAt == null && (cumulativeGallons != null || flowAvailable)) {
@@ -99,6 +99,6 @@ internal class RemoteStartFuelEstimate {
         done = true
         val duration = ((firstFuelAt ?: last) - start).coerceIn(0L, MAX_DURATION_MS)
         return Result(reason, duration, duration / 60_000.0 * GALLONS_PER_MINUTE,
-            running, recoveredGallons)
+            running, recoveredGallons, session)
     }
 }

@@ -42,6 +42,7 @@ object EngineState {
             (hasFreshRpm(now) && rpm > 0.0)) return false
         // Preserve the original inferred-state restart/recovery semantics.
         runtimeConfirmedStopped = true
+        EngineSessionHistory.stopped(sample.token)
         return true
     }
     @Synchronized fun stoppedForDisplay(): Boolean = confirmedStopped
@@ -55,6 +56,7 @@ object EngineState {
         if (connected == value) return
         connected = value
         connectionWall = if (value) System.currentTimeMillis() else 0L
+        EngineSessionHistory.connection(connectionWall)
         AcquisitionDiagnostics.monitor.connection(value, android.os.SystemClock.elapsedRealtime(), connectionWall)
         AcquisitionDiagnostics.health.reset(AcquisitionDiagnostics.monitor.session(), value, android.os.SystemClock.elapsedRealtime(), connectionWall)
         runtimeConfirmedStopped = false
@@ -90,13 +92,17 @@ object EngineState {
             if (zeroCount >= 2) {
                 confirmedStopped = true
                 inferredStopped = false
+                EngineSessionHistory.stopped(timestamp)
             }
         } else {
             zeroCount = 0
             confirmedStopped = false
             inferredStopped = false
             runningCount = if (value > 300.0) (runningCount + 1).coerceAtMost(2) else 0
-            if (runningCount >= 2) previouslyRunning = true
+            if (runningCount >= 2) {
+                previouslyRunning = true
+                EngineSessionHistory.running(timestamp)
+            }
         }
     }
     /** Only the shared core observations may infer shutdown; never a cached RPM alone. */

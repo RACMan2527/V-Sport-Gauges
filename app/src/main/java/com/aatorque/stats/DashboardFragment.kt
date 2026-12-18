@@ -71,6 +71,8 @@ open class DashboardFragment : CarFragment() {
     private val torqueService = TorqueService()
     private val fuelTracker by lazy { FuelMonitor.dashboardOpen(requireContext(), torqueService) }
     private var tankSummaryOverlay: View? = null
+    private var tankSummaryOk: View? = null
+    private var tankSummaryToggle: View? = null
     private val tankSummaryHandler = Handler(Looper.getMainLooper())
     private val aplIndicatorHandler = Handler(Looper.getMainLooper())
     private val aplIndicatorCheck = object : Runnable {
@@ -272,9 +274,11 @@ open class DashboardFragment : CarFragment() {
                 setTextColor(Color.WHITE)
                 isChecked = !AppStateStore.remoteStartPopupEnabled(ctx)
                 isFocusable = true
+                isFocusableInTouchMode = true
                 setOnCheckedChangeListener { _, checked ->
                     AppStateStore.setRemoteStartPopupEnabled(ctx, !checked)
                 }
+                tankSummaryToggle = this
             })
         }
         }
@@ -287,11 +291,14 @@ open class DashboardFragment : CarFragment() {
             background = QuickControlsTheme.surface(ctx, QuickControlsTheme.SELECTED, 6)
             isClickable = true
             isFocusable = true
+            isFocusableInTouchMode = true
             setOnClickListener {
                 if (remote != null) fuelTracker.acknowledgeRemote(remote.id)
                 else if (!preview) fuelTracker.acknowledge(summary.id)
                 (overlay.parent as? ViewGroup)?.removeView(overlay)
                 tankSummaryOverlay = null
+                tankSummaryOk = null
+                tankSummaryToggle = null
             }
         }
         panel.addView(ok)
@@ -304,6 +311,7 @@ open class DashboardFragment : CarFragment() {
         })
         overlay.bringToFront()
         tankSummaryOverlay = overlay
+        tankSummaryOk = ok
         ok.requestFocus()
     }
 
@@ -1385,6 +1393,8 @@ open class DashboardFragment : CarFragment() {
         tankSummaryHandler.removeCallbacks(tankSummaryCheck)
         tankSummaryOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         tankSummaryOverlay = null
+        tankSummaryOk = null
+        tankSummaryToggle = null
         Timber.d("onPause")
         logoLongPressHandler.removeCallbacksAndMessages(null)
         torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
@@ -1439,6 +1449,13 @@ open class DashboardFragment : CarFragment() {
 
 
     fun handleQuickKey(keyCode: Int): Boolean {
+        val fuelAction = FuelPopupNavigation.select(tankSummaryOverlay != null,
+            tankSummaryToggle?.hasFocus() == true, keyCode)
+        if (fuelAction != null) {
+            val target = if (fuelAction == FuelPopupNavigation.Target.TOGGLE) tankSummaryToggle else tankSummaryOk
+            target?.performClick()
+            return true
+        }
         aplPlayback?.let { playback ->
             val direction = when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> AplPlaybackNavigation.Direction.LEFT
@@ -2256,6 +2273,14 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun handleRotaryStep(direction: Int) {
+        if (tankSummaryOverlay != null) {
+            val toggle = tankSummaryToggle
+            val ok = tankSummaryOk
+            if (toggle != null && ok != null) {
+                if (direction < 0) toggle.requestFocus() else ok.requestFocus()
+            }
+            return
+        }
         aplPlayback?.let { it.rotate(direction); return }
         if (quickOverlay != null || quickSliderMode.isNotEmpty()) quickRotate(direction)
         else setScreen(direction)
