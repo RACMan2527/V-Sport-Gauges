@@ -28,6 +28,7 @@ internal class NormalizedPidMonitor {
         var token = 0L
         var sourceAt = 0L
         var lastUpdate = -1L
+        var lastFreshToken = 0L
         var first = -1L
         var lastRequest = -1L
         var reference: Double? = null
@@ -59,11 +60,13 @@ internal class NormalizedPidMonitor {
         evaluated = -1L; candidateAt = -1L; candidate = PollingPerformanceMonitor.Mode.HIDDEN
         current = Snapshot()
     }
-    private fun clearWindows(now: Long) {
+    private fun clearWindows(now: Long, relearn: Boolean = false) {
         for (s in states.values) {
             s.requests.clear(); s.evidence.clear(); s.updates.clear(); s.deltas.clear()
             s.slots.clear(); s.first = now; s.lastRequest = -1L; s.lastUpdate = -1L
+            s.lastFreshToken = 0L
             s.badSince = null
+            if (relearn) { s.reference = null; s.ageBudget = null }
         }
         if (started >= 0L) started = now
         resetEvaluation()
@@ -78,14 +81,18 @@ internal class NormalizedPidMonitor {
         if (next != required) { required = next; requiredSince = now; evaluated = -1L }
         required.forEach { pid -> states.getOrPut(pid) { State().apply { first = now } } }
     }
-    @Synchronized fun settingChanged(now: Long) { clearWindows(now); requiredSince = now }
+    @Synchronized fun settingChanged(now: Long) {
+        // A different sampling cadence changes which Torque updates can be captured.
+        // Never carry an optimistic reference learned under the previous setting.
+        clearWindows(now, relearn = true); requiredSince = now
+    }
     @Synchronized fun request(session: Long, ids: Array<String>, owner: String, now: Long) {
         if (session != generation || started < 0L) return
         for (pid in ids) {
             val s = states.getOrPut(key(pid)) { State() }
             if (s.first < 0L || s.lastRequest >= 0L && now-s.lastRequest > WINDOW) {
                 s.first = now; s.evidence.clear(); s.updates.clear(); s.deltas.clear()
-                s.lastUpdate = -1L; s.badSince = null
+                s.lastUpdate = -1L; s.lastFreshToken = 0L; s.badSince = null
             }
             s.lastRequest = now
             s.requests.addLast(Request(now, owner))
@@ -105,7 +112,16 @@ internal class NormalizedPidMonitor {
         if (usable) {
             if (token != s.token) {
                 val age = if (absolute) wall-token else 0L
-                val delta = if (s.lastUpdate >= 0L) now-s.lastUpdate else 0L
+                // Torque's epoch-millisecond source timestamps, unlike arrival
+                // times, are unaffected by polling phase, cache hits and thread jitter.
+                // Non-time tokens identify samples but are not duration measurements.
+                val priorAbsolute = s.lastFreshToken >= 1_000_000_000_000L
+                val delta = when {
+                    s.lastUpdate < 0L || s.lastFreshToken == 0L -> 0L
+                    absolute && priorAbsolute -> token - s.lastFreshToken
+                    !absolute && !priorAbsolute -> now - s.lastUpdate
+                    else -> 0L
+                }
                 if (age <= maxAge) {
                     fresh = true
                     s.updates.addLast(now)
@@ -116,14 +132,15 @@ internal class NormalizedPidMonitor {
                             val sorted = s.deltas.sorted()
                             val median = sorted[sorted.size/2].toDouble()
                             val p90 = sorted[(sorted.size-1)*9/10].toDouble()
-                            // A stable, healthy observed delivery reference can
-                            // improve but cannot become slower during degradation.
+                            // A stable source-cadence reference can improve, but
+                            // cannot become slower within an unchanged setting.
                             if (p90 <= median*2.0 && (s.reference == null || median < s.reference!!*0.98)) {
                                 s.reference = median; s.ageBudget = p90
                             }
                         }
                     }
                     s.lastUpdate = now
+                    s.lastFreshToken = token
                 }
                 s.token = token; s.sourceAt = now-age
             }
@@ -135,7 +152,7 @@ internal class NormalizedPidMonitor {
         prune(s, now)
     }
     @Synchronized fun task(session: Long, pid: String, slotId: String, start: Long, delay: Long) {
-        if (session != generation || started < 0L) return
+        if (session != generation || started < 0L || start < started) return
         val s = states[key(pid)] ?: return
         val slot = s.slots.getOrPut(slotId) { Slot() }
         if (slot.prior >= 0L && start > slot.prior && start-slot.prior <= WINDOW)
@@ -222,16 +239,21 @@ internal class NormalizedPidMonitor {
                 (now-times.first()).toDouble()/times.size) else null
             val span = now-maxOf(s.first,now-WINDOW)
             val ref = s.reference
-            val eff = if (!running || !periodic || span < 5000L) null else when {
-                q.third == 100.0 -> 0.0
-                ref != null && freshMs != null -> (100*ref/freshMs).coerceIn(0.0,100.0)
-                ref != null && span >= maxOf(5000.0,ref*3) -> 0.0
-                else -> null
-            }
             val timings = s.slots.values.flatMap { it.timings.toList() }
             val actual = if (isGauge && timings.isNotEmpty()) timings.map { it.actual }.average()
                 else owners.mapNotNull { cadence(s,it) }.minOrNull()
             val delay = if (isGauge && timings.isNotEmpty()) timings.map { it.delay }.average() else null
+            // A deliberate manual polling interval is a capture limit, not a
+            // delivery failure. Use the configured delay, not actual task timing:
+            // real scheduler stalls must remain visible to the efficiency alarm.
+            // The displayed reference and headroom still describe source cadence.
+            val expectedInterval = ref?.let { maxOf(it, delay ?: it) }
+            val eff = if (!running || !periodic || span < 5000L) null else when {
+                q.third == 100.0 -> 0.0
+                expectedInterval != null && freshMs != null -> (100*expectedInterval/freshMs).coerceIn(0.0,100.0)
+                expectedInterval != null && span >= maxOf(5000.0,expectedInterval*3) -> 0.0
+                else -> null
+            }
             val expiry = s.evidence.peekLast()?.let { it.sourceAt?.plus(it.maxAge) }
             val badSince = s.badSince ?: expiry?.takeIf { it < now }
                 ?: if (expected && s.evidence.isEmpty()) requiredSince.takeIf { it >= 0L } else null
