@@ -233,67 +233,42 @@
 
         </androidx.constraintlayout.widget.ConstraintLayout>
 
-        <!-- Status overlay: retain original top position and let the 36dp icon extend
-             into the open left corner without resizing the header or gauge area. -->
+        <!-- Dynamic icon manager: first slot retains the original 30dp/35dp/36dp geometry.
+             All icon views share this container; renderer compacts active icons. -->
         <FrameLayout
             android:id="@+id/connectionIndicatorSlot"
-            android:layout_width="64dp"
-            android:layout_height="62dp"
+            android:layout_width="76dp"
+            android:layout_height="116dp"
             android:layout_marginStart="30dp"
-            android:layout_marginTop="36dp"
+            android:layout_marginTop="35dp"
             android:elevation="2dp"
             android:visibility="gone"
             app:layout_constraintStart_toStartOf="@id/headers_wrap"
             app:layout_constraintTop_toTopOf="@id/headers_wrap">
 
-            <ImageView
-                android:id="@+id/statusIndicator"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_gravity="top|start"
-                android:scaleType="fitCenter"
-                android:visibility="gone" />
-            <ImageView
-                android:id="@+id/statusIndicatorSecond"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_gravity="top|end"
-                android:scaleType="fitCenter"
-                android:visibility="gone" />
-            <ImageView
-                android:id="@+id/statusIndicatorThird"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_gravity="bottom|start"
-                android:scaleType="fitCenter"
-                android:visibility="gone" />
+            <ImageView android:id="@+id/statusIndicator"
+                android:layout_width="@dimen/header_status_icon_size"
+                android:layout_height="@dimen/header_status_icon_size"
+                android:scaleType="fitCenter" android:visibility="gone" />
+            <ImageView android:id="@+id/statusIndicatorSecond"
+                android:layout_width="@dimen/header_status_icon_size"
+                android:layout_height="@dimen/header_status_icon_size"
+                android:scaleType="fitCenter" android:visibility="gone" />
+            <ImageView android:id="@+id/statusIndicatorThird"
+                android:layout_width="@dimen/header_status_icon_size"
+                android:layout_height="@dimen/header_status_icon_size"
+                android:scaleType="fitCenter" android:visibility="gone" />
+            <ImageView android:id="@+id/pollPerformanceIndicator"
+                android:layout_width="@dimen/header_status_icon_size"
+                android:layout_height="@dimen/header_status_icon_size"
+                android:scaleType="fitCenter" android:visibility="gone"
+                android:src="@drawable/poll_performance_status" />
+            <ImageView android:id="@+id/pidDeliveryIndicator"
+                android:layout_width="@dimen/header_status_icon_size"
+                android:layout_height="@dimen/header_status_icon_size"
+                android:scaleType="fitCenter" android:visibility="gone"
+                android:src="@drawable/pid_delivery_status" />
         </FrameLayout>
-
-        <ImageView
-            android:id="@+id/pollPerformanceIndicator"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_marginStart="30dp"
-            android:layout_marginTop="104dp"
-            android:elevation="2dp"
-            android:scaleType="fitCenter"
-            android:visibility="gone"
-            app:layout_constraintStart_toStartOf="@id/headers_wrap"
-            app:layout_constraintTop_toTopOf="@id/headers_wrap"
-            android:src="@drawable/poll_performance_status" />
-
-        <ImageView
-            android:id="@+id/pidDeliveryIndicator"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_marginStart="30dp"
-            android:layout_marginTop="136dp"
-            android:elevation="2dp"
-            android:scaleType="fitCenter"
-            android:visibility="gone"
-            app:layout_constraintStart_toStartOf="@id/headers_wrap"
-            app:layout_constraintTop_toTopOf="@id/headers_wrap"
-            android:src="@drawable/pid_delivery_status" />
 
         <TextView
             android:id="@+id/lowBatteryIndicator"
