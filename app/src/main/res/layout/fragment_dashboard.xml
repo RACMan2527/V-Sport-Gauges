@@ -259,8 +259,8 @@
                 android:gravity="center"
                 android:text="OFF"
                 android:textColor="#FFBF47"
-                android:textSize="10sp"
-                android:translationY="3.5dp"
+                android:textSize="8.5sp"
+                android:translationY="5dp"
                 android:textStyle="bold"
                 android:includeFontPadding="false"
                 android:visibility="gone" />
