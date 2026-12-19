@@ -224,36 +224,42 @@ open class DashboardFragment : CarFragment() {
             image.setColorFilter(Color.rgb(141, 188, 232))
         } else image.clearColorFilter()
         renderPollingPerformance(now, engine, connected && !broken)
-        layoutActiveStatusIcons()
+        layoutActiveStatusIcons(icons, engine, connected && !broken)
     }
 
-    /** One placement authority for every header/status indicator.
-     * Slot zero remains at the original 30dp/35dp with a 36dp icon.
-     * Slots compact in row-major order; no empty positions are reserved.
+    /** Derive eligibility from model state every frame, never from prior View.visibility.
+     * Slot order: top-left, top-right, bottom-left. All icons remain 36dp.
      */
-    /** Exactly three dynamic slots: upper-left, upper-right, lower-left.
-     * Any icon type may occupy any slot. Never allocate a fourth slot.
-     */
-    private fun layoutActiveStatusIcons() {
-        val views = listOf(
-            binding.statusIndicator,
-            binding.statusIndicatorSecond,
-            binding.statusIndicatorThird,
-            binding.pollPerformanceIndicator,
-            binding.pidDeliveryIndicator
-        )
-        val visible = views.filter { it.visibility == View.VISIBLE }
-        // Prioritize the existing status indicators, then the two PID-health indicators.
-        // The fourth and subsequent icons remain hidden until a slot becomes available.
-        views.forEach { it.visibility = View.GONE }
-        val active = visible.take(3)
-        binding.connectionIndicatorSlot.visibility = if (active.isEmpty()) View.GONE else View.VISIBLE
+    private fun layoutActiveStatusIcons(
+        headerIcons: List<HeaderStatus.Icon>,
+        engine: EngineState.State,
+        connected: Boolean
+    ) {
+        val snapshot = AcquisitionDiagnostics.health.latest()
+        val pollEligible = connected && engine == EngineState.State.RUNNING &&
+            snapshot.pollingMode != PollingPerformanceMonitor.Mode.HIDDEN
+        val deliveryEligible = connected && engine == EngineState.State.RUNNING &&
+            snapshot.mode != PollingPerformanceMonitor.Mode.HIDDEN
+        val candidates = buildList<android.widget.ImageView> {
+            if (headerIcons.isNotEmpty()) add(binding.statusIndicator)
+            if (headerIcons.size > 1) add(binding.statusIndicatorSecond)
+            if (headerIcons.size > 2) add(binding.statusIndicatorThird)
+            if (pollEligible) add(binding.pollPerformanceIndicator)
+            if (deliveryEligible) add(binding.pidDeliveryIndicator)
+        }
+        val slots = candidates.take(3)
+        val all = listOf(binding.statusIndicator, binding.statusIndicatorSecond,
+            binding.statusIndicatorThird, binding.pollPerformanceIndicator,
+            binding.pidDeliveryIndicator)
         val density = resources.displayMetrics.density
-        active.forEachIndexed { index, view ->
+        all.forEach { it.visibility = View.GONE }
+        slots.forEachIndexed { index, view ->
             view.translationX = (index % 2) * 40f * density
             view.translationY = (index / 2) * 40f * density
             view.visibility = View.VISIBLE
         }
+        binding.connectionIndicatorSlot.visibility =
+            if (slots.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun renderPollingPerformance(now: Long, engine: EngineState.State, connected: Boolean) {
