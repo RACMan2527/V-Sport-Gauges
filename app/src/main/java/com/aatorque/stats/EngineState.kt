@@ -12,6 +12,7 @@ object EngineState {
     private var inferredStopped = false
     private var runtimeConfirmedStopped = false
     private var runtimeAccConfirmed = false
+    private var runtimeAccObservedAt = 0L
     /** ACC requires two distinct fresh frozen runtime readings, not ECU presence alone. */
     @Synchronized internal fun observeRuntimeMode(
         epoch: Long, mode: RuntimeEngineClassifier.Mode, sample: EngineRuntimeEvidence.Reading,
@@ -22,8 +23,11 @@ object EngineState {
             EngineRuntimeEvidence.MAX_SOURCE_AGE_MS) return
         runtimeAccConfirmed = mode == RuntimeEngineClassifier.Mode.OFF_ACC &&
             confirmedStopped && state(now) == State.OFF
+        runtimeAccObservedAt = if (runtimeAccConfirmed) now else 0L
     }
-    @Synchronized fun accConfirmed(): Boolean = connected && confirmedStopped && runtimeAccConfirmed
+    @Synchronized fun accConfirmed(): Boolean =
+        connected && confirmedStopped && runtimeAccConfirmed &&
+            android.os.SystemClock.elapsedRealtime() - runtimeAccObservedAt <= 10_000L
     private var inferredEpisode = 0L
     private var previouslyRunning = false
     private var zeroCount = 0
