@@ -26,8 +26,12 @@ object EngineState {
         if (!connected || epoch != connectionWall || sample.epoch != epoch ||
             sample.saturated || now - sample.observedElapsed + sample.sourceAgeMs >
             EngineRuntimeEvidence.MAX_SOURCE_AGE_MS) return
+        // ACC is an observed electrical mode, not a physical engine-stop event.
+        // Do not mutate confirmedStopped or session/fuel history for an initial ACC session.
         runtimeAccConfirmed = mode == RuntimeEngineClassifier.Mode.OFF_ACC &&
-            confirmedStopped && state(now) == State.OFF
+            state(now) != State.RUNNING &&
+            !(hasFreshRpm(now) && rpm > 0.0) &&
+            (!previouslyRunning || confirmedStopped)
         runtimeAccObservedAt = if (runtimeAccConfirmed) now else 0L
     }
     /** Runtime can temporarily establish running when RPM is missing; a fresh zero RPM
@@ -91,8 +95,10 @@ object EngineState {
         connected && runtimeShutdownCandidateAt > 0L &&
             android.os.SystemClock.elapsedRealtime() - runtimeShutdownCandidateAt <= 45_000L
     @Synchronized fun accConfirmed(): Boolean =
-        connected && confirmedStopped && runtimeAccConfirmed &&
-            android.os.SystemClock.elapsedRealtime() - runtimeAccObservedAt <= 45_000L
+        connected && runtimeAccConfirmed &&
+            android.os.SystemClock.elapsedRealtime() - runtimeAccObservedAt <= 45_000L &&
+            state() != State.RUNNING &&
+            !(hasFreshRpm(android.os.SystemClock.elapsedRealtime()) && rpm > 0.0)
     private var inferredEpisode = 0L
     private var previouslyRunning = false
     private var zeroCount = 0
