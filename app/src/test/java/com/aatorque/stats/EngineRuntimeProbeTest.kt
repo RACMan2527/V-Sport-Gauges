@@ -14,10 +14,10 @@ class EngineRuntimeProbeTest {
         assertTrue(p.due(epoch, 0, unknown))
         assertFalse(p.due(epoch, 4999, unknown))
         assertTrue(p.due(epoch, 5000, unknown))
-        p.accepted(unknown, 60)
+        p.accepted(unknown, 60, false)
         assertFalse(p.due(epoch, 6000, running))
         assertTrue(p.due(epoch, 10000, running))
-        p.accepted(running, 65)
+        p.accepted(running, 65, true)
         assertFalse(p.due(epoch, 20000, running))
         assertFalse(p.due(epoch, 25000, unknown))
         assertTrue(p.due(epoch+30000, 30000, unknown))
@@ -37,7 +37,7 @@ class EngineRuntimeProbeTest {
     @Test fun sameConnectionOffRearmsAfterSuccessfulRuntime() {
         val p = EngineRuntimePolicy()
         assertTrue(p.due(epoch, 0, running))
-        p.accepted(running, 1)
+        p.accepted(running, 1, true)
         assertFalse(p.due(epoch, 10000, running))
         // UNKNOWN alone must not rearm normal driving.
         assertFalse(p.due(epoch, 15000, unknown))
@@ -47,7 +47,7 @@ class EngineRuntimeProbeTest {
         assertTrue(p.due(epoch, 75000, unknown))
         assertFalse(p.due(epoch, 79999, running))
         assertTrue(p.due(epoch, 80000, running))
-        p.accepted(running, 2)
+        p.accepted(running, 2, true)
         assertFalse(p.due(epoch, 90000, running))
     }
 
