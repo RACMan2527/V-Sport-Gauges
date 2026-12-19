@@ -106,8 +106,50 @@ open class DashboardFragment : CarFragment() {
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val roadStatus = RoadDataStatus.indicator(now)
-        val icon = HeaderStatus.select(broken && !stopped,
-            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()), batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE)
+        val icons = HeaderStatus.visibleIcons(broken && !stopped,
+            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()),
+            batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.updateAvailable)
+        val icon = icons.firstOrNull() ?: HeaderStatus.Icon.NONE
+        fun renderExtra(image: android.widget.ImageView, status: HeaderStatus.Icon?) {
+            image.visibility = if (status == null) View.GONE else View.VISIBLE
+            if (status == null) return
+            image.setImageResource(when (status) {
+                HeaderStatus.Icon.BROKEN_LINK -> R.drawable.broken_link
+                HeaderStatus.Icon.ENGINE_OFF, HeaderStatus.Icon.ENGINE_UNKNOWN -> R.drawable.engine_status
+                HeaderStatus.Icon.BATTERY -> R.drawable.battery_status
+                HeaderStatus.Icon.APL -> R.drawable.apl_indicator
+                HeaderStatus.Icon.ROAD_DATABASE -> R.drawable.road_database_status
+                HeaderStatus.Icon.UPDATE -> R.drawable.baseline_file_download_24
+                HeaderStatus.Icon.NONE -> R.drawable.broken_link
+            })
+            image.setColorFilter(when (status) {
+                HeaderStatus.Icon.UPDATE -> Color.rgb(141, 188, 232)
+                HeaderStatus.Icon.ENGINE_OFF -> if (accConfirmed) Color.GREEN else Color.rgb(255, 191, 71)
+                HeaderStatus.Icon.APL -> when (AplStatus.state()) {
+                    AplRecorder.State.WAITING -> Color.GRAY
+                    AplRecorder.State.INITIALIZING -> Color.YELLOW
+                    AplRecorder.State.ARMED -> Color.rgb(141, 188, 232)
+                    AplRecorder.State.RECORDING -> Color.RED
+                    AplRecorder.State.SAVED -> Color.GREEN
+                }
+                HeaderStatus.Icon.ROAD_DATABASE -> when (roadStatus) {
+                    RoadDataStatus.Indicator.ACTIVE -> Color.rgb(141, 188, 232)
+                    RoadDataStatus.Indicator.SUCCESS -> Color.GREEN
+                    RoadDataStatus.Indicator.FAILURE -> Color.RED
+                    RoadDataStatus.Indicator.NONE -> Color.GRAY
+                }
+                else -> Color.WHITE
+            })
+            val pulse = status == HeaderStatus.Icon.ENGINE_UNKNOWN ||
+                status == HeaderStatus.Icon.BATTERY ||
+                (status == HeaderStatus.Icon.ROAD_DATABASE && roadStatus == RoadDataStatus.Indicator.ACTIVE) ||
+                (status == HeaderStatus.Icon.UPDATE && now - StartupReleaseMonitor.detectedAtMs in 0L until 15_000L) ||
+                (status == HeaderStatus.Icon.APL && HeaderStatus.aplSavePulse(AplStatus.state(),
+                    previewHost() == null && AplStatus.hasUnreadRecording(requireContext())))
+            image.alpha = if (pulse) HeaderStatus.pulseAlpha(now) else 1f
+        }
+        renderExtra(binding.statusIndicatorSecond, icons.getOrNull(1))
+        renderExtra(binding.statusIndicatorThird, icons.getOrNull(2))
         if (icon == HeaderStatus.Icon.BATTERY) {
             if (previewBattery != null) previewBattery.displayed(now) else HeaderStatus.batteryDisplayed(now)
         }
@@ -118,7 +160,7 @@ open class DashboardFragment : CarFragment() {
         image.visibility = visible
         // Show ACC from independently confirmed frozen runtime, without marking a physical stop.
         binding.engineStatusLabel.apply {
-            visibility = if (icon == HeaderStatus.Icon.ENGINE_OFF) View.VISIBLE else View.GONE
+            visibility = View.GONE
             val acc = icon == HeaderStatus.Icon.ENGINE_OFF && accConfirmed
             text = if (acc) "ACC" else "OFF"
             setTextColor(if (acc) Color.GREEN else Color.rgb(255, 191, 71))
@@ -135,6 +177,7 @@ open class DashboardFragment : CarFragment() {
                 HeaderStatus.Icon.BATTERY -> image.setImageResource(R.drawable.battery_status)
                 HeaderStatus.Icon.APL -> image.setImageResource(R.drawable.apl_indicator)
                 HeaderStatus.Icon.ROAD_DATABASE -> image.setImageResource(R.drawable.road_database_status)
+                HeaderStatus.Icon.UPDATE -> image.setImageResource(R.drawable.baseline_file_download_24)
                 HeaderStatus.Icon.NONE -> image.setImageDrawable(null)
             }
             image.contentDescription = when (icon) {
@@ -144,7 +187,7 @@ open class DashboardFragment : CarFragment() {
                 else -> null
             }
         }
-        image.alpha = if (icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY ||
+        image.alpha = if ((icon == HeaderStatus.Icon.UPDATE && now - StartupReleaseMonitor.detectedAtMs in 0L until 15_000L) || icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY ||
             (icon == HeaderStatus.Icon.ROAD_DATABASE && roadStatus == RoadDataStatus.Indicator.ACTIVE)) {
             HeaderStatus.pulseAlpha(now)
         } else 1f
@@ -183,8 +226,9 @@ open class DashboardFragment : CarFragment() {
             image.contentDescription = if (pulse) "Automatic Performance Logging: new recording saved"
                 else "Automatic Performance Logging: " + state.name
         } else if (icon == HeaderStatus.Icon.ENGINE_OFF) {
-            if (EngineState.accConfirmed()) image.setColorFilter(Color.GREEN)
-            else image.clearColorFilter()
+            image.setColorFilter(if (accConfirmed) Color.GREEN else Color.rgb(255, 191, 71))
+        } else if (icon == HeaderStatus.Icon.UPDATE) {
+            image.setColorFilter(Color.rgb(141, 188, 232))
         } else image.clearColorFilter()
         renderPollingPerformance(now, engine, connected && !broken)
     }
