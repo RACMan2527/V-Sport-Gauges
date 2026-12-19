@@ -138,6 +138,15 @@ internal class EngineRuntimeProbe {
             val increasing = EngineRuntimeEvidence.increasing(previous, seconds, after)
             val r = EngineRuntimeEvidence.Reading(epoch, seconds, after, SystemClock.elapsedRealtime(), wall - after, increasing)
             EngineRuntimeEvidence.publish(r)
+            // Observe the new classifier without changing EngineState, remote-start
+            // compensation, or the acquisition cadence. The ECU is responding here
+            // because this fresh runtime PID came from the active Torque connection.
+            val mode = RuntimeEngineClassifier.mode(previous, r, ecuResponding = true,
+                rpmRunning = engine == EngineState.State.RUNNING)
+            DiagnosticLog.event("ENGINE_RUNTIME_MODE_OBSERVED",
+                "epoch=$epoch mode=$mode rpmState=$engine seconds=$seconds " +
+                    "previousSeconds=${previous?.seconds} token=$after previousToken=${previous?.token} " +
+                    "sourceAgeMs=${r.sourceAgeMs} applied=false")
             AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
             policy.accepted(engine, seconds, increasing)
             if (increasing && !r.saturated && engine == EngineState.State.RUNNING)
