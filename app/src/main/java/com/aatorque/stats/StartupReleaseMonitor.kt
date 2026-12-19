@@ -25,6 +25,7 @@ object StartupReleaseMonitor {
     @Volatile var completed: Boolean = false
         private set
     private var started = false
+    private var appContext: Context? = null
     private var worker: Job? = null
     private var retryDelayMs = 5_000L
     private lateinit var connectivity: ConnectivityManager
@@ -33,6 +34,8 @@ object StartupReleaseMonitor {
     fun start(context: Context, scope: CoroutineScope) {
         if (started) return
         started = true
+        appContext = context.applicationContext
+        DiagnosticLog.event("STARTUP_RELEASE", "pending installed=${BuildConfig.VERSION_NAME}")
         connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
@@ -53,12 +56,18 @@ object StartupReleaseMonitor {
                 val network = connectivity.activeNetwork
                 val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
                 if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true) break
+                DiagnosticLog.event("STARTUP_RELEASE", "checking installed=${BuildConfig.VERSION_NAME}")
                 when (val result = QueenInstaller.checkLatestRelease()) {
                     is QueenInstaller.ReleaseState.Available -> {
                         updateAvailable = !result.reinstall
                         if (updateAvailable) detectedAtMs = SystemClock.elapsedRealtime()
                         completed = true
-                        DiagnosticLog.event("STARTUP_RELEASE", "success version=${result.versionName} update=$updateAvailable")
+                        DiagnosticLog.event("STARTUP_RELEASE", "success installed=${BuildConfig.VERSION_NAME} release=${result.versionName} update=$updateAvailable")
+                    }
+                    is QueenInstaller.ReleaseState.NoUpdate -> {
+                        updateAvailable = false
+                        completed = true
+                        DiagnosticLog.event("STARTUP_RELEASE", "success installed=${BuildConfig.VERSION_NAME} release=${result.versionName} update=false")
                     }
                     is QueenInstaller.ReleaseState.Failed -> {
                         DiagnosticLog.event("STARTUP_RELEASE", "retry reason=${result.reason}")
