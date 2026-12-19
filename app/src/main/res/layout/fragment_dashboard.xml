@@ -237,7 +237,7 @@
              All icon views share this container; renderer compacts active icons. -->
         <FrameLayout
             android:id="@+id/connectionIndicatorSlot"
-            android:layout_width="116dp"
+            android:layout_width="200dp"
             android:layout_height="36dp"
             android:layout_marginStart="30dp"
             android:layout_marginTop="35dp"
