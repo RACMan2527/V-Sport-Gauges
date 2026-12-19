@@ -39,8 +39,16 @@ object EngineState {
             !sample.increasing || sample.saturated || sample.seconds == 0L ||
             sample.token < connectionWall ||
             now - sample.observedElapsed + sample.sourceAgeMs > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
-            confirmedStopped || hasFreshRpm(now)) return false
+            (confirmedStopped && (!runtimeConfirmedStopped || inferredStopped)) ||
+            hasFreshRpm(now)) return false
+        // Only a runtime-only OFF may recover without RPM. An independently
+        // confirmed RPM stop or inferred stop retains its original recovery path.
+        if (confirmedStopped) {
+            confirmedStopped = false
+            runtimeConfirmedStopped = false
+        }
         runtimeShutdownCandidateAt = 0L
+        runtimeShutdownCandidateToken = 0L
         runtimeShutdownCandidateCount = 0
         previouslyRunning = true
         runtimeRunningObservedAt = now
