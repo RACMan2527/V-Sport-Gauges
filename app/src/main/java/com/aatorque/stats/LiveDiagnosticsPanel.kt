@@ -170,6 +170,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             // aggregate; indicate a per-PID alarm override independently of score.
             val note=when {
                 h.deliveryReason=="sustained_pid_fault" -> "PID fault"
+                h.deliveryReason=="inactive" -> "Engine inactive"
                 h.intervalScored<h.periodic -> "Learning ${h.intervalScored}/${h.periodic}"
                 h.qualityScored<h.rows.size && h.rows.isNotEmpty() -> "Quality learning"
                 else -> ""
