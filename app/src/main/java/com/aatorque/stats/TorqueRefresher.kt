@@ -141,10 +141,23 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 .filter { VirtualPid.find(it) == null }.toSet()
 
         /** Called on the main thread before an APK replacement. */
+        private var queenPausedForeground: List<Pair<TorqueRefresher, TorqueService>> = emptyList()
         fun pauseAllForQueenUpdate(): Int {
             val owners = synchronized(instances) { instances.toList() }
+            queenPausedForeground = owners.filter { it.pollingOwner == "foreground" && it.pollingEnabled }
+                .mapNotNull { owner -> owner.activeService?.let { owner to it } }
             owners.forEach { it.stopExecutors() }
             return owners.size
+        }
+
+        fun restoreAfterQueenCancel() {
+            val owners = queenPausedForeground
+            queenPausedForeground = emptyList()
+            owners.forEach { (owner, service) ->
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                    if (!QueenUpdateShutdown.isPreparing()) owner.makeExecutors(service)
+                }
+            }
         }
 
         /** Scheduled workers can still finish an in-flight IPC read after cancellation. */
