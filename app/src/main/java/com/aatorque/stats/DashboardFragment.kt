@@ -231,6 +231,9 @@ open class DashboardFragment : CarFragment() {
      * Slot zero remains at the original 30dp/35dp with a 36dp icon.
      * Slots compact in row-major order; no empty positions are reserved.
      */
+    /** Exactly three dynamic slots: upper-left, upper-right, lower-left.
+     * Any icon type may occupy any slot. Never allocate a fourth slot.
+     */
     private fun layoutActiveStatusIcons() {
         val views = listOf(
             binding.statusIndicator,
@@ -239,14 +242,17 @@ open class DashboardFragment : CarFragment() {
             binding.pollPerformanceIndicator,
             binding.pidDeliveryIndicator
         )
-        val active = views.filter { it.visibility == View.VISIBLE }
+        val visible = views.filter { it.visibility == View.VISIBLE }
+        // Prioritize the existing status indicators, then the two PID-health indicators.
+        // The fourth and subsequent icons remain hidden until a slot becomes available.
+        views.forEach { it.visibility = View.GONE }
+        val active = visible.take(3)
         binding.connectionIndicatorSlot.visibility = if (active.isEmpty()) View.GONE else View.VISIBLE
         val density = resources.displayMetrics.density
         active.forEachIndexed { index, view ->
-            // Keep every status icon in the original 36dp header row.
-            // Never flow downward onto the left round gauge.
-            view.translationX = index * 40f * density
-            view.translationY = 0f
+            view.translationX = (index % 2) * 40f * density
+            view.translationY = (index / 2) * 40f * density
+            view.visibility = View.VISIBLE
         }
     }
 
