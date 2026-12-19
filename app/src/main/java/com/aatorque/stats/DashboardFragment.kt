@@ -97,7 +97,8 @@ open class DashboardFragment : CarFragment() {
         val broken = (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
             (currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (communicationFaultActive || (EngineState.connectionKnown() && engine == EngineState.State.DISCONNECTED)))
-        val stopped = EngineState.stoppedForDisplay()
+        val accConfirmed = EngineState.accConfirmed()
+        val stopped = EngineState.stoppedForDisplay() || accConfirmed
         val previewBattery = previewHost()?.startupBatterySession
         val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         val now = android.os.SystemClock.elapsedRealtime()
@@ -115,17 +116,15 @@ open class DashboardFragment : CarFragment() {
         binding.connectionIndicatorSlot.visibility = visible
         binding.connectionIndicatorSeparator.visibility = View.GONE
         image.visibility = visible
-        // Show the operating-state label only when OFF has been established.
-        // ACC is deliberately withheld until distinct frozen runtime samples
-        // are promoted by the engine controller.
+        // Show ACC from independently confirmed frozen runtime, without marking a physical stop.
         binding.engineStatusLabel.apply {
             visibility = if (icon == HeaderStatus.Icon.ENGINE_OFF) View.VISIBLE else View.GONE
-            val acc = icon == HeaderStatus.Icon.ENGINE_OFF && EngineState.accConfirmed()
+            val acc = icon == HeaderStatus.Icon.ENGINE_OFF && accConfirmed
             text = if (acc) "ACC" else "OFF"
             setTextColor(if (acc) Color.GREEN else Color.rgb(255, 191, 71))
         }
         if (icon == HeaderStatus.Icon.ENGINE_OFF) {
-            if (EngineState.accConfirmed()) image.setColorFilter(Color.GREEN)
+            if (accConfirmed) image.setColorFilter(Color.GREEN)
             else image.clearColorFilter()
         }
         if (displayedHeaderIcon != icon) {
