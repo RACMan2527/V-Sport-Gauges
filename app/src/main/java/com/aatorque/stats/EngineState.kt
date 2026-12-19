@@ -15,6 +15,8 @@ object EngineState {
     private var runtimeAccObservedAt = 0L
     private var runtimeRunningObservedAt = 0L
     private var runtimeRunningSourceAge = 0L
+    private var runtimeShutdownCandidateAt = 0L
+    private var runtimeShutdownCandidateToken = 0L
     /** ACC requires two distinct fresh frozen runtime readings, not ECU presence alone. */
     @Synchronized internal fun observeRuntimeMode(
         epoch: Long, mode: RuntimeEngineClassifier.Mode, sample: EngineRuntimeEvidence.Reading,
@@ -37,11 +39,31 @@ object EngineState {
             sample.token < connectionWall ||
             now - sample.observedElapsed + sample.sourceAgeMs > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
             confirmedStopped || hasFreshRpm(now)) return false
+        runtimeShutdownCandidateAt = 0L
         runtimeRunningObservedAt = now
         runtimeRunningSourceAge = sample.sourceAgeMs
         runtimeAccConfirmed = false
         return true
     }
+    /** A frozen counter is a shutdown candidate only after this connection has
+     * independently established running, without contradictory fresh RPM. It does
+     * not persist a physical stop or modify remote-start fuel accounting. */
+    @Synchronized internal fun observeRuntimeShutdownCandidate(
+        epoch: Long, sample: EngineRuntimeEvidence.Reading, now: Long
+    ): Boolean {
+        if (!connected || epoch != connectionWall || sample.epoch != epoch ||
+            sample.saturated || sample.token < connectionWall ||
+            now - sample.observedElapsed + sample.sourceAgeMs > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
+            !previouslyRunning || confirmedStopped || hasFreshRpm(now) ||
+            sample.token <= runtimeShutdownCandidateToken) return false
+        runtimeShutdownCandidateAt = now
+        runtimeShutdownCandidateToken = sample.token
+        runtimeRunningObservedAt = 0L
+        return true
+    }
+    @Synchronized fun runtimeShutdownCandidate(): Boolean =
+        connected && runtimeShutdownCandidateAt > 0L &&
+            android.os.SystemClock.elapsedRealtime() - runtimeShutdownCandidateAt <= 45_000L
     @Synchronized fun accConfirmed(): Boolean =
         connected && confirmedStopped && runtimeAccConfirmed &&
             android.os.SystemClock.elapsedRealtime() - runtimeAccObservedAt <= 45_000L
@@ -97,6 +119,8 @@ object EngineState {
         runtimeAccConfirmed = false
         runtimeRunningObservedAt = 0L
         runtimeRunningSourceAge = 0L
+        runtimeShutdownCandidateAt = 0L
+        runtimeShutdownCandidateToken = 0L
         if (value) { confirmedStopped = false; inferredStopped = false }
         previouslyRunning = false
         zeroCount = 0
@@ -124,6 +148,7 @@ object EngineState {
             runtimeConfirmedStopped = false
         }
         runtimeRunningObservedAt = 0L
+        runtimeShutdownCandidateAt = 0L
         if (value > 0.0) runtimeAccConfirmed = false
         if (value == 0.0) {
             zeroCount = (zeroCount + 1).coerceAtMost(2)
@@ -174,6 +199,7 @@ object EngineState {
         inferredEpisode++
         runtimeAccConfirmed = false
         runtimeRunningObservedAt = 0L
+        runtimeShutdownCandidateAt = 0L
         runningCount = 0
         zeroCount = 0
     }

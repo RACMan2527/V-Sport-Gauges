@@ -154,12 +154,14 @@ internal class EngineRuntimeProbe {
             val mode = RuntimeEngineClassifier.mode(previous, r, ecuResponding = true,
                 rpmRunning = engine == EngineState.State.RUNNING)
             EngineState.observeRuntimeMode(epoch, mode, r, SystemClock.elapsedRealtime())
+            val shutdownCandidate = mode == RuntimeEngineClassifier.Mode.OFF_ACC &&
+                EngineState.observeRuntimeShutdownCandidate(epoch, r, SystemClock.elapsedRealtime())
             val runtimePromoted = mode == RuntimeEngineClassifier.Mode.RUNNING &&
                 EngineState.observeRuntimeRunning(epoch, r, SystemClock.elapsedRealtime())
             DiagnosticLog.event("ENGINE_RUNTIME_MODE_OBSERVED",
                 "epoch=$epoch mode=$mode rpmState=$engine seconds=$seconds " +
                     "previousSeconds=${previous?.seconds} token=$after previousToken=${previous?.token} " +
-                    "sourceAgeMs=${r.sourceAgeMs} applied=$runtimePromoted")
+                    "sourceAgeMs=${r.sourceAgeMs} applied=$runtimePromoted shutdownCandidate=$shutdownCandidate")
             AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
             policy.accepted(engine, seconds, increasing)
             if (increasing && !r.saturated && engine == EngineState.State.RUNNING)
