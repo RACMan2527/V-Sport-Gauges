@@ -42,6 +42,49 @@ class RuntimeEngineClassifierTest {
             RuntimeEngineClassifier.Mode.RUNNING, true, false, false))
     }
 
+    @Test fun normalStartUsesRpmRunningEvidence() {
+        assertEquals(RuntimeEngineClassifier.Mode.RUNNING,
+            RuntimeEngineClassifier.mode(null, null, true, true))
+    }
+
+    @Test fun normalShutdownFrozenRuntimeIsNotEnoughWithoutPriorRunning() {
+        val prior = reading(42, epoch + 10_000)
+        val frozen = reading(42, epoch + 15_000)
+        val mode = RuntimeEngineClassifier.mode(prior, frozen, true, false)
+        assertEquals(RuntimeEngineClassifier.Mode.OFF_ACC, mode)
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(mode, false, false, false))
+    }
+
+    @Test fun accFrozenRuntimeCannotOverrideFreshRpm() {
+        val mode = RuntimeEngineClassifier.mode(reading(42, epoch + 10_000),
+            reading(42, epoch + 15_000), true, false)
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(mode, true, false, true))
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(mode, true, true, false))
+    }
+
+    @Test fun remoteStartAdvancingRuntimeWithUnavailableRpm() {
+        val mode = RuntimeEngineClassifier.mode(reading(42, epoch + 10_000),
+            reading(47, epoch + 15_000), true, false)
+        assertEquals(RuntimeEngineClassifier.Mode.RUNNING, mode)
+    }
+
+    @Test fun reconnectMustNotReusePreviousConnectionRuntime() {
+        val previous = reading(42, epoch + 10_000)
+        val nextEpoch = epoch + 20_000
+        val current = EngineRuntimeEvidence.Reading(nextEpoch, 47, nextEpoch + 5_000, 0, 0, false)
+        assertEquals(RuntimeEngineClassifier.Mode.UNKNOWN,
+            RuntimeEngineClassifier.mode(previous, current, true, false))
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(
+            RuntimeEngineClassifier.Mode.UNKNOWN, true, false, false))
+    }
+
+    @Test fun restartAfterFrozenRuntimeProducesRunningEvidence() {
+        val off = reading(42, epoch + 15_000)
+        val restart = reading(47, epoch + 20_000)
+        assertEquals(RuntimeEngineClassifier.Mode.RUNNING,
+            RuntimeEngineClassifier.mode(off, restart, true, false))
+    }
+
     @Test fun sessionIdentityDistinguishesReconnectFromNewStart() {
         val oldStart = epoch - 60_000L
         val prior = EngineSessionHistory.Checkpoint(epoch - 10_000L, epoch - 120_000L, oldStart)
