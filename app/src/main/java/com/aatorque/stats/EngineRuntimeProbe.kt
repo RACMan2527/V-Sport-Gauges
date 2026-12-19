@@ -25,10 +25,10 @@ internal class EngineRuntimePolicy {
                 reset(connectionEpoch)
                 stopped = true
             }
-            // Two spaced observations can distinguish a frozen runtime counter
-            // from a single cached sample. No continuous OFF-state polling.
-            if (offAttempts >= 2 ||
-                (lastAttempt != Long.MIN_VALUE && now - lastAttempt < 5_000L)) return false
+            // Two initial reads establish a frozen counter; sparse refreshes
+            // subsequently renew ACC evidence without high-frequency polling.
+            val interval = if (offAttempts < 2) 5_000L else 30_000L
+            if (lastAttempt != Long.MIN_VALUE && now - lastAttempt < interval) return false
             lastAttempt = now
             offAttempts++
             return true

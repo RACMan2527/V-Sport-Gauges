@@ -27,7 +27,7 @@ object EngineState {
     }
     @Synchronized fun accConfirmed(): Boolean =
         connected && confirmedStopped && runtimeAccConfirmed &&
-            android.os.SystemClock.elapsedRealtime() - runtimeAccObservedAt <= 10_000L
+            android.os.SystemClock.elapsedRealtime() - runtimeAccObservedAt <= 45_000L
     private var inferredEpisode = 0L
     private var previouslyRunning = false
     private var zeroCount = 0
