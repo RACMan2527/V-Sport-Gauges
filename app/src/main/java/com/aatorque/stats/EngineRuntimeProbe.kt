@@ -15,7 +15,7 @@ internal class EngineRuntimePolicy {
     private var stopped = false
     private var offAttempts = 0
 
-    fun due(connectionEpoch: Long, now: Long, engine: EngineState.State): Boolean {
+    fun due(connectionEpoch: Long, now: Long, engine: EngineState.State, runtimeOnly: Boolean = false): Boolean {
         if (connectionEpoch <= 0L || engine == EngineState.State.DISCONNECTED) return false
         if (epoch != connectionEpoch) {
             reset(connectionEpoch)
@@ -34,14 +34,14 @@ internal class EngineRuntimePolicy {
             return true
         }
         if (stopped) stopped = false
-        if (finished) return false
+        if (finished && !runtimeOnly) return false
         if (engine == EngineState.State.RUNNING && runningAt == null) runningAt = now
-        if (runningAt != null && finalAttempts >= 3) return false
+        if (runningAt != null && finalAttempts >= 3 && !runtimeOnly) return false
         if (runningAt == null && lastAttempt != Long.MIN_VALUE && now - firstAttempt >= 900_000L) return false
         if (lastAttempt != Long.MIN_VALUE && now - lastAttempt < 5_000L) return false
         if (lastAttempt == Long.MIN_VALUE) firstAttempt = now
         lastAttempt = now
-        if (runningAt != null) finalAttempts++
+        if (runningAt != null && !runtimeOnly) finalAttempts++
         return true
     }
     fun accepted(engine: EngineState.State, seconds: Long, increasing: Boolean) {
@@ -108,7 +108,8 @@ internal class EngineRuntimeProbe {
         // comparison; stale samples are still rejected by source timestamps.
         val now = SystemClock.elapsedRealtime()
         // Gate before the binder connection check: normal driving adds no Torque IPC.
-        if (!policy.due(epoch, now, engine) || !stillCurrent()) return
+        val runtimeOnly = !EngineState.hasFreshRpm(now)
+        if (!policy.due(epoch, now, engine, runtimeOnly) || !stillCurrent()) return
         if (metadataEpoch != epoch) {
             metadataEpoch = epoch
             metadataVerified = false
@@ -153,10 +154,12 @@ internal class EngineRuntimeProbe {
             val mode = RuntimeEngineClassifier.mode(previous, r, ecuResponding = true,
                 rpmRunning = engine == EngineState.State.RUNNING)
             EngineState.observeRuntimeMode(epoch, mode, r, SystemClock.elapsedRealtime())
+            val runtimePromoted = mode == RuntimeEngineClassifier.Mode.RUNNING &&
+                EngineState.observeRuntimeRunning(epoch, r, SystemClock.elapsedRealtime())
             DiagnosticLog.event("ENGINE_RUNTIME_MODE_OBSERVED",
                 "epoch=$epoch mode=$mode rpmState=$engine seconds=$seconds " +
                     "previousSeconds=${previous?.seconds} token=$after previousToken=${previous?.token} " +
-                    "sourceAgeMs=${r.sourceAgeMs} applied=false")
+                    "sourceAgeMs=${r.sourceAgeMs} applied=$runtimePromoted")
             AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
             policy.accepted(engine, seconds, increasing)
             if (increasing && !r.saturated && engine == EngineState.State.RUNNING)

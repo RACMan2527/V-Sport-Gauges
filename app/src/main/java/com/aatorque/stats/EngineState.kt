@@ -13,6 +13,8 @@ object EngineState {
     private var runtimeConfirmedStopped = false
     private var runtimeAccConfirmed = false
     private var runtimeAccObservedAt = 0L
+    private var runtimeRunningObservedAt = 0L
+    private var runtimeRunningSourceAge = 0L
     /** ACC requires two distinct fresh frozen runtime readings, not ECU presence alone. */
     @Synchronized internal fun observeRuntimeMode(
         epoch: Long, mode: RuntimeEngineClassifier.Mode, sample: EngineRuntimeEvidence.Reading,
@@ -24,6 +26,21 @@ object EngineState {
         runtimeAccConfirmed = mode == RuntimeEngineClassifier.Mode.OFF_ACC &&
             confirmedStopped && state(now) == State.OFF
         runtimeAccObservedAt = if (runtimeAccConfirmed) now else 0L
+    }
+    /** Runtime can temporarily establish running when RPM is missing; a fresh zero RPM
+     * or confirmed shutdown always wins. No remote-start or fuel side effects. */
+    @Synchronized internal fun observeRuntimeRunning(
+        epoch: Long, sample: EngineRuntimeEvidence.Reading, now: Long
+    ): Boolean {
+        if (!connected || epoch != connectionWall || sample.epoch != epoch ||
+            !sample.increasing || sample.saturated || sample.seconds == 0L ||
+            sample.token < connectionWall ||
+            now - sample.observedElapsed + sample.sourceAgeMs > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
+            confirmedStopped || hasFreshRpm(now)) return false
+        runtimeRunningObservedAt = now
+        runtimeRunningSourceAge = sample.sourceAgeMs
+        runtimeAccConfirmed = false
+        return true
     }
     @Synchronized fun accConfirmed(): Boolean =
         connected && confirmedStopped && runtimeAccConfirmed &&
@@ -78,6 +95,8 @@ object EngineState {
         AcquisitionDiagnostics.health.reset(AcquisitionDiagnostics.monitor.session(), value, android.os.SystemClock.elapsedRealtime(), connectionWall)
         runtimeConfirmedStopped = false
         runtimeAccConfirmed = false
+        runtimeRunningObservedAt = 0L
+        runtimeRunningSourceAge = 0L
         if (value) { confirmedStopped = false; inferredStopped = false }
         previouslyRunning = false
         zeroCount = 0
@@ -104,6 +123,7 @@ object EngineState {
             confirmedStopped = false
             runtimeConfirmedStopped = false
         }
+        runtimeRunningObservedAt = 0L
         if (value > 0.0) runtimeAccConfirmed = false
         if (value == 0.0) {
             zeroCount = (zeroCount + 1).coerceAtMost(2)
@@ -153,6 +173,7 @@ object EngineState {
         runtimeConfirmedStopped = false
         inferredEpisode++
         runtimeAccConfirmed = false
+        runtimeRunningObservedAt = 0L
         runningCount = 0
         zeroCount = 0
     }
@@ -165,7 +186,11 @@ object EngineState {
     @Synchronized fun state(now: Long = android.os.SystemClock.elapsedRealtime()): State {
         if (!connected) return State.DISCONNECTED
         if (confirmedStopped) return State.OFF
-        if (token == 0L || now - observedAt + sourceAge > 5000L) return State.UNKNOWN
+        if (token == 0L || now - observedAt + sourceAge > 5000L) {
+            return if (runtimeRunningObservedAt > 0L &&
+                now - runtimeRunningObservedAt + runtimeRunningSourceAge <= 10_000L) State.RUNNING
+            else State.UNKNOWN
+        }
         return when {
             rpm > 300.0 && runningCount >= 2 -> State.RUNNING
             else -> State.UNKNOWN
