@@ -37,8 +37,8 @@ internal class EngineRuntimePolicy {
         if (runningAt != null) finalAttempts++
         return true
     }
-    fun accepted(engine: EngineState.State, seconds: Long) {
-        if (engine == EngineState.State.RUNNING && seconds > 0L) finished = true
+    fun accepted(engine: EngineState.State, seconds: Long, increasing: Boolean) {
+        if (engine == EngineState.State.RUNNING && seconds > 0L && increasing) finished = true
     }
     private fun reset(connectionEpoch: Long) {
         epoch = connectionEpoch
@@ -139,7 +139,9 @@ internal class EngineRuntimeProbe {
             val r = EngineRuntimeEvidence.Reading(epoch, seconds, after, SystemClock.elapsedRealtime(), wall - after, increasing)
             EngineRuntimeEvidence.publish(r)
             AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
-            policy.accepted(engine, seconds)
+            policy.accepted(engine, seconds, increasing)
+            if (increasing && !r.saturated && engine == EngineState.State.RUNNING)
+                EngineSessionHistory.runtimeRunning(r.startWall, r.token)
             val beforeConnection = epoch - r.startWall
             val classification = when {
                 r.saturated -> "saturated"

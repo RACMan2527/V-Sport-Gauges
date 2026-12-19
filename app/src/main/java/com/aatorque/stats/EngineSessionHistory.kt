@@ -6,10 +6,12 @@ import android.content.SharedPreferences
 /** Separate physical engine evidence from the transient Torque/AA connection.
  * Only confirmed RPM or runtime-confirmed shutdown may update this checkpoint. */
 internal object EngineSessionHistory {
-    data class Checkpoint(val runningAt: Long = 0L, val stoppedAt: Long = 0L) {
+    data class Checkpoint(val runningAt: Long = 0L, val stoppedAt: Long = 0L,
+                          val runtimeStartAt: Long = 0L) {
         val qualifiedStop: Long? get() = stoppedAt.takeIf { it > 0L && it >= runningAt }
         fun runtimeReason(startWall: Long): String = when {
             startWall <= 0L -> "invalid_runtime"
+            runtimeStartAt > 0L && kotlin.math.abs(startWall - runtimeStartAt) <= 5_000L -> "existing_engine_session"
             runningAt > 0L && startWall <= runningAt + 2_000L -> "existing_engine_session"
             qualifiedStop == null -> "no_confirmed_prior_shutdown"
             startWall <= stoppedAt + 2_000L -> "runtime_predates_shutdown"
@@ -32,7 +34,8 @@ internal object EngineSessionHistory {
     @Synchronized fun initialize(context: Context) {
         if (prefs != null) return
         val storage = context.applicationContext.getSharedPreferences("physical_engine_session", Context.MODE_PRIVATE)
-        latest = Checkpoint(storage.getLong("running_at", 0L), storage.getLong("stopped_at", 0L))
+        latest = Checkpoint(storage.getLong("running_at", 0L), storage.getLong("stopped_at", 0L),
+            storage.getLong("runtime_start_at", 0L))
         persisted = latest
         prefs = storage
     }
@@ -54,6 +57,15 @@ internal object EngineSessionHistory {
         persist(force = changed)
     }
 
+    /** Persist physical session identity after independently fresh, advancing runtime evidence. */
+    @Synchronized fun runtimeRunning(startWall: Long, sourceToken: Long) {
+        if (startWall <= 0L || sourceToken <= startWall || sourceToken <= latest.stoppedAt) return
+        if (latest.runtimeStartAt > 0L && kotlin.math.abs(latest.runtimeStartAt - startWall) <= 5_000L) return
+        latest = latest.copy(runtimeStartAt = startWall)
+        persist(force = true)
+        DiagnosticLog.event("ENGINE_SESSION_RUNTIME_IDENTITY", "startWall=$startWall sourceToken=$sourceToken")
+    }
+
     @Synchronized fun stopped(token: Long) {
         if (token <= latest.stoppedAt || token < latest.runningAt) return
         val changed = latest.qualifiedStop == null
@@ -72,6 +84,7 @@ internal object EngineSessionHistory {
         // so a package replacement cannot lose the new physical session.
         val edit = storage.edit().putLong("running_at", latest.runningAt)
             .putLong("stopped_at", latest.stoppedAt)
+            .putLong("runtime_start_at", latest.runtimeStartAt)
         if (force) {
             if (!edit.commit()) {
                 DiagnosticLog.event("ENGINE_SESSION_PERSIST_ERROR", "runningAt=${latest.runningAt} stoppedAt=${latest.stoppedAt}")

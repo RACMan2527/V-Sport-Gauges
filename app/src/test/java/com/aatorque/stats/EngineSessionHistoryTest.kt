@@ -8,6 +8,19 @@ class EngineSessionHistoryTest {
     private val firstReconnect = 1_797_621_842_236L
     private val upgradeReconnect = 1_797_621_913_339L
 
+    @Test fun persistedRuntimeIdentitySurvivesQueenInstallerRestart() {
+        val start = started
+        val prior = EngineSessionHistory.Checkpoint(start + 60_000L, start - 120_000L, start)
+        assertEquals("existing_engine_session", prior.runtimeReason(start + 1_000L))
+        assertFalse(prior.canCompensate(upgradeReconnect, 0L, start + 1_000L, 0L))
+    }
+
+    @Test fun genuineNewSessionAfterConfirmedShutdownIsNotConfusedWithOldRuntime() {
+        val prior = EngineSessionHistory.Checkpoint(started + 60_000L, started + 120_000L, started)
+        assertEquals("new_engine_session", prior.runtimeReason(started + 150_000L))
+        assertTrue(prior.canCompensate(upgradeReconnect, 0L, started + 150_000L, 0L))
+    }
+
     @Test fun actualDec18ReconnectAndUpgradeAreSamePhysicalEngineSession() {
         // The 14:19 start was observed well before the two false applications.
         val beforeReconnect = EngineSessionHistory.Checkpoint(started + 30_000, started - 60_000)
