@@ -161,7 +161,7 @@ internal class EngineRuntimeProbe {
             DiagnosticLog.event("ENGINE_RUNTIME_MODE_OBSERVED",
                 "epoch=$epoch mode=$mode rpmState=$engine seconds=$seconds " +
                     "previousSeconds=${previous?.seconds} token=$after previousToken=${previous?.token} " +
-                    "sourceAgeMs=${r.sourceAgeMs} applied=$runtimePromoted shutdownCandidate=$shutdownCandidate")
+                    "sourceAgeMs=${r.sourceAgeMs} applied=$runtimePromoted shutdownCandidate=$shutdownCandidate stopReason=${EngineState.stopReason()}")
             AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
             policy.accepted(engine, seconds, increasing)
             if (increasing && !r.saturated && engine == EngineState.State.RUNNING)

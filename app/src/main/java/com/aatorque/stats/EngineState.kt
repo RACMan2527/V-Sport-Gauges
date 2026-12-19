@@ -17,6 +17,7 @@ object EngineState {
     private var runtimeRunningSourceAge = 0L
     private var runtimeShutdownCandidateAt = 0L
     private var runtimeShutdownCandidateToken = 0L
+    private var runtimeShutdownCandidateCount = 0
     /** ACC requires two distinct fresh frozen runtime readings, not ECU presence alone. */
     @Synchronized internal fun observeRuntimeMode(
         epoch: Long, mode: RuntimeEngineClassifier.Mode, sample: EngineRuntimeEvidence.Reading,
@@ -40,6 +41,7 @@ object EngineState {
             now - sample.observedElapsed + sample.sourceAgeMs > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
             confirmedStopped || hasFreshRpm(now)) return false
         runtimeShutdownCandidateAt = 0L
+        runtimeShutdownCandidateCount = 0
         previouslyRunning = true
         runtimeRunningObservedAt = now
         runtimeRunningSourceAge = sample.sourceAgeMs
@@ -58,9 +60,23 @@ object EngineState {
             !RuntimeEngineClassifier.shutdownCandidate(RuntimeEngineClassifier.Mode.OFF_ACC,
                 previouslyRunning, confirmedStopped, hasFreshRpm(now)) ||
             sample.token <= runtimeShutdownCandidateToken) return false
+        // Require another independent frozen-runtime comparison before OFF.
+        // The first candidate is not a physical stop, and cannot affect fuel.
+        val consecutive = runtimeShutdownCandidateAt > 0L &&
+            now - runtimeShutdownCandidateAt in 2_000L..45_000L
+        runtimeShutdownCandidateCount = if (consecutive) runtimeShutdownCandidateCount + 1 else 1
         runtimeShutdownCandidateAt = now
         runtimeShutdownCandidateToken = sample.token
         runtimeRunningObservedAt = 0L
+        if (runtimeShutdownCandidateCount >= 2) {
+            confirmedStopped = true
+            runtimeConfirmedStopped = true
+            inferredStopped = false
+            runtimeAccConfirmed = true
+            runtimeAccObservedAt = now
+            // Deliberately do not call EngineSessionHistory.stopped: a runtime-only
+            // stop lacks independent RPM corroboration for fuel/session accounting.
+        }
         return true
     }
     @Synchronized fun runtimeShutdownCandidate(): Boolean =
@@ -123,6 +139,7 @@ object EngineState {
         runtimeRunningSourceAge = 0L
         runtimeShutdownCandidateAt = 0L
         runtimeShutdownCandidateToken = 0L
+        runtimeShutdownCandidateCount = 0
         if (value) { confirmedStopped = false; inferredStopped = false }
         previouslyRunning = false
         zeroCount = 0
@@ -151,6 +168,7 @@ object EngineState {
         }
         runtimeRunningObservedAt = 0L
         runtimeShutdownCandidateAt = 0L
+        runtimeShutdownCandidateCount = 0
         if (value > 0.0) runtimeAccConfirmed = false
         if (value == 0.0) {
             zeroCount = (zeroCount + 1).coerceAtMost(2)
@@ -202,6 +220,7 @@ object EngineState {
         runtimeAccConfirmed = false
         runtimeRunningObservedAt = 0L
         runtimeShutdownCandidateAt = 0L
+        runtimeShutdownCandidateCount = 0
         runningCount = 0
         zeroCount = 0
     }
