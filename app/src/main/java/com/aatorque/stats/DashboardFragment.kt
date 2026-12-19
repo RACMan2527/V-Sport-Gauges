@@ -150,7 +150,7 @@ open class DashboardFragment : CarFragment() {
         }
         renderExtra(binding.statusIndicatorSecond, icons.getOrNull(1))
         renderExtra(binding.statusIndicatorThird, icons.getOrNull(2))
-        if (icon == HeaderStatus.Icon.BATTERY) {
+        if (icons.contains(HeaderStatus.Icon.BATTERY)) {
             if (previewBattery != null) previewBattery.displayed(now) else HeaderStatus.batteryDisplayed(now)
         }
         val image = binding.statusIndicator
@@ -158,13 +158,6 @@ open class DashboardFragment : CarFragment() {
         binding.connectionIndicatorSlot.visibility = visible
         binding.connectionIndicatorSeparator.visibility = View.GONE
         image.visibility = visible
-        // Show ACC from independently confirmed frozen runtime, without marking a physical stop.
-        binding.engineStatusLabel.apply {
-            visibility = View.GONE
-            val acc = icon == HeaderStatus.Icon.ENGINE_OFF && accConfirmed
-            text = if (acc) "ACC" else "OFF"
-            setTextColor(if (acc) Color.GREEN else Color.rgb(255, 191, 71))
-        }
         if (icon == HeaderStatus.Icon.ENGINE_OFF) {
             if (accConfirmed) image.setColorFilter(Color.GREEN)
             else image.clearColorFilter()
