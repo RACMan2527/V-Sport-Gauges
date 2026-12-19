@@ -25,9 +25,10 @@ object QueenUpdateShutdown {
         repeat(100) {
             if (backgroundGone && TorqueRefresher.allQueenWorkersIdle() &&
                 AplAcquisition.allQueenWorkersStopped()) {
+                val wrapperBindings = TorqueServiceWrapper.releaseAllForQueenUpdate()
                 previousBindings = TorqueService.releaseForQueenUpdate()
                 DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",
-                    "stage=confirmed owners=$owners bindings=${previousBindings.size} backgroundStopped=$backgroundGone")
+                    "stage=confirmed owners=$owners bindings=${previousBindings.size} wrapperBindings=$wrapperBindings backgroundStopped=$backgroundGone")
                 return true
             }
             delay(100L)
@@ -41,6 +42,7 @@ object QueenUpdateShutdown {
         if (!preparing) return
         preparing = false
         TorqueService.restoreAfterQueenCancel(previousBindings)
+        TorqueServiceWrapper.restoreAfterQueenCancel()
         TorqueRefresher.restoreAfterQueenCancel()
         previousBindings = emptyList()
         DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=restore")
