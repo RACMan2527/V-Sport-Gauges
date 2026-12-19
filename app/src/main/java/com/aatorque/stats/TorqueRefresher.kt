@@ -140,6 +140,19 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 .flatMap { owner -> owner.data.values.mapNotNull { it.pid } }
                 .filter { VirtualPid.find(it) == null }.toSet()
 
+        /** Called on the main thread before an APK replacement. */
+        fun pauseAllForQueenUpdate(): Int {
+            val owners = synchronized(instances) { instances.toList() }
+            owners.forEach { it.stopExecutors() }
+            return owners.size
+        }
+
+        /** Scheduled workers can still finish an in-flight IPC read after cancellation. */
+        fun allQueenWorkersIdle(): Boolean =
+            synchronized(instances) { instances.toList() }.all {
+                it.executor.activeCount == 0 && it.rpmValidationExecutor.activeCount == 0
+            }
+
         const val DEFAULT_SAMPLE_INTERVAL = 200L
         const val PREFS_NAME = "pid_polling_settings"
         const val KEY_INTERVAL_MS = "sample_interval_ms"
@@ -227,6 +240,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     }
 
     suspend fun makeExecutors(service: TorqueService) {
+        if (QueenUpdateShutdown.isPreparing()) return
         pollingEnabled = true
         activeService = service
         failedPolls.clear()

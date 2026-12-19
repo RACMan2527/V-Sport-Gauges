@@ -1,0 +1,54 @@
+package com.aatorque.stats
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import kotlinx.coroutines.delay
+
+/** Serialized, fail-closed shutdown barrier for Queen's package replacement. */
+object QueenUpdateShutdown {
+    @Volatile private var preparing = false
+    @Volatile private var backgroundGone = false
+    private var previousBindings: List<TorqueService> = emptyList()
+    fun isPreparing(): Boolean = preparing
+    fun backgroundDestroyed() { backgroundGone = true }
+
+    suspend fun prepare(context: Context): Boolean {
+        check(!preparing) { "Queen shutdown already active" }
+        preparing = true
+        backgroundGone = false
+        DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=stop_polling")
+        val owners = TorqueRefresher.pauseAllForQueenUpdate()
+        val stopped = context.stopService(Intent(context, BackgroundFuelService::class.java))
+        if (!stopped) backgroundGone = true
+        // Cancellation stops future schedules, but not a Binder call already in progress.
+        repeat(100) {
+            if (backgroundGone && TorqueRefresher.allQueenWorkersIdle() &&
+                AplAcquisition.allQueenWorkersStopped()) {
+                previousBindings = TorqueService.releaseForQueenUpdate()
+                DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",
+                    "stage=confirmed owners=$owners bindings=${previousBindings.size} backgroundStopped=$backgroundGone")
+                return true
+            }
+            delay(100L)
+        }
+        DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=timeout")
+        restore(context)
+        return false
+    }
+
+    fun restore(context: Context) {
+        if (!preparing) return
+        preparing = false
+        TorqueService.restoreAfterQueenCancel(previousBindings)
+        previousBindings = emptyList()
+        DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=restore")
+        try {
+            val intent = Intent(context, BackgroundFuelService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
+            else context.startService(intent)
+        } catch (e: Exception) {
+            DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=restore_error type=${e.javaClass.simpleName}")
+        }
+    }
+}
