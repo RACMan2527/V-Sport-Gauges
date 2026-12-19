@@ -26,6 +26,14 @@ internal object AplReadPolicy {
 /** One supplemental worker, fixed delay, no request backlog and no gauge-thread waits.
  * Recording has its own clock; lifecycle owner supplies an active cache generation. */
 class AplAcquisition(private val torque: TorqueService) {
+    companion object {
+        private val workers = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<AplAcquisition, Boolean>()
+        )
+        fun allQueenWorkersStopped(): Boolean =
+            synchronized(workers) { workers.toList() }.all { it.worker.isTerminated }
+    }
+    init { synchronized(workers) { workers.add(this) } }
     private val worker = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "V-Sport-APL-acquisition").apply { isDaemon = true }
     }

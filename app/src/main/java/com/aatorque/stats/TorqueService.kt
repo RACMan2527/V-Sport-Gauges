@@ -16,6 +16,18 @@ import kotlin.concurrent.withLock
 
 class TorqueService(private val quietReconnectLogs: Boolean = false) {
     companion object {
+        private val clients = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<TorqueService, Boolean>()
+        )
+        /** Snapshot active clients before releasing their bindings. */
+        fun releaseForQueenUpdate(): List<TorqueService> {
+            val bound = synchronized(clients) { clients.toList().filter { it.hasBound } }
+            bound.forEach { it.onDestroy(it.appContext ?: return@forEach) }
+            return bound
+        }
+        fun restoreAfterQueenCancel(bound: List<TorqueService>) {
+            bound.forEach { it.appContext?.let { context -> it.startTorque(context) } }
+        }
         const val ACTION_SIMULATION_SETTING_CHANGED = "com.aatorque.stats.SIMULATION_SETTING_CHANGED"
     }
     @Volatile var torqueService: ITorqueService? = null
@@ -137,7 +149,9 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
         Timber.i("Torque stop")
     }
     fun startTorque(context: Context): Boolean {
+        if (QueenUpdateShutdown.isPreparing()) return false
         appContext = context.applicationContext
+        synchronized(clients) { clients.add(this) }
         if (simulationReceiverContext == null) {
             val filter = android.content.IntentFilter(ACTION_SIMULATION_SETTING_CHANGED)
             ContextCompat.registerReceiver(

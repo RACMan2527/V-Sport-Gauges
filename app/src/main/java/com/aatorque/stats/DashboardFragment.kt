@@ -71,6 +71,8 @@ open class DashboardFragment : CarFragment() {
     private val torqueService = TorqueService()
     private val fuelTracker by lazy { FuelMonitor.dashboardOpen(requireContext(), torqueService) }
     private var tankSummaryOverlay: View? = null
+    private var tankSummaryOk: View? = null
+    private var tankSummaryToggle: View? = null
     private val tankSummaryHandler = Handler(Looper.getMainLooper())
     private val aplIndicatorHandler = Handler(Looper.getMainLooper())
     private val aplIndicatorCheck = object : Runnable {
@@ -95,7 +97,8 @@ open class DashboardFragment : CarFragment() {
         val broken = (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
             (currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (communicationFaultActive || (EngineState.connectionKnown() && engine == EngineState.State.DISCONNECTED)))
-        val stopped = EngineState.stoppedForDisplay()
+        val accConfirmed = EngineState.accConfirmed()
+        val stopped = EngineState.stoppedForDisplay() || accConfirmed
         val previewBattery = previewHost()?.startupBatterySession
         val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         val now = android.os.SystemClock.elapsedRealtime()
@@ -103,9 +106,51 @@ open class DashboardFragment : CarFragment() {
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val roadStatus = RoadDataStatus.indicator(now)
-        val icon = HeaderStatus.select(broken && !stopped,
-            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()), batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE)
-        if (icon == HeaderStatus.Icon.BATTERY) {
+        val icons = HeaderStatus.visibleIcons(broken && !stopped,
+            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()),
+            batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.updateAvailable)
+        val icon = icons.firstOrNull() ?: HeaderStatus.Icon.NONE
+        fun renderExtra(image: android.widget.ImageView, status: HeaderStatus.Icon?) {
+            image.visibility = if (status == null) View.GONE else View.VISIBLE
+            if (status == null) return
+            image.setImageResource(when (status) {
+                HeaderStatus.Icon.BROKEN_LINK -> R.drawable.broken_link
+                HeaderStatus.Icon.ENGINE_OFF, HeaderStatus.Icon.ENGINE_UNKNOWN -> R.drawable.engine_status
+                HeaderStatus.Icon.BATTERY -> R.drawable.battery_status
+                HeaderStatus.Icon.APL -> R.drawable.apl_indicator
+                HeaderStatus.Icon.ROAD_DATABASE -> R.drawable.road_database_status
+                HeaderStatus.Icon.UPDATE -> R.drawable.baseline_file_download_24
+                HeaderStatus.Icon.NONE -> R.drawable.broken_link
+            })
+            image.setColorFilter(when (status) {
+                HeaderStatus.Icon.UPDATE -> Color.rgb(141, 188, 232)
+                HeaderStatus.Icon.ENGINE_OFF -> if (accConfirmed) Color.GREEN else Color.rgb(255, 191, 71)
+                HeaderStatus.Icon.APL -> when (AplStatus.state()) {
+                    AplRecorder.State.WAITING -> Color.GRAY
+                    AplRecorder.State.INITIALIZING -> Color.YELLOW
+                    AplRecorder.State.ARMED -> Color.rgb(141, 188, 232)
+                    AplRecorder.State.RECORDING -> Color.RED
+                    AplRecorder.State.SAVED -> Color.GREEN
+                }
+                HeaderStatus.Icon.ROAD_DATABASE -> when (roadStatus) {
+                    RoadDataStatus.Indicator.ACTIVE -> Color.rgb(141, 188, 232)
+                    RoadDataStatus.Indicator.SUCCESS -> Color.GREEN
+                    RoadDataStatus.Indicator.FAILURE -> Color.RED
+                    RoadDataStatus.Indicator.NONE -> Color.GRAY
+                }
+                else -> Color.WHITE
+            })
+            val pulse = status == HeaderStatus.Icon.ENGINE_UNKNOWN ||
+                status == HeaderStatus.Icon.BATTERY ||
+                (status == HeaderStatus.Icon.ROAD_DATABASE && roadStatus == RoadDataStatus.Indicator.ACTIVE) ||
+                (status == HeaderStatus.Icon.UPDATE && now - StartupReleaseMonitor.detectedAtMs in 0L until 15_000L) ||
+                (status == HeaderStatus.Icon.APL && HeaderStatus.aplSavePulse(AplStatus.state(),
+                    previewHost() == null && AplStatus.hasUnreadRecording(requireContext())))
+            image.alpha = if (pulse) HeaderStatus.pulseAlpha(now) else 1f
+        }
+        renderExtra(binding.statusIndicatorSecond, icons.getOrNull(1))
+        renderExtra(binding.statusIndicatorThird, icons.getOrNull(2))
+        if (icons.contains(HeaderStatus.Icon.BATTERY)) {
             if (previewBattery != null) previewBattery.displayed(now) else HeaderStatus.batteryDisplayed(now)
         }
         val image = binding.statusIndicator
@@ -113,6 +158,10 @@ open class DashboardFragment : CarFragment() {
         binding.connectionIndicatorSlot.visibility = visible
         binding.connectionIndicatorSeparator.visibility = View.GONE
         image.visibility = visible
+        if (icon == HeaderStatus.Icon.ENGINE_OFF) {
+            if (accConfirmed) image.setColorFilter(Color.GREEN)
+            else image.clearColorFilter()
+        }
         if (displayedHeaderIcon != icon) {
             displayedHeaderIcon = icon
             when (icon) {
@@ -121,6 +170,7 @@ open class DashboardFragment : CarFragment() {
                 HeaderStatus.Icon.BATTERY -> image.setImageResource(R.drawable.battery_status)
                 HeaderStatus.Icon.APL -> image.setImageResource(R.drawable.apl_indicator)
                 HeaderStatus.Icon.ROAD_DATABASE -> image.setImageResource(R.drawable.road_database_status)
+                HeaderStatus.Icon.UPDATE -> image.setImageResource(R.drawable.baseline_file_download_24)
                 HeaderStatus.Icon.NONE -> image.setImageDrawable(null)
             }
             image.contentDescription = when (icon) {
@@ -130,7 +180,7 @@ open class DashboardFragment : CarFragment() {
                 else -> null
             }
         }
-        image.alpha = if (icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY ||
+        image.alpha = if ((icon == HeaderStatus.Icon.UPDATE && now - StartupReleaseMonitor.detectedAtMs in 0L until 15_000L) || icon == HeaderStatus.Icon.ENGINE_UNKNOWN || icon == HeaderStatus.Icon.BATTERY ||
             (icon == HeaderStatus.Icon.ROAD_DATABASE && roadStatus == RoadDataStatus.Indicator.ACTIVE)) {
             HeaderStatus.pulseAlpha(now)
         } else 1f
@@ -168,8 +218,48 @@ open class DashboardFragment : CarFragment() {
             })
             image.contentDescription = if (pulse) "Automatic Performance Logging: new recording saved"
                 else "Automatic Performance Logging: " + state.name
+        } else if (icon == HeaderStatus.Icon.ENGINE_OFF) {
+            image.setColorFilter(if (accConfirmed) Color.GREEN else Color.rgb(255, 191, 71))
+        } else if (icon == HeaderStatus.Icon.UPDATE) {
+            image.setColorFilter(Color.rgb(141, 188, 232))
         } else image.clearColorFilter()
         renderPollingPerformance(now, engine, connected && !broken)
+        layoutActiveStatusIcons(icons, engine, connected && !broken)
+    }
+
+    /** Derive eligibility from model state every frame, never from prior View.visibility.
+     * Slot order: top-left, top-right, bottom-left. All icons remain 36dp.
+     */
+    private fun layoutActiveStatusIcons(
+        headerIcons: List<HeaderStatus.Icon>,
+        engine: EngineState.State,
+        connected: Boolean
+    ) {
+        val snapshot = AcquisitionDiagnostics.health.latest()
+        val pollEligible = connected && engine == EngineState.State.RUNNING &&
+            snapshot.pollingMode != PollingPerformanceMonitor.Mode.HIDDEN
+        val deliveryEligible = connected && engine == EngineState.State.RUNNING &&
+            snapshot.mode != PollingPerformanceMonitor.Mode.HIDDEN
+        val candidates = buildList<android.widget.ImageView> {
+            if (headerIcons.isNotEmpty()) add(binding.statusIndicator)
+            if (headerIcons.size > 1) add(binding.statusIndicatorSecond)
+            if (headerIcons.size > 2) add(binding.statusIndicatorThird)
+            if (pollEligible) add(binding.pollPerformanceIndicator)
+            if (deliveryEligible) add(binding.pidDeliveryIndicator)
+        }
+        val slots = candidates.take(3)
+        val all = listOf(binding.statusIndicator, binding.statusIndicatorSecond,
+            binding.statusIndicatorThird, binding.pollPerformanceIndicator,
+            binding.pidDeliveryIndicator)
+        val density = resources.displayMetrics.density
+        all.forEach { it.visibility = View.GONE }
+        slots.forEachIndexed { index, view ->
+            view.translationX = (index % 2) * 40f * density
+            view.translationY = (index / 2) * 40f * density
+            view.visibility = View.VISIBLE
+        }
+        binding.connectionIndicatorSlot.visibility =
+            if (slots.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun renderPollingPerformance(now: Long, engine: EngineState.State, connected: Boolean) {
@@ -190,7 +280,7 @@ open class DashboardFragment : CarFragment() {
             indicator.contentDescription = "$label: " + mode.name
         }
         render(binding.pollPerformanceIndicator, snapshot.pollingMode, snapshot.pollingChangedAt, "Polling efficiency")
-        render(binding.pidDeliveryIndicator, snapshot.mode, snapshot.changedAt, "Global PID delivery")
+        render(binding.pidDeliveryIndicator, snapshot.mode, snapshot.changedAt, "Gauge PID delivery")
     }
 
     private val tankSummaryCheck = object : Runnable {
@@ -272,9 +362,11 @@ open class DashboardFragment : CarFragment() {
                 setTextColor(Color.WHITE)
                 isChecked = !AppStateStore.remoteStartPopupEnabled(ctx)
                 isFocusable = true
+                isFocusableInTouchMode = true
                 setOnCheckedChangeListener { _, checked ->
                     AppStateStore.setRemoteStartPopupEnabled(ctx, !checked)
                 }
+                tankSummaryToggle = this
             })
         }
         }
@@ -287,11 +379,14 @@ open class DashboardFragment : CarFragment() {
             background = QuickControlsTheme.surface(ctx, QuickControlsTheme.SELECTED, 6)
             isClickable = true
             isFocusable = true
+            isFocusableInTouchMode = true
             setOnClickListener {
                 if (remote != null) fuelTracker.acknowledgeRemote(remote.id)
                 else if (!preview) fuelTracker.acknowledge(summary.id)
                 (overlay.parent as? ViewGroup)?.removeView(overlay)
                 tankSummaryOverlay = null
+                tankSummaryOk = null
+                tankSummaryToggle = null
             }
         }
         panel.addView(ok)
@@ -304,6 +399,7 @@ open class DashboardFragment : CarFragment() {
         })
         overlay.bringToFront()
         tankSummaryOverlay = overlay
+        tankSummaryOk = ok
         ok.requestFocus()
     }
 
@@ -1385,6 +1481,8 @@ open class DashboardFragment : CarFragment() {
         tankSummaryHandler.removeCallbacks(tankSummaryCheck)
         tankSummaryOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         tankSummaryOverlay = null
+        tankSummaryOk = null
+        tankSummaryToggle = null
         Timber.d("onPause")
         logoLongPressHandler.removeCallbacksAndMessages(null)
         torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
@@ -1439,6 +1537,13 @@ open class DashboardFragment : CarFragment() {
 
 
     fun handleQuickKey(keyCode: Int): Boolean {
+        val fuelAction = FuelPopupNavigation.select(tankSummaryOverlay != null,
+            tankSummaryToggle?.hasFocus() == true, keyCode)
+        if (fuelAction != null) {
+            val target = if (fuelAction == FuelPopupNavigation.Target.TOGGLE) tankSummaryToggle else tankSummaryOk
+            target?.performClick()
+            return true
+        }
         aplPlayback?.let { playback ->
             val direction = when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> AplPlaybackNavigation.Direction.LEFT
@@ -2256,6 +2361,14 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun handleRotaryStep(direction: Int) {
+        if (tankSummaryOverlay != null) {
+            val toggle = tankSummaryToggle
+            val ok = tankSummaryOk
+            if (toggle != null && ok != null) {
+                if (direction < 0) toggle.requestFocus() else ok.requestFocus()
+            }
+            return
+        }
         aplPlayback?.let { it.rotate(direction); return }
         if (quickOverlay != null || quickSliderMode.isNotEmpty()) quickRotate(direction)
         else setScreen(direction)

@@ -13,8 +13,9 @@ internal class EngineRuntimePolicy {
     private var finalAttempts = 0
     private var finished = false
     private var stopped = false
+    private var offAttempts = 0
 
-    fun due(connectionEpoch: Long, now: Long, engine: EngineState.State): Boolean {
+    fun due(connectionEpoch: Long, now: Long, engine: EngineState.State, runtimeOnly: Boolean = false): Boolean {
         if (connectionEpoch <= 0L || engine == EngineState.State.DISCONNECTED) return false
         if (epoch != connectionEpoch) {
             reset(connectionEpoch)
@@ -24,21 +25,27 @@ internal class EngineRuntimePolicy {
                 reset(connectionEpoch)
                 stopped = true
             }
-            return false
+            // Two initial reads establish a frozen counter; sparse refreshes
+            // subsequently renew ACC evidence without high-frequency polling.
+            val interval = if (offAttempts < 2) 5_000L else 30_000L
+            if (lastAttempt != Long.MIN_VALUE && now - lastAttempt < interval) return false
+            lastAttempt = now
+            offAttempts++
+            return true
         }
         if (stopped) stopped = false
-        if (finished) return false
+        if (finished && !runtimeOnly) return false
         if (engine == EngineState.State.RUNNING && runningAt == null) runningAt = now
-        if (runningAt != null && finalAttempts >= 3) return false
+        if (runningAt != null && finalAttempts >= 3 && !runtimeOnly) return false
         if (runningAt == null && lastAttempt != Long.MIN_VALUE && now - firstAttempt >= 900_000L) return false
         if (lastAttempt != Long.MIN_VALUE && now - lastAttempt < 5_000L) return false
         if (lastAttempt == Long.MIN_VALUE) firstAttempt = now
         lastAttempt = now
-        if (runningAt != null) finalAttempts++
+        if (runningAt != null && !runtimeOnly) finalAttempts++
         return true
     }
-    fun accepted(engine: EngineState.State, seconds: Long) {
-        if (engine == EngineState.State.RUNNING && seconds > 0L) finished = true
+    fun accepted(engine: EngineState.State, seconds: Long, increasing: Boolean) {
+        if (engine == EngineState.State.RUNNING && seconds > 0L && increasing) finished = true
     }
     private fun reset(connectionEpoch: Long) {
         epoch = connectionEpoch
@@ -48,6 +55,7 @@ internal class EngineRuntimePolicy {
         finalAttempts = 0
         finished = false
         stopped = false
+        offAttempts = 0
     }
 }
 
@@ -96,10 +104,12 @@ internal class EngineRuntimeProbe {
              stillCurrent: () -> Boolean) {
         if (epoch <= 0L) return
         // Both confirmed and inferred OFF are recognized by the shared engine state.
-        if (engine == EngineState.State.OFF) EngineRuntimeEvidence.clear(epoch)
+        // Preserve the previous fresh runtime sample for bounded OFF-state
+        // comparison; stale samples are still rejected by source timestamps.
         val now = SystemClock.elapsedRealtime()
         // Gate before the binder connection check: normal driving adds no Torque IPC.
-        if (!policy.due(epoch, now, engine) || !stillCurrent()) return
+        val runtimeOnly = !EngineState.hasFreshRpm(now)
+        if (!policy.due(epoch, now, engine, runtimeOnly) || !stillCurrent()) return
         if (metadataEpoch != epoch) {
             metadataEpoch = epoch
             metadataVerified = false
@@ -138,8 +148,24 @@ internal class EngineRuntimeProbe {
             val increasing = EngineRuntimeEvidence.increasing(previous, seconds, after)
             val r = EngineRuntimeEvidence.Reading(epoch, seconds, after, SystemClock.elapsedRealtime(), wall - after, increasing)
             EngineRuntimeEvidence.publish(r)
+            // Classify fresh runtime evidence without modifying fuel accounting.
+            // The ECU is responding here
+            // because this fresh runtime PID came from the active Torque connection.
+            val mode = RuntimeEngineClassifier.mode(previous, r, ecuResponding = true,
+                rpmRunning = engine == EngineState.State.RUNNING)
+            EngineState.observeRuntimeMode(epoch, mode, r, SystemClock.elapsedRealtime())
+            val shutdownCandidate = mode == RuntimeEngineClassifier.Mode.OFF_ACC &&
+                EngineState.observeRuntimeShutdownCandidate(epoch, r, SystemClock.elapsedRealtime())
+            val runtimePromoted = mode == RuntimeEngineClassifier.Mode.RUNNING &&
+                EngineState.observeRuntimeRunning(epoch, r, SystemClock.elapsedRealtime())
+            DiagnosticLog.event("ENGINE_RUNTIME_MODE_OBSERVED",
+                "epoch=$epoch mode=$mode rpmState=$engine seconds=$seconds " +
+                    "previousSeconds=${previous?.seconds} token=$after previousToken=${previous?.token} " +
+                    "sourceAgeMs=${r.sourceAgeMs} applied=$runtimePromoted shutdownCandidate=$shutdownCandidate stopReason=${EngineState.stopReason()}")
             AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
-            policy.accepted(engine, seconds)
+            policy.accepted(engine, seconds, increasing)
+            if (increasing && !r.saturated && engine == EngineState.State.RUNNING)
+                EngineSessionHistory.runtimeRunning(r.startWall, r.token)
             val beforeConnection = epoch - r.startWall
             val classification = when {
                 r.saturated -> "saturated"

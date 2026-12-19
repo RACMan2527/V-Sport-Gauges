@@ -321,6 +321,7 @@ class BackgroundFuelService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
+        EngineSessionHistory.initialize(this)
         displayController.start()
         DiagnosticLog.event("BACKGROUND_OP_START", "op=android_auto_observer stage=registered")
         PerformancePollingOwnership.registerBackgroundChange {
@@ -370,6 +371,10 @@ class BackgroundFuelService : Service() {
             serviceStartLogged = true
             DiagnosticLog.event("BACKGROUND_SERVICE_ENTRY", "runId=$serviceRunId reason=${if (intent == null) "system_sticky_restart" else "explicit_start"}")
         }
+        if (QueenUpdateShutdown.isPreparing()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         handler.removeCallbacks(check)
         handler.post(check)
         return START_STICKY
@@ -394,6 +399,7 @@ class BackgroundFuelService : Service() {
         if (fuelOpened) FuelMonitor.backgroundClosed()
         torque.onDestroy(this)
         lifecyclePrefs.edit().putBoolean("running", false).commit()
+        QueenUpdateShutdown.backgroundDestroyed()
         DiagnosticLog.event("BACKGROUND_MONITOR_STOP", "runId=$serviceRunId")
         super.onDestroy()
     }

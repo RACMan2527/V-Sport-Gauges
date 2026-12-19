@@ -335,9 +335,15 @@ internal class NormalizedPidMonitor {
             if (running && p.gauge && delay != null && actual != null && actual > 0)
                 (100.0*delay/actual).coerceIn(0.0,100.0) else null
         }.takeIf { it.isNotEmpty() }?.average()
-        val deliveryRaw = mode(eff)
-        val severe = rows.any { it.badForMs >= 5000L }
-        val warning = rows.any { it.badForMs >= 2000L }
+        // The dashboard delivery warning tracks PIDs actually used by gauges.
+        // Optional auxiliary failures remain visible in the global diagnostic
+        // statistics and per-PID rows, but must not permanently alarm the dial.
+        val gaugeRows = rows.filter { it.gauge && it.periodic }
+        val gaugeEfficiency = gaugeRows.mapNotNull { it.efficiency }
+            .takeIf { it.isNotEmpty() }?.average()
+        val deliveryRaw = stableMode(gaugeEfficiency, current.mode)
+        val severe = gaugeRows.any { it.badForMs >= 5000L }
+        val warning = gaugeRows.any { it.badForMs >= 2000L }
         val raw = when {
             !running -> PollingPerformanceMonitor.Mode.HIDDEN
             severe -> PollingPerformanceMonitor.Mode.RED
@@ -356,7 +362,7 @@ internal class NormalizedPidMonitor {
         val deliveryDuration = if (candidateAt >= 0L) now-candidateAt else 0L
         val confirmed = if (!running) PollingPerformanceMonitor.Mode.HIDDEN
             else if (candidateAt >= 0L && deliveryDuration >= 3000L) candidate else current.mode
-        val pollingRaw = if (running) mode(execution) else PollingPerformanceMonitor.Mode.HIDDEN
+        val pollingRaw = if (running) stableMode(execution, current.pollingMode) else PollingPerformanceMonitor.Mode.HIDDEN
         if (pollingRaw != pollingCandidate) { pollingCandidate = pollingRaw; pollingCandidateAt = now }
         val pollingDuration = if (pollingCandidateAt >= 0L) now-pollingCandidateAt else 0L
         val pollingConfirmed = if (!running) PollingPerformanceMonitor.Mode.HIDDEN
@@ -381,6 +387,29 @@ internal class NormalizedPidMonitor {
     companion object {
         private const val WINDOW = 30_000L
         private const val MIN_DELTAS = 8
+        /** Separate entry and recovery thresholds to prevent a healthy borderline
+         * stream from repeatedly changing icon state. Sustained PID faults still
+         * override this via the explicit severe/warning checks in snapshot(). */
+        fun stableMode(value: Double?, previous: PollingPerformanceMonitor.Mode): PollingPerformanceMonitor.Mode {
+            if (value == null) return PollingPerformanceMonitor.Mode.HIDDEN
+            val raw = mode(value)
+            return when (previous) {
+                PollingPerformanceMonitor.Mode.HIDDEN ->
+                    if (value >= 97.0) PollingPerformanceMonitor.Mode.HIDDEN else raw
+                PollingPerformanceMonitor.Mode.BLUE -> when {
+                    value >= 99.0 -> PollingPerformanceMonitor.Mode.HIDDEN
+                    value < 94.0 -> raw
+                    else -> PollingPerformanceMonitor.Mode.BLUE
+                }
+                PollingPerformanceMonitor.Mode.YELLOW -> when {
+                    value >= 96.0 -> raw
+                    value < 89.0 -> raw
+                    else -> PollingPerformanceMonitor.Mode.YELLOW
+                }
+                PollingPerformanceMonitor.Mode.RED ->
+                    if (value < 91.0) PollingPerformanceMonitor.Mode.RED else raw
+            }
+        }
         fun mode(value: Double?): PollingPerformanceMonitor.Mode = when {
             value == null || value >= 98.0 -> PollingPerformanceMonitor.Mode.HIDDEN
             value >= 95.0 -> PollingPerformanceMonitor.Mode.BLUE

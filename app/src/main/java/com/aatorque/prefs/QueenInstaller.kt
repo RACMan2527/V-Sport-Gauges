@@ -20,6 +20,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.aatorque.stats.BuildConfig
 import com.aatorque.stats.DiagnosticLog
+import com.aatorque.stats.QueenUpdateShutdown
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +60,7 @@ object QueenInstaller {
     }
 
     sealed class ReleaseState {
+        data class NoUpdate(val versionName: String) : ReleaseState()
         data class Available(val versionName: String, val downloadUrl: String, val reinstall: Boolean) : ReleaseState()
         data class Failed(val reason: String) : ReleaseState()
     }
@@ -144,6 +146,9 @@ object QueenInstaller {
                 checkpoint("validated", target)
                 val host = awaitUnlockedPhone(target)
                 _quickStatus.value = QuickStatus(true, false, "Validated $target · opening installer")
+                checkpoint("shutdown_requested", target)
+                check(QueenUpdateShutdown.prepare(app)) { "Torque shutdown not confirmed; update blocked" }
+                checkpoint("shutdown_confirmed", target)
                 checkpoint("launch_requested", target)
                 launched = launch(host ?: app, ready.apk, autoApprove = true)
                 finishPhoneHost()
@@ -155,14 +160,17 @@ object QueenInstaller {
                 delay(QueenAutoApprovePolicy.ARM_WINDOW_MS)
                 disarmAutoApprove(app)
                 clearCompletionArm()
+                QueenUpdateShutdown.restore(app)
                 checkpoint("not_confirmed", target)
                 _quickStatus.value = QuickStatus(false, false, "Installation not confirmed; check again")
             } catch (e: CancellationException) {
+                QueenUpdateShutdown.restore(app)
                 clearCompletionArm()
                 checkpoint("cancelled", target)
                 _quickStatus.value = QuickStatus(false, false, "Download cancelled")
                 throw e
             } catch (e: Exception) {
+                QueenUpdateShutdown.restore(app)
                 clearCompletionArm()
                 checkpoint("failed", target, "reason=${e.message}")
                 _quickStatus.value = QuickStatus(false, false, "Install failed: ${e.message ?: "Unknown error"}")
@@ -302,7 +310,7 @@ object QueenInstaller {
             val version = response.getString("tag_name").removePrefix("v")
             val comparison = compareReleaseVersions(version, BuildConfig.VERSION_NAME)
                 ?: return ReleaseState.Failed("Release version is invalid")
-            if (comparison < 0) return ReleaseState.Failed("Latest release is older than installed version")
+            if (comparison < 0) return ReleaseState.NoUpdate(version)
             val assets = response.getJSONArray("assets")
             val url = (0 until assets.length()).asSequence()
                 .map { assets.getJSONObject(it) }

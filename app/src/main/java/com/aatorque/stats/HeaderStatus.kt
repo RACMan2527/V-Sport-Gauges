@@ -52,7 +52,7 @@ internal class StartupBatterySession {
 
 /** Exactly one icon in the existing header slot. */
 object HeaderStatus {
-    enum class Icon { NONE, BROKEN_LINK, BATTERY, ENGINE_OFF, ENGINE_UNKNOWN, APL, ROAD_DATABASE }
+    enum class Icon { NONE, BROKEN_LINK, BATTERY, ENGINE_OFF, ENGINE_UNKNOWN, APL, ROAD_DATABASE, UPDATE }
     enum class Discharge { UNKNOWN, ON_TARGET, OVER_TARGET }
     const val DISCHARGE_TARGET = 0.50
 
@@ -92,4 +92,18 @@ object HeaderStatus {
         engine == EngineState.State.DISCONNECTED && aplEnabled -> Icon.APL
         else -> Icon.NONE
     }
+    /** Stable priority; compact visible icons into at most three header positions. */
+    fun visibleIcons(broken: Boolean, engine: EngineState.State, aplEnabled: Boolean,
+                     batteryWaiting: Boolean, roadDatabaseActive: Boolean, update: Boolean): List<Icon> {
+        val icons = mutableListOf<Icon>()
+        if (broken) icons += Icon.BROKEN_LINK
+        if (batteryWaiting) icons += Icon.BATTERY
+        if (engine == EngineState.State.OFF) icons += Icon.ENGINE_OFF
+        if (engine == EngineState.State.UNKNOWN) icons += Icon.ENGINE_UNKNOWN
+        if (aplEnabled) icons += Icon.APL
+        if (roadDatabaseActive) icons += Icon.ROAD_DATABASE
+        if (update) icons += Icon.UPDATE
+        return icons.take(3)
+    }
+
 }

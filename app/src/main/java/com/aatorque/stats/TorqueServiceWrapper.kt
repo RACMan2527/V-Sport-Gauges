@@ -17,6 +17,13 @@ typealias PidInfo = List<Pair<String, List<String>>>
 class TorqueServiceWrapper: Service() {
     private val binder = LocalBinder()
     var wasStartAttempted = false
+    private var torqueBound = false
+    private fun releaseTorqueBinding() {
+        if (!torqueBound) return
+        torqueBound = false
+        torqueService = null
+        runCatching { unbindService(torqueConnection) }
+    }
     var torqueService: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     var pids: PidInfo? = null
@@ -25,6 +32,7 @@ class TorqueServiceWrapper: Service() {
 
     override fun onCreate() {
         super.onCreate()
+        synchronized(instances) { instances.add(this) }
         if (!wasStartAttempted) {
             wasStartAttempted = startTorque()
         }
@@ -34,9 +42,8 @@ class TorqueServiceWrapper: Service() {
     override fun onDestroy() {
         super.onDestroy()
         connectCount--
-        if (connectCount == 0) {
-            unbindService(torqueConnection)
-        }
+        if (connectCount == 0) releaseTorqueBinding()
+        synchronized(instances) { instances.remove(this) }
     }
 
     class ListPids(val ts: ITorqueService, val onComplete: (PidInfo) -> Unit): Runnable {
@@ -125,7 +132,9 @@ class TorqueServiceWrapper: Service() {
     fun startTorque(): Boolean {
         val intent = Intent()
         intent.setClassName("org.prowl.torque", "org.prowl.torque.remote.TorqueService")
+        if (QueenUpdateShutdown.isPreparing()) return false
         val torqueBind = bindService(intent, torqueConnection, Activity.BIND_AUTO_CREATE)
+        torqueBound = torqueBind
         Timber.i(
             if (torqueBind) "Connected to torque service!" else "Unable to connect to Torque plugin service"
         )
@@ -133,6 +142,19 @@ class TorqueServiceWrapper: Service() {
     }
 
     companion object {
+        private val instances = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<TorqueServiceWrapper, Boolean>()
+        )
+        fun releaseAllForQueenUpdate(): Int {
+            val active = synchronized(instances) { instances.toList().filter { it.torqueBound } }
+            active.forEach { it.releaseTorqueBinding() }
+            return active.size
+        }
+        fun restoreAfterQueenCancel() {
+            synchronized(instances) { instances.toList() }.forEach {
+                if (!it.torqueBound) it.startTorque()
+            }
+        }
         fun runStartIntent(context: Context, conn: ServiceConnection): Boolean {
             Intent(context, TorqueServiceWrapper::class.java).also { intent ->
                 return context.bindService(intent, conn, Context.BIND_AUTO_CREATE)

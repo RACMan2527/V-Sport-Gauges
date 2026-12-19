@@ -26,6 +26,7 @@ class App : Application() {
         Timber.plant(logTree)
         DiagnosticLog.initialize(this)
         QueenInstaller.initialize(this)
+        StartupReleaseMonitor.start(this, applicationScope)
         AppStateStore.initialize(this)
         AplRecordingStatsStore.initialize(this)
         RoadDataManager.initialize(this)
