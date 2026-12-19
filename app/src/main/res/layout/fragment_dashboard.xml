@@ -268,28 +268,27 @@
 
         <ImageView
             android:id="@+id/pollPerformanceIndicator"
-            android:layout_width="@dimen/header_status_icon_size"
-            android:layout_height="@dimen/header_status_icon_size"
-            android:layout_marginStart="8dp"
-            android:layout_marginTop="35dp"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="37dp"
+            android:layout_marginTop="76dp"
             android:elevation="2dp"
             android:scaleType="fitCenter"
             android:visibility="gone"
-            app:layout_constraintStart_toEndOf="@id/connectionIndicatorSlot"
-            app:layout_goneMarginStart="30dp"
+            app:layout_constraintStart_toStartOf="@id/headers_wrap"
             app:layout_constraintTop_toTopOf="@id/headers_wrap"
             android:src="@drawable/poll_performance_status" />
 
         <ImageView
             android:id="@+id/pidDeliveryIndicator"
-            android:layout_width="@dimen/header_status_icon_size"
-            android:layout_height="@dimen/header_status_icon_size"
-            android:layout_marginStart="8dp"
-            android:layout_marginTop="35dp"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="37dp"
+            android:layout_marginTop="102dp"
             android:elevation="2dp"
             android:scaleType="fitCenter"
             android:visibility="gone"
-            app:layout_constraintStart_toEndOf="@id/pollPerformanceIndicator"
+            app:layout_constraintStart_toStartOf="@id/headers_wrap"
             app:layout_constraintTop_toTopOf="@id/headers_wrap"
             android:src="@drawable/pid_delivery_status" />
 
