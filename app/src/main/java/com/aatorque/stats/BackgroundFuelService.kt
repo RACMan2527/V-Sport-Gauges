@@ -321,10 +321,6 @@ class BackgroundFuelService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
-        if (QueenUpdateShutdown.isPreparing()) {
-            stopSelf()
-            return
-        }
         EngineSessionHistory.initialize(this)
         displayController.start()
         DiagnosticLog.event("BACKGROUND_OP_START", "op=android_auto_observer stage=registered")
