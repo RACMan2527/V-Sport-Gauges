@@ -8,6 +8,12 @@ class EngineSessionHistoryTest {
     private val firstReconnect = 1_797_621_842_236L
     private val upgradeReconnect = 1_797_621_913_339L
 
+    @Test fun unplugReconnectDuringRunningSessionCannotQualifyRemoteStart() {
+        val prior = EngineSessionHistory.Checkpoint(started + 60_000L, started - 60_000L, started)
+        assertEquals("existing_engine_session", prior.runtimeReason(started + 2_000L))
+        assertFalse(prior.canCompensate(upgradeReconnect, 0L, started + 2_000L, 0L))
+    }
+
     @Test fun persistedRuntimeIdentitySurvivesQueenInstallerRestart() {
         val start = started
         val prior = EngineSessionHistory.Checkpoint(start + 60_000L, start - 120_000L, start)

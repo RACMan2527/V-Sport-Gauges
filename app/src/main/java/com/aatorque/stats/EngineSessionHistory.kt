@@ -12,6 +12,9 @@ internal object EngineSessionHistory {
         fun runtimeReason(startWall: Long): String = when {
             startWall <= 0L -> "invalid_runtime"
             runtimeStartAt > 0L && kotlin.math.abs(startWall - runtimeStartAt) <= 5_000L -> "existing_engine_session"
+            // A runtime counter can restart at zero after a real shutdown; the prior
+            // running checkpoint must not be treated as a new remote-start session.
+            runningAt > 0L && stoppedAt < runningAt && startWall <= runningAt + 5_000L -> "existing_engine_session"
             runningAt > 0L && startWall <= runningAt + 2_000L -> "existing_engine_session"
             qualifiedStop == null -> "no_confirmed_prior_shutdown"
             startWall <= stoppedAt + 2_000L -> "runtime_predates_shutdown"
