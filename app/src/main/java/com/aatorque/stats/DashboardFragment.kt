@@ -208,7 +208,7 @@ open class DashboardFragment : CarFragment() {
             indicator.contentDescription = "$label: " + mode.name
         }
         render(binding.pollPerformanceIndicator, snapshot.pollingMode, snapshot.pollingChangedAt, "Polling efficiency")
-        render(binding.pidDeliveryIndicator, snapshot.mode, snapshot.changedAt, "Global PID delivery")
+        render(binding.pidDeliveryIndicator, snapshot.mode, snapshot.changedAt, "Gauge PID delivery")
     }
 
     private val tankSummaryCheck = object : Runnable {

@@ -335,9 +335,15 @@ internal class NormalizedPidMonitor {
             if (running && p.gauge && delay != null && actual != null && actual > 0)
                 (100.0*delay/actual).coerceIn(0.0,100.0) else null
         }.takeIf { it.isNotEmpty() }?.average()
-        val deliveryRaw = mode(eff)
-        val severe = rows.any { it.badForMs >= 5000L }
-        val warning = rows.any { it.badForMs >= 2000L }
+        // The dashboard delivery warning tracks PIDs actually used by gauges.
+        // Optional auxiliary failures remain visible in the global diagnostic
+        // statistics and per-PID rows, but must not permanently alarm the dial.
+        val gaugeRows = rows.filter { it.gauge && it.periodic }
+        val gaugeEfficiency = gaugeRows.mapNotNull { it.efficiency }
+            .takeIf { it.isNotEmpty() }?.average()
+        val deliveryRaw = mode(gaugeEfficiency)
+        val severe = gaugeRows.any { it.badForMs >= 5000L }
+        val warning = gaugeRows.any { it.badForMs >= 2000L }
         val raw = when {
             !running -> PollingPerformanceMonitor.Mode.HIDDEN
             severe -> PollingPerformanceMonitor.Mode.RED
