@@ -31,7 +31,7 @@ class AplAcquisition(private val torque: TorqueService) {
             java.util.WeakHashMap<AplAcquisition, Boolean>()
         )
         fun allQueenWorkersStopped(): Boolean =
-            synchronized(workers) { workers.toList() }.all { it.worker.isTerminated || it.worker.isShutdown && it.worker.activeCount == 0 }
+            synchronized(workers) { workers.toList() }.all { it.worker.isTerminated }
     }
     init { synchronized(workers) { workers.add(this) } }
     private val worker = Executors.newSingleThreadScheduledExecutor { task ->
