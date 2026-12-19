@@ -224,6 +224,28 @@ open class DashboardFragment : CarFragment() {
             image.setColorFilter(Color.rgb(141, 188, 232))
         } else image.clearColorFilter()
         renderPollingPerformance(now, engine, connected && !broken)
+        layoutActiveStatusIcons()
+    }
+
+    /** One placement authority for every header/status indicator.
+     * Slot zero remains at the original 30dp/35dp with a 36dp icon.
+     * Slots compact in row-major order; no empty positions are reserved.
+     */
+    private fun layoutActiveStatusIcons() {
+        val views = listOf(
+            binding.statusIndicator,
+            binding.statusIndicatorSecond,
+            binding.statusIndicatorThird,
+            binding.pollPerformanceIndicator,
+            binding.pidDeliveryIndicator
+        )
+        val active = views.filter { it.visibility == View.VISIBLE }
+        binding.connectionIndicatorSlot.visibility = if (active.isEmpty()) View.GONE else View.VISIBLE
+        val density = resources.displayMetrics.density
+        active.forEachIndexed { index, view ->
+            view.translationX = (index % 2) * 40f * density
+            view.translationY = (index / 2) * 40f * density
+        }
     }
 
     private fun renderPollingPerformance(now: Long, engine: EngineState.State, connected: Boolean) {
