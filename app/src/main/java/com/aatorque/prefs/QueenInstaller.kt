@@ -60,6 +60,7 @@ object QueenInstaller {
     }
 
     sealed class ReleaseState {
+        data class NoUpdate(val versionName: String) : ReleaseState()
         data class Available(val versionName: String, val downloadUrl: String, val reinstall: Boolean) : ReleaseState()
         data class Failed(val reason: String) : ReleaseState()
     }
@@ -309,7 +310,7 @@ object QueenInstaller {
             val version = response.getString("tag_name").removePrefix("v")
             val comparison = compareReleaseVersions(version, BuildConfig.VERSION_NAME)
                 ?: return ReleaseState.Failed("Release version is invalid")
-            if (comparison < 0) return ReleaseState.Failed("Latest release is older than installed version")
+            if (comparison < 0) return ReleaseState.NoUpdate(version)
             val assets = response.getJSONArray("assets")
             val url = (0 until assets.length()).asSequence()
                 .map { assets.getJSONObject(it) }
