@@ -40,6 +40,7 @@ object EngineState {
             now - sample.observedElapsed + sample.sourceAgeMs > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
             confirmedStopped || hasFreshRpm(now)) return false
         runtimeShutdownCandidateAt = 0L
+        previouslyRunning = true
         runtimeRunningObservedAt = now
         runtimeRunningSourceAge = sample.sourceAgeMs
         runtimeAccConfirmed = false
@@ -54,7 +55,8 @@ object EngineState {
         if (!connected || epoch != connectionWall || sample.epoch != epoch ||
             sample.saturated || sample.token < connectionWall ||
             now - sample.observedElapsed + sample.sourceAgeMs > EngineRuntimeEvidence.MAX_SOURCE_AGE_MS ||
-            !previouslyRunning || confirmedStopped || hasFreshRpm(now) ||
+            !RuntimeEngineClassifier.shutdownCandidate(RuntimeEngineClassifier.Mode.OFF_ACC,
+                previouslyRunning, confirmedStopped, hasFreshRpm(now)) ||
             sample.token <= runtimeShutdownCandidateToken) return false
         runtimeShutdownCandidateAt = now
         runtimeShutdownCandidateToken = sample.token

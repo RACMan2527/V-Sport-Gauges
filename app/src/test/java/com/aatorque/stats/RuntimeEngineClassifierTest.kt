@@ -30,6 +30,18 @@ class RuntimeEngineClassifierTest {
             RuntimeEngineClassifier.mode(reading(817, epoch + 10000), reading(817, epoch + 10000), true, false))
     }
 
+    @Test fun shutdownCandidateRequiresPriorRunningAndNoContradictoryRpm() {
+        val off = RuntimeEngineClassifier.Mode.OFF_ACC
+        assertTrue(RuntimeEngineClassifier.shutdownCandidate(off, true, false, false))
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(off, false, false, false))
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(off, true, true, false))
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(off, true, false, true))
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(
+            RuntimeEngineClassifier.Mode.UNKNOWN, true, false, false))
+        assertFalse(RuntimeEngineClassifier.shutdownCandidate(
+            RuntimeEngineClassifier.Mode.RUNNING, true, false, false))
+    }
+
     @Test fun sessionIdentityDistinguishesReconnectFromNewStart() {
         val oldStart = epoch - 60_000L
         val prior = EngineSessionHistory.Checkpoint(epoch - 10_000L, epoch - 120_000L, oldStart)

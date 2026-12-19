@@ -20,6 +20,11 @@ internal object RuntimeEngineClassifier {
         return Mode.UNKNOWN
     }
 
+    /** Candidate only: this must never itself persist an engine stop. */
+    fun shutdownCandidate(mode: Mode, previouslyRunning: Boolean,
+                          confirmedStopped: Boolean, freshRpm: Boolean): Boolean =
+        mode == Mode.OFF_ACC && previouslyRunning && !confirmedStopped && !freshRpm
+
     fun session(prior: EngineSessionHistory.Checkpoint, startWall: Long): Session =
         when (prior.runtimeReason(startWall)) {
             "existing_engine_session" -> Session.SAME
