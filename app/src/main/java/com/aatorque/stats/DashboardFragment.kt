@@ -243,8 +243,10 @@ open class DashboardFragment : CarFragment() {
         binding.connectionIndicatorSlot.visibility = if (active.isEmpty()) View.GONE else View.VISIBLE
         val density = resources.displayMetrics.density
         active.forEachIndexed { index, view ->
-            view.translationX = (index % 2) * 40f * density
-            view.translationY = (index / 2) * 40f * density
+            // Keep every status icon in the original 36dp header row.
+            // Never flow downward onto the left round gauge.
+            view.translationX = index * 40f * density
+            view.translationY = 0f
         }
     }
 
