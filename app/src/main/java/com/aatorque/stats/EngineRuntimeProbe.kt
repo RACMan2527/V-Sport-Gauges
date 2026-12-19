@@ -152,6 +152,7 @@ internal class EngineRuntimeProbe {
             // because this fresh runtime PID came from the active Torque connection.
             val mode = RuntimeEngineClassifier.mode(previous, r, ecuResponding = true,
                 rpmRunning = engine == EngineState.State.RUNNING)
+            EngineState.observeRuntimeMode(epoch, mode, r, SystemClock.elapsedRealtime())
             DiagnosticLog.event("ENGINE_RUNTIME_MODE_OBSERVED",
                 "epoch=$epoch mode=$mode rpmState=$engine seconds=$seconds " +
                     "previousSeconds=${previous?.seconds} token=$after previousToken=${previous?.token} " +

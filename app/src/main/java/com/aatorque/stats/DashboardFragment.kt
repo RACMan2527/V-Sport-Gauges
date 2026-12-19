@@ -118,8 +118,16 @@ open class DashboardFragment : CarFragment() {
         // Show the operating-state label only when OFF has been established.
         // ACC is deliberately withheld until distinct frozen runtime samples
         // are promoted by the engine controller.
-        binding.engineStatusLabel.visibility =
-            if (icon == HeaderStatus.Icon.ENGINE_OFF) View.VISIBLE else View.GONE
+        binding.engineStatusLabel.apply {
+            visibility = if (icon == HeaderStatus.Icon.ENGINE_OFF) View.VISIBLE else View.GONE
+            val acc = icon == HeaderStatus.Icon.ENGINE_OFF && EngineState.accConfirmed()
+            text = if (acc) "ACC" else "OFF"
+            setTextColor(if (acc) Color.GREEN else Color.rgb(255, 191, 71))
+        }
+        if (icon == HeaderStatus.Icon.ENGINE_OFF) {
+            if (EngineState.accConfirmed()) image.setColorFilter(Color.GREEN)
+            else image.clearColorFilter()
+        }
         if (displayedHeaderIcon != icon) {
             displayedHeaderIcon = icon
             when (icon) {
@@ -175,6 +183,9 @@ open class DashboardFragment : CarFragment() {
             })
             image.contentDescription = if (pulse) "Automatic Performance Logging: new recording saved"
                 else "Automatic Performance Logging: " + state.name
+        } else if (icon == HeaderStatus.Icon.ENGINE_OFF) {
+            if (EngineState.accConfirmed()) image.setColorFilter(Color.GREEN)
+            else image.clearColorFilter()
         } else image.clearColorFilter()
         renderPollingPerformance(now, engine, connected && !broken)
     }

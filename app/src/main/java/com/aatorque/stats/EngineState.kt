@@ -11,6 +11,19 @@ object EngineState {
     private var confirmedStopped = false
     private var inferredStopped = false
     private var runtimeConfirmedStopped = false
+    private var runtimeAccConfirmed = false
+    /** ACC requires two distinct fresh frozen runtime readings, not ECU presence alone. */
+    @Synchronized internal fun observeRuntimeMode(
+        epoch: Long, mode: RuntimeEngineClassifier.Mode, sample: EngineRuntimeEvidence.Reading,
+        now: Long
+    ) {
+        if (!connected || epoch != connectionWall || sample.epoch != epoch ||
+            sample.saturated || now - sample.observedElapsed + sample.sourceAgeMs >
+            EngineRuntimeEvidence.MAX_SOURCE_AGE_MS) return
+        runtimeAccConfirmed = mode == RuntimeEngineClassifier.Mode.OFF_ACC &&
+            confirmedStopped && state(now) == State.OFF
+    }
+    @Synchronized fun accConfirmed(): Boolean = connected && confirmedStopped && runtimeAccConfirmed
     private var inferredEpisode = 0L
     private var previouslyRunning = false
     private var zeroCount = 0
@@ -60,6 +73,7 @@ object EngineState {
         AcquisitionDiagnostics.monitor.connection(value, android.os.SystemClock.elapsedRealtime(), connectionWall)
         AcquisitionDiagnostics.health.reset(AcquisitionDiagnostics.monitor.session(), value, android.os.SystemClock.elapsedRealtime(), connectionWall)
         runtimeConfirmedStopped = false
+        runtimeAccConfirmed = false
         if (value) { confirmedStopped = false; inferredStopped = false }
         previouslyRunning = false
         zeroCount = 0
@@ -86,6 +100,7 @@ object EngineState {
             confirmedStopped = false
             runtimeConfirmedStopped = false
         }
+        if (value > 0.0) runtimeAccConfirmed = false
         if (value == 0.0) {
             zeroCount = (zeroCount + 1).coerceAtMost(2)
             runningCount = 0
@@ -133,6 +148,7 @@ object EngineState {
         inferredStopped = true
         runtimeConfirmedStopped = false
         inferredEpisode++
+        runtimeAccConfirmed = false
         runningCount = 0
         zeroCount = 0
     }
