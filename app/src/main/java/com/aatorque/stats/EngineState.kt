@@ -184,6 +184,9 @@ object EngineState {
             if (zeroCount >= 2) {
                 confirmedStopped = true
                 inferredStopped = false
+                // Fresh RPM-confirmed OFF supersedes runtime-only OFF.
+                runtimeConfirmedStopped = false
+                runtimeAccConfirmed = false
                 EngineSessionHistory.stopped(timestamp)
             }
         } else {
