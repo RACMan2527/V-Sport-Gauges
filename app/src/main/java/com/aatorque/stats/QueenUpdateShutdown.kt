@@ -41,6 +41,7 @@ object QueenUpdateShutdown {
         if (!preparing) return
         preparing = false
         TorqueService.restoreAfterQueenCancel(previousBindings)
+        TorqueRefresher.restoreAfterQueenCancel()
         previousBindings = emptyList()
         DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=restore")
         try {
