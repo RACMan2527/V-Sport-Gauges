@@ -115,6 +115,11 @@ open class DashboardFragment : CarFragment() {
         binding.connectionIndicatorSlot.visibility = visible
         binding.connectionIndicatorSeparator.visibility = View.GONE
         image.visibility = visible
+        // Show the operating-state label only when OFF has been established.
+        // ACC is deliberately withheld until distinct frozen runtime samples
+        // are promoted by the engine controller.
+        binding.engineStatusLabel.visibility =
+            if (icon == HeaderStatus.Icon.ENGINE_OFF) View.VISIBLE else View.GONE
         if (displayedHeaderIcon != icon) {
             displayedHeaderIcon = icon
             when (icon) {

@@ -252,6 +252,17 @@
                 android:layout_height="match_parent"
                 android:scaleType="fitCenter"
                 android:visibility="gone" />
+            <TextView
+                android:id="@+id/engineStatusLabel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="OFF"
+                android:textColor="#FFBF47"
+                android:textSize="8sp"
+                android:textStyle="bold"
+                android:includeFontPadding="false"
+                android:visibility="gone" />
         </FrameLayout>
 
         <ImageView
