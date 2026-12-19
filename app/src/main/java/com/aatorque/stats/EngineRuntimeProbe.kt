@@ -13,6 +13,7 @@ internal class EngineRuntimePolicy {
     private var finalAttempts = 0
     private var finished = false
     private var stopped = false
+    private var offAttempts = 0
 
     fun due(connectionEpoch: Long, now: Long, engine: EngineState.State): Boolean {
         if (connectionEpoch <= 0L || engine == EngineState.State.DISCONNECTED) return false
@@ -24,7 +25,13 @@ internal class EngineRuntimePolicy {
                 reset(connectionEpoch)
                 stopped = true
             }
-            return false
+            // Two spaced observations can distinguish a frozen runtime counter
+            // from a single cached sample. No continuous OFF-state polling.
+            if (offAttempts >= 2 ||
+                (lastAttempt != Long.MIN_VALUE && now - lastAttempt < 5_000L)) return false
+            lastAttempt = now
+            offAttempts++
+            return true
         }
         if (stopped) stopped = false
         if (finished) return false
@@ -48,6 +55,7 @@ internal class EngineRuntimePolicy {
         finalAttempts = 0
         finished = false
         stopped = false
+        offAttempts = 0
     }
 }
 
@@ -96,7 +104,8 @@ internal class EngineRuntimeProbe {
              stillCurrent: () -> Boolean) {
         if (epoch <= 0L) return
         // Both confirmed and inferred OFF are recognized by the shared engine state.
-        if (engine == EngineState.State.OFF) EngineRuntimeEvidence.clear(epoch)
+        // Preserve the previous fresh runtime sample for bounded OFF-state
+        // comparison; stale samples are still rejected by source timestamps.
         val now = SystemClock.elapsedRealtime()
         // Gate before the binder connection check: normal driving adds no Torque IPC.
         if (!policy.due(epoch, now, engine) || !stillCurrent()) return

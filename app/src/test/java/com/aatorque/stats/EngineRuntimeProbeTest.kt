@@ -29,8 +29,11 @@ class EngineRuntimeProbeTest {
         assertTrue(p.due(epoch, 5000, running))
         assertTrue(p.due(epoch, 10000, running))
         assertFalse(p.due(epoch, 15000, running))
-        assertFalse(p.due(epoch, 16000, off))
-        assertTrue(p.due(epoch, 20000, unknown))
+        assertTrue(p.due(epoch, 16000, off))
+        assertFalse(p.due(epoch, 20000, off))
+        assertTrue(p.due(epoch, 21000, off))
+        assertFalse(p.due(epoch, 26000, off))
+        assertTrue(p.due(epoch, 30000, unknown))
         assertFalse(p.due(0, 30000, EngineState.State.DISCONNECTED))
     }
 
@@ -42,8 +45,9 @@ class EngineRuntimeProbeTest {
         // UNKNOWN alone must not rearm normal driving.
         assertFalse(p.due(epoch, 15000, unknown))
         // EngineState exposes both confirmed and inferred shutdown as OFF.
-        assertFalse(p.due(epoch, 20000, off))
-        assertFalse(p.due(epoch, 25000, off))
+        assertTrue(p.due(epoch, 20000, off))
+        assertTrue(p.due(epoch, 25000, off))
+        assertFalse(p.due(epoch, 30000, off))
         assertTrue(p.due(epoch, 75000, unknown))
         assertFalse(p.due(epoch, 79999, running))
         assertTrue(p.due(epoch, 80000, running))
