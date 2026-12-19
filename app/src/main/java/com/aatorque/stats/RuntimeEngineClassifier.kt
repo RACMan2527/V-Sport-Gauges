@@ -9,13 +9,14 @@ internal object RuntimeEngineClassifier {
      * two distinct fresh source timestamps and a gap exceeding its one-second resolution. */
     fun mode(previous: EngineRuntimeEvidence.Reading?, current: EngineRuntimeEvidence.Reading?,
              ecuResponding: Boolean, rpmRunning: Boolean): Mode {
+        if (!ecuResponding) return Mode.UNKNOWN
         if (rpmRunning) return Mode.RUNNING
         if (previous == null || current == null || previous.epoch != current.epoch ||
             previous.saturated || current.saturated || current.token <= previous.token) return Mode.UNKNOWN
         if (current.seconds > previous.seconds &&
             EngineRuntimeEvidence.increasing(previous, current.seconds, current.token)) return Mode.RUNNING
         if (current.seconds == previous.seconds && current.token - previous.token >= 2_000L)
-            return if (ecuResponding) Mode.OFF_ACC else Mode.OFF_INACTIVE
+            return Mode.OFF_ACC
         return Mode.UNKNOWN
     }
 

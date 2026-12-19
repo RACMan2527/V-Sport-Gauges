@@ -13,8 +13,8 @@ class RuntimeEngineClassifierTest {
             RuntimeEngineClassifier.mode(reading(817, epoch + 10000), reading(817, epoch + 13000), true, false))
     }
 
-    @Test fun frozenCounterWithoutEcuMeansInactiveNotDisconnectedEngine() {
-        assertEquals(RuntimeEngineClassifier.Mode.OFF_INACTIVE,
+    @Test fun frozenCounterWithoutEcuCannotProveInactiveEngine() {
+        assertEquals(RuntimeEngineClassifier.Mode.UNKNOWN,
             RuntimeEngineClassifier.mode(reading(817, epoch + 10000), reading(817, epoch + 13000), false, false))
     }
 

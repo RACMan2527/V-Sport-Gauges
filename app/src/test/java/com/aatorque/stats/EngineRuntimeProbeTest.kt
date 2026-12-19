@@ -52,11 +52,11 @@ class EngineRuntimeProbeTest {
         assertTrue(p.due(epoch, 55000, off))
         assertFalse(p.due(epoch, 60000, off))
         assertTrue(p.due(epoch, 85000, off))
-        assertTrue(p.due(epoch, 75000, unknown))
-        assertFalse(p.due(epoch, 79999, running))
-        assertTrue(p.due(epoch, 80000, running))
+        assertTrue(p.due(epoch, 90000, unknown))
+        assertFalse(p.due(epoch, 94999, running))
+        assertTrue(p.due(epoch, 95000, running))
         p.accepted(running, 2, true)
-        assertFalse(p.due(epoch, 90000, running))
+        assertFalse(p.due(epoch, 100000, running))
     }
 
     @Test fun validatesSourceAndProgression() {
