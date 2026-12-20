@@ -99,6 +99,10 @@ open class DashboardFragment : CarFragment() {
                 (communicationFaultActive || (EngineState.connectionKnown() && engine == EngineState.State.DISCONNECTED)))
         val accConfirmed = EngineState.accConfirmed()
         val stopped = EngineState.stoppedForDisplay() || accConfirmed
+        val link = if (previewHost() != null) {
+            if (broken && !stopped) RecoveryLinkState.State.AMBER else RecoveryLinkState.State.NONE
+        } else RecoveryLinkStatus.indicator.visible(broken && !stopped,
+            accConfirmed || EngineState.stopReason() == "OFF_CONFIRMED")
         val previewBattery = previewHost()?.startupBatterySession
         val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         val now = android.os.SystemClock.elapsedRealtime()
@@ -106,7 +110,7 @@ open class DashboardFragment : CarFragment() {
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val roadStatus = RoadDataStatus.indicator(now)
-        val icons = HeaderStatus.visibleIcons(broken && !stopped,
+        val icons = HeaderStatus.visibleIcons(link != RecoveryLinkState.State.NONE,
             if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()),
             batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.updateAvailable)
 
@@ -131,6 +135,11 @@ open class DashboardFragment : CarFragment() {
                 HeaderStatus.Icon.NONE -> continue
             }
             val color = when (icon) {
+                HeaderStatus.Icon.BROKEN_LINK -> when (link) {
+                    RecoveryLinkState.State.GREEN -> Color.rgb(0, 200, 83)
+                    RecoveryLinkState.State.RED -> Color.rgb(255, 69, 69)
+                    else -> Color.rgb(255, 191, 71)
+                }
                 HeaderStatus.Icon.ENGINE_OFF -> if (accConfirmed) Color.GREEN else Color.rgb(255, 191, 71)
                 HeaderStatus.Icon.UPDATE -> Color.rgb(141, 188, 232)
                 HeaderStatus.Icon.BATTERY -> when (HeaderStatus.discharge(BatteryStats.qualifiedDischargeRate(requireContext()))) {
@@ -153,8 +162,13 @@ open class DashboardFragment : CarFragment() {
                 }
                 else -> null
             }
+            val description = if (icon == HeaderStatus.Icon.BROKEN_LINK) when (link) {
+                RecoveryLinkState.State.GREEN -> "PID recovery successful"
+                RecoveryLinkState.State.RED -> "PID recovery unsuccessful"
+                else -> "Torque communication fault or recovery in progress"
+            } else icon.name
             candidates.add(StatusIconManager.Item(icon.name, drawable, color,
-                if (pulse) HeaderStatus.pulseAlpha(now) else 1f, icon.name))
+                if (pulse) HeaderStatus.pulseAlpha(now) else 1f, description))
         }
         val snapshot = AcquisitionDiagnostics.health.latest()
         fun health(key: String, drawable: Int, mode: PollingPerformanceMonitor.Mode, changedAt: Long) {
@@ -561,6 +575,7 @@ open class DashboardFragment : CarFragment() {
                 return
             }
             if (quickPage != "diagnostics") return
+            if (isResumed && previewHost() == null) RecoveryLinkStatus.indicator.acknowledge()
             val now = android.os.SystemClock.elapsedRealtime()
             val connected = currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (!EngineState.connectionKnown() || EngineState.state(now) != EngineState.State.DISCONNECTED)
