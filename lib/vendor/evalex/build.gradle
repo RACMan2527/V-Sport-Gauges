@@ -1,0 +1,19 @@
+apply plugin: 'java-library'
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+dependencies {
+    // Compiler only. 1.18.26 supports the V-Sport JDK 19 build runner.
+    compileOnly 'org.projectlombok:lombok:1.18.26'
+    annotationProcessor 'org.projectlombok:lombok:1.18.26'
+    testImplementation 'junit:junit:4.13.2'
+}
+tasks.register('verifyRuntimeIndependence') {
+    doLast {
+        if (!configurations.runtimeClasspath.files.empty) {
+            throw new GradleException("EvalEx must have no external runtime dependencies")
+        }
+        println 'EvalEx runtime classpath: no external dependencies'
+    }
+}

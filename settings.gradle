@@ -9,3 +9,6 @@ project(':vendor-timber').projectDir = new File(rootDir, 'lib/vendor/timber')
 
 include ':vendor-color-picker'
 project(':vendor-color-picker').projectDir = new File(rootDir, 'lib/vendor/color-picker')
+
+include ':vendor-evalex'
+project(':vendor-evalex').projectDir = new File(rootDir, 'lib/vendor/evalex')
