@@ -18,6 +18,7 @@ class TorqueServiceWrapper: Service() {
     private val binder = LocalBinder()
     var wasStartAttempted = false
     private var torqueBound = false
+    private var recoveryDeferred = false
     private fun releaseTorqueBinding() {
         if (!torqueBound) return
         torqueBound = false
@@ -41,19 +42,24 @@ class TorqueServiceWrapper: Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        recoveryDeferred = false
         connectCount--
         if (connectCount == 0) releaseTorqueBinding()
         synchronized(instances) { instances.remove(this) }
     }
 
-    class ListPids(val ts: ITorqueService, val onComplete: (PidInfo) -> Unit): Runnable {
+    class ListPids(val ts: ITorqueService, val onComplete: (PidInfo) -> Unit,
+                   val onDeferred: () -> Unit = {}): Runnable {
         override fun run() {
+            if (!TorqueRecoveryGate.enter()) { onDeferred(); return }
+            try {
             val pids = ts.listAllPIDs()
             val pidAttributes = ts.getPIDInformation(pids).map { it.split(",") }
 
             onComplete(
                 pids.zip(pidAttributes).sortedBy { it.second[0] }
             )
+            } finally { TorqueRecoveryGate.leave() }
         }
 
     }
@@ -64,11 +70,14 @@ class TorqueServiceWrapper: Service() {
             return
         }
         addConnectCallback {
-            val bg = ListPids(it) {
-                newPids ->
+            val bg = ListPids(it, onComplete = { newPids ->
                 this.pids = newPids
                 onComplete?.invoke(newPids)
-            }
+            }, onDeferred = {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (connectCount > 0) loadPidInformation(force, onComplete)
+                }, 1_000L)
+            })
             Thread(bg).start()
         }
     }
@@ -133,6 +142,8 @@ class TorqueServiceWrapper: Service() {
         val intent = Intent()
         intent.setClassName("org.prowl.torque", "org.prowl.torque.remote.TorqueService")
         if (QueenUpdateShutdown.isPreparing()) return false
+        if (restarting) { recoveryDeferred = true; return false }
+        if (torqueBound) return true
         val torqueBind = bindService(intent, torqueConnection, Activity.BIND_AUTO_CREATE)
         torqueBound = torqueBind
         Timber.i(
@@ -145,6 +156,23 @@ class TorqueServiceWrapper: Service() {
         private val instances = java.util.Collections.newSetFromMap(
             java.util.WeakHashMap<TorqueServiceWrapper, Boolean>()
         )
+        private var restarting = false
+        fun suspendForRecovery() {
+            restarting = true
+            synchronized(instances) { instances.toList() }.filter { it.torqueBound }.forEach {
+                it.releaseTorqueBinding()
+                it.recoveryDeferred = true
+            }
+        }
+        fun resumeAfterRecovery() {
+            restarting = false
+            synchronized(instances) { instances.toList() }.filter { it.recoveryDeferred }.forEach {
+                it.recoveryDeferred = false
+                runCatching { it.startTorque() }.onFailure { error ->
+                    DiagnosticLog.event("PID_RECOVERY_WRAPPER_BIND_ERROR", error.javaClass.simpleName)
+                }
+            }
+        }
         fun releaseAllForQueenUpdate(): Int {
             val active = synchronized(instances) { instances.toList().filter { it.torqueBound } }
             active.forEach { it.releaseTorqueBinding() }

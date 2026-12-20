@@ -64,6 +64,31 @@ class PidAvailabilityTest {
         assertEquals(listOf(required), recoveries)
         assertTrue(false in sounds)
     }
+    @Test fun recoveryDetectsPreviouslyAdvancingCustomPidWithoutChangingCachedValidity() {
+        val gm = "221154,0"
+        PidAvailability.observe(gm, wall, true, 0L)
+        PidAvailability.observe(gm, wall + 1_000L, true, 1_000L)
+        PidAvailability.observe(gm, wall + 1_000L, true, 32_000L)
+        PidAvailability.observe(distance, wall, true, 32_000L)
+        assertEquals(setOf(gm), PidAvailability.stalledCustom(setOf(gm, distance), 32_000L, wall + 32_000L))
+        assertTrue(PidAvailability.missing(setOf(gm, distance), 32_000L, wall + 32_000L).isEmpty())
+        PidAvailability.observe(gm, wall + 32_000L, true, 32_000L)
+        assertTrue(PidAvailability.stalledCustom(setOf(gm), 32_000L, wall + 32_000L).isEmpty())
+    }
+    @Test fun priorWorkingCustomRemainsEligibleAcrossRealReconnect() {
+        val gm = "221154,0"
+        PidAvailability.observe(gm, wall, true, 0L)
+        PidAvailability.observe(gm, wall + 1_000L, true, 1_000L)
+        PidAvailability.clearConnection()
+        PidAvailability.observe(gm, 0L, false, 50_000L)
+        assertEquals(setOf(gm), PidAvailability.stalledCustom(setOf(gm), 50_000L, wall + 50_000L))
+    }
+    @Test fun noLearnedCustomSourceNeverTriggersHardRecovery() {
+        val gm = "221154,0"
+        PidAvailability.observe(gm, 0L, false, 0L)
+        PidAvailability.observe(gm, 0L, false, 40_000L)
+        assertTrue(PidAvailability.stalledCustom(setOf(gm), 40_000L, wall + 40_000L).isEmpty())
+    }
     @Test fun unchangedTimestampCannotAuthenticateChangedDistance() {
         assertFalse(TripSnapshot.validResponse(17.1, wall, TripSnapshot.maximum(distance),
             wall + 60_000L, 17.0, wall))

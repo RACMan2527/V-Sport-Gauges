@@ -28,6 +28,25 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
         fun restoreAfterQueenCancel(bound: List<TorqueService>) {
             bound.forEach { it.appContext?.let { context -> it.startTorque(context) } }
         }
+        private var restarting = false
+        fun suspendForRecovery() {
+            restarting = true
+            synchronized(clients) { clients.toList() }.filter { it.hasBound }.forEach {
+                it.onDestroy(it.appContext ?: return@forEach)
+                it.recoveryDeferred = true
+            }
+        }
+        fun resumeAfterRecovery() {
+            restarting = false
+            synchronized(clients) { clients.toList() }.filter { it.recoveryDeferred }.forEach {
+                it.recoveryDeferred = false
+                it.appContext?.let { context ->
+                    runCatching { it.startTorque(context) }.onFailure { error ->
+                        DiagnosticLog.event("PID_RECOVERY_BIND_ERROR", error.javaClass.simpleName)
+                    }
+                }
+            }
+        }
         const val ACTION_SIMULATION_SETTING_CHANGED = "com.aatorque.stats.SIMULATION_SETTING_CHANGED"
     }
     @Volatile var torqueService: ITorqueService? = null
@@ -37,6 +56,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
     private var connectStartedMs = 0L
     private fun elapsedMs() = android.os.SystemClock.elapsedRealtime() - connectStartedMs
     private var appContext: Context? = null
+    private var recoveryDeferred = false
     // Registration and binding must be released through the exact same
     // Context instances, even when a preview's resource context disappears.
     private var simulationReceiverContext: Context? = null
@@ -59,9 +79,12 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
     }
 
     fun runIfConnected(func: (ITorqueService) -> Unit): Boolean {
-        val service = torqueService ?: return false
-        func(service)
-        return true
+        if (!TorqueRecoveryGate.enter()) return false
+        try {
+            val service = torqueService ?: return false
+            func(service)
+            return true
+        } finally { TorqueRecoveryGate.leave() }
     }
 
     private val torqueConnection = object : ServiceConnection {
@@ -109,15 +132,24 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
 
     private fun applySimulationSetting() {
         val context = appContext ?: return
+        if (!TorqueRecoveryGate.enter()) return
+        try {
         val simulateMetrics = BuildConfig.SIMULATE_METRICS ||
             context.getSharedPreferences(
                 "runtime_settings", Context.MODE_PRIVATE
             ).getBoolean("simulateEcuData", false)
         torqueService?.setDebugTestMode(simulateMetrics && torqueService?.isConnectedToECU == false)
+        } finally { TorqueRecoveryGate.leave() }
+    }
+
+    fun refreshMetadataAfterRecovery() {
+        runCatching { applySimulationSetting() }
+        torqueService?.let { PidValidator.loadMetadataAsync(it) }
     }
 
     @Suppress("UNUSED_PARAMETER")
     fun onDestroy(context: Context) {
+        recoveryDeferred = false
         // Clear ownership before cleanup so repeated destruction is harmless.
         val receiverOwner = simulationReceiverContext
         val serviceOwner = bindingContext
@@ -145,13 +177,14 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
     }
 
     fun requestQuit(context: Context) {
-        context.sendBroadcast(Intent("org.prowl.torque.REQUEST_TORQUE_QUIT"))
+        context.sendBroadcast(Intent("org.prowl.torque.REQUEST_TORQUE_QUIT").setPackage("org.prowl.torque"))
         Timber.i("Torque stop")
     }
     fun startTorque(context: Context): Boolean {
         if (QueenUpdateShutdown.isPreparing()) return false
         appContext = context.applicationContext
         synchronized(clients) { clients.add(this) }
+        if (restarting) { recoveryDeferred = true; return false }
         if (simulationReceiverContext == null) {
             val filter = android.content.IntentFilter(ACTION_SIMULATION_SETTING_CHANGED)
             ContextCompat.registerReceiver(
