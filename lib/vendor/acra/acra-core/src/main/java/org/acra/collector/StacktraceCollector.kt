@@ -17,7 +17,6 @@ package org.acra.collector
 
 import android.content.Context
 import android.text.TextUtils
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -32,7 +31,6 @@ import java.io.Writer
  * @author F43nd1r
  * @since 4.9.1
  */
-@AutoService(Collector::class)
 class StacktraceCollector : BaseReportFieldCollector(ReportField.STACK_TRACE, ReportField.STACK_TRACE_HASH) {
     override val order: Collector.Order
         get() = Collector.Order.FIRST

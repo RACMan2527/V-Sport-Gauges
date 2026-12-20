@@ -11,6 +11,8 @@ import org.acra.interaction.ReportInteraction
 import org.acra.interaction.ToastInteraction
 import org.acra.sender.ReportSenderFactory
 import org.acra.sender.EmailIntentSenderFactory
+import org.acra.collector.Collector
+import org.acra.startup.StartupProcessor
 import java.util.ServiceLoader
 import org.junit.Assert.*
 import org.junit.Test
@@ -36,8 +38,32 @@ class VSportAcraCompatibilityTest {
     @Test fun toastConfigurationPreserved() {
         assertEquals("Test crash", config().getPluginConfiguration<ToastConfiguration>().text)
     }
-    @Test fun generatedServiceProvidersDiscoverable() {
-        assertTrue(ServiceLoader.load(ReportSenderFactory::class.java).any { it is EmailIntentSenderFactory })
-        assertTrue(ServiceLoader.load(ReportInteraction::class.java).any { it is ToastInteraction })
+    @Test fun staticServiceProvidersDiscoverable() {
+        fun <T> providerNames(type: Class<T>): Set<String> =
+            ServiceLoader.load(type, type.classLoader).map { it.javaClass.name }.toSet()
+
+        assertEquals(setOf(
+            "org.acra.collector.ConfigurationCollector",
+            "org.acra.collector.CustomDataCollector",
+            "org.acra.collector.DeviceFeaturesCollector",
+            "org.acra.collector.DeviceIdCollector",
+            "org.acra.collector.DisplayManagerCollector",
+            "org.acra.collector.DropBoxCollector",
+            "org.acra.collector.LogCatCollector",
+            "org.acra.collector.LogFileCollector",
+            "org.acra.collector.MediaCodecListCollector",
+            "org.acra.collector.MemoryInfoCollector",
+            "org.acra.collector.PackageManagerCollector",
+            "org.acra.collector.ReflectionCollector",
+            "org.acra.collector.SettingsCollector",
+            "org.acra.collector.SharedPreferencesCollector",
+            "org.acra.collector.SimpleValuesCollector",
+            "org.acra.collector.StacktraceCollector",
+            "org.acra.collector.ThreadCollector",
+            "org.acra.collector.TimeCollector"
+        ), providerNames(Collector::class.java))
+        assertEquals(setOf("org.acra.startup.UnapprovedStartupProcessor"), providerNames(StartupProcessor::class.java))
+        assertEquals(setOf(EmailIntentSenderFactory::class.java.name), providerNames(ReportSenderFactory::class.java))
+        assertEquals(setOf(ToastInteraction::class.java.name), providerNames(ReportInteraction::class.java))
     }
 }

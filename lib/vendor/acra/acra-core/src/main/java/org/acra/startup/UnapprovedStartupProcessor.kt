@@ -16,7 +16,6 @@
 package org.acra.startup
 
 import android.content.Context
-import com.google.auto.service.AutoService
 import org.acra.config.CoreConfiguration
 import java.util.*
 
@@ -24,7 +23,6 @@ import java.util.*
  * @author lukas
  * @since 15.09.18
  */
-@AutoService(StartupProcessor::class)
 class UnapprovedStartupProcessor : StartupProcessor {
     override fun processReports(context: Context, config: CoreConfiguration, reports: List<Report>) {
         if (config.deleteUnapprovedReportsOnApplicationStart) {

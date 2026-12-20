@@ -16,7 +16,6 @@
 package org.acra.collector
 
 import android.content.Context
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -29,7 +28,6 @@ import org.json.JSONObject
  * @author F43nd1r
  * @since 4.9.1
  */
-@AutoService(Collector::class)
 class CustomDataCollector : BaseReportFieldCollector(ReportField.CUSTOM_DATA) {
     override fun collect(reportField: ReportField, context: Context, config: CoreConfiguration, reportBuilder: ReportBuilder, target: CrashReportData) {
         target.put(ReportField.CUSTOM_DATA, JSONObject(reportBuilder.getCustomData()))

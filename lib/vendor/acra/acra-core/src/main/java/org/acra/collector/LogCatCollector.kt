@@ -19,7 +19,6 @@ import android.Manifest
 import android.content.Context
 import android.os.Build
 import android.os.Process
-import com.google.auto.service.AutoService
 import org.acra.ACRA
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
@@ -38,7 +37,6 @@ import java.util.*
  *
  * @author Kevin Gaudin &amp; F43nd1r
  */
-@AutoService(Collector::class)
 class LogCatCollector : BaseReportFieldCollector(ReportField.LOGCAT, ReportField.EVENTSLOG, ReportField.RADIOLOG) {
     override val order: Collector.Order
         get() = Collector.Order.FIRST

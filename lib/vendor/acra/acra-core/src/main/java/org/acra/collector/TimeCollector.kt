@@ -16,7 +16,6 @@
 package org.acra.collector
 
 import android.content.Context
-import com.google.auto.service.AutoService
 import org.acra.ACRAConstants
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
@@ -31,7 +30,6 @@ import java.util.*
  * @author F43nd1r
  * @since 4.9.1
  */
-@AutoService(Collector::class)
 class TimeCollector : BaseReportFieldCollector(ReportField.USER_APP_START_DATE, ReportField.USER_CRASH_DATE), ApplicationStartupCollector {
     private val dateFormat: SimpleDateFormat = SimpleDateFormat(ACRAConstants.DATE_TIME_FORMAT_STRING, Locale.ENGLISH)
     private var appStartDate: Calendar? = null

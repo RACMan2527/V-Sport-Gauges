@@ -21,7 +21,5 @@ dependencies {
     api project(':vendor-acra-core')
     compileOnly 'com.faendir.kotlin.autodsl:annotations:2.2.18'
     ksp 'com.faendir.kotlin.autodsl:processor:2.2.18'
-    implementation 'com.google.auto.service:auto-service:1.1.1'
-    ksp 'dev.zacsweers.autoservice:auto-service-ksp:1.1.0'
     
 }

@@ -20,7 +20,6 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import android.provider.Settings.Secure
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -40,7 +39,6 @@ import kotlin.Throws
  *
  * @author Kevin Gaudin &amp; F43nd1r
  */
-@AutoService(Collector::class)
 class SettingsCollector : BaseReportFieldCollector(ReportField.SETTINGS_SYSTEM, ReportField.SETTINGS_SECURE, ReportField.SETTINGS_GLOBAL) {
     @Throws(Exception::class)
     override fun collect(reportField: ReportField, context: Context, config: CoreConfiguration, reportBuilder: ReportBuilder, target: CrashReportData) {

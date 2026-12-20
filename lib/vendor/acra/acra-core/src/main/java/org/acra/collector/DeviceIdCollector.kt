@@ -20,7 +20,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresPermission
-import com.google.auto.service.AutoService
 import org.acra.ACRA
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
@@ -37,7 +36,6 @@ import org.acra.util.SystemServices.getTelephonyManager
  * @since 4.9.1
  */
 @Suppress("DEPRECATION")
-@AutoService(Collector::class)
 class DeviceIdCollector : BaseReportFieldCollector(ReportField.DEVICE_ID) {
     override fun shouldCollect(context: Context, config: CoreConfiguration, collect: ReportField, reportBuilder: ReportBuilder): Boolean {
         return (super.shouldCollect(context, config, collect, reportBuilder) && SharedPreferencesFactory(context, config).create().getBoolean(ACRA.PREF_ENABLE_DEVICE_ID, true)

@@ -18,7 +18,6 @@ package org.acra.collector
 import android.content.Context
 import android.content.SharedPreferences
 import android.preference.PreferenceManager
-import com.google.auto.service.AutoService
 import org.acra.ACRA
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
@@ -34,7 +33,6 @@ import java.util.*
  *
  * @author F43nd1r &amp; Various
  */
-@AutoService(Collector::class)
 class SharedPreferencesCollector : BaseReportFieldCollector(ReportField.USER_EMAIL, ReportField.SHARED_PREFERENCES) {
     @Throws(Exception::class)
     override fun collect(reportField: ReportField, context: Context, config: CoreConfiguration, reportBuilder: ReportBuilder, target: CrashReportData) {

@@ -17,7 +17,6 @@ package org.acra.collector
 
 import android.content.Context
 import android.os.Build
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -33,7 +32,6 @@ import java.util.*
  * @author F43nd1r
  * @since 4.9.1
  */
-@AutoService(Collector::class)
 class SimpleValuesCollector : BaseReportFieldCollector(ReportField.IS_SILENT, ReportField.REPORT_ID, ReportField.INSTALLATION_ID,
         ReportField.PACKAGE_NAME, ReportField.PHONE_MODEL, ReportField.ANDROID_VERSION,
         ReportField.BRAND, ReportField.PRODUCT, ReportField.FILE_PATH, ReportField.USER_IP) {

@@ -37,12 +37,26 @@ jobs:
           for cfg in debugCompileClasspath debugRuntimeClasspath releaseCompileClasspath releaseRuntimeClasspath; do
             bash ./gradlew :app:dependencies --configuration "$cfg" --no-daemon --console=plain | tee "build/dependency-verification/$cfg.txt"
           done
-          if grep -nE 'FAILED|com\.github\.rongi:rotate-layout|com\.github\.martin-stone:hsv-alpha-color-picker-android|com\.github\.christophesmet:android_maskable_layout|org\.burnoutcrew\.composereorderable:reorderable|com\.jjoe64:graphview|com\.ezylang:EvalEx|com\.jakewharton\.timber:timber|ch\.acra:acra-(core|mail|toast)' build/dependency-verification/*.txt; then
+          if grep -nE 'FAILED|com\.github\.rongi:rotate-layout|com\.github\.martin-stone:hsv-alpha-color-picker-android|com\.github\.christophesmet:android_maskable_layout|org\.burnoutcrew\.composereorderable:reorderable|com\.jjoe64:graphview|com\.ezylang:EvalEx|com\.jakewharton\.timber:timber|ch\.acra:acra-(core|mail|toast)|com[.]google[.]auto[.]service:auto-service' build/dependency-verification/*.txt; then
             echo "Unresolved or retained targeted external dependency"
             exit 1
           else
             test "$?" -eq 1
           fi
+      - name: Verify ACRA no longer declares AutoService processors
+        run: |
+          set -eu
+          if git grep -nE 'auto-service|auto-service-ksp' -- 'lib/vendor/acra/*/build.gradle'; then
+            echo "Unexpected AutoService dependency"
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Validate all ACRA service providers and configuration
+        run: |
+          set -euo pipefail
+          export GRADLE_USER_HOME="$RUNNER_TEMP/vsport-clean-gradle"
+          bash ./gradlew :vendor-acra-toast:testDebugUnitTest --no-daemon --console=plain
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

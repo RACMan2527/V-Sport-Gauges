@@ -21,7 +21,6 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import android.util.SparseArray
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -36,7 +35,6 @@ import java.lang.reflect.Modifier
  *
  * @author Kevin Gaudin &amp; F43nd1r
  */
-@AutoService(Collector::class)
 class MediaCodecListCollector : BaseReportFieldCollector(ReportField.MEDIA_CODEC_LIST) {
     private enum class CodecType {
         AVC, H263, MPEG4, AAC

@@ -20,7 +20,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import com.google.auto.service.AutoService
 import org.acra.config.CoreConfiguration
 import org.acra.config.ToastConfiguration
 import org.acra.config.getPluginConfiguration
@@ -32,7 +31,6 @@ import java.io.File
  * @author F43nd1r
  * @since 04.06.2017
  */
-@AutoService(ReportInteraction::class)
 class ToastInteraction : HasConfigPlugin(ToastConfiguration::class.java), ReportInteraction {
     override fun performInteraction(context: Context, config: CoreConfiguration, reportFile: File): Boolean {
         Looper.prepare()

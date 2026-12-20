@@ -18,7 +18,6 @@ package org.acra.collector
 import android.content.Context
 import android.os.Build
 import android.os.Environment
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -35,7 +34,6 @@ import java.lang.reflect.InvocationTargetException
  *
  * @author Kevin Gaudin &amp; F43nd1r
  */
-@AutoService(Collector::class)
 class ReflectionCollector : BaseReportFieldCollector(ReportField.BUILD, ReportField.BUILD_CONFIG, ReportField.ENVIRONMENT) {
     @Throws(JSONException::class, ClassNotFoundException::class)
     override fun collect(reportField: ReportField, context: Context, config: CoreConfiguration, reportBuilder: ReportBuilder, target: CrashReportData) {

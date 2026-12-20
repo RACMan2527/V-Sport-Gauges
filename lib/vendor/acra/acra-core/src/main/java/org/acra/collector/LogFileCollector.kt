@@ -16,7 +16,6 @@
 package org.acra.collector
 
 import android.content.Context
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -30,7 +29,6 @@ import java.io.IOException
  *
  * @author Kevin Gaudin &amp; F43nd1r
  */
-@AutoService(Collector::class)
 class LogFileCollector : BaseReportFieldCollector(ReportField.APPLICATION_LOG) {
     override val order: Collector.Order
         get() = Collector.Order.LATE

@@ -20,7 +20,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.DropBoxManager
-import com.google.auto.service.AutoService
 import org.acra.ACRA
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
@@ -42,7 +41,6 @@ import java.util.*
  *
  * @author Kevin Gaudin &amp; F43nd1r
  */
-@AutoService(Collector::class)
 class DropBoxCollector : BaseReportFieldCollector(ReportField.DROPBOX) {
     private val dateFormat = SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.getDefault()) //iCal format (used for backwards compatibility)
     override val order: Collector.Order

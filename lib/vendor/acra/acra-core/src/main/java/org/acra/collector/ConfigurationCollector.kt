@@ -18,7 +18,6 @@ package org.acra.collector
 import android.content.Context
 import android.content.res.Configuration
 import android.util.SparseArray
-import com.google.auto.service.AutoService
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
 import org.acra.config.CoreConfiguration
@@ -39,7 +38,6 @@ import java.util.*
  *
  * @author Kevin Gaudin &amp; F43nd1r
  */
-@AutoService(Collector::class)
 class ConfigurationCollector : BaseReportFieldCollector(ReportField.INITIAL_CONFIGURATION, ReportField.CRASH_CONFIGURATION), ApplicationStartupCollector {
 
     private var initialConfiguration: JSONObject? = null

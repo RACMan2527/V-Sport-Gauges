@@ -25,7 +25,6 @@ import android.util.SparseArray
 import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
-import com.google.auto.service.AutoService
 import org.acra.ACRA
 import org.acra.ReportField
 import org.acra.builder.ReportBuilder
@@ -41,7 +40,6 @@ import org.json.JSONObject
  * @author F43nd1r &amp; Various
  */
 @Suppress("DEPRECATION")
-@AutoService(Collector::class)
 class DisplayManagerCollector : BaseReportFieldCollector(ReportField.DISPLAY) {
     override fun collect(reportField: ReportField, context: Context, config: CoreConfiguration, reportBuilder: ReportBuilder, target: CrashReportData) {
         val result = JSONObject()

@@ -16,7 +16,6 @@
 package org.acra.sender
 
 import android.content.Context
-import com.google.auto.service.AutoService
 import org.acra.config.CoreConfiguration
 import org.acra.config.MailSenderConfiguration
 import org.acra.plugins.HasConfigPlugin
@@ -24,7 +23,6 @@ import org.acra.plugins.HasConfigPlugin
 /**
  * Constructs an [EmailIntentSender].
  */
-@AutoService(ReportSenderFactory::class)
 class EmailIntentSenderFactory : HasConfigPlugin(MailSenderConfiguration::class.java), ReportSenderFactory {
     override fun create(context: Context, config: CoreConfiguration): ReportSender = EmailIntentSender(config)
 }
