@@ -50,6 +50,18 @@ class RecoveryLinkStateTest {
         assertEquals(RecoveryLinkState.State.GREEN, state.state)
     }
 
+    @Test fun exhaustedRedSurvivesAnotherAttemptUntilVerified() {
+        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
+        state.restartRequested()
+        state.exhausted("timeout")
+        state.session(true, false)
+        state.session(false, true)
+        begin(TorqueRecoveryPolicy.Step.REFRESH)
+        assertEquals(RecoveryLinkState.State.RED, state.state)
+        healthy()
+        assertEquals(RecoveryLinkState.State.GREEN, state.state)
+    }
+
     @Test fun skippedOrIntermediateStageCannotClaimExhaustion() {
         begin(TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER)
         state.exhausted("lock_refused")

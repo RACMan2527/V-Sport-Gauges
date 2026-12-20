@@ -28,7 +28,8 @@ internal class RecoveryLinkState(
         attempt = value
         restartIssued = false
         healthyAt = -1L
-        transition(State.AMBER, "recovery_started attempt=${value.id} step=${value.step}")
+        // Once exhausted, keep RED until fresh delivery actually proves recovery.
+        if (state != State.RED) transition(State.AMBER, "recovery_started attempt=${value.id} step=${value.step}")
     }
 
     fun restartRequested() {

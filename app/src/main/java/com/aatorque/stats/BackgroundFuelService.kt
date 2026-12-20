@@ -96,6 +96,7 @@ class BackgroundFuelService : Service() {
     private fun mayScreen(now: Long): Boolean = externalPower || PerformancePollingOwnership.isForeground() || now < wakeUntil
     private fun sleepIfIdle(now: Long): Boolean {
         if (lastState == "ECU_CONNECTED" || mayScreen(now)) return false
+        RecoveryLinkStatus.indicator.session(ended = true, running = false)
         // Foreground-only GPS must stop even if this cycle exits early for battery-only mode.
         reconcileRoadGps(false, now)
         if (!sleeping) {
@@ -497,15 +498,20 @@ class BackgroundFuelService : Service() {
             val indicator = RecoveryLinkStatus.indicator
             val attempt = indicator.attempt
             if (attempt != null) {
+                val idle = !recoveryBusy.get() && !TorqueRecoveryGate.paused
                 val eligibleForVerification = engine == EngineState.State.RUNNING &&
-                    !EngineState.accConfirmed() && !recoveryBusy.get() && !TorqueRecoveryGate.paused
+                    !EngineState.accConfirmed() && idle
+                // A failed restart can leave RPM unavailable and engine UNKNOWN.
+                // Requiring RUNNING to declare failure would hide that very fault.
+                val eligibleForFailure = idle && recoveryAllowedNow()
                 val pending = PidAvailability.recoveryPending(attempt.baseline, attempt.started, now, wall)
                 val healthy = eligibleForVerification && pending.isEmpty() && faults.isEmpty()
                 val currentAttempt = lastRecoveryStep == attempt.step && lastRecoveryAttemptAt == attempt.started
                 if (indicator.delivery(now, healthy)) {
                     if (currentAttempt) logRecoveryOutcome("verified_fresh_delivery", now, emptySet())
-                    DiagnosticLog.event("PID_RECOVERY_VERIFIED", "attempt=${attempt.id} step=${attempt.step} healthyMs=10000")
-                } else if (eligibleForVerification && !healthy && now - attempt.started >= 60_000L) {
+                    DiagnosticLog.event("PID_RECOVERY_VERIFIED", "attempt=${attempt.id} step=${attempt.step} minimumHealthyMs=10000")
+                } else if (eligibleForFailure && (pending.isNotEmpty() || faults.isNotEmpty()) &&
+                    now - attempt.started >= 60_000L) {
                     if (currentAttempt && !recoveryOutcomeLogged) {
                         logRecoveryOutcome("not_verified_after_60s", now, pending + faults)
                         if (attempt.step == TorqueRecoveryPolicy.Step.RESTART_TORQUE)
