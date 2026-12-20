@@ -282,7 +282,7 @@
             android:textColor="#FF5555"
             android:gravity="center_vertical"
             android:visibility="@{lowBattery ? View.VISIBLE : View.GONE}"
-            app:layout_constraintStart_toEndOf="@id/pidDeliveryIndicator"
+            app:layout_constraintStart_toEndOf="@id/connectionIndicatorSlot"
             app:layout_constraintTop_toTopOf="@id/connectionIndicatorSlot"
             app:layout_constraintBottom_toBottomOf="@id/connectionIndicatorSlot" />
 

@@ -103,7 +103,7 @@ object HeaderStatus {
         if (aplEnabled) icons += Icon.APL
         if (roadDatabaseActive) icons += Icon.ROAD_DATABASE
         if (update) icons += Icon.UPDATE
-        return icons.take(3)
+        return icons
     }
 
 }
