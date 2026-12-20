@@ -12,3 +12,6 @@ project(':vendor-color-picker').projectDir = new File(rootDir, 'lib/vendor/color
 
 include ':vendor-evalex'
 project(':vendor-evalex').projectDir = new File(rootDir, 'lib/vendor/evalex')
+
+include ':vendor-graphview'
+project(':vendor-graphview').projectDir = new File(rootDir, 'lib/vendor/graphview')

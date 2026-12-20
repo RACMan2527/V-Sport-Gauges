@@ -1,0 +1,13 @@
+apply plugin: 'com.android.library'
+android {
+    namespace 'com.jjoe64.graphview'
+    compileSdk 34
+    defaultConfig { minSdk 28; targetSdk 34 }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_19; targetCompatibility JavaVersion.VERSION_19 }
+    testOptions { unitTests.includeAndroidResources = true }
+}
+dependencies {
+    implementation 'androidx.core:core:1.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.12.2'
+}

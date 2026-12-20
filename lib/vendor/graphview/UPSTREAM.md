@@ -1,0 +1,2 @@
+Source: https://github.com/jjoe64/GraphView/tree/v4.2.2
+Git tree 227c2584e686dd2e5c1d2b47b77207a2f6477e26. Exact 26 upstream production/license blobs retained, including original copies of three migrated files and original manifest. Source tag license is Apache 2.0; Maven artifact 4.2.2 metadata declares GPL with linking exception. This module uses the tagged source, not the Maven binary. Only support-v4 imports in three files are migrated to AndroidX and manifest/build metadata modernized. Binary identity with published artifact is not claimed.
