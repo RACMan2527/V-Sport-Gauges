@@ -1,0 +1,24 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+android {
+    namespace 'timber.log'
+    compileSdk 34
+    defaultConfig {
+        minSdk 28
+        targetSdk 34
+        consumerProguardFiles 'consumer-proguard-rules.pro'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_19
+        targetCompatibility JavaVersion.VERSION_19
+    }
+    kotlinOptions { jvmTarget = '19' }
+    testOptions { unitTests.includeAndroidResources = false }
+}
+dependencies {
+    api "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
+    // NonNls compiler metadata; align with Kotlin stdlib runtime constraint.
+    compileOnly 'org.jetbrains:annotations:13.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.12.2'
+}

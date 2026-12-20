@@ -3,3 +3,6 @@ project(':speedviewlib').projectDir = new File(rootDir, 'lib/speedviewlib/speedv
 
 include ':vendor-rotate-layout'
 project(':vendor-rotate-layout').projectDir = new File(rootDir, 'lib/vendor/rotate-layout')
+
+include ':vendor-timber'
+project(':vendor-timber').projectDir = new File(rootDir, 'lib/vendor/timber')
