@@ -1,2 +1,5 @@
 include ':app', ':speedviewlib'
 project(':speedviewlib').projectDir = new File(rootDir, 'lib/speedviewlib/speedviewlib')
+
+include ':vendor-rotate-layout'
+project(':vendor-rotate-layout').projectDir = new File(rootDir, 'lib/vendor/rotate-layout')

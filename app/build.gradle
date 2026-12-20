@@ -134,7 +134,7 @@ dependencies {
     implementation 'androidx.annotation:annotation:1.9.1'
     implementation "androidx.datastore:datastore:1.1.1"
     implementation 'com.google.protobuf:protobuf-java-util:3.25.1'
-    implementation 'com.github.rongi:rotate-layout:v3.0.0'
+    implementation project(':vendor-rotate-layout')
     implementation 'androidx.databinding:databinding-runtime:8.7.3'
     // implementation 'com.google.dagger:hilt-android:2.48'
     //  kapt 'com.google.dagger:hilt-compiler:2.48'
