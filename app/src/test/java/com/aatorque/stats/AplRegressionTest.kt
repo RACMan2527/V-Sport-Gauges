@@ -420,4 +420,43 @@ class AplRegressionTest {
             assertTrue(AplPollingGuard.decide(30000L).allowed)
         } finally { AplPollingGuard.stop() }
     }
+    @Test fun guardDoesNotThrottleWhenOnlyCachedSourceAgeIncreases() {
+        AplPollingGuard.start(0L)
+        try {
+            repeat(40) { AplPollingGuard.observeGauge("foreground", 10L, true, false) }
+            assertEquals("normal", AplPollingGuard.decide(10_000L).reason)
+            for (now in 20_000L..60_000L step 10_000L) {
+                repeat(40) { AplPollingGuard.observeGauge("foreground", 10L, true, true) }
+                val decision = AplPollingGuard.decide(now)
+                assertTrue(decision.allowed)
+                assertTrue(decision.batch)
+                assertEquals("normal", decision.reason)
+            }
+        } finally { AplPollingGuard.stop() }
+    }
+
+    @Test fun guardStillThrottlesGenuineResponseFailures() {
+        AplPollingGuard.start(0L)
+        try {
+            repeat(40) { AplPollingGuard.observeGauge("foreground", 10L, true, false) }
+            assertEquals("normal", AplPollingGuard.decide(10_000L).reason)
+            repeat(40) { AplPollingGuard.observeGauge("foreground", 10L, it < 36, false) }
+            assertEquals("backoff", AplPollingGuard.decide(20_000L).reason)
+            repeat(40) { AplPollingGuard.observeGauge("foreground", 10L, it < 36, false) }
+            val suspended = AplPollingGuard.decide(30_000L)
+            assertFalse(suspended.allowed)
+            assertEquals("suspended", suspended.reason)
+        } finally { AplPollingGuard.stop() }
+    }
+
+    @Test fun guardStillRespondsToActualGaugeLatencyIncrease() {
+        AplPollingGuard.start(0L)
+        try {
+            repeat(40) { AplPollingGuard.observeGauge("foreground", 10L, true, false) }
+            assertEquals("normal", AplPollingGuard.decide(10_000L).reason)
+            repeat(40) { AplPollingGuard.observeGauge("foreground", 15L, true, false) }
+            assertEquals("backoff", AplPollingGuard.decide(20_000L).reason)
+        } finally { AplPollingGuard.stop() }
+    }
+
 }

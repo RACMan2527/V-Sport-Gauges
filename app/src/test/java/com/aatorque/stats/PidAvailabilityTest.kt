@@ -1,0 +1,67 @@
+package com.aatorque.stats
+
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+class PidAvailabilityTest {
+    private val distance = "ff1204,0"
+    private val rpm = CorePidInventory.RPM
+    private val wall = 1_800_000_000_000L
+
+    @Before fun reset() = PidAvailability.clear()
+    @After fun cleanup() = PidAvailability.clear()
+
+    @Test fun stationaryRepeatedDistanceDoesNotBecomeUnavailable() {
+        for (now in 0L..300_000L step 2000L) {
+            val valid = TripSnapshot.validResponse(17.0, wall, TripSnapshot.maximum(distance),
+                wall + now, 17.0, wall)
+            assertTrue(valid)
+            PidAvailability.observe(distance, wall, valid, now)
+            assertTrue(PidAvailability.missing(setOf(distance), now, wall + now).isEmpty())
+        }
+    }
+
+    @Test fun noRecentResponseOrInvalidValueRemainsMissing() {
+        PidAvailability.observe(distance, wall, true, 0L)
+        assertTrue(distance in PidAvailability.missing(setOf(distance), 15_001L, wall + 15_001L))
+        PidAvailability.observe(distance, wall, false, 16_000L)
+        assertTrue(distance in PidAvailability.missing(setOf(distance), 16_000L, wall + 16_000L))
+        PidAvailability.observe(distance, wall + 18_000L, true, 17_000L)
+        assertTrue(distance in PidAvailability.missing(setOf(distance), 17_000L, wall + 17_000L))
+    }
+
+    @Test fun staleCorePidStillFailsFreshnessFallback() {
+        PidAvailability.observe(rpm, wall, true, 0L)
+        PidAvailability.observe(rpm, wall, true, 6_000L)
+        assertTrue(rpm in PidAvailability.missing(setOf(rpm), 6_000L, wall + 6_000L))
+        PidAvailability.observe(rpm, wall + 6_000L, true, 6_000L)
+        assertTrue(PidAvailability.missing(setOf(rpm), 6_000L, wall + 6_000L).isEmpty())
+    }
+
+    @Test fun parkedCacheDoesNotTriggerWatchdogButMissingResponsesDo() {
+        val watchdog = PidAvailabilityWatchdog()
+        val sounds = mutableListOf<Boolean>()
+        val recoveries = mutableListOf<Set<String>>()
+        val required = setOf(distance)
+        fun update(now: Long) = watchdog.update(now, true, true, false, required,
+            { sounds.add(it) }, { _, missing -> recoveries.add(missing) },
+            observedMissing = PidAvailability.missing(required, now, wall + now))
+        for (now in 0L..300_000L step 2000L) {
+            PidAvailability.observe(distance, wall, true, now)
+            update(now)
+        }
+        assertTrue(recoveries.isEmpty())
+        assertFalse(false in sounds)
+        for (now in 302_000L..350_000L step 2000L) update(now)
+        assertEquals(listOf(required), recoveries)
+        assertTrue(false in sounds)
+    }
+    @Test fun unchangedTimestampCannotAuthenticateChangedDistance() {
+        assertFalse(TripSnapshot.validResponse(17.1, wall, TripSnapshot.maximum(distance),
+            wall + 60_000L, 17.0, wall))
+        assertFalse(TripSnapshot.validResponse(Double.NaN, wall, TripSnapshot.maximum(distance),
+            wall + 60_000L, 17.0, wall))
+    }
+}

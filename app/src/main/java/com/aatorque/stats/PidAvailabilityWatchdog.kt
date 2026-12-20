@@ -18,8 +18,14 @@ object PidAvailability {
         required.filterTo(linkedSetOf()) { pid ->
             val s = samples[pid] ?: return@filterTo true
             val limit = if (pid.startsWith("ff")) 15_000L else if (pid == "2f,0") 15_000L else 5_000L
-            !s.valid || now - s.observedAt > limit || now - s.changedAt > limit ||
-                (s.token >= 1_000_000_000_000L && (s.token > wall || wall - s.token > limit))
+            // A recent, valid response demonstrates availability even when its
+            // value is cached. Core freshness is still independently required by
+            // BackgroundCoreReadiness (and by this fallback for core PIDs).
+            val invalidClock = s.token >= 1_000_000_000_000L && s.token > wall
+            val coreExpired = pid in CorePidInventory.ids &&
+                (now - s.changedAt > limit ||
+                    (s.token >= 1_000_000_000_000L && wall - s.token > limit))
+            !s.valid || now - s.observedAt > limit || invalidClock || coreExpired
         }
 }
 

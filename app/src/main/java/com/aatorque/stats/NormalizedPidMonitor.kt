@@ -7,7 +7,10 @@ internal class NormalizedPidMonitor {
     data class Pid(val id: String, val referenceMs: Double?, val freshMs: Double?,
         val efficiency: Double?, val fresh: Double?, val cached: Double?, val bad: Double?,
         val actualMs: Double?, val delayMs: Double?, val attempts: Int,
-        val badForMs: Long, val gauge: Boolean, val periodic: Boolean)
+        val badForMs: Long, val gauge: Boolean, val periodic: Boolean,
+        val expiredForMs: Long = 0L, val responding: Boolean? = null, val responseAgeMs: Long? = null,
+        val validCacheHeld: Boolean = false, val alertTracked: Boolean = false,
+        val faultForMs: Long = 0L)
     data class Snapshot(val active: Int = 0, val readsPerSec: Double? = null,
         val efficiency: Double? = null, val fresh: Double? = null, val cached: Double? = null,
         val bad: Double? = null, val fastest: Pid? = null, val intervalScored: Int = 0,
@@ -17,7 +20,7 @@ internal class NormalizedPidMonitor {
         val pollingMode: PollingPerformanceMonitor.Mode = PollingPerformanceMonitor.Mode.HIDDEN,
         val pollingChangedAt: Long = 0L, val deliveryReason: String = "inactive",
         val pollingReason: String = "inactive", val deliveryDurationMs: Long = 0L,
-        val pollingDurationMs: Long = 0L)
+        val pollingDurationMs: Long = 0L, val heldCaches: Int = 0)
     private data class Request(val at: Long, val owner: String)
     private data class Evidence(val at: Long, val sourceAt: Long?, val usable: Boolean,
         val maxAge: Long, val newToken: Boolean)
@@ -41,7 +44,11 @@ internal class NormalizedPidMonitor {
         var lastCalibrationAt = -1L
         var candidateReference: Double? = null
         var consistentWindows = 0
-        var badSince: Long? = null
+        var invalidSince: Long? = null
+        var expiredSince: Long? = null
+        var lastResponseAt: Long? = null
+        var responding: Boolean? = null
+        var cacheHeld = false
     }
     private val states = LinkedHashMap<String, State>()
     private var generation = -1L
@@ -76,7 +83,8 @@ internal class NormalizedPidMonitor {
             s.requests.clear(); s.evidence.clear(); s.updates.clear(); s.deltas.clear()
             s.slots.clear(); s.first = now; s.lastRequest = -1L; s.lastUpdate = -1L
             s.lastFreshToken = 0L
-            s.badSince = null
+            s.invalidSince = null; s.expiredSince = null
+            s.lastResponseAt = null; s.responding = null; s.cacheHeld = false
             s.lastCalibrationAt = -1L; s.candidateReference = null; s.consistentWindows = 0
             if (relearn) { s.reference = null; s.ageBudget = null }
         }
@@ -104,13 +112,23 @@ internal class NormalizedPidMonitor {
             val s = states.getOrPut(key(pid)) { State() }
             if (s.first < 0L || s.lastRequest >= 0L && now-s.lastRequest > WINDOW) {
                 s.first = now; s.evidence.clear(); s.updates.clear(); s.deltas.clear()
-                s.lastUpdate = -1L; s.lastFreshToken = 0L; s.badSince = null
+                s.lastUpdate = -1L; s.lastFreshToken = 0L; s.invalidSince = null; s.expiredSince = null
+                s.lastResponseAt = null; s.responding = null; s.cacheHeld = false
                 s.lastCalibrationAt = -1L; s.candidateReference = null; s.consistentWindows = 0
             }
             s.lastRequest = now
             s.requests.addLast(Request(now, owner))
             while (s.requests.isNotEmpty() && now-s.requests.peekFirst().at > WINDOW)
                 s.requests.removeFirst()
+        }
+    }
+    /** Availability is observed from the API result, independently of value and timestamp validation. */
+    @Synchronized fun response(session: Long, ids: Array<String>, received: Boolean, now: Long) {
+        if (session != generation || started < 0L) return
+        for (pid in ids) {
+            val s = states[key(pid)] ?: continue
+            s.responding = received
+            if (received) s.lastResponseAt = now
         }
     }
     @Synchronized fun observe(session: Long, pid: String, token: Long, qualified: Boolean,
@@ -138,7 +156,7 @@ internal class NormalizedPidMonitor {
                 if (age <= maxAge) {
                     fresh = true
                     s.updates.addLast(now)
-                    if (delta in 1L..WINDOW && s.badSince == null && running)
+                    if (delta in 1L..WINDOW && s.invalidSince == null && s.expiredSince == null && running)
                         s.deltas.addLast(Delta(now,delta))
                     s.lastUpdate = now
                     s.lastFreshToken = token
@@ -146,9 +164,13 @@ internal class NormalizedPidMonitor {
                 s.token = token; s.sourceAt = now-age
             }
             if (absolute) s.sourceAt = now-(wall-token)
-            if (now-s.sourceAt <= maxAge) s.badSince = null
-            else if (s.badSince == null) s.badSince = now
-        } else if (s.badSince == null) s.badSince = now
+            s.invalidSince = null
+            if (now-s.sourceAt <= maxAge) s.expiredSince = null
+            else if (s.expiredSince == null) s.expiredSince = now
+        } else {
+            if (s.invalidSince == null) s.invalidSince = now
+            s.expiredSince = null
+        }
         s.evidence.addLast(Evidence(now, if (usable) s.sourceAt else null, usable, maxAge, fresh))
         prune(s, now)
     }
@@ -196,7 +218,7 @@ internal class NormalizedPidMonitor {
         val p90 = sorted[(sorted.size-1)*9/10].toDouble()
         val evidence = s.evidence.filter { it.at > now-WINDOW }
         val usable = evidence.count { it.usable && it.sourceAt != null && it.at-it.sourceAt <= it.maxAge }
-        val healthy = s.badSince == null && evidence.isNotEmpty() &&
+        val healthy = s.invalidSince == null && s.expiredSince == null && evidence.isNotEmpty() &&
             usable.toDouble()/evidence.size >= 0.99 && p90 <= median*2.0 &&
             s.deltas.peekLast().at-s.deltas.peekFirst().at >= WINDOW*0.75
         if (!healthy) {
@@ -248,23 +270,20 @@ internal class NormalizedPidMonitor {
             val source = e.sourceAt
             if (!e.usable || source == null) { b += duration; continue }
             if (!periodic) {
-                if (e.at-source > e.maxAge) b += duration
-                else if (e.newToken) f += duration else c += duration
+                if (e.newToken && e.at-source <= e.maxAge) f += duration else c += duration
                 continue
             }
             val budget = s.ageBudget
             if (budget == null) {
-                // No verified cadence yet: score expired time only. Do not
-                // pretend that a slow initial sample establishes freshness.
-                val expired = (until-maxOf(from,source+e.maxAge)).coerceAtLeast(0L)
-                b += expired.toDouble()
+                // No verified cadence yet: leave periodic quality unscored.
                 continue
             }
             val expiry = source+e.maxAge
             val freshUntil = minOf(expiry.toDouble(),source+budget)
             val freshTime = (minOf(until.toDouble(),freshUntil)-from).coerceIn(0.0,duration)
-            val validTime = (minOf(until,expiry)-from).toDouble().coerceIn(0.0,duration)
-            f += freshTime; c += validTime-freshTime; b += duration-validTime
+            // Age reduces freshness, not numeric validity. Invalid responses
+            // are counted separately above; do not turn a cache hit into bad data.
+            f += freshTime; c += duration-freshTime
         }
         if (periodic && s.ageBudget == null && es.any { it.usable }) return Triple(null,null,null)
         val total = f+c+b
@@ -299,25 +318,56 @@ internal class NormalizedPidMonitor {
                 requiredSince >= 0L && now-requiredSince >= 5000L) Triple(0.0,0.0,100.0)
                 else quality(s,now,periodic)
             // A deliberate manual polling interval is a capture limit, not a
-            // delivery failure. Use the configured delay, not actual task timing:
-            // real scheduler stalls must remain visible to the efficiency alarm.
+            // delivery failure. Include only the same bounded fixed-delay
+            // allowance used by the polling score, never actual slow task timing.
             // The displayed reference and headroom still describe source cadence.
-            val expectedInterval = ref?.let { maxOf(it, delay ?: it) }
+            val expectedInterval = ref?.let { maxOf(it, delay?.let { configured -> PollingPerformanceMonitor.targetMs(configured) } ?: it) }
             val eff = if (!running || !periodic || span < 5000L) null else when {
                 q.third == 100.0 -> 0.0
                 expectedInterval != null && freshMs != null -> (100*expectedInterval/freshMs).coerceIn(0.0,100.0)
-                expectedInterval != null && span >= maxOf(5000.0,expectedInterval*3) -> 0.0
+                expectedInterval != null && (times.isEmpty() || !s.cacheHeld) && span >= maxOf(5000.0,expectedInterval*3) -> 0.0
                 else -> null
             }
             val expiry = s.evidence.peekLast()?.let { it.sourceAt?.plus(it.maxAge) }
-            val badSince = s.badSince ?: expiry?.takeIf { it < now }
+            val badSince = s.invalidSince
                 ?: if (expected && s.evidence.isEmpty()) requiredSince.takeIf { it >= 0L } else null
+            val expiredSince = s.expiredSince ?: expiry?.takeIf { it < now }
             val sustained = if (running && periodic && badSince != null)
                 (now-badSince).coerceAtLeast(0L) else 0L
+            val expired = if (running && periodic && expiredSince != null)
+                (now-expiredSince).coerceAtLeast(0L) else 0L
+            val latest = s.evidence.peekLast()
+            val core = pid in CorePidInventory.ids
+            val responseAge = s.lastResponseAt?.let { (now-it).coerceAtLeast(0L) }
+            // A valid value repeatedly returned by Torque is not evidence of a
+            // failed transport. Non-core sources may legitimately stop advancing.
+            // Exclude a held cache from cadence scoring, not from quality reporting.
+            val responseLimit = if (pid.startsWith("ff") || pid == "2f,0") 15_000L else 5_000L
+            val sourceHoldThreshold = latest?.let {
+                minOf(it.maxAge.toDouble(), maxOf(1000.0, 3*(expectedInterval ?: it.maxAge.toDouble())))
+            }
+            val held = running && periodic && !core && latest?.usable == true &&
+                !latest.newToken && sustained == 0L && s.responding == true &&
+                responseAge != null && responseAge <= responseLimit &&
+                latest.sourceAt != null && sourceHoldThreshold != null &&
+                now-latest.sourceAt >= sourceHoldThreshold
+            if (held && !s.cacheHeld) {
+                // Do not drag the legitimate stationary/unchanged period into
+                // the next active cadence window. Preserve quality history.
+                s.updates.clear(); s.deltas.clear()
+                s.lastUpdate = -1L; s.lastFreshToken = 0L
+            }
+            s.cacheHeld = held
+            val tracked = running && periodic && (pid in gauges || (core && expected))
+            val missingResponse = if (responseAge != null)
+                (responseAge-responseLimit).coerceAtLeast(0L) else 0L
+            val fault = if (tracked) maxOf(sustained, missingResponse,
+                if (core) expired else 0L) else 0L
             rows.add(Pid(pid,ref,freshMs,eff,q.first,q.second,q.third,actual,delay,
-                s.requests.size,sustained,isGauge,periodic))
+                s.requests.size,sustained,isGauge,periodic,expired,s.responding,
+                responseAge,held,tracked,fault))
         }
-        val eligible = rows.mapNotNull { it.efficiency }
+        val eligible = rows.filterNot { it.validCacheHeld }.mapNotNull { it.efficiency }
         val quality = rows.filter { it.fresh != null && it.cached != null && it.bad != null }
         val eff = eligible.takeIf { it.isNotEmpty() }?.average()
         val fresh = quality.takeIf { it.isNotEmpty() }?.map { it.fresh!! }?.average()
@@ -325,25 +375,24 @@ internal class NormalizedPidMonitor {
         val bad = quality.takeIf { it.isNotEmpty() }?.map { it.bad!! }?.average()
         // Only the gauge-controlled PID can guide the manual polling setting.
         // If no such PID exists, report the fastest observed periodic source.
-        val fastest = rows.filter { it.gauge && it.referenceMs != null }
+        val fastest = rows.filter { it.gauge && !it.validCacheHeld && it.referenceMs != null }
             .minByOrNull { it.referenceMs!! }
-            ?: rows.filter { it.periodic && it.referenceMs != null }.minByOrNull { it.referenceMs!! }
-        // The polling dial measures execution against the configured delay,
-        // independently of Torque delivery and background/APL/fuel PIDs.
+            ?: rows.filter { it.periodic && !it.validCacheHeld && it.referenceMs != null }.minByOrNull { it.referenceMs!! }
+        // The polling dial measures execution against the configured delay
+        // plus bounded fixed-delay overhead, independently of source freshness.
         val execution = rows.mapNotNull { p ->
             val delay = p.delayMs; val actual = p.actualMs
             if (running && p.gauge && delay != null && actual != null && actual > 0)
-                (100.0*delay/actual).coerceIn(0.0,100.0) else null
+                PollingPerformanceMonitor.efficiency(delay,actual) else null
         }.takeIf { it.isNotEmpty() }?.average()
-        // The dashboard delivery warning tracks PIDs actually used by gauges.
-        // Optional auxiliary failures remain visible in the global diagnostic
-        // statistics and per-PID rows, but must not permanently alarm the dial.
-        val gaugeRows = rows.filter { it.gauge && it.periodic }
-        val gaugeEfficiency = gaugeRows.mapNotNull { it.efficiency }
+        // Dashboard warnings cover displayed gauges and required core sources.
+        // Optional auxiliary faults remain visible in the global statistics.
+        val alertRows = rows.filter { it.alertTracked && !it.validCacheHeld }
+        val alertEfficiency = alertRows.mapNotNull { it.efficiency }
             .takeIf { it.isNotEmpty() }?.average()
-        val deliveryRaw = stableMode(gaugeEfficiency, current.mode)
-        val severe = gaugeRows.any { it.badForMs >= 5000L }
-        val warning = gaugeRows.any { it.badForMs >= 2000L }
+        val deliveryRaw = stableMode(alertEfficiency, current.mode)
+        val severe = alertRows.any { it.faultForMs >= 5000L }
+        val warning = alertRows.any { it.faultForMs >= 2000L }
         val raw = when {
             !running -> PollingPerformanceMonitor.Mode.HIDDEN
             severe -> PollingPerformanceMonitor.Mode.RED
@@ -381,40 +430,17 @@ internal class NormalizedPidMonitor {
             execution,pollingConfirmed,if (pollingConfirmed != current.pollingMode) now else current.pollingChangedAt,
             if (confirmed == raw) reason else current.deliveryReason,
             if (pollingConfirmed == pollingRaw) pollingReason else current.pollingReason,
-            deliveryDuration,pollingDuration)
+            deliveryDuration,pollingDuration,rows.count { it.validCacheHeld })
         return current
     }
     companion object {
         private const val WINDOW = 30_000L
         private const val MIN_DELTAS = 8
-        /** Separate entry and recovery thresholds to prevent a healthy borderline
-         * stream from repeatedly changing icon state. Sustained PID faults still
-         * override this via the explicit severe/warning checks in snapshot(). */
-        fun stableMode(value: Double?, previous: PollingPerformanceMonitor.Mode): PollingPerformanceMonitor.Mode {
-            if (value == null) return PollingPerformanceMonitor.Mode.HIDDEN
-            val raw = mode(value)
-            return when (previous) {
-                PollingPerformanceMonitor.Mode.HIDDEN ->
-                    if (value >= 97.0) PollingPerformanceMonitor.Mode.HIDDEN else raw
-                PollingPerformanceMonitor.Mode.BLUE -> when {
-                    value >= 99.0 -> PollingPerformanceMonitor.Mode.HIDDEN
-                    value < 94.0 -> raw
-                    else -> PollingPerformanceMonitor.Mode.BLUE
-                }
-                PollingPerformanceMonitor.Mode.YELLOW -> when {
-                    value >= 96.0 -> raw
-                    value < 89.0 -> raw
-                    else -> PollingPerformanceMonitor.Mode.YELLOW
-                }
-                PollingPerformanceMonitor.Mode.RED ->
-                    if (value < 91.0) PollingPerformanceMonitor.Mode.RED else raw
-            }
-        }
-        fun mode(value: Double?): PollingPerformanceMonitor.Mode = when {
-            value == null || value >= 98.0 -> PollingPerformanceMonitor.Mode.HIDDEN
-            value >= 95.0 -> PollingPerformanceMonitor.Mode.BLUE
-            value >= 90.0 -> PollingPerformanceMonitor.Mode.YELLOW
-            else -> PollingPerformanceMonitor.Mode.RED
-        }
+        // Both legacy polling logs and normalized dashboard indicators use
+        // identical bands and hysteresis; PID fault overrides remain separate.
+        fun stableMode(value: Double?, previous: PollingPerformanceMonitor.Mode) =
+            PollingPerformanceMonitor.stableMode(value,previous)
+
+        fun mode(value: Double?) = PollingPerformanceMonitor.mode(value)
     }
 }

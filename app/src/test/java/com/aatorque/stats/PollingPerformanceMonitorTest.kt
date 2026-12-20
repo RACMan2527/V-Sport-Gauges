@@ -8,21 +8,43 @@ class PollingPerformanceMonitorTest {
         val m = PollingPerformanceMonitor.Companion
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, m.mode(100.0))
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, m.mode(120.0))
-        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, m.mode(90.0))
-        assertEquals(PollingPerformanceMonitor.Mode.BLUE, m.mode(89.9))
-        assertEquals(PollingPerformanceMonitor.Mode.BLUE, m.mode(81.0))
-        assertEquals(PollingPerformanceMonitor.Mode.YELLOW, m.mode(80.0))
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, m.mode(98.0))
+        assertEquals(PollingPerformanceMonitor.Mode.BLUE, m.mode(97.9))
+        assertEquals(PollingPerformanceMonitor.Mode.BLUE, m.mode(95.0))
+        assertEquals(PollingPerformanceMonitor.Mode.YELLOW, m.mode(90.0))
+        assertEquals(PollingPerformanceMonitor.Mode.RED, m.mode(89.9))
         assertEquals(PollingPerformanceMonitor.Mode.RED, m.mode(60.0))
     }
-    @Test fun fasterThanConfiguredTargetIsNotCapped() {
+    @Test fun fasterThanConfiguredTargetIsCappedAt100() {
         val monitor = PollingPerformanceMonitor()
         val epoch = monitor.generation()
         for (i in 0..800) {
             val now = i * 50L
             monitor.record(epoch, 0, now, now + 1, 100, 1, true)
         }
-        assertEquals(200.0, monitor.snapshot().percent!!, 0.01)
+        assertEquals(100.0, monitor.snapshot().percent!!, 0.01)
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN, monitor.snapshot().mode)
+    }
+
+    @Test fun normalFixedDelayOverheadIsBoundedAtAllSettings() {
+        val m=PollingPerformanceMonitor.Companion
+        assertEquals(55.0,m.targetMs(50.0),0.001)
+        assertEquals(110.0,m.targetMs(100.0),0.001)
+        assertEquals(120.0,m.targetMs(110.0),0.001)
+        assertEquals(510.0,m.targetMs(500.0),0.001)
+        assertEquals(100.0,m.efficiency(110.0,116.0),0.001)
+        assertEquals(100.0,m.efficiency(50.0,55.0),0.001)
+        assertEquals(30.0,m.efficiency(110.0,400.0),0.001)
+        val monitor=PollingPerformanceMonitor()
+        val epoch=monitor.generation()
+        for(i in 0..400) {
+            val t=i*116L
+            monitor.record(epoch,0,t,t+6,110,1,true)
+        }
+        assertEquals(100.0,monitor.snapshot().percent!!,0.01)
+        assertEquals(116.0,monitor.snapshot().actualMs,0.01)
+        assertEquals(120.0,monitor.snapshot().expectedMs,0.01)
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,monitor.snapshot().mode)
     }
 
     @Test fun configuredTargetIsNeverRebased() {
@@ -33,14 +55,14 @@ class PollingPerformanceMonitorTest {
             monitor.record(epoch, 0, t, t + 25, 100, 20, true)
             t += 125
         }
-        assertEquals(PollingPerformanceMonitor.Mode.YELLOW, monitor.snapshot().mode)
-        assertEquals(80.0, monitor.snapshot().percent!!, 0.01)
+        assertEquals(PollingPerformanceMonitor.Mode.RED, monitor.snapshot().mode)
+        assertEquals(88.0, monitor.snapshot().percent!!, 0.01)
         while (t < 90_000L) {
             monitor.record(epoch, 0, t, t + 100, 100, 90, true)
             t += 250
         }
         assertEquals(PollingPerformanceMonitor.Mode.RED, monitor.snapshot().mode)
-        assertEquals(40.0, monitor.snapshot().percent!!, 0.01)
+        assertEquals(44.0, monitor.snapshot().percent!!, 0.01)
         while (t < 130_000L) {
             monitor.record(epoch, 0, t, t + 1, 100, 1, true)
             t += 100

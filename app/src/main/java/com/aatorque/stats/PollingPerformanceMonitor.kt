@@ -39,9 +39,9 @@ internal class PollingPerformanceMonitor {
         if (slots.isEmpty() && started >= 0) reset()
     }
 
-    /** Compare measured start-to-start cadence with the configured polling target.
-     * Fixed-delay task execution and scheduler overhead both count against that
-     * target. No learned baseline or automatic normalization. */
+    /** Compare measured start-to-start cadence with the configured fixed delay
+     * plus a bounded allowance for task execution and scheduler overhead.
+     * The allowance cannot adapt to or absorb sustained degradation. */
     @Synchronized fun record(epoch: Long, slot: Int, start: Long, end: Long, period: Long,
         response: Long?, connected: Boolean): Snapshot? {
         if (epoch != generation) return null
@@ -52,10 +52,10 @@ internal class PollingPerformanceMonitor {
         if (started < 0) started = start
         val s = slots.getOrPut(slot) { Slot() }
         if (s.start >= 0 && start <= s.start) return null
-        val work = (end - start).coerceAtLeast(0L)
         if (s.start >= 0 && s.end >= s.start) {
+            val work = s.end - s.start
             val actual = start - s.start
-            val expected = period.toDouble()
+            val expected = targetMs(period.toDouble())
             val scheduler = (start - s.end - period).coerceAtLeast(0L)
             s.samples.addLast(Sample(start, actual, expected, work, scheduler, response))
         }
@@ -71,8 +71,8 @@ internal class PollingPerformanceMonitor {
         if (samples.isEmpty()) return null
         val actual = samples.map { it.actual }.average()
         val expected = samples.map { it.expected }.average()
-        val percent = expected / actual * 100.0
-        val next = mode(percent)
+        val percent = (expected / actual * 100.0).coerceIn(0.0, 100.0)
+        val next = stableMode(percent, current.mode)
         if (next != candidate) { candidate = next; candidateAt = end }
         val confirmed = if (candidateAt >= 0 && end - candidateAt >= 3000L) candidate else current.mode
         val changed = confirmed != current.mode
@@ -85,11 +85,39 @@ internal class PollingPerformanceMonitor {
     }
 
     companion object {
-        fun mode(percent: Double): Mode = when {
-            percent >= 90.0 -> Mode.HIDDEN
-            percent <= 60.0 -> Mode.RED
-            percent <= 80.0 -> Mode.YELLOW
-            else -> Mode.BLUE
+        /** Fixed-delay execution normally adds a little work to each cycle.
+         * Allow at most 10% of the configured delay, capped at 10 ms. This
+         * is a fixed tolerance, not a baseline learned from slow responses. */
+        fun targetMs(delayMs: Double): Double = delayMs + minOf(10.0, delayMs * 0.10)
+
+        fun efficiency(delayMs: Double, actualMs: Double): Double =
+            (100.0 * targetMs(delayMs) / actualMs).coerceIn(0.0,100.0)
+
+        fun mode(value: Double?): Mode = when {
+            value == null || value >= 98.0 -> Mode.HIDDEN
+            value >= 95.0 -> Mode.BLUE
+            value >= 90.0 -> Mode.YELLOW
+            else -> Mode.RED
+        }
+
+        /** Keep the diagnostic panel and both polling warning paths aligned. */
+        fun stableMode(value: Double?, previous: Mode): Mode {
+            if (value == null) return Mode.HIDDEN
+            val raw = mode(value)
+            return when (previous) {
+                Mode.HIDDEN -> if (value >= 97.0) Mode.HIDDEN else raw
+                Mode.BLUE -> when {
+                    value >= 99.0 -> Mode.HIDDEN
+                    value < 94.0 -> raw
+                    else -> Mode.BLUE
+                }
+                Mode.YELLOW -> when {
+                    value >= 96.0 -> raw
+                    value < 89.0 -> raw
+                    else -> Mode.YELLOW
+                }
+                Mode.RED -> if (value < 91.0) Mode.RED else raw
+            }
         }
     }
 }

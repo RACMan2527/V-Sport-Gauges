@@ -74,11 +74,13 @@ internal object EngineRuntimeEvidence {
     fun current(epoch: Long): Reading? = latest?.takeIf { epoch > 0L && it.epoch == epoch }
     fun clear(epoch: Long) { if (latest?.epoch == epoch) latest = null }
     fun publish(reading: Reading) { latest = reading }
-    fun valid(value: Double?, before: Long, after: Long, epoch: Long, wall: Long): Boolean =
+    fun validResponse(value: Double?, before: Long, after: Long, epoch: Long, wall: Long): Boolean =
         value != null && value.isFinite() && value in 0.0..MAX_SECONDS.toDouble() &&
             value == value.toLong().toDouble() && before == after &&
             epoch > 0L && after >= 1_000_000_000_000L && after >= epoch &&
-            after <= wall && wall - after <= MAX_SOURCE_AGE_MS
+            after <= wall
+    fun valid(value: Double?, before: Long, after: Long, epoch: Long, wall: Long): Boolean =
+        validResponse(value, before, after, epoch, wall) && wall - after <= MAX_SOURCE_AGE_MS
     fun increasing(previous: Reading?, seconds: Long, token: Long): Boolean =
         previous != null && token > previous.token && seconds > previous.seconds &&
             kotlin.math.abs((seconds - previous.seconds) * 1000L - (token - previous.token)) <= 2000L
@@ -136,7 +138,7 @@ internal class EngineRuntimeProbe {
             val after = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
             val wall = System.currentTimeMillis()
             if (!stillCurrent()) return
-            AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.valid(value, before, after, epoch, wall), "engine_runtime", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
+            AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.validResponse(value, before, after, epoch, wall), "engine_runtime", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
             if (!EngineRuntimeEvidence.valid(value, before, after, epoch, wall)) {
                 DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
                     "epoch=$epoch engine=$engine raw=$value before=$before after=$after ageMs=${wall - after}")

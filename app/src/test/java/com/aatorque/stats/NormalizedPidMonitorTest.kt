@@ -9,6 +9,7 @@ class NormalizedPidMonitorTest {
     private val slow="test-slow,0"
     private fun read(m:NormalizedPidMonitor,id:String,t:Long,token:Long=t,valid:Boolean=true,owner:String="foreground") {
         m.request(1,arrayOf(id),owner,t)
+        m.response(1,arrayOf(id),true,t)
         m.observe(1,id,wall+token,valid,t,wall+t,5000)
     }
     @Test fun independentCadenceAndEqualWeights() {
@@ -96,14 +97,15 @@ class NormalizedPidMonitorTest {
         assertEquals(100.0,h.fastest!!.referenceMs!!,0.01)
         assertEquals(116.0,h.fastest.actualMs!!,0.01)
         assertEquals(110.0,h.fastest.delayMs!!,0.01)
-        assertTrue(h.efficiency!! in 94.0..96.0)
-        assertEquals(PollingPerformanceMonitor.Mode.YELLOW,h.pollingMode)
+        assertEquals(100.0,h.efficiency!!,0.01)
+        assertEquals(100.0,h.pollingEfficiency!!,0.01)
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,h.pollingMode)
         for(t in 30_044L..33_872L step 116L) {
             read(m,fast,t,t/100*100)
             m.task(1,fast,"slot",t,110)
         }
         val healthy=m.snapshot(34_000,setOf(fast))
-        assertEquals(PollingPerformanceMonitor.Mode.YELLOW,healthy.mode)
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,healthy.mode)
         // A stall at the same configured delay is not normalized away.
         for(t in 34_400L..64_400L step 400L) {
             read(m,fast,t,t/100*100)
@@ -167,6 +169,120 @@ class NormalizedPidMonitorTest {
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,h.pollingMode)
         assertEquals(PollingPerformanceMonitor.Mode.RED,h.mode)
         assertEquals("sustained_pid_fault",h.deliveryReason)
+    }
+    @Test fun respondingExpiredCacheIsNotBadAndDoesNotInventFreshness() {
+        val m=NormalizedPidMonitor()
+        m.reset(1,true,0,wall)
+        m.operating(0,true,setOf(fast))
+        for(t in 100L..30_000L step 100L) {
+            m.request(1,arrayOf(fast),"foreground",t)
+            m.response(1,arrayOf(fast),true,t)
+            m.observe(1,fast,wall+t,true,t,wall+t,5000L)
+        }
+        val baseline=m.snapshot(30_000L,setOf(fast)).rows.single()
+        assertEquals(100.0,baseline.referenceMs!!,0.01)
+        for(t in 30_100L..60_100L step 100L) {
+            m.request(1,arrayOf(fast),"foreground",t)
+            m.response(1,arrayOf(fast),true,t)
+            m.observe(1,fast,wall+30_000L,true,t,wall+t,5000L)
+        }
+        val cached=m.snapshot(60_100L,setOf(fast)).rows.single()
+        assertEquals(0.0,cached.bad!!,0.01)
+        assertEquals(100.0,cached.cached!!,0.01)
+        assertEquals(0.0,cached.fresh!!,0.01)
+        assertEquals(0L,cached.badForMs)
+        assertTrue(cached.expiredForMs >= 20_000L)
+        assertEquals(true,cached.responding)
+        assertEquals(0L,cached.responseAgeMs)
+        assertEquals(0.0,cached.efficiency!!,0.01)
+        // A malformed value can still arrive over a functioning connection.
+        m.request(1,arrayOf(fast),"foreground",61_000L)
+        m.response(1,arrayOf(fast),true,61_000L)
+        m.observe(1,fast,wall+61_000L,false,61_000L,wall+61_000L,5000L)
+        val invalid=m.snapshot(62_000L,setOf(fast)).rows.single()
+        assertEquals(true,invalid.responding)
+        assertTrue(invalid.bad!! > 0.0)
+        // A failed read is independently unavailable; it is not a cache hit.
+        m.request(1,arrayOf(fast),"foreground",63_000L)
+        m.response(1,arrayOf(fast),false,63_000L)
+        m.observe(1,fast,0L,false,63_000L,wall+63_000L,5000L)
+        val failed=m.snapshot(64_000L,setOf(fast)).rows.single()
+        assertEquals(false,failed.responding)
+        assertEquals(3000L,failed.responseAgeMs)
+        assertTrue(failed.badForMs >= 3000L)
+    }
+    @Test fun validHeldNonCoreCacheDoesNotLowerDeliveryOrRaiseAlarmAndResumesCleanly() {
+        val m=NormalizedPidMonitor()
+        val rpm=CorePidInventory.RPM
+        m.reset(1,true,0,wall)
+        m.operating(0,true,setOf(rpm,slow))
+        for(t in 100L..30_000L step 100L) {
+            read(m,rpm,t,owner="core")
+            read(m,slow,t)
+        }
+        m.snapshot(30_000L,setOf(slow))
+        for(t in 30_100L..40_000L step 100L) {
+            read(m,rpm,t,owner="core")
+            read(m,slow,t,30_000L)
+            if(t%1000L==0L) m.snapshot(t,setOf(slow))
+        }
+        val held=m.snapshot(40_000L,setOf(slow))
+        assertEquals(1,held.heldCaches)
+        assertTrue(held.rows.single{it.id==slow}.validCacheHeld)
+        assertEquals(0.0,held.bad!!,0.001)
+        assertTrue(held.cached!!>0.0)
+        assertEquals(100.0,held.efficiency!!,0.01)
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,held.mode)
+        for(t in 40_100L..44_000L step 100L) {
+            read(m,rpm,t,owner="core")
+            read(m,slow,t)
+            if(t%1000L==0L) m.snapshot(t,setOf(slow))
+        }
+        val resumed=m.snapshot(44_000L,setOf(slow))
+        assertEquals(0,resumed.heldCaches)
+        assertEquals(100.0,resumed.efficiency!!,0.01)
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,resumed.mode)
+    }
+    @Test fun coreCacheStillAlarmsEvenWhenNotDisplayedOnGauge() {
+        val m=NormalizedPidMonitor()
+        val rpm=CorePidInventory.RPM
+        m.reset(1,true,0,wall)
+        m.operating(0,true,setOf(rpm,slow))
+        for(t in 100L..30_000L step 100L) {
+            read(m,rpm,t,owner="core")
+            read(m,slow,t)
+        }
+        m.snapshot(30_000L,setOf(slow))
+        for(t in 30_100L..46_000L step 100L) {
+            read(m,rpm,t,30_000L,owner="core")
+            read(m,slow,t)
+            if(t%1000L==0L) m.snapshot(t,setOf(slow))
+        }
+        val stalled=m.snapshot(46_000L,setOf(slow))
+        val core=stalled.rows.single{it.id==rpm}
+        assertFalse(core.validCacheHeld)
+        assertTrue(core.alertTracked)
+        assertTrue(core.faultForMs>=5000L)
+        assertEquals(PollingPerformanceMonitor.Mode.RED,stalled.mode)
+        assertEquals("sustained_pid_fault",stalled.deliveryReason)
+        assertEquals(0.0,stalled.bad!!,0.001)
+    }
+    @Test fun lostResponsesCannotRemainExemptAsHeldCache() {
+        val m=NormalizedPidMonitor()
+        m.reset(1,true,0,wall)
+        m.operating(0,true,setOf(slow))
+        for(t in 100L..30_000L step 100L) read(m,slow,t)
+        m.snapshot(30_000L,setOf(slow))
+        for(t in 30_100L..40_000L step 100L) {
+            read(m,slow,t,30_000L)
+            if(t%1000L==0L) m.snapshot(t,setOf(slow))
+        }
+        assertTrue(m.snapshot(40_000L,setOf(slow)).rows.single().validCacheHeld)
+        for(t in 41_000L..54_000L step 1000L) m.snapshot(t,setOf(slow))
+        val outage=m.snapshot(54_000L,setOf(slow))
+        assertFalse(outage.rows.single().validCacheHeld)
+        assertTrue(outage.rows.single().faultForMs>=5000L)
+        assertEquals(PollingPerformanceMonitor.Mode.RED,outage.mode)
     }
     @Test fun alarmBandsAreExact() {
         val mode=NormalizedPidMonitor.Companion::mode

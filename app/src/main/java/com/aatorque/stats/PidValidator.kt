@@ -167,13 +167,13 @@ object PidValidator {
     private val staleCount = AtomicLong()
     private val suspectCount = AtomicLong()
     private val suspectReasons = ConcurrentHashMap<String, AtomicLong>()
-    private fun recordSuspect(pid: String, reason: String, value: Double?, bounds: Bounds?, timestamp: Long, consumer: String) {
+    private fun recordSuspect(pid: String, reason: String, value: Double?, bounds: Bounds?, timestamp: Long, consumer: String, effectiveUpper: Double) {
         val count = suspectReasons.computeIfAbsent("$pid|$reason") { AtomicLong() }.incrementAndGet()
         // Bounded diagnostics: first event and each 100th occurrence per PID/reason.
         DiagnosticLog.repeatedSuspect(pid, reason,
             "pid=$pid consumer=$consumer raw=$value unit=${bounds?.unit ?: "unknown"} " +
             "min=${bounds?.minimum ?: "unknown"} max=${bounds?.maximum ?: "unknown"} " +
-            "tolerance=$BOUND_TOLERANCE sourceTimestamp=$timestamp count=$count")
+            "tolerance=$BOUND_TOLERANCE effectiveUpper=$effectiveUpper sourceTimestamp=$timestamp count=$count")
 
     }
 
@@ -187,7 +187,7 @@ object PidValidator {
         var suspectReason = "unknown"
         val pidBounds = metadata[pid]
         val lower = pidBounds?.minimum?.minus(BOUND_TOLERANCE) ?: minimum
-        val upper = if (pid == TripSnapshot.TIME) TripSnapshot.TIME_MAX else pidBounds?.maximum?.plus(BOUND_TOLERANCE) ?: maximum
+        val upper = PidValidationOverrides.upperBound(pid, pidBounds?.maximum, maximum, BOUND_TOLERANCE)
         val result = try {
             disconnected = !ts.isConnectedToECU
             if (disconnected || value == null || !value.isFinite() ||
@@ -238,7 +238,7 @@ object PidValidator {
             Quality.STALE -> staleCount.incrementAndGet()
             Quality.SUSPECT -> if (!disconnected) {
                 suspectCount.incrementAndGet()
-                recordSuspect(pid, suspectReason, value, pidBounds, result.updateTime, consumer)
+                recordSuspect(pid, suspectReason, value, pidBounds, result.updateTime, consumer, upper)
             }
         }
         return result

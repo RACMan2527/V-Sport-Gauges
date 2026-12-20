@@ -71,7 +71,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
-            "Global PID delivery: ${percent(h.efficiency)}, ${h.intervalScored} of ${h.periodic} periodic PIDs measured. " +
+            "Global PID delivery: ${percent(h.efficiency)}, ${h.intervalScored} of ${h.periodic-h.heldCaches} eligible periodic PIDs measured; ${h.heldCaches} valid held caches. " +
             "Polling efficiency: ${percent(h.pollingEfficiency)}. Fastest PID: ${h.fastest?.id ?: "unknown"}. Source interval: ${ms(h.fastest?.referenceMs)}. Configured: ${ms(h.fastest?.delayMs)}. Actual: ${ms(h.fastest?.actualMs)}. Fresh: ${percent(h.fresh)}. Cached: ${percent(h.cached)}. Bad: ${percent(h.bad)}. " +
             "Roads Agree: ${percent(value.roads)}."
         content.invalidate()
@@ -171,6 +171,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val note=when {
                 h.deliveryReason=="sustained_pid_fault" -> "PID fault"
                 h.deliveryReason=="inactive" -> "Engine inactive"
+                h.heldCaches>0 -> "${h.heldCaches} valid cached"
                 h.intervalScored<h.periodic -> "Learning ${h.intervalScored}/${h.periodic}"
                 h.qualityScored<h.rows.size && h.rows.isNotEmpty() -> "Quality learning"
                 else -> ""
@@ -185,7 +186,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val configured=fast?.delayMs
             val polling=h.pollingEfficiency
             text(c,"Polling Efficiency",38f,305f,22f,max=380f)
-            text(c,percent(polling),635f,305f,26f,if(polling==null) MUTED else alarmColor(NormalizedPidMonitor.mode(polling)),right,true,max=165f)
+            text(c,percent(polling),635f,305f,26f,if(polling==null) MUTED else alarmColor(h.pollingMode),right,true,max=165f)
             val px=38f; val pw=597f
             if(polling==null) rect(c,px,315f,pw,16f,TRACK,3f)
             else {
@@ -211,7 +212,9 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,"Overhead",38f,441f,19f,max=140f)
             text(c,ms(overhead),290f,441f,20f,ICE,right,true,max=115f)
             text(c,"Timing headroom",310f,441f,19f,max=195f)
-            text(c,ms(headroom),635f,441f,20f,when{headroom==null->MUTED;headroom<0->RED;headroom<5->YELLOW;else->ICE},right,true,max=125f)
+            // Negative headroom can be an intentional manual setting. The
+            // polling score, not a source-interval comparison, signals a fault.
+            text(c,ms(headroom),635f,441f,20f,if(headroom==null) MUTED else ICE,right,true,max=125f)
             rect(c,660f,287f,1f,151f,TRACK)
             listOf(Triple("Fresh",h.fresh,GREEN),Triple("Cached",h.cached,ICE),Triple("Bad",h.bad,RED)).forEachIndexed { i,m ->
                 val y=295f+i*58f

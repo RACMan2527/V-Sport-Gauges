@@ -1,5 +1,6 @@
 package com.aatorque.stats
 
+import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
@@ -12,7 +13,6 @@ import android.os.SystemClock
 import android.widget.Toast
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.sin
 
 /** Never changes global routing or requests audio focus. Fail closed if routing is uncertain. */
 object BackgroundSounds {
@@ -49,10 +49,17 @@ object BackgroundSounds {
             try {
                 val audio = app.getSystemService(AudioManager::class.java)
                 val volume = audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+                val notificationMuted = audio.isStreamMute(AudioManager.STREAM_NOTIFICATION)
+                val systemVolume = audio.getStreamVolume(AudioManager.STREAM_SYSTEM)
+                val systemMuted = audio.isStreamMute(AudioManager.STREAM_SYSTEM)
+                val interruptionFilter = runCatching {
+                    app.getSystemService(NotificationManager::class.java).currentInterruptionFilter
+                }.getOrDefault(NotificationManager.INTERRUPTION_FILTER_UNKNOWN)
                 val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 DiagnosticLog.event("BACKGROUND_SOUND_AUDIO_STATE",
                     "$detail ringer=${audio.ringerMode} mode=${audio.mode} notificationVolume=$volume " +
-                        "mediaVolume=${audio.getStreamVolume(AudioManager.STREAM_MUSIC)} " +
+                        "notificationMuted=$notificationMuted systemVolume=$systemVolume systemMuted=$systemMuted " +
+                        "interruptionFilter=$interruptionFilter mediaVolume=${audio.getStreamVolume(AudioManager.STREAM_MUSIC)} " +
                         "devices=${outputs.joinToString(";") { "${it.id}:${it.type}" }}")
                 if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
                     report("BACKGROUND_SOUND_SUPPRESSED", "reason=phone_silent_or_vibrate")
@@ -66,12 +73,26 @@ object BackgroundSounds {
                     report("BACKGROUND_SOUND_SUPPRESSED", "reason=notification_volume_zero")
                     return@execute
                 }
+                if (interruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+                    interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS) {
+                    report("BACKGROUND_SOUND_SUPPRESSED", "reason=do_not_disturb filter=$interruptionFilter")
+                    return@execute
+                }
+                val channel = BackgroundSoundProfile.channel(volume, notificationMuted, systemVolume, systemMuted)
+                if (channel == null) {
+                    report("BACKGROUND_SOUND_SUPPRESSED", "reason=local_sound_streams_muted")
+                    return@execute
+                }
+                val stream = if (channel == BackgroundSoundProfile.Channel.SYSTEM)
+                    AudioManager.STREAM_SYSTEM else AudioManager.STREAM_NOTIFICATION
+                val usage = if (channel == BackgroundSoundProfile.Channel.SYSTEM)
+                    AudioAttributes.USAGE_ASSISTANCE_SONIFICATION else AudioAttributes.USAGE_NOTIFICATION_EVENT
                 val speaker = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                 if (speaker == null) {
                     report("BACKGROUND_SOUND_SUPPRESSED", "reason=no_builtin_speaker")
                     return@execute
                 }
-                val rate = 16000
+                val rate = BackgroundSoundProfile.SAMPLE_RATE
                 val minBuffer = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT)
                 if (minBuffer <= 0) {
@@ -80,7 +101,7 @@ object BackgroundSounds {
                 }
                 val buffer = maxOf(minBuffer, 3200)
                 val t = AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                     .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -123,19 +144,19 @@ object BackgroundSounds {
                     report("BACKGROUND_SOUND_SUPPRESSED", "reason=route_unverified actual=${t.routedDevice?.id} expected=${speaker.id}")
                     return@execute
                 }
-                if (t.setVolume(0.8f) != AudioTrack.SUCCESS) {
+                DiagnosticLog.event("BACKGROUND_SOUND_ROUTE",
+                    "$detail channel=$channel usage=$usage routedDevice=${t.routedDevice?.id} " +
+                        "streamVolume=${audio.getStreamVolume(stream)} streamMuted=${audio.isStreamMute(stream)}")
+                if (audio.isStreamMute(stream) || audio.getStreamVolume(stream) == 0 ||
+                    audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || audio.mode != AudioManager.MODE_NORMAL) {
+                    report("BACKGROUND_SOUND_SUPPRESSED", "reason=local_stream_or_audio_state_changed channel=$channel")
+                    return@execute
+                }
+                if (t.setVolume(1f) != AudioTrack.SUCCESS) {
                     report("BACKGROUND_SOUND_ERROR", "reason=volume_set_failed")
                     return@execute
                 }
-                val notes = if (healthy) intArrayOf(660, 880) else intArrayOf(880, 440)
-                val tone = ShortArray(7040)
-                for ((index, frequency) in notes.withIndex()) {
-                    for (n in 0 until 2880) {
-                        val envelope = minOf(1.0, n / 160.0, (2879 - n) / 160.0)
-                        tone[index * 3520 + n] =
-                            (sin(2 * Math.PI * frequency * n / rate) * 16000 * envelope).toInt().toShort()
-                    }
-                }
+                val tone = BackgroundSoundProfile.pcm(healthy)
                 var offset = 0
                 val writeDeadline = SystemClock.elapsedRealtime() + 2500L
                 while (offset < tone.size && SystemClock.elapsedRealtime() < writeDeadline) {
@@ -168,7 +189,9 @@ object BackgroundSounds {
                     report("BACKGROUND_SOUND_ERROR", "reason=playback_timeout")
                     return@execute
                 }
-                report("BACKGROUND_SOUND", "Playback completed on phone speaker")
+                report("BACKGROUND_SOUND", "PCM playback completed; routedDevice=${t.routedDevice?.id} " +
+                    "channel=$channel usage=$usage streamVolume=${audio.getStreamVolume(stream)} " +
+                    "streamMuted=${audio.isStreamMute(stream)} audibility=unverified")
             } catch (e: Exception) {
                 report("BACKGROUND_SOUND_ERROR", "reason=${e.javaClass.simpleName} ${e.message}")
             } finally {

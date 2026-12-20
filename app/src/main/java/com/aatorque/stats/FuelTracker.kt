@@ -130,6 +130,7 @@ class FuelTracker(context: Context, service: TorqueService) {
     private data class ObservedCounter(val reading: TripReading, val changedAt: Long)
     private val observedCounters = mutableMapOf<String, ObservedCounter>()
     private val fuelReadRecovery = FuelReadRecovery()
+    private val stationaryDistanceHold = StationaryDistanceHold()
     private var resetCandidate: Pair<Long, Long>? = null
     private var partialSessionEstablished = false
     private var lastTripCheckpointMs = 0L
@@ -165,8 +166,10 @@ class FuelTracker(context: Context, service: TorqueService) {
 
     private fun readTripCounter(pid: String, value: Double?, token: Long, maximum: Double,
                                 now: Long, wall: Long): TripReading? {
-        val result = try {
         val previous = observedCounters[pid]
+        val validResponse = TripSnapshot.validResponse(value, token, maximum, wall,
+            previous?.reading?.value, previous?.reading?.token)
+        val result = try {
         if (value == null || !value.isFinite() || value < 0.0 || value > maximum || token <= 0L ||
             (token >= 1_000_000_000_000L && (wall - token > tripCounterFreshnessMs || token - wall > 5_000L))) {
             null
@@ -180,7 +183,8 @@ class FuelTracker(context: Context, service: TorqueService) {
             TripReading(value, token).also { observedCounters[pid] = ObservedCounter(it, now) }
         }
         } catch (_: Exception) { null }
-        PidAvailability.observe(pid, result?.token ?: 0L, result != null, now)
+        // Availability is independent of the accounting consumer's strict freshness gate.
+        PidAvailability.observe(pid, token, validResponse, now)
         return result
     }
 
@@ -904,6 +908,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         save()
         lastSampleMs = 0L
         observedCounters.clear()
+        stationaryDistanceHold.clear()
         fuelReadRecovery.reset()
         resetCandidate = null
         partialSessionEstablished = false
@@ -974,6 +979,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         logRemoteStart(remoteStartEstimate.disconnected(SystemClock.elapsedRealtime()))
         settleRemote()
         partialSessionEstablished = false
+        stationaryDistanceHold.clear()
         fuelReadRecovery.reset()
         rollingMpg.clear()
         finishComparison()
@@ -1002,6 +1008,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             logRemoteStart(remoteStartEstimate.disconnected(now))
             settleRemote()
             partialSessionEstablished = false
+            stationaryDistanceHold.clear()
             fuelReadRecovery.reset()
             rollingMpg.clear()
             finishComparison()
@@ -1030,6 +1037,9 @@ class FuelTracker(context: Context, service: TorqueService) {
         val ids = TripSnapshot.ids
         val batchValues = try { AcquisitionDiagnostics.read(ts, ids, "fuel") } catch (_: Exception) { DoubleArray(0) }
         val batchTokens = try { ts.getPIDUpdateTime(ids) } catch (_: Exception) { LongArray(0) }
+        // Compare source timestamps with the clock after reading them, not
+        // the earlier accounting boundary. A fresh update during IPC is valid.
+        val batchWall = System.currentTimeMillis()
         // Do not associate truncated batch results with the wrong PID.
         val values = if (batchValues.size == ids.size) batchValues else DoubleArray(ids.size) { Double.NaN }
         val tokens = if (batchTokens.size == ids.size) batchTokens else LongArray(ids.size)
@@ -1042,21 +1052,23 @@ class FuelTracker(context: Context, service: TorqueService) {
             val token = tokens[i]
             val raw = values[i]
             val prior = observedCounters[pid]?.reading
-            val usable = raw.isFinite() && raw in 0.0..TripSnapshot.maximum(pid) && token > 0L &&
-                (token < 1_000_000_000_000L || wall-token in 0L..tripCounterFreshnessMs) &&
-                (prior == null || prior.token != token || prior.value == raw)
-            AcquisitionDiagnostics.validated(pid, token, usable, "fuel", tripCounterFreshnessMs)
+            val validResponse = TripSnapshot.validResponse(raw, token, TripSnapshot.maximum(pid), batchWall,
+                prior?.value, prior?.token)
+            // Aging alone does not invalidate the response in diagnostics. The
+            // accounting consumer still enforces its own source-age requirements.
+            AcquisitionDiagnostics.validated(pid, token, validResponse, "fuel", tripCounterFreshnessMs)
         }
         for (i in ids.indices) {
             val pid = ids[i]
-            if (!fuelReadRecovery.due(pid, values[i], tokens[i], now, wall, tripCounterFreshnessMs)) continue
+            if (!fuelReadRecovery.due(pid, values[i], tokens[i], now, batchWall, tripCounterFreshnessMs)) continue
             try {
                 val single = arrayOf(pid)
                 val before = ts.getPIDUpdateTime(single).singleOrNull() ?: 0L
                 val value = AcquisitionDiagnostics.read(ts, single, "fuel").singleOrNull()
                 val after = ts.getPIDUpdateTime(single).singleOrNull() ?: 0L
-                val recovered = FuelReadRecovery.usable(value, before, after, System.currentTimeMillis(), tripCounterFreshnessMs)
-                AcquisitionDiagnostics.validated(pid, after, recovered && value != null && value in 0.0..TripSnapshot.maximum(pid), "fuel", tripCounterFreshnessMs)
+                val recoveryWall = System.currentTimeMillis()
+                val recovered = FuelReadRecovery.usable(value, before, after, recoveryWall, tripCounterFreshnessMs)
+                AcquisitionDiagnostics.validated(pid, after, FuelReadRecovery.validResponse(value, before, after, recoveryWall) && value != null && value in 0.0..TripSnapshot.maximum(pid), "fuel", tripCounterFreshnessMs)
                 if (recovered && value != null) {
                     values[i] = value
                     tokens[i] = after
@@ -1072,11 +1084,23 @@ class FuelTracker(context: Context, service: TorqueService) {
             pid to readTripCounter(pid, values[i], tokens[i],
                 TripSnapshot.maximum(pid), now, sampleWall)
         }.toMap()
-        TripSnapshot.publish(ts, now, readings.mapNotNull { (pid, reading) ->
+        val obdStationary = PidValidator.rollingStationary(ts)
+        val gpsStationary = if (obdStationary == null) SharedRoadGps.rollingStationary() else null
+        val stationary = (obdStationary ?: gpsStationary) == true
+        val strictDistance = readings["ff1204,0"]
+        val held = stationaryDistanceHold.observe(epoch, now, sampleWall, stationary,
+            values[0], tokens[0], strictDistance?.let { TripSnapshot.Reading(it.value, it.token) })
+        val heldDistance = held?.takeIf {
+            StationaryDistanceHold.matchesAccountedMiles(it, partialSessionEstablished,
+                resetCandidate != null, accounting().optDouble("tripBaselineMiles", Double.NaN))
+        }?.let { TripReading(it.value * 0.621371192, it.token) }
+        val distance = strictDistance?.let { TripReading(it.value * 0.621371192, it.token) }
+        val accountingDistance = distance ?: heldDistance
+        val snapshot = readings.mapNotNull { (pid, reading) ->
             reading?.let { pid to TripSnapshot.Reading(it.value, it.token) }
-        }.toMap())
-        val distance = readings["ff1204,0"]
-            ?.let { TripReading(it.value * 0.621371192, it.token) }
+        }.toMap().toMutableMap()
+        if (heldDistance != null && held != null) snapshot["ff1204,0"] = held
+        TripSnapshot.publish(ts, now, snapshot)
         val time = readings["ff1266,0"]
         val metadataVerified = useCumulativeFuel(ts, now)
         val directReading = if (metadataVerified)
@@ -1096,8 +1120,8 @@ class FuelTracker(context: Context, service: TorqueService) {
         // FF1205 remains Torque-owned. When direct fuel is established, read
         // session MPG only for the periodic comparison, not each two-second poll.
         val mpg = readings["ff1205,0"]?.takeIf { it.value > 0.0 }
-        val derived = if (distance != null && mpg != null)
-            TripReading(distance.value / mpg.value, mpg.token) else null
+        val derived = if (accountingDistance != null && mpg != null)
+            TripReading(accountingDistance.value / mpg.value, mpg.token) else null
         val fuel = if (direct) directReading else null
         // Rolling MPG uses the same batch but not the persisted trip-time gate.
         // A stationary distance token can be unchanged while fuel remains live.
@@ -1105,9 +1129,6 @@ class FuelTracker(context: Context, service: TorqueService) {
             it.isFinite() && it in 0.0..TripSnapshot.maximum("ff1204,0") &&
                 (tokens.getOrNull(0) ?: 0L) > 0L
         }?.times(0.621371192)
-        val obdStationary = PidValidator.rollingStationary(ts)
-        val gpsStationary = if (obdStationary == null) SharedRoadGps.rollingStationary() else null
-        val stationary = (obdStationary ?: gpsStationary) == true
         if (stationary) remoteStationarySeen = true
         if ((obdStationary ?: gpsStationary) == false) remoteStationary = false
         if (distance != null && distance.value > 0.0 && remoteEpoch > 0L &&
@@ -1116,15 +1137,21 @@ class FuelTracker(context: Context, service: TorqueService) {
         rollingMpg.observe(now, rawDistance, distance != null, directReading?.value,
             stationary, time?.value)
         if (compare) DiagnosticLog.event("ROLLING_MPG_SAMPLE",
-            "mpg=${rollingMpg.value(now)} distanceFresh=${distance != null} rawMiles=$rawDistance " +
+            "mpg=${rollingMpg.value(now)} distanceFresh=${distance != null} distanceHeld=${heldDistance != null} rawMiles=$rawDistance " +
                 "gallons=${directReading?.value} stationary=$stationary " +
                 "motionSource=${if (obdStationary != null) "obd" else if (gpsStationary != null) "gps" else "none"}")
         if (distance != null && time != null) {
             if (fuel == null) noteFuelReject("missing_or_stale_fuel", now, "source=${state.optString("tripFuelSource", "ff1205_derived")}")
             recordTrip(distance, time, fuel, derived, wall, now)
         } else {
-            noteFuelReject("missing_or_stale_trip_counter", now, "distance=${distance?.value} time=${time?.value}")
-            recordPartialTrip(distance, time, fuel, derived, wall, now)
+            if (heldDistance != null && time != null) {
+                if (fuel == null) noteFuelReject("missing_or_stale_fuel", now, "source=${state.optString("tripFuelSource", "ff1205_derived")}")
+                if (compare) DiagnosticLog.event("FUEL_STATIONARY_DISTANCE_HELD",
+                    "miles=${heldDistance.value} token=${heldDistance.token} motionSource=${if (obdStationary != null) "obd" else "gps"}")
+            } else noteFuelReject("missing_or_stale_trip_counter", now, "distance=${accountingDistance?.value} time=${time?.value}")
+            // A held counter can advance neither distance nor trip-reset evidence.
+            // Use the existing independent-axis path to account for verified time/fuel.
+            recordPartialTrip(accountingDistance, time, fuel, derived, wall, now)
         }
         if (!flowMetadataChecked) {
             flowMetadataChecked = true
@@ -1205,7 +1232,7 @@ class FuelTracker(context: Context, service: TorqueService) {
                 settleRemote(runtimeConfirmed = true)
             }
         }
-        lastComparison = "sessionMiles=${distance?.value} sessionMpg=${mpg?.value} directGallons=${directReading?.value} derivedGallons=${derived?.value} flowGallons=$flowSessionGallons flowCoveredMs=$flowCoveredMs tokens=${tokens.joinToString(",")}"
+        lastComparison = "sessionMiles=${accountingDistance?.value} distanceHeld=${heldDistance != null} sessionMpg=${mpg?.value} directGallons=${directReading?.value} derivedGallons=${derived?.value} flowGallons=$flowSessionGallons flowCoveredMs=$flowCoveredMs tokens=${tokens.joinToString(",")}"
         lastSampleMs = now
         if (compare) {
             lastFuelSourceReportMs = now
@@ -1215,12 +1242,12 @@ class FuelTracker(context: Context, service: TorqueService) {
                 directGallons - derivedGallons else null
             val differencePct = if (difference != null && derivedGallons != null && derivedGallons > 0.0)
                 difference / derivedGallons * 100.0 else null
-            val directMpg = if (distance != null && directGallons != null && directGallons > 0.0)
-                distance.value / directGallons else null
+            val directMpg = if (accountingDistance != null && directGallons != null && directGallons > 0.0)
+                accountingDistance.value / directGallons else null
             DiagnosticLog.event("FUEL_CUMULATIVE_SAMPLE",
-                "source=${state.optString("tripFuelSource", "ff1205_derived")} sessionMiles=${distance?.value} sessionSeconds=${time?.value} sessionGallons=${fuel?.value} dailyGallons=${daily().optDouble("gallons")} trip3Gallons=${trip3().optDouble("gallons")} tankGallons=${state.optDouble("gallons")}")
+                "source=${state.optString("tripFuelSource", "ff1205_derived")} sessionMiles=${accountingDistance?.value} distanceHeld=${heldDistance != null} sessionSeconds=${time?.value} sessionGallons=${fuel?.value} dailyGallons=${daily().optDouble("gallons")} trip3Gallons=${trip3().optDouble("gallons")} tankGallons=${state.optDouble("gallons")}")
             if (metadataVerified) DiagnosticLog.event("FUEL_METHOD_COMPARE",
-                "sessionMiles=${distance?.value} sessionMpg=${mpg?.value} directGallons=$directGallons derivedGallons=$derivedGallons deltaGallons=$difference deltaPct=$differencePct directMpg=$directMpg flowGallons=$flowSessionGallons flowCoveredMs=$flowCoveredMs tokens=${tokens.joinToString(",")}")
+                "sessionMiles=${accountingDistance?.value} distanceHeld=${heldDistance != null} sessionMpg=${mpg?.value} directGallons=$directGallons derivedGallons=$derivedGallons deltaGallons=$difference deltaPct=$differencePct directMpg=$directMpg flowGallons=$flowSessionGallons flowCoveredMs=$flowCoveredMs tokens=${tokens.joinToString(",")}")
         }
 
         // Only an observed engine-off -> running transition grants the immediate

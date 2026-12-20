@@ -13,9 +13,12 @@ internal class FuelReadRecovery {
         return true
     }
     companion object {
-        fun usable(value: Double?, before: Long, after: Long, wall: Long, freshnessMs: Long): Boolean =
+        fun validResponse(value: Double?, before: Long, after: Long, wall: Long): Boolean =
             value != null && value.isFinite() && value >= 0.0 && value < Float.MAX_VALUE.toDouble() &&
                 before > 0L && before == after &&
-                (after < 1_000_000_000_000L || (after <= wall && wall - after <= freshnessMs))
+                (after < 1_000_000_000_000L || after <= wall)
+        fun usable(value: Double?, before: Long, after: Long, wall: Long, freshnessMs: Long): Boolean =
+            validResponse(value, before, after, wall) &&
+                (after < 1_000_000_000_000L || wall - after <= freshnessMs)
     }
 }

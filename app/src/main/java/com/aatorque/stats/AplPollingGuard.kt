@@ -1,6 +1,8 @@
 package com.aatorque.stats
 
-/** Compare actual gauge latency, usable throughput and expiration, not cached repeats. */
+/** Protect gauge responsiveness using latency, usable response throughput and failures.
+ * Source expiration is diagnostic evidence, not a polling-pressure signal.
+ * APL trigger and telemetry qualification retain their independent age limits. */
 object AplPollingGuard {
     private data class Observation(val owner: String, val latency: Long, val usable: Boolean, val expired: Boolean)
     private data class Window(val owners: Set<String>, val period: Long, val latency: Double,
@@ -73,8 +75,7 @@ object AplPollingGuard {
                 }
             } else {
                 val degraded = (current.latency > old.latency * 1.10 && current.latency > old.latency + 2.0) ||
-                    current.rate < old.rate * 0.90 || current.expired > old.expired + 0.02 ||
-                    current.failed > old.failed + 0.02
+                    current.rate < old.rate * 0.90 || current.failed > old.failed + 0.02
                 if (degraded) {
                     healthy = 0
                     level = (level + 1).coerceAtMost(2)
