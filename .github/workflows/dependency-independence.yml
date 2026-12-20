@@ -18,6 +18,8 @@ jobs:
         with:
           distribution: zulu
           java-version: '19'
+      - name: Verify pinned Android Auto SDK binary integrity
+        run: sha256sum --check lib/aauto.aar.sha256
       - name: Verify no JitPack or JCenter declarations
         run: |
           set -eu
