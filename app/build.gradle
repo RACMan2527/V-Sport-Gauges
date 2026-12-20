@@ -168,7 +168,6 @@ dependencies {
     // Optional - Integration with LiveData
     implementation 'androidx.compose.runtime:runtime-livedata'
 
-    implementation "org.burnoutcrew.composereorderable:reorderable:0.9.6"
 }
 
 protobuf {
