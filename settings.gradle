@@ -6,3 +6,6 @@ project(':vendor-rotate-layout').projectDir = new File(rootDir, 'lib/vendor/rota
 
 include ':vendor-timber'
 project(':vendor-timber').projectDir = new File(rootDir, 'lib/vendor/timber')
+
+include ':vendor-color-picker'
+project(':vendor-color-picker').projectDir = new File(rootDir, 'lib/vendor/color-picker')
