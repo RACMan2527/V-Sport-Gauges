@@ -100,7 +100,7 @@ object HeaderStatus {
         if (batteryWaiting) icons += Icon.BATTERY
         if (engine == EngineState.State.OFF) icons += Icon.ENGINE_OFF
         if (engine == EngineState.State.UNKNOWN) icons += Icon.ENGINE_UNKNOWN
-        if (aplEnabled) icons += Icon.APL
+        if (aplEnabled && engine != EngineState.State.OFF) icons += Icon.APL
         if (roadDatabaseActive) icons += Icon.ROAD_DATABASE
         if (update) icons += Icon.UPDATE
         return icons
