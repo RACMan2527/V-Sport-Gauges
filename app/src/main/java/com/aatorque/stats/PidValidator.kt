@@ -126,7 +126,9 @@ object PidValidator {
             metadataLoading = true
         }
         Thread({
+            val admitted = TorqueRecoveryGate.enter()
             try {
+                if (!admitted) return@Thread
                 val ids = ts.listAllPIDs()
                 val info = ts.getPIDInformation(ids)
                 val loaded = HashMap<String, Bounds>()
@@ -152,6 +154,7 @@ object PidValidator {
             } catch (e: Exception) {
                 DiagnosticLog.event("PID_BOUNDS_LOAD_FAILED", "reason=${e.javaClass.simpleName}")
             } finally {
+                if (admitted) TorqueRecoveryGate.leave()
                 synchronized(metadataLoadLock) { metadataLoading = false }
             }
         }, "V-Sport-PID-Metadata").apply { isDaemon = true }.start()

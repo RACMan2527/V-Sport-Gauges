@@ -5,15 +5,57 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Passive observations from the existing gauge and fuel consumers. */
 object PidAvailability {
-    private data class Seen(val token: Long, val changedAt: Long, val valid: Boolean, val observedAt: Long)
+    private data class Seen(val token: Long, val changedAt: Long, val valid: Boolean, val observedAt: Long, val advancing: Boolean)
     private val samples = ConcurrentHashMap<String, Seen>()
+    // Torque IDs can carry signed header hashes; e1 IDs include calculated custom sensors.
+    private val customId = Regex("(?i)(?:21|22|e1)[0-9a-f]+,-?[0-9a-f]+")
+    private val knownCustom = ConcurrentHashMap.newKeySet<String>()
+    fun learnedCustom(): Set<String> = knownCustom.toSet()
+    fun restoreLearnedCustom(ids: Set<String>) { knownCustom.addAll(ids.filter { customId.matches(it) }) }
+    fun clearConnection() = samples.clear()
     fun observe(pid: String, token: Long, valid: Boolean, now: Long = SystemClock.elapsedRealtime()) {
         samples.compute(pid) { _, old ->
+            val advances = valid && old?.valid == true && token > old.token
+            if (advances && customId.matches(pid)) knownCustom.add(pid)
             Seen(token, if (old != null && old.token == token) old.changedAt else now,
-                valid && token > 0L, now)
+                valid && token > 0L, now, old?.advancing == true ||
+                    advances)
         }
     }
-    fun clear() = samples.clear()
+    fun clear() { samples.clear(); knownCustom.clear() }
+    /** Only previously advancing GM extended sensors qualify for freeze detection.
+     * Do not change general cached-value validity, distance, runtime or fuel counters. */
+    fun stalledCustom(required: Set<String>, now: Long, wall: Long): Set<String> =
+        required.filterTo(linkedSetOf()) { pid ->
+            if (!customId.matches(pid)) return@filterTo false
+            val s = samples[pid] ?: return@filterTo (pid in knownCustom)
+            (s.advancing || pid in knownCustom) && (!s.valid || now - s.observedAt > 30_000L ||
+                now - s.changedAt > 30_000L ||
+                (s.token >= 1_000_000_000_000L && wall - s.token > 30_000L))
+        }
+    /** Capture actual source tokens, not a successful Binder return. */
+    internal fun recoveryBaseline(ids: Set<String>): Map<String, Long?> =
+        ids.associateWith { samples[it]?.token }
+
+    internal fun recoveryPending(baseline: Map<String, Long?>, started: Long, now: Long, wall: Long): Set<String> =
+        baseline.keys.filterTo(linkedSetOf()) { pid ->
+            val s = samples[pid] ?: return@filterTo true
+            if (!s.valid || s.observedAt < started || pid in missing(setOf(pid), now, wall)) return@filterTo true
+            // Core and learned custom sensors must advance; stationary counters may hold.
+            if (pid !in CorePidInventory.ids && pid !in knownCustom) return@filterTo false
+            val before = baseline[pid]
+            val currentWallToken = s.token >= 1_000_000_000_000L && s.token <= wall &&
+                wall - s.token <= (if (pid in CorePidInventory.ids) 5_000L else 30_000L)
+            val advanced = if (before != null && before > 0L) s.token > before
+                else s.advancing || (currentWallToken && s.token >= wall - (now - started).coerceAtLeast(0L))
+            !advanced || (s.token >= 1_000_000_000_000L && !currentWallToken)
+        }
+
+    internal fun recoveryEvidence(ids: Set<String>, now: Long): String = ids.sorted().joinToString(";") { pid ->
+        val s = samples[pid]
+        if (s == null) "$pid:absent" else "$pid:token=${s.token},valid=${s.valid},observedAgeMs=${now-s.observedAt},unchangedMs=${now-s.changedAt}"
+    }
+
     fun missing(required: Set<String>, now: Long, wall: Long): Set<String> =
         required.filterTo(linkedSetOf()) { pid ->
             val s = samples[pid] ?: return@filterTo true
@@ -43,12 +85,12 @@ class PidAvailabilityWatchdog {
     fun reset(clearObservations: Boolean = true) {
         connectedAt = -1L; unhealthyAt = -1L; lastAttempt = -1L
         attempts = 0; degraded = false; announced = false; lastMissing = emptySet(); inventory = emptySet()
-        if (clearObservations) PidAvailability.clear()
+        if (clearObservations) PidAvailability.clearConnection()
     }
 
     fun update(now: Long, connected: Boolean, running: Boolean, off: Boolean,
                required: Set<String>, sound: (Boolean) -> Unit, recover: (Int, Set<String>) -> Unit,
-               observedMissing: Set<String>? = null, recoveryAllowed: Boolean = true) {
+               observedMissing: Set<String>? = null, recoveryAllowed: Boolean = true, retryEnabled: Boolean = true) {
         if (!connected) { if (connectedAt >= 0L) reset(); return }
         if (inventory != required) {
             reset(clearObservations = false)
@@ -79,7 +121,7 @@ class PidAvailabilityWatchdog {
             DiagnosticLog.event("PID_AVAILABILITY_CHANGED", "missing=${missing.joinToString(";")}")
         }
         lastMissing = missing
-        if (recoveryAllowed && attempts < 3 && (lastAttempt < 0L || now - lastAttempt >= 120_000L)) {
+        if (recoveryAllowed && retryEnabled && attempts < 3 && (lastAttempt < 0L || now - lastAttempt >= 120_000L)) {
             lastAttempt = now
             attempts++
             recover(attempts, missing)

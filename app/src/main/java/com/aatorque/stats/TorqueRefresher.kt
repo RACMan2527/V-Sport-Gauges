@@ -284,6 +284,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                     val physical = VirtualPid.find(torqueData.display.pid) == null ||
                         VirtualPid.isSpeedLimitDelta(torqueData.display.pid)
                     torqueData.refreshTimer = executor.scheduleWithFixedDelay({
+                        if (!TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
+                        try {
                         val monitorEpoch = performanceMonitor.generation()
                         val healthEpoch = AcquisitionDiagnostics.monitor.session()
                         val monitorStart = android.os.SystemClock.elapsedRealtime()
@@ -321,6 +323,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                 }
                             }
                         }
+                        } finally { TorqueRecoveryGate.leave() }
                     }, refreshOffset, period, TimeUnit.MILLISECONDS)
                 }
             } else {

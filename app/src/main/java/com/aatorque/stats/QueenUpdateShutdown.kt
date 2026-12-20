@@ -15,6 +15,10 @@ object QueenUpdateShutdown {
 
     suspend fun prepare(context: Context): Boolean {
         check(!preparing) { "Queen shutdown already active" }
+        if (TorqueRecoveryGate.paused) {
+            DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=deferred_pid_recovery")
+            return false
+        }
         preparing = true
         backgroundGone = false
         DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=stop_polling")
@@ -23,7 +27,7 @@ object QueenUpdateShutdown {
         if (!stopped) backgroundGone = true
         // Cancellation stops future schedules, but not a Binder call already in progress.
         repeat(100) {
-            if (backgroundGone && TorqueRefresher.allQueenWorkersIdle() &&
+            if (backgroundGone && TorqueRecoveryGate.idle() && TorqueRefresher.allQueenWorkersIdle() &&
                 AplAcquisition.allQueenWorkersStopped()) {
                 val wrapperBindings = TorqueServiceWrapper.releaseAllForQueenUpdate()
                 previousBindings = TorqueService.releaseForQueenUpdate()

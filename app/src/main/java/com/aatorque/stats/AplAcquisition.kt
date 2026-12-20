@@ -97,6 +97,7 @@ class AplAcquisition(private val torque: TorqueService) {
         lastRejectedAt.clear()
         if (operation != Operation.RESTRICTED) AplPollingGuard.start(SystemClock.elapsedRealtime())
         task = worker.scheduleWithFixedDelay({
+            if (!TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
             try {
                 cycle(session)
                 if (current(session)) {
@@ -117,7 +118,7 @@ class AplAcquisition(private val torque: TorqueService) {
             catch (e: Exception) {
                 failures++
                 if (operation != Operation.RESTRICTED) AplPollingGuard.batchFailed(SystemClock.elapsedRealtime())
-            }
+            } finally { TorqueRecoveryGate.leave() }
         }, 0L, 100L, TimeUnit.MILLISECONDS)
     }
 

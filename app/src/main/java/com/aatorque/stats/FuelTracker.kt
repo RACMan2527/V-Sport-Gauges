@@ -880,10 +880,11 @@ class FuelTracker(context: Context, service: TorqueService) {
     @Synchronized fun start() {
         if (workerRunning() || !FuelMonitor.workerPermitted()) return
         task = executor.scheduleWithFixedDelay({
+            if (!TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
             try { sample() }
             catch (e: Exception) {
                 DiagnosticLog.event("FUEL_TRACKER_ERROR", e.javaClass.simpleName + " " + e.message)
-            }
+            } finally { TorqueRecoveryGate.leave() }
         }, 0L, 2L, TimeUnit.SECONDS)
     }
 

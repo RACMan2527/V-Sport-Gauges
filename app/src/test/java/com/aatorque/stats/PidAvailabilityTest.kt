@@ -64,6 +64,56 @@ class PidAvailabilityTest {
         assertEquals(listOf(required), recoveries)
         assertTrue(false in sounds)
     }
+    @Test fun recoveryDetectsPreviouslyAdvancingCustomPidWithoutChangingCachedValidity() {
+        val gm = "221154,0"
+        PidAvailability.observe(gm, wall, true, 0L)
+        PidAvailability.observe(gm, wall + 1_000L, true, 1_000L)
+        PidAvailability.observe(gm, wall + 1_000L, true, 32_000L)
+        PidAvailability.observe(distance, wall, true, 32_000L)
+        assertEquals(setOf(gm), PidAvailability.stalledCustom(setOf(gm, distance), 32_000L, wall + 32_000L))
+        assertTrue(PidAvailability.missing(setOf(gm, distance), 32_000L, wall + 32_000L).isEmpty())
+        PidAvailability.observe(gm, wall + 32_000L, true, 32_000L)
+        assertTrue(PidAvailability.stalledCustom(setOf(gm), 32_000L, wall + 32_000L).isEmpty())
+    }
+    @Test fun priorWorkingCustomRemainsEligibleAcrossRealReconnect() {
+        val gm = "221154,0"
+        PidAvailability.observe(gm, wall, true, 0L)
+        PidAvailability.observe(gm, wall + 1_000L, true, 1_000L)
+        PidAvailability.clearConnection()
+        PidAvailability.observe(gm, 0L, false, 50_000L)
+        assertEquals(setOf(gm), PidAvailability.stalledCustom(setOf(gm), 50_000L, wall + 50_000L))
+    }
+    @Test fun noLearnedCustomSourceNeverTriggersHardRecovery() {
+        val gm = "221154,0"
+        PidAvailability.observe(gm, 0L, false, 0L)
+        PidAvailability.observe(gm, 0L, false, 40_000L)
+        assertTrue(PidAvailability.stalledCustom(setOf(gm), 40_000L, wall + 40_000L).isEmpty())
+    }
+    @Test fun signedCustomIdsAndCalculatedSensorsAreLearned() {
+        val ids = setOf("221c1b,-318725782", "e15b07,-2138499810")
+        for (pid in ids) {
+            PidAvailability.observe(pid, wall, true, 0L)
+            PidAvailability.observe(pid, wall+1000, true, 1000L)
+        }
+        assertEquals(ids, PidAvailability.learnedCustom())
+        PidAvailability.clearConnection()
+        assertEquals(ids, PidAvailability.stalledCustom(ids, 40_000L, wall+40_000L))
+    }
+
+    @Test fun recoveryVerificationRequiresActualTargetSamplesAndAdvancingCoreToken() {
+        PidAvailability.observe(rpm, wall, true, 0L)
+        PidAvailability.observe(distance, wall, true, 0L)
+        val baseline = PidAvailability.recoveryBaseline(setOf(rpm, distance))
+        assertEquals(setOf(rpm, distance), PidAvailability.recoveryPending(baseline, 1000L, 1000L, wall+1000))
+        PidAvailability.observe(rpm, wall, true, 1000L)
+        PidAvailability.observe(distance, wall, true, 1000L)
+        assertEquals(setOf(rpm), PidAvailability.recoveryPending(baseline, 1000L, 1000L, wall+1000))
+        PidAvailability.observe(rpm, wall+2000, true, 2000L)
+        assertTrue(PidAvailability.recoveryPending(baseline, 1000L, 2000L, wall+2000).isEmpty())
+        PidAvailability.clearConnection()
+        assertEquals(setOf(rpm, distance), PidAvailability.recoveryPending(baseline, 1000L, 3000L, wall+3000))
+    }
+
     @Test fun unchangedTimestampCannotAuthenticateChangedDistance() {
         assertFalse(TripSnapshot.validResponse(17.1, wall, TripSnapshot.maximum(distance),
             wall + 60_000L, 17.0, wall))

@@ -384,9 +384,12 @@ open class DashboardFragment : CarFragment() {
         if (api == null || torqueReadSpeedJob?.isActive == true) return
         torqueReadSpeedJob = lifecycleScope.launch {
             val (speed, errors) = withContext(Dispatchers.IO) {
+                if (!TorqueRecoveryGate.enter()) return@withContext Pair(null, null)
+                try {
                 val rate = runCatching { if (api.isConnectedToECU) api.getPIDReadSpeed() else null }.getOrNull()
                 val count = runCatching { api.getDataErrorCount().takeIf { it >= 0 } }.getOrNull()
                 rate to count
+                } finally { TorqueRecoveryGate.leave() }
             }
             if (quickPage == "diagnostics" && quickOverlay != null && api === torqueReadSpeedApi) {
                 torqueReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
