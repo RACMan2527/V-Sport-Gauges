@@ -1808,6 +1808,12 @@ open class DashboardFragment : CarFragment() {
                     queenMessage = if (result.reinstall) "Version ${result.versionName} is current.\nReinstall the current version?" else "Version ${result.versionName} is available.\nInstall the update?"
                     DiagnosticLog.event("QUEEN_AA_CHECK", "state=${if (result.reinstall) "current" else "available"} version=${result.versionName}")
                 }
+                is QueenInstaller.ReleaseState.NoUpdate -> {
+                    queenRelease = null
+                    queenCheckFailed = false
+                    queenMessage = "No newer release available."
+                    DiagnosticLog.event("QUEEN_AA_CHECK", "state=no_update version=${result.versionName}")
+                }
                 is QueenInstaller.ReleaseState.Failed -> {
                     queenRelease = null
                     queenCheckFailed = true
