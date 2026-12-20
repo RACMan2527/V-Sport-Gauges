@@ -4,7 +4,13 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// The watchdog logs transitions through DiagnosticLog, which uses Android SystemClock.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
 class PidAvailabilityTest {
     private val distance = "ff1204,0"
     private val rpm = CorePidInventory.RPM

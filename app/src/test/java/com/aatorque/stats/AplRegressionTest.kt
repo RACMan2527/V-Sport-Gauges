@@ -4,8 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
 class AplRegressionTest {
     private fun high(t: Long) = AplEventDetector.Input(3000.0, 80.0, 90.0, t, t, t)
     private fun low(t: Long) = AplEventDetector.Input(1500.0, 10.0, 20.0, t, t, t)
