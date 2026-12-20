@@ -127,7 +127,7 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
     // Android SystemClock and framework calls used by APL/engine-state JVM tests.
-    testImplementation 'org.robolectric:robolectric:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.13'
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlin_version"
     implementation 'com.ezylang:EvalEx:3.0.5'
 
