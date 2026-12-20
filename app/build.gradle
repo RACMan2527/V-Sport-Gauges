@@ -13,7 +13,6 @@ props.load(new FileInputStream("$project.rootDir/version.properties"))
 def versionMajor = props.getProperty("majorVersion") as Integer
 def versionMinor = props.getProperty("minorVersion") as Integer
 def versionPatch = props.getProperty("patchVersion") as Integer
-def acraVersion = '5.11.3'
 def ghOwner = "RACMan2527"
 def ghPackage = "V-Sport-Gauges"
 
@@ -138,8 +137,8 @@ dependencies {
     implementation 'androidx.databinding:databinding-runtime:8.7.3'
     // implementation 'com.google.dagger:hilt-android:2.48'
     //  kapt 'com.google.dagger:hilt-compiler:2.48'
-    implementation "ch.acra:acra-mail:$acraVersion"
-    implementation "ch.acra:acra-toast:$acraVersion"
+    implementation project(':vendor-acra-mail')
+    implementation project(':vendor-acra-toast')
     implementation project(':vendor-color-picker')
 
 

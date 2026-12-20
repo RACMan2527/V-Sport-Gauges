@@ -1,0 +1,2 @@
+Source: https://github.com/ACRA/acra/tree/acra-5.11.3
+Pinned upstream commit 30f346995a15ef605543eaa75c4537a51bccd0be. Original core, mail, toast source, resources, consumer rules, LICENSE and NOTICE (107 verified blobs). Preserves generated DSL and ServiceLoader metadata via the upstream processors. Gradle adapted for Kotlin 1.9.20/JDK 19 build runner with Java 11 output. No app crash reporting configuration changed. Test uses synthetic configuration only and never sends email.

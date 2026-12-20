@@ -1,0 +1,29 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+apply plugin: 'org.jetbrains.kotlin.plugin.allopen'
+apply plugin: 'com.google.devtools.ksp'
+android {
+    namespace 'org.acra.toast'
+    compileSdk 34
+    buildFeatures { buildConfig true }
+    defaultConfig {
+        minSdk 28
+        targetSdk 34
+        buildConfigField 'String', 'VERSION_NAME', '"5.11.3"'
+        
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    kotlinOptions { jvmTarget = '11'; freeCompilerArgs += '-Xjvm-default=all' }
+    testOptions { unitTests.includeAndroidResources = false }
+}
+allOpen { annotation 'org.acra.annotation.OpenAPI' }
+dependencies {
+    api project(':vendor-acra-core')
+    compileOnly 'com.faendir.kotlin.autodsl:annotations:2.2.18'
+    ksp 'com.faendir.kotlin.autodsl:processor:2.2.18'
+    implementation 'com.google.auto.service:auto-service:1.1.1'
+    ksp 'dev.zacsweers.autoservice:auto-service-ksp:1.1.0'
+    testImplementation project(':vendor-acra-mail')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.12.2'
+}
