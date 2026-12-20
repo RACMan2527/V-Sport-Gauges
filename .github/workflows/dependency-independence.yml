@@ -21,7 +21,7 @@ jobs:
       - name: Verify no JitPack or JCenter declarations
         run: |
           set -eu
-          if git grep --recurse-submodules -nEi 'jitpack\\.io|jcenter[[:space:]]*\\(' -- '*.gradle' '*.gradle.kts'; then
+          if git grep --recurse-submodules -nEi 'jitpack\.io|jcenter[[:space:]]*\(' -- '*.gradle' '*.gradle.kts'; then
             echo "Prohibited repository declaration"
             exit 1
           else
@@ -33,11 +33,13 @@ jobs:
           export GRADLE_USER_HOME="$RUNNER_TEMP/vsport-clean-gradle"
           mkdir -p build/dependency-verification
           for cfg in debugCompileClasspath debugRuntimeClasspath releaseCompileClasspath releaseRuntimeClasspath; do
-            bash ./gradlew :app:dependencies --configuration "$cfg" --no-daemon --refresh-dependencies --console=plain | tee "build/dependency-verification/$cfg.txt"
+            bash ./gradlew :app:dependencies --configuration "$cfg" --no-daemon --console=plain | tee "build/dependency-verification/$cfg.txt"
           done
-          if grep -nE 'FAILED|com\\.github\\.rongi:rotate-layout|com\\.github\\.martin-stone:hsv-alpha-color-picker-android|com\\.github\\.christophesmet:android_maskable_layout|org\\.burnoutcrew\\.composereorderable:reorderable|com\\.jjoe64:graphview|com\\.ezylang:EvalEx|com\\.jakewharton\\.timber:timber|ch\\.acra:acra-(core|mail|toast)' build/dependency-verification/*.txt; then
+          if grep -nE 'FAILED|com\.github\.rongi:rotate-layout|com\.github\.martin-stone:hsv-alpha-color-picker-android|com\.github\.christophesmet:android_maskable_layout|org\.burnoutcrew\.composereorderable:reorderable|com\.jjoe64:graphview|com\.ezylang:EvalEx|com\.jakewharton\.timber:timber|ch\.acra:acra-(core|mail|toast)' build/dependency-verification/*.txt; then
             echo "Unresolved or retained targeted external dependency"
             exit 1
+          else
+            test "$?" -eq 1
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
