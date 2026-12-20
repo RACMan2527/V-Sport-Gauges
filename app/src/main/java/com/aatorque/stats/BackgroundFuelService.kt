@@ -139,6 +139,10 @@ class BackgroundFuelService : Service() {
     private var recoveryHealthyAt = -1L
     private var lastRecoveryAttemptAt = 0L
     private var recoveryOutcomeLogged = false
+    private var recoveryBaseline = emptyMap<String, Long?>()
+    private var recoveryAttemptId = 0L
+    private var lastRecoveryDecision: String? = null
+    private var lastRecoveryDecisionAt = 0L
     private val recoveryPrefs by lazy { getSharedPreferences("torque_recovery_limits", MODE_PRIVATE) }
     private var savedCustom = emptySet<String>()
     private fun saveCustomHistory() {
@@ -162,10 +166,23 @@ class BackgroundFuelService : Service() {
         return recoveryPrefs.edit().putLong(key, wall).commit()
     }
 
-    private fun recoveryAllowedNow(): Boolean = externalPower && !destroyed &&
-        !QueenUpdateShutdown.isPreparing() && !EngineState.accConfirmed() &&
-        !(EngineState.state() == EngineState.State.OFF && !EngineState.shutdownOriginInferred()) &&
-        AplStatus.state() != AplRecorder.State.RECORDING
+    private fun recoveryBlockReason(): String? = when {
+        !externalPower -> "no_external_power"
+        destroyed -> "service_destroyed"
+        QueenUpdateShutdown.isPreparing() -> "queen_update"
+        EngineState.accConfirmed() -> "confirmed_acc"
+        EngineState.state() == EngineState.State.OFF && EngineState.stopReason() == "OFF_CONFIRMED" -> "confirmed_off"
+        AplStatus.state() == AplRecorder.State.RECORDING -> "apl_recording"
+        else -> null
+    }
+    private fun recoveryAllowedNow(): Boolean = recoveryBlockReason() == null
+
+    private fun logRecoveryOutcome(result: String, now: Long, pending: Set<String>) {
+        DiagnosticLog.event("PID_RECOVERY_RESULT", "attempt=$recoveryAttemptId step=$lastRecoveryStep result=$result " +
+            "elapsedMs=${now-lastRecoveryAttemptAt} pending=${pending.sorted().joinToString(";")} " +
+            "evidence=${PidAvailability.recoveryEvidence(recoveryBaseline.keys, now)}")
+        recoveryOutcomeLogged = true
+    }
 
     private fun finishRecovery(reason: String) {
         recoveryWaitingUntil = 0L
@@ -177,7 +194,7 @@ class BackgroundFuelService : Service() {
                 if (!destroyed && !TorqueRecoveryGate.paused)
                     recoveryWorker.execute { torque.refreshMetadataAfterRecovery() }
             }, 200L)
-            DiagnosticLog.event("PID_RECOVERY_RESUME", "reason=$reason")
+            DiagnosticLog.event("PID_RECOVERY_RESUME", "attempt=$recoveryAttemptId step=$lastRecoveryStep reason=$reason")
             // Existing main-loop check remains scheduled.
         }
     }
@@ -227,22 +244,41 @@ class BackgroundFuelService : Service() {
     }
 
     private fun recoverPids(step: TorqueRecoveryPolicy.Step, missing: Set<String>) {
-        if (!recoveryAllowedNow() || !recoveryBusy.compareAndSet(false, true)) return
+        val block = recoveryBlockReason()
+        if (block != null || !recoveryBusy.compareAndSet(false, true)) {
+            DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=${block ?: "busy"}")
+            return
+        }
         val generation = recoveryGeneration
         val api = torque.torqueService
         if (api == null && step != TorqueRecoveryPolicy.Step.RESTART_TORQUE) {
+            DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=api_unavailable")
             recoveryBusy.set(false); return
         }
-        if (!reserveHardReset(step)) { recoveryBusy.set(false); return }
+        if (!reserveHardReset(step)) {
+            DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=hard_reset_budget")
+            recoveryBusy.set(false); return
+        }
         val disruptive = step != TorqueRecoveryPolicy.Step.REFRESH
-        if (disruptive && !TorqueRecoveryGate.begin()) { recoveryBusy.set(false); return }
+        if (disruptive && !TorqueRecoveryGate.begin()) {
+            DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=gate_busy")
+            recoveryBusy.set(false); return
+        }
         recoveryStarted = SystemClock.elapsedRealtime()
+        if (lastRecoveryStep != null && !recoveryOutcomeLogged) {
+            logRecoveryOutcome("not_verified_before_escalation", recoveryStarted,
+                PidAvailability.recoveryPending(recoveryBaseline, lastRecoveryAttemptAt, recoveryStarted, System.currentTimeMillis()))
+        }
+        val targets = if (missing.isEmpty()) recoveryBaseline.keys else missing
+        recoveryBaseline = PidAvailability.recoveryBaseline(targets)
+        recoveryAttemptId++
         lastRecoveryStep = step
         lastRecoveryAttemptAt = recoveryStarted
         recoveryOutcomeLogged = false
         recoveryHealthyAt = -1L
         recoveryTimeoutLogged = false
-        DiagnosticLog.event("PID_RECOVERY_ATTEMPT", "step=$step missing=${missing.joinToString(";")}")
+        DiagnosticLog.event("PID_RECOVERY_ATTEMPT", "attempt=$recoveryAttemptId step=$step engine=${EngineState.state()} " +
+            "missing=${targets.sorted().joinToString(";")} baseline=${PidAvailability.recoveryEvidence(targets, recoveryStarted)}")
         recoveryWorker.execute {
             try {
                 if (!recoveryAllowedNow() || generation != recoveryGeneration) {
@@ -259,11 +295,13 @@ class BackgroundFuelService : Service() {
                         DiagnosticLog.event("PID_RECOVERY_INVENTORY", "missingActive=${missing.filter { it in active }.joinToString(";")}")
                         missing.take(12).forEach { pid ->
                             if (generation != recoveryGeneration || !recoveryAllowedNow()) return@forEach
-                            runCatching {
+                            val result = runCatching {
                                 if (pid.matches(Regex("[0-9a-fA-F]{2},0")))
                                     api.getValueForPid(("01" + pid.substringBefore(',')).toLong(16), true)
                                 else api.getPIDValuesAsDouble(arrayOf(pid))
                             }
+                            DiagnosticLog.event("PID_RECOVERY_REFRESH", "attempt=$recoveryAttemptId pid=$pid " +
+                                "apiReturned=${result.isSuccess} error=${result.exceptionOrNull()?.javaClass?.simpleName ?: "none"}")
                         }
                     } finally { TorqueRecoveryGate.leave(); recoveryBusy.set(false) }
                     return@execute
@@ -272,6 +310,8 @@ class BackgroundFuelService : Service() {
                 // a destructive transport action. Never queue a second reset behind a hung call.
                 val deadline = SystemClock.elapsedRealtime() + 3_000L
                 while (!TorqueRecoveryGate.idle() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50L)
+                DiagnosticLog.event("PID_RECOVERY_DRAIN", "attempt=$recoveryAttemptId idle=${TorqueRecoveryGate.idle()} " +
+                    "eligible=${recoveryAllowedNow()} generationMatches=${generation == recoveryGeneration}")
                 if (!TorqueRecoveryGate.idle() || !recoveryAllowedNow() || generation != recoveryGeneration) {
                     handler.post {
                         recoveryPolicy.abandon()
@@ -307,7 +347,8 @@ class BackgroundFuelService : Service() {
                     try {
                         if (step == TorqueRecoveryPolicy.Step.REBIND) {
                             torque.onDestroy(this)
-                            torque.startTorque(this)
+                            val bound = torque.startTorque(this)
+                            DiagnosticLog.event("PID_RECOVERY_REBIND", "attempt=$recoveryAttemptId bindAccepted=$bound")
                             waitForReconnect(SystemClock.elapsedRealtime())
                         } else {
                             // Graceful documented quit, not Android force-stop. Release
@@ -450,25 +491,36 @@ class BackgroundFuelService : Service() {
             val correlated = coreMissing.size >= 2 || customStalled.size >= 2
             if (lastRecoveryStep != null && !recoveryOutcomeLogged &&
                 !recoveryBusy.get() && !TorqueRecoveryGate.paused) {
-                if (faults.isEmpty()) {
+                val pending = PidAvailability.recoveryPending(recoveryBaseline, lastRecoveryAttemptAt, now, wall)
+                if (recoveryBaseline.isNotEmpty() && pending.isEmpty() && faults.isEmpty()) {
                     if (recoveryHealthyAt < 0) recoveryHealthyAt = now
                     if (now - recoveryHealthyAt >= 10_000L) {
-                        recoveryOutcomeLogged = true
-                        DiagnosticLog.event("PID_RECOVERY_VERIFIED", "step=$lastRecoveryStep healthyMs=${now-recoveryHealthyAt}")
+                        logRecoveryOutcome("verified_fresh_delivery", now, emptySet())
+                        DiagnosticLog.event("PID_RECOVERY_VERIFIED", "attempt=$recoveryAttemptId step=$lastRecoveryStep healthyMs=${now-recoveryHealthyAt}")
                     }
                 } else {
                     recoveryHealthyAt = -1
-                    if (lastRecoveryStep == TorqueRecoveryPolicy.Step.RESTART_TORQUE &&
-                        now - lastRecoveryAttemptAt >= 60_000L) {
-                        recoveryOutcomeLogged = true
-                        DiagnosticLog.event("PID_RECOVERY_MANUAL_REQUIRED", "reason=still_degraded missing=${faults.joinToString(";")}")
+                    if (now - lastRecoveryAttemptAt >= 60_000L) {
+                        logRecoveryOutcome("not_verified_after_60s", now, pending + faults)
+                        if (lastRecoveryStep == TorqueRecoveryPolicy.Step.RESTART_TORQUE)
+                            DiagnosticLog.event("PID_RECOVERY_MANUAL_REQUIRED", "reason=still_degraded missing=${(pending + faults).joinToString(";")}")
                     }
                 }
             }
-            recoveryPolicy.update(now, externalPower, recoveryAllowedNow() &&
-                (engine == EngineState.State.RUNNING || engine == EngineState.State.UNKNOWN || EngineState.shutdownOriginInferred()),
-                true, faults.isNotEmpty(), correlated, recoveryBusy.get() || TorqueRecoveryGate.paused)
-                ?.let { recoverPids(it, faults) }
+            val block = recoveryBlockReason()
+            val eligible = block == null && (engine == EngineState.State.RUNNING || engine == EngineState.State.UNKNOWN || EngineState.shutdownOriginInferred())
+            val decision = "engine=$engine eligible=$eligible block=${block ?: "none"} correlated=$correlated " +
+                "core=${coreMissing.sorted().joinToString(";")} custom=${customStalled.sorted().joinToString(";")} other=${otherMissing.sorted().joinToString(";")}"
+            if (faults.isNotEmpty() && (decision != lastRecoveryDecision || now-lastRecoveryDecisionAt >= 60_000L)) {
+                DiagnosticLog.event("PID_RECOVERY_DECISION", "$decision ${recoveryPolicy.diagnostic(now)}")
+                lastRecoveryDecision = decision
+                lastRecoveryDecisionAt = now
+            } else if (faults.isEmpty() && lastRecoveryDecision != null) {
+                DiagnosticLog.event("PID_RECOVERY_DECISION", "faults_cleared=true engine=$engine ${recoveryPolicy.diagnostic(now)}")
+                lastRecoveryDecision = null
+            }
+            recoveryPolicy.update(now, externalPower, eligible, true, faults.isNotEmpty(), correlated,
+                recoveryBusy.get() || TorqueRecoveryGate.paused)?.let { recoverPids(it, faults) }
         }
     }
     // Dashboard performance is independent of fuel-file access and of AA visibility.

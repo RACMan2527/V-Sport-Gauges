@@ -7,7 +7,8 @@ import java.util.concurrent.ConcurrentHashMap
 object PidAvailability {
     private data class Seen(val token: Long, val changedAt: Long, val valid: Boolean, val observedAt: Long, val advancing: Boolean)
     private val samples = ConcurrentHashMap<String, Seen>()
-    private val customId = Regex("(?i)(21|22)[0-9a-f]+,[0-9a-f]+")
+    // Torque IDs can carry signed header hashes; e1 IDs include calculated custom sensors.
+    private val customId = Regex("(?i)(?:21|22|e1)[0-9a-f]+,-?[0-9a-f]+")
     private val knownCustom = ConcurrentHashMap.newKeySet<String>()
     fun learnedCustom(): Set<String> = knownCustom.toSet()
     fun restoreLearnedCustom(ids: Set<String>) { knownCustom.addAll(ids.filter { customId.matches(it) }) }
@@ -27,11 +28,34 @@ object PidAvailability {
     fun stalledCustom(required: Set<String>, now: Long, wall: Long): Set<String> =
         required.filterTo(linkedSetOf()) { pid ->
             if (!customId.matches(pid)) return@filterTo false
-            val s = samples[pid] ?: return@filterTo false
+            val s = samples[pid] ?: return@filterTo (pid in knownCustom)
             (s.advancing || pid in knownCustom) && (!s.valid || now - s.observedAt > 30_000L ||
                 now - s.changedAt > 30_000L ||
                 (s.token >= 1_000_000_000_000L && wall - s.token > 30_000L))
         }
+    /** Capture actual source tokens, not a successful Binder return. */
+    internal fun recoveryBaseline(ids: Set<String>): Map<String, Long?> =
+        ids.associateWith { samples[it]?.token }
+
+    internal fun recoveryPending(baseline: Map<String, Long?>, started: Long, now: Long, wall: Long): Set<String> =
+        baseline.keys.filterTo(linkedSetOf()) { pid ->
+            val s = samples[pid] ?: return@filterTo true
+            if (!s.valid || s.observedAt < started || pid in missing(setOf(pid), now, wall)) return@filterTo true
+            // Core and learned custom sensors must advance; stationary counters may hold.
+            if (pid !in CorePidInventory.ids && pid !in knownCustom) return@filterTo false
+            val before = baseline[pid]
+            val currentWallToken = s.token >= 1_000_000_000_000L && s.token <= wall &&
+                wall - s.token <= (if (pid in CorePidInventory.ids) 5_000L else 30_000L)
+            val advanced = if (before != null && before > 0L) s.token > before
+                else s.advancing || (currentWallToken && s.token >= wall - (now - started).coerceAtLeast(0L))
+            !advanced || (s.token >= 1_000_000_000_000L && !currentWallToken)
+        }
+
+    internal fun recoveryEvidence(ids: Set<String>, now: Long): String = ids.sorted().joinToString(";") { pid ->
+        val s = samples[pid]
+        if (s == null) "$pid:absent" else "$pid:token=${s.token},valid=${s.valid},observedAgeMs=${now-s.observedAt},unchangedMs=${now-s.changedAt}"
+    }
+
     fun missing(required: Set<String>, now: Long, wall: Long): Set<String> =
         required.filterTo(linkedSetOf()) { pid ->
             val s = samples[pid] ?: return@filterTo true

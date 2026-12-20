@@ -11,6 +11,10 @@ internal class TorqueRecoveryPolicy {
     private var next = 0
     private var blocked = false
     fun abandon() { blocked = true }
+    fun diagnostic(now: Long): String = "next=${Step.values().getOrNull(next) ?: "EXHAUSTED"} " +
+        "faultMs=${if (faultSince < 0) 0 else now-faultSince} correlatedMs=${if (correlatedSince < 0) 0 else now-correlatedSince} " +
+        "softAttempts=$softAttempts blocked=$blocked adapterAttempted=$adapterReset restartAttempted=$restarted " +
+        "sinceActionMs=${if (lastAction < 0) -1 else now-lastAction}"
     private var restarted = false
     private var adapterReset = false
     private var unpoweredSince = -1L
