@@ -399,9 +399,7 @@ open class DashboardFragment : CarFragment() {
     private val quickTimeout = Runnable {
         if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
     }
-    private val quickMain = listOf("Reset Records", "Gauge Sizes", "Polling & Refresh",
-        "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL", "Speed Limit",
-        "Close Menu", "Version")
+    private val quickMain = QuickMenuNavigation.MainItem.values().toList()
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
     private val quickReset = listOf("Reset TRIP 3", "Reset MIN/MAX", "Back")
     private val quickDailyReset = listOf("Reset Daily MAX", "Reset Daily MIN", "Reset Both", "Back")
@@ -1651,28 +1649,28 @@ open class DashboardFragment : CarFragment() {
     private fun quickSelect() {
         quickTouch()
         when (quickPage) {
-            "main" -> when (quickIndex) {
-                0 -> openQuickControls("reset")
-                1 -> openQuickControls("sizes")
-                2 -> openQuickControls("timing")
-                3 -> openQuickControls("diagnostics")
-                4 -> openQuickControls("battery")
-                5 -> {
+            "main" -> when (quickMain.getOrNull(quickIndex)) {
+                QuickMenuNavigation.MainItem.RESET -> openQuickControls("reset")
+                QuickMenuNavigation.MainItem.FUEL_SUMMARY -> {
                     closeQuickControls()
                     showTankSummary(fuelTracker.previewSummary(), preview = true)
                 }
-                6 -> {
+                QuickMenuNavigation.MainItem.APL -> {
                     if (previewHost() == null) AplStatus.acknowledgeRecording(requireContext())
                     openQuickControls("apl")
                     renderHeaderStatus()
                 }
-                7 -> openQuickControls("speedLimit")
-                8 -> closeQuickControls()
-                9 -> {
+                QuickMenuNavigation.MainItem.SPEED_LIMIT -> openQuickControls("speedLimit")
+                QuickMenuNavigation.MainItem.SIZES -> openQuickControls("sizes")
+                QuickMenuNavigation.MainItem.TIMING -> openQuickControls("timing")
+                QuickMenuNavigation.MainItem.BATTERY -> openQuickControls("battery")
+                QuickMenuNavigation.MainItem.DIAGNOSTICS -> openQuickControls("diagnostics")
+                QuickMenuNavigation.MainItem.CLOSE -> closeQuickControls()
+                QuickMenuNavigation.MainItem.VERSION -> {
                     openQuickControls("queen")
                     if (!queenBusy && queenRelease?.reinstall != false) checkQueenRelease()
                 }
-                else -> closeQuickControls()
+                null -> closeQuickControls()
             }
             "speedLimit" -> {
                 val current = OverspeedSettings.read(requireContext())
@@ -2013,8 +2011,8 @@ open class DashboardFragment : CarFragment() {
         panel.addView(QuickControlsTheme.heading(context, heading), LinearLayout.LayoutParams(-1, -2))
         when (quickPage) {
             "main" -> {
-                quickMain.dropLast(2).forEachIndexed { i, label ->
-                    row(if (label == "APL") "APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF") else label, i == quickIndex) { quickIndex = i; quickSelect() }
+                quickMain.dropLast(2).forEachIndexed { i, item ->
+                    row(if (item == QuickMenuNavigation.MainItem.APL) "APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF") else item.label, i == quickIndex) { quickIndex = i; quickSelect() }
                 }
                 val footer = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
                 val available = queenRelease?.takeUnless { it.reinstall }
