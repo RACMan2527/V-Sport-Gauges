@@ -108,7 +108,7 @@ open class DashboardFragment : CarFragment() {
         val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         val now = android.os.SystemClock.elapsedRealtime()
         val connected = currentConnectionStatus == ConnectStatus.CONNECTED
-        val headerEngine = HeaderStatus.engineForDisplay(connected, engine, stopped)
+        val headerEngine = HeaderStatus.engineForDisplay(connected, engine, stopped, EngineState.connectionAgeMs(now))
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val roadStatus = RoadDataStatus.indicator(now)

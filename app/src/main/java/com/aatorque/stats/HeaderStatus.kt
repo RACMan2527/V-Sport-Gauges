@@ -89,17 +89,23 @@ object HeaderStatus {
         else -> Discharge.OVER_TARGET
     }
 
-    /** Dashboard startup and the shared engine connection must both be established.
-     * A retained stopped flag is not current evidence while disconnected. */
+    private const val ENGINE_STARTUP_GRACE_MS = 10_000L
+
+    /** Presentation only: suppress startup OFF/UNKNOWN until the shared ECU
+     * connection has settled. RUNNING may enable APL as soon as established.
+     * DISCONNECTED here also represents temporarily hidden header indicators. */
     internal fun engineForDisplay(dashboardConnected: Boolean, engine: EngineState.State,
-                                  stopped: Boolean): EngineState.State = when {
-        !dashboardConnected || engine == EngineState.State.DISCONNECTED -> EngineState.State.DISCONNECTED
+                                  stopped: Boolean, connectionAgeMs: Long?): EngineState.State = when {
+        !dashboardConnected || engine == EngineState.State.DISCONNECTED || connectionAgeMs == null ->
+            EngineState.State.DISCONNECTED
+        engine == EngineState.State.RUNNING && !stopped -> EngineState.State.RUNNING
+        connectionAgeMs < ENGINE_STARTUP_GRACE_MS -> EngineState.State.DISCONNECTED
         stopped -> EngineState.State.OFF
         else -> engine
     }
 
     internal fun aplEligible(engine: EngineState.State): Boolean =
-        engine != EngineState.State.DISCONNECTED && engine != EngineState.State.OFF
+        engine == EngineState.State.RUNNING
 
     fun select(broken: Boolean, engine: EngineState.State, aplEnabled: Boolean,
                batteryWaiting: Boolean = false, roadDatabaseActive: Boolean = false): Icon = when {

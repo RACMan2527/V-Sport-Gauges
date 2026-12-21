@@ -6,7 +6,11 @@ object EngineState {
     private var connected = false
     private var known = false
     private var connectionWall = 0L
+    private var connectionElapsed = 0L
     @Synchronized fun connectionStartedAt(): Long = connectionWall
+    /** Monotonic age for header presentation; unaffected by wall-clock changes or dashboard recreation. */
+    @Synchronized internal fun connectionAgeMs(now: Long): Long? =
+        if (connected) (now - connectionElapsed).coerceAtLeast(0L) else null
     @Synchronized fun connectionKnown(): Boolean = known
     private var confirmedStopped = false
     private var inferredStopped = false
@@ -144,6 +148,8 @@ object EngineState {
         if (connected == value) return
         connected = value
         connectionWall = if (value) System.currentTimeMillis() else 0L
+        val connectionNow = android.os.SystemClock.elapsedRealtime()
+        connectionElapsed = if (value) connectionNow else 0L
         EngineSessionHistory.connection(connectionWall)
         AcquisitionDiagnostics.monitor.connection(value, android.os.SystemClock.elapsedRealtime(), connectionWall)
         AcquisitionDiagnostics.health.reset(AcquisitionDiagnostics.monitor.session(), value, android.os.SystemClock.elapsedRealtime(), connectionWall)
