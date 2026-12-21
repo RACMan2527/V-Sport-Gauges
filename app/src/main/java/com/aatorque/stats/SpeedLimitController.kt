@@ -66,6 +66,7 @@ object SpeedLimitController {
     private var candidate: SourcedMatch? = null
     private var confirmed: SourcedMatch? = null
     private var lastFixMs = -1L
+    private var missingLimitFixMs = -1L
     private var latestFixSpeedValid = false
     private var lastConfirmedMs = -1L
     private var unknownCandidateId: Long? = null
@@ -105,7 +106,8 @@ object SpeedLimitController {
     @Synchronized fun sourceAgreement(): String = roadPerformance.agreementText()
     @Synchronized fun sourceAgreementSnapshot(): Pair<String, Double?> = roadPerformance.agreementSnapshot()
 
-    data class SignState(val reading: Reading?, val dataUnavailable: Boolean, val currentMph: Double? = null)
+    data class SignState(val reading: Reading?, val dataUnavailable: Boolean, val currentMph: Double? = null,
+        val assumedLimitMph: Int? = null)
 
     /** Only a fresh, non-retained reading from the latest qualified GPS fix may notify. */
     private fun qualifiedSpeed(value: Reading?, now: Long): Double? =
@@ -123,14 +125,20 @@ object SpeedLimitController {
         }
     }
 
-    @Synchronized fun signState(): SignState {
-        val value = current()
+    @Synchronized fun signState(assumedLimitEnabled: Boolean = true): SignState {
+        val now = SystemClock.elapsedRealtime()
         val point = previousPoint
-        val qualifiedPosition = point != null &&
-            SystemClock.elapsedRealtime() - previousPointMs in 0L..3500L
-        val uncovered = qualifiedPosition && point != null && areas.none { it.contains(point) }
+        val qualifiedPosition = active && gpsEligible && point != null &&
+            now - previousPointMs in 0L..3500L
+        // No GPS means "--" even if a previously confirmed reading is still retained
+        // for the existing PID path. Never manufacture a Reading for an assumed sign.
+        if (!qualifiedPosition || point == null) return SignState(null, false)
+        val value = current()
+        val uncovered = areas.none { it.contains(point) }
+        val assumed = PostedSpeedSignState.assumedLimit(assumedLimitEnabled, value != null,
+            qualifiedPosition, !uncovered, now, missingLimitFixMs)
         return SignState(value, PostedSpeedSignState.showWarning(
-            value != null, uncovered, loading, lastFetchFailed), qualifiedSpeed(value, SystemClock.elapsedRealtime()))
+            value != null, uncovered, loading, lastFetchFailed), qualifiedSpeed(value, now), assumed)
     }
 
     @Synchronized fun setEligible(allowed: Boolean) {
@@ -182,6 +190,7 @@ object SpeedLimitController {
         candidate = null
         confirmed = null
         lastFixMs = -1
+        missingLimitFixMs = -1L
         latestFixSpeedValid = false
         lastConfirmedMs = -1L
         unknownCandidateId = null
@@ -207,6 +216,7 @@ object SpeedLimitController {
         val now = SystemClock.elapsedRealtime()
         if (fix <= lastFixMs || now - fix !in 0L..3500L) return
         if (lastFixMs >= 0 && fix - lastFixMs > 3500L) {
+            missingLimitFixMs = -1L
             disagreementBuffer.reset()
             reading = reading?.copy(disagreement = false, disagreementPending = false)
             candidate = null
@@ -216,7 +226,9 @@ object SpeedLimitController {
         latestFixSpeedValid = location.hasAccuracy() && location.accuracy in 0f..20f &&
             location.hasSpeed() && location.speed.isFinite() && location.speed >= 0f
         RoadDataManager.observeDrive(location)
-        if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy > 20f) {
+        if (!location.hasAccuracy() || location.accuracy !in 0f..20f ||
+            !location.latitude.isFinite() || !location.longitude.isFinite()) {
+            missingLimitFixMs = -1L
             disagreementBuffer.reset()
             reading = reading?.copy(disagreement = false, disagreementPending = false)
             candidate = null
@@ -301,12 +313,14 @@ object SpeedLimitController {
                                     "bufferDistanceM=${buffer.distanceMetres.roundToInt()} bufferElapsedMs=${buffer.elapsedMs}")
                         }
                         if (covered.isEmpty() && officialMatch?.mph == null) {
+                            missingLimitFixMs = -1L
                             reportState("no_cached_coverage")
                             candidate = null
                             retainOrClear(SystemClock.elapsedRealtime())
                             return@synchronized
                         }
                         if (match == null || match.mph == null) {
+                            missingLimitFixMs = fix
                             candidate = null
                             if (match != null && unknownCandidateId == match.id) {
                                 confirmed = null
@@ -316,6 +330,7 @@ object SpeedLimitController {
                             unknownCandidateId = match?.id
                             reportState(if (match == null) "no_unique_road_match" else "no_usable_limit")
                         } else {
+                            missingLimitFixMs = -1L
                             unknownCandidateId = null
                             // Adjacent ways carrying the same explicit limit do not need to blink.
                             val sameLimit = confirmed?.mph == match.mph && fix - lastConfirmedMs in 0L..5000L

@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -13,7 +14,7 @@ import android.util.AttributeSet
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 
-/** Compact posted speed sign. Never substitutes an inferred limit for an unknown value. */
+/** Compact speed sign with an explicitly distinguished assumed-limit display. */
 class PostedSpeedSignView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
@@ -23,6 +24,9 @@ class PostedSpeedSignView @JvmOverloads constructor(
     private var dataUnavailable = false
     private var fallback = false
     private var disagreement = false
+    private var assumed = false
+    private var dashWidth = 0f
+    private var dashedBorder: DashPathEffect? = null
     private var currentMph: Int? = null
     private var originalWidth = 0
     private var renderedMph: Int? = null
@@ -32,25 +36,28 @@ class PostedSpeedSignView @JvmOverloads constructor(
 
     init { contentDescription = "Posted speed limit unavailable" }
 
-    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false, sourcesDisagree: Boolean = false, currentSpeed: Int? = null, animateTransition: Boolean = true) {
+    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false, sourcesDisagree: Boolean = false, currentSpeed: Int? = null, animateTransition: Boolean = true, assumedLimit: Boolean = false) {
         val warning = mph == null && unavailable
-        val amber = mph != null && sourcesDisagree
-        val blue = mph != null && osmFallback && !amber
-        val speed = currentSpeed.takeIf { mph != null }
-        val canAnimate = animateTransition && mph != null && isAttachedToWindow
+        val gray = mph != null && assumedLimit
+        val amber = mph != null && sourcesDisagree && !gray
+        val blue = mph != null && osmFallback && !amber && !gray
+        val speed = currentSpeed.takeIf { mph != null && !gray }
+        val canAnimate = animateTransition && mph != null && !gray && isAttachedToWindow
         if (!canAnimate && speed == null && (revealFraction != 0f || revealAnimator != null || renderedMph != null)) {
             settleReveal(null)
         }
-        if (limit == mph && dataUnavailable == warning && fallback == blue && disagreement == amber && currentMph == speed) return
+        if (limit == mph && dataUnavailable == warning && fallback == blue && disagreement == amber && assumed == gray && currentMph == speed) return
         val wasShowing = currentMph != null
         currentMph = speed
         limit = mph
         dataUnavailable = warning
         fallback = blue
         disagreement = amber
+        assumed = gray
         contentDescription = when {
             warning -> "Road speed limit data unavailable"
             mph == null -> "Posted speed limit unknown"
+            assumed -> "Assumed speed limit $mph miles per hour, not a confirmed posted limit"
             else -> "Posted speed limit $mph miles per hour, " + if (disagreement) "sources disagree, lower limit selected" else if (fallback) "OSM only" else "official state data"
         }
         if (speed != null) contentDescription = "$contentDescription; current speed $speed miles per hour"
@@ -157,12 +164,21 @@ class PostedSpeedSignView @JvmOverloads constructor(
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = w * .035f
         paint.color = when {
+            assumed -> Color.rgb(128, 128, 128)
             disagreement -> Color.rgb(229, 163, 40)
             fallback -> Color.rgb(141, 188, 232)
             else -> Color.BLACK
         }
         rect.set(extra + edge, edge, extra + w - edge, h - edge)
+        if (assumed) {
+            if (dashedBorder == null || dashWidth != w) {
+                dashWidth = w
+                dashedBorder = DashPathEffect(floatArrayOf(w * .10f, w * .075f), 0f)
+            }
+            paint.pathEffect = dashedBorder
+        }
         canvas.drawRoundRect(rect, w * .06f, w * .06f, paint)
+        paint.pathEffect = null
         paint.style = Paint.Style.FILL
         paint.color = Color.BLACK
         paint.textAlign = Paint.Align.CENTER

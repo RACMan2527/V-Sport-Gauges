@@ -9,7 +9,8 @@ internal data class OverspeedSettings(
     val amount: Int = 5,
     val displayMode: OverspeedDisplayMode = OverspeedDisplayMode.ON,
     val tone: OverspeedTone = OverspeedTone.ASCENDING,
-    val volume: Int = 60
+    val volume: Int = 60,
+    val assumedLimitEnabled: Boolean = true
 ) {
     fun toJson() = JSONObject()
         .put("displayLimit", displayLimit)
@@ -18,6 +19,7 @@ internal data class OverspeedSettings(
         .put("displayMode", displayMode.name)
         .put("tone", tone.name)
         .put("volume", volume)
+        .put("assumedLimitEnabled", assumedLimitEnabled)
 
     companion object {
         private const val PREFS = "overspeed_settings"
@@ -33,7 +35,8 @@ internal data class OverspeedSettings(
                 (values["amount"] as? Int ?: 5).coerceIn(1, 20),
                 mode(values["displayMode"] as? String),
                 sound(values["tone"] as? String),
-                (values["volume"] as? Int ?: 60).coerceIn(0, 100)
+                (values["volume"] as? Int ?: 60).coerceIn(0, 100),
+                values["assumedLimitEnabled"] as? Boolean ?: true
             )
         }
 
@@ -50,6 +53,7 @@ internal data class OverspeedSettings(
                 .putString("displayMode", value.displayMode.name)
                 .putString("tone", value.tone.name)
                 .putInt("volume", value.volume.coerceIn(0, 100))
+                .putBoolean("assumedLimitEnabled", value.assumedLimitEnabled)
             if (restoring) check(editor.commit()) { "Cannot restore speed limit settings" }
             else editor.apply()
         }
@@ -62,7 +66,8 @@ internal data class OverspeedSettings(
                 amount = (json.opt("amount") as? Number)?.toInt()?.takeIf { it in 1..20 } ?: current.amount,
                 displayMode = OverspeedDisplayMode.values().firstOrNull { it.name == json.optString("displayMode") } ?: current.displayMode,
                 tone = OverspeedTone.values().firstOrNull { it.name == json.optString("tone") } ?: current.tone,
-                volume = (json.opt("volume") as? Number)?.toInt()?.takeIf { it in 0..100 } ?: current.volume
+                volume = (json.opt("volume") as? Number)?.toInt()?.takeIf { it in 0..100 } ?: current.volume,
+                assumedLimitEnabled = json.opt("assumedLimitEnabled") as? Boolean ?: current.assumedLimitEnabled
             ), true)
         }
     }

@@ -95,9 +95,9 @@ open class DashboardFragment : CarFragment() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
             torqueRefresher.reconcileStartupConnection(torqueService)
             renderHeaderStatus()
-            val sign = SpeedLimitController.signState()
-            val limit = sign.reading
             val settings = OverspeedSettings.read(requireContext())
+            val sign = SpeedLimitController.signState(settings.assumedLimitEnabled)
+            val limit = sign.reading
             binding.postedSpeedSign.visibility = if (settings.displayLimit) View.VISIBLE else View.GONE
             val deltaVisible = limitDeltaVisible()
             val currentMph = if (settings.displayLimit) OverspeedPolicy.currentMph(
@@ -106,8 +106,9 @@ open class DashboardFragment : CarFragment() {
             val animateOverspeed = settings.displayLimit && OverspeedPolicy.valid(limit?.postedMph, sign.currentMph) &&
                 settings.displayMode != OverspeedDisplayMode.OFF &&
                 (settings.displayMode != OverspeedDisplayMode.WITHOUT_DELTA || !deltaVisible)
-            binding.postedSpeedSign.setLimit(limit?.postedMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM && limit?.disagreementPending != true,
-                limit?.disagreement == true, currentMph, animateTransition = animateOverspeed)
+            binding.postedSpeedSign.setLimit(limit?.postedMph ?: sign.assumedLimitMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM && limit?.disagreementPending != true,
+                limit?.disagreement == true, currentMph, animateTransition = animateOverspeed,
+                assumedLimit = sign.assumedLimitMph != null)
             val now = android.os.SystemClock.elapsedRealtime()
             val started = limit?.pulseStartedMs ?: -1L
             binding.postedSpeedSign.alpha = if (started >= 0L && now - started in 0L until 15000L)
@@ -1640,7 +1641,7 @@ open class DashboardFragment : CarFragment() {
             "fonts" -> quickFonts.size
             "fontLevels" -> quickFontLevels.size
             "fontOffset" -> 3
-            "speedLimit" -> 8
+            "speedLimit" -> 9
             "speedAmount", "speedVolume" -> 3
             "timing" -> quickTiming.size
             "confirm" -> 2
@@ -1680,12 +1681,13 @@ open class DashboardFragment : CarFragment() {
                 val current = OverspeedSettings.read(requireContext())
                 when (quickIndex) {
                     0 -> updateOverspeed(current.copy(displayLimit = !current.displayLimit))
-                    1 -> updateOverspeed(current.copy(notification = !current.notification))
-                    2 -> openQuickControls("speedAmount")
-                    3 -> updateOverspeed(current.copy(displayMode = current.displayMode.next()))
-                    4 -> updateOverspeed(current.copy(tone = current.tone.next()))
-                    5 -> openQuickControls("speedVolume")
-                    6 -> OverspeedAudio.play(current)
+                    1 -> updateOverspeed(current.copy(assumedLimitEnabled = !current.assumedLimitEnabled))
+                    2 -> updateOverspeed(current.copy(notification = !current.notification))
+                    3 -> openQuickControls("speedAmount")
+                    4 -> updateOverspeed(current.copy(displayMode = current.displayMode.next()))
+                    5 -> updateOverspeed(current.copy(tone = current.tone.next()))
+                    6 -> openQuickControls("speedVolume")
+                    7 -> OverspeedAudio.play(current)
                     else -> openQuickControls()
                 }
             }
@@ -2038,6 +2040,7 @@ open class DashboardFragment : CarFragment() {
                 val settings = OverspeedSettings.read(context)
                 listOf(
                     "Display Speed Limit: " + if (settings.displayLimit) "ON" else "OFF",
+                    "25 MPH Fallback: " + if (settings.assumedLimitEnabled) "ON" else "OFF",
                     "Overspeed Notification: " + if (settings.notification) "ON" else "OFF",
                     "Overspeed Amount: ${settings.amount} mph",
                     "Current Speed: ${settings.displayMode.label}",

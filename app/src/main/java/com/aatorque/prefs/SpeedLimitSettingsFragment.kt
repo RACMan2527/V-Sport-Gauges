@@ -14,6 +14,7 @@ import com.aatorque.stats.OverspeedTone
 
 class SpeedLimitSettingsFragment : PreferenceFragmentCompat() {
     private lateinit var display: CheckBoxPreference
+    private lateinit var assumedLimit: CheckBoxPreference
     private lateinit var notification: CheckBoxPreference
     private lateinit var amount: SeekBarPreference
     private lateinit var mode: ListPreference
@@ -38,6 +39,11 @@ class SpeedLimitSettingsFragment : PreferenceFragmentCompat() {
         display = CheckBoxPreference(ctx).apply {
             title = "Display Speed Limit"
             setOnPreferenceChangeListener { _, value -> update { it.copy(displayLimit = value as Boolean) } }
+        }.also(::add)
+        assumedLimit = CheckBoxPreference(ctx).apply {
+            title = "25 MPH Fallback"
+            summary = "Show an assumed limit with a dashed gray border when GPS and road coverage are valid but no limit is available."
+            setOnPreferenceChangeListener { _, value -> update { it.copy(assumedLimitEnabled = value as Boolean) } }
         }.also(::add)
         notification = CheckBoxPreference(ctx).apply {
             title = "Overspeed Notification"
@@ -103,6 +109,7 @@ class SpeedLimitSettingsFragment : PreferenceFragmentCompat() {
     private fun sync() {
         val settings = OverspeedSettings.read(requireContext())
         display.isChecked = settings.displayLimit
+        assumedLimit.isChecked = settings.assumedLimitEnabled
         notification.isChecked = settings.notification
         amount.value = settings.amount
         mode.value = settings.displayMode.name
