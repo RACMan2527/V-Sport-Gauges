@@ -53,7 +53,7 @@ internal object AcquisitionDiagnostics {
     @Synchronized fun updateHealth(now: Long, gauges: Set<String>): NormalizedPidMonitor.Snapshot {
         val s = health.snapshot(now,gauges)
         if (s.mode != lastDelivery) {
-            val responsible = s.rows.filter { it.alertTracked && !it.validCacheHeld && (it.faultForMs >= 2000L || (it.efficiency ?: 100.0) < 95.5) }
+            val responsible = s.rows.filter { it.alertTracked && !it.validCacheHeld && (it.faultForMs >= 2000L || (it.efficiency ?: 100.0) < NormalizedPidMonitor.DELIVERY_NORMAL_PERCENT + NormalizedPidMonitor.DELIVERY_RECOVERY_HYSTERESIS) }
                 .sortedBy { it.efficiency ?: 100.0 }.joinToString(";") {
                     "${it.id}:eff=${it.efficiency},ref=${it.referenceMs},freshMs=${it.freshMs},badForMs=${it.badForMs},expiredForMs=${it.expiredForMs},responseAgeMs=${it.responseAgeMs},faultForMs=${it.faultForMs}"
                 }

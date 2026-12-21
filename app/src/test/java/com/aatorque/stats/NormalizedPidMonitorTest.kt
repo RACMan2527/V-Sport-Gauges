@@ -20,40 +20,36 @@ class NormalizedPidMonitorTest {
         val m=NormalizedPidMonitor.Companion
         assertEquals(hidden,m.deliveryMode(null))
         assertEquals(hidden,m.deliveryMode(95.0))
-        assertEquals(blue,m.deliveryMode(94.99))
-        assertEquals(blue,m.deliveryMode(90.0))
-        assertEquals(yellow,m.deliveryMode(89.99))
-        assertEquals(yellow,m.deliveryMode(80.0))
-        assertEquals(red,m.deliveryMode(79.99))
-        assertEquals(blue,m.stableDeliveryMode(94.99,hidden))
-        assertEquals(yellow,m.stableDeliveryMode(89.99,blue))
-        assertEquals(red,m.stableDeliveryMode(79.99,yellow))
-        assertEquals(blue,m.stableDeliveryMode(95.49,blue))
-        assertEquals(hidden,m.stableDeliveryMode(95.5,blue))
-        assertEquals(yellow,m.stableDeliveryMode(90.49,yellow))
-        assertEquals(blue,m.stableDeliveryMode(90.5,yellow))
-        assertEquals(red,m.stableDeliveryMode(80.49,red))
-        assertEquals(yellow,m.stableDeliveryMode(80.5,red))
-        assertEquals(blue,m.stableDeliveryMode(95.49,red))
-        assertEquals(hidden,m.stableDeliveryMode(95.5,red))
-        assertEquals(red,m.stableDeliveryMode(70.0,hidden))
+        assertEquals(hidden,m.deliveryMode(90.0))
+        assertEquals(blue,m.deliveryMode(89.99))
+        assertEquals(blue,m.deliveryMode(80.0))
+        assertEquals(blue,m.deliveryMode(79.99)) // Cadence alone does not establish a fault.
+        assertEquals(blue,m.deliveryMode(0.0))
+        assertEquals(blue,m.stableDeliveryMode(89.99,hidden))
+        assertEquals(blue,m.stableDeliveryMode(90.49,blue))
+        assertEquals(hidden,m.stableDeliveryMode(90.5,blue))
+        assertEquals(blue,m.stableDeliveryMode(80.49,red))
+        assertEquals(blue,m.stableDeliveryMode(90.49,yellow))
+        assertEquals(hidden,m.stableDeliveryMode(90.5,yellow))
+        assertEquals(hidden,m.stableDeliveryMode(90.5,red))
+        assertEquals(blue,m.stableDeliveryMode(70.0,hidden))
         assertEquals(hidden,m.stableDeliveryMode(null,red))
         assertEquals(blue,m.mode(96.0)) // Global diagnostic scale unchanged.
         assertEquals(red,m.stableMode(85.0,hidden)) // Polling scale unchanged.
     }
 
-    @Test fun minorDeliverySlowdownDoesNotShowWarning() {
+    @Test fun normalDeliveryVariationDoesNotShowWarning() {
         val m=NormalizedPidMonitor()
         m.reset(1,true,0,wall)
         m.operating(0,true,setOf(fast))
         for(t in 100L..30_000L step 100L) read(m,fast,t)
         m.snapshot(30_000L,setOf(fast))
-        for(t in 30_105L..66_000L step 105L) {
+        for(t in 30_108L..66_000L step 108L) {
             read(m,fast,t)
-            if(t%1000L<105L) m.snapshot(t,setOf(fast))
+            if(t%1000L<108L) m.snapshot(t,setOf(fast))
         }
         val h=m.snapshot(66_000L,setOf(fast))
-        assertTrue(h.deliveryAlertEfficiency!! in 95.0..97.99)
+        assertTrue(h.deliveryAlertEfficiency!! in 90.0..94.99)
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,h.mode)
     }
 
@@ -130,7 +126,7 @@ class NormalizedPidMonitorTest {
         assertEquals(100.0,h.fastest!!.referenceMs!!,0.01)
         assertTrue(h.efficiency!! >= 98.0)
     }
-    @Test fun deliberateSlowerPollingDoesNotCreateRedAlarmButRealStallsDo() {
+    @Test fun slowValidDeliveryIsInformationalButPollingStallRemainsRed() {
         val m=NormalizedPidMonitor()
         m.reset(1,true,0,wall)
         m.operating(0,true,setOf(fast))
@@ -153,7 +149,7 @@ class NormalizedPidMonitorTest {
         }
         val healthy=m.snapshot(34_000,setOf(fast))
         assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,healthy.mode)
-        // A stall at the same configured delay is not normalized away.
+        // A slow but valid source remains measurable; it is not a transport fault.
         for(t in 34_400L..64_400L step 400L) {
             read(m,fast,t,t/100*100)
             m.task(1,fast,"slot",t,110)
@@ -161,7 +157,9 @@ class NormalizedPidMonitorTest {
         val slow=m.snapshot(64_400,setOf(fast))
         assertTrue(slow.efficiency!! < 40.0)
         val stalled=m.snapshot(67_500,setOf(fast))
-        assertEquals(PollingPerformanceMonitor.Mode.RED,stalled.mode)
+        assertEquals(0L,stalled.rows.single().faultForMs)
+        assertEquals(PollingPerformanceMonitor.Mode.BLUE,stalled.mode)
+        assertEquals("interval_delivery",stalled.deliveryReason)
         assertEquals(PollingPerformanceMonitor.Mode.RED,stalled.pollingMode)
     }
     @Test fun sustainedFaultOverridesHealthyAggregate() {

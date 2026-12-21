@@ -397,14 +397,13 @@ internal class NormalizedPidMonitor {
         val raw = when {
             !running -> PollingPerformanceMonitor.Mode.HIDDEN
             severe -> PollingPerformanceMonitor.Mode.RED
-            deliveryRaw == PollingPerformanceMonitor.Mode.RED -> deliveryRaw
             warning -> PollingPerformanceMonitor.Mode.YELLOW
             else -> deliveryRaw
         }
         val reason = when {
             !running -> "inactive"
-            severe || warning && deliveryRaw != PollingPerformanceMonitor.Mode.RED -> "sustained_pid_fault"
-            eff == null -> "learning"
+            severe || warning -> "sustained_pid_fault"
+            alertEfficiency == null -> "learning"
             raw == PollingPerformanceMonitor.Mode.HIDDEN -> "healthy"
             else -> "interval_delivery"
         }
@@ -444,21 +443,23 @@ internal class NormalizedPidMonitor {
 
         fun mode(value: Double?) = PollingPerformanceMonitor.mode(value)
 
-        /** Delivery warnings are independent of polling and global diagnostics.
-         * Worsening crosses the nominal threshold; recovery requires 0.5
-         * additional percentage points. The existing 3-second confirmation
-         * and sustained-fault overrides are applied by snapshot(). */
+        const val DELIVERY_NORMAL_PERCENT = 90.0
+        const val DELIVERY_RECOVERY_HYSTERESIS = 0.5
+
+        /** Source cadence alone can justify an informational blue notice,
+         * not a fault alarm. Yellow/red require sustained invalid, missing,
+         * or expired core PID evidence in snapshot(). Polling and diagnostic
+         * scores retain their separate scales and 3-second confirmation. */
         fun deliveryMode(value: Double?): PollingPerformanceMonitor.Mode = when {
-            value == null || value >= 95.0 -> PollingPerformanceMonitor.Mode.HIDDEN
-            value >= 90.0 -> PollingPerformanceMonitor.Mode.BLUE
-            value >= 80.0 -> PollingPerformanceMonitor.Mode.YELLOW
-            else -> PollingPerformanceMonitor.Mode.RED
+            value == null || value >= DELIVERY_NORMAL_PERCENT -> PollingPerformanceMonitor.Mode.HIDDEN
+            else -> PollingPerformanceMonitor.Mode.BLUE
         }
 
         fun stableDeliveryMode(value: Double?, previous: PollingPerformanceMonitor.Mode): PollingPerformanceMonitor.Mode {
             if (value == null) return PollingPerformanceMonitor.Mode.HIDDEN
             val raw = deliveryMode(value)
-            return if (raw.ordinal < previous.ordinal) deliveryMode(value - 0.5) else raw
+            return if (raw.ordinal < previous.ordinal)
+                deliveryMode(value - DELIVERY_RECOVERY_HYSTERESIS) else raw
         }
     }
 }
