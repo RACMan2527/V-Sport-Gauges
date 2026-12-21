@@ -4,71 +4,73 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import com.aatorque.prefs.QueenInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * One SUCCESSFUL Queen release lookup per process. Connectivity changes wake pending work;
- * transient server failures use bounded backoff, never a tight polling loop.
+ * One successful lookup at process startup and once per new AA projection.
+ * Overlapping requests coalesce. Network availability and bounded backoff wake
+ * pending work; there is no periodic check after success and no PID dependency.
+ * All coordination and notice state are confined to the main thread.
  */
 object StartupReleaseMonitor {
-    @Volatile var updateAvailable: Boolean = false
-        private set
-    @Volatile var detectedAtMs: Long = -1L
-        private set
-    @Volatile var completed: Boolean = false
-        private set
+    private val status = StartupReleaseStatus()
     private var started = false
-    private var appContext: Context? = null
     private var worker: Job? = null
     private var retryDelayMs = 5_000L
+    private var waitingForNetwork = false
+    private lateinit var scope: CoroutineScope
     private lateinit var connectivity: ConnectivityManager
 
-    @Synchronized
     fun start(context: Context, scope: CoroutineScope) {
         if (started) return
         started = true
-        appContext = context.applicationContext
-        DiagnosticLog.event("STARTUP_RELEASE", "pending installed=${BuildConfig.VERSION_NAME}")
+        this.scope = scope
         connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-        connectivity.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = schedule(scope)
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) schedule(scope)
-            }
-        })
-        schedule(scope)
+        connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = schedule()
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = schedule()
+        }, Handler(Looper.getMainLooper()))
+        request("process")
     }
 
-    @Synchronized
-    private fun schedule(scope: CoroutineScope) {
-        if (completed || worker?.isActive == true) return
-        worker = scope.launch(Dispatchers.IO) {
-            while (!completed) {
-                val network = connectivity.activeNetwork
-                val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
-                if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true) break
+    fun projectionStarted() {
+        if (started) request("projection")
+    }
+
+    private fun request(source: String) {
+        if (status.request()) {
+            retryDelayMs = 5_000L
+            waitingForNetwork = false
+            DiagnosticLog.event("STARTUP_RELEASE", "pending source=$source installed=${BuildConfig.VERSION_NAME}")
+        } else {
+            DiagnosticLog.event("STARTUP_RELEASE", "coalesced source=$source installed=${BuildConfig.VERSION_NAME}")
+        }
+        schedule()
+    }
+
+    private fun schedule() {
+        if (!status.pending || worker?.isActive == true) return
+        worker = scope.launch(Dispatchers.Main) {
+            while (status.pending) {
+                val capabilities = connectivity.activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
+                if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true) {
+                    if (!waitingForNetwork) DiagnosticLog.event("STARTUP_RELEASE", "waiting_for_validated_network")
+                    waitingForNetwork = true
+                    break
+                }
+                waitingForNetwork = false
                 DiagnosticLog.event("STARTUP_RELEASE", "checking installed=${BuildConfig.VERSION_NAME}")
-                when (val result = QueenInstaller.checkLatestRelease()) {
-                    is QueenInstaller.ReleaseState.Available -> {
-                        updateAvailable = !result.reinstall
-                        if (updateAvailable) detectedAtMs = SystemClock.elapsedRealtime()
-                        completed = true
-                        DiagnosticLog.event("STARTUP_RELEASE", "success installed=${BuildConfig.VERSION_NAME} release=${result.versionName} update=$updateAvailable")
-                    }
-                    is QueenInstaller.ReleaseState.NoUpdate -> {
-                        updateAvailable = false
-                        completed = true
-                        DiagnosticLog.event("STARTUP_RELEASE", "success installed=${BuildConfig.VERSION_NAME} release=${result.versionName} update=false")
-                    }
+                when (val result = withContext(Dispatchers.IO) { QueenInstaller.checkLatestRelease() }) {
+                    is QueenInstaller.ReleaseState.Available -> complete(result.versionName, !result.reinstall)
+                    is QueenInstaller.ReleaseState.NoUpdate -> complete(result.versionName, false)
                     is QueenInstaller.ReleaseState.Failed -> {
                         DiagnosticLog.event("STARTUP_RELEASE", "retry reason=${result.reason}")
                         delay(retryDelayMs)
@@ -76,6 +78,28 @@ object StartupReleaseMonitor {
                     }
                 }
             }
+        }
+    }
+
+    private fun complete(version: String, available: Boolean) {
+        status.complete(version, available)
+        DiagnosticLog.event("STARTUP_RELEASE", "success installed=${BuildConfig.VERSION_NAME} release=$version update=$available")
+    }
+
+    fun manualResult(result: QueenInstaller.ReleaseState) {
+        when (result) {
+            is QueenInstaller.ReleaseState.Available -> status.manualResult(result.versionName, !result.reinstall)
+            is QueenInstaller.ReleaseState.NoUpdate -> status.manualResult(result.versionName, false)
+            is QueenInstaller.ReleaseState.Failed -> Unit
+        }
+    }
+
+    fun visible(now: Long) = status.visible(now)
+    fun pulsing(now: Long) = status.pulsing(now)
+    fun description() = if (status.updateAvailable) "Update available: ${status.versionName}" else "No newer release available"
+    fun displayed(now: Long) {
+        if (status.displayed(now)) {
+            DiagnosticLog.event("STARTUP_RELEASE", "icon_displayed release=${status.versionName} update=${status.updateAvailable}")
         }
     }
 }

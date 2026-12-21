@@ -112,7 +112,7 @@ open class DashboardFragment : CarFragment() {
         val roadStatus = RoadDataStatus.indicator(now)
         val icons = HeaderStatus.visibleIcons(link != RecoveryLinkState.State.NONE,
             if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()),
-            batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.updateAvailable)
+            batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.visible(now))
 
         val candidates = mutableListOf<StatusIconManager.Item>()
         val state = AplStatus.state()
@@ -122,7 +122,7 @@ open class DashboardFragment : CarFragment() {
                 HeaderStatus.Icon.ENGINE_UNKNOWN, HeaderStatus.Icon.BATTERY -> true
                 HeaderStatus.Icon.APL -> HeaderStatus.aplSavePulse(state, unread)
                 HeaderStatus.Icon.ROAD_DATABASE -> roadStatus == RoadDataStatus.Indicator.ACTIVE
-                HeaderStatus.Icon.UPDATE -> now - StartupReleaseMonitor.detectedAtMs in 0L until 15_000L
+                HeaderStatus.Icon.UPDATE -> StartupReleaseMonitor.pulsing(now)
                 else -> false
             }
             val drawable = when (icon) {
@@ -166,7 +166,7 @@ open class DashboardFragment : CarFragment() {
                 RecoveryLinkState.State.GREEN -> "PID recovery successful"
                 RecoveryLinkState.State.RED -> "PID recovery unsuccessful"
                 else -> "Torque communication fault or recovery in progress"
-            } else icon.name
+            } else if (icon == HeaderStatus.Icon.UPDATE) StartupReleaseMonitor.description() else icon.name
             candidates.add(StatusIconManager.Item(icon.name, drawable, color,
                 if (pulse) HeaderStatus.pulseAlpha(now) else 1f, description))
         }
@@ -191,6 +191,7 @@ open class DashboardFragment : CarFragment() {
             statusIconManager = it
         }
         manager.update(candidates)
+        if (isResumed && manager.isVisible(HeaderStatus.Icon.UPDATE.name)) StartupReleaseMonitor.displayed(now)
         if (manager.isDisplayed(HeaderStatus.Icon.BATTERY.name)) {
             if (previewBattery != null) previewBattery.displayed(now) else HeaderStatus.batteryDisplayed(now)
         }
@@ -1719,6 +1720,7 @@ open class DashboardFragment : CarFragment() {
         queenJob?.cancel()
         queenJob = viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { QueenInstaller.checkLatestRelease() }
+            StartupReleaseMonitor.manualResult(result)
             queenBusy = false
             queenCheckedAt = android.os.SystemClock.elapsedRealtime()
             when (result) {

@@ -44,6 +44,7 @@ internal object AutoLaunchDisplayHistory {
         cancelBackground()
         val alreadyVisible = session.start()
         HeaderStatus.projectionStarted()
+        StartupReleaseMonitor.projectionStarted()
         if (alreadyVisible) remember(context, true, "projection_start_visible")
         DiagnosticLog.event("AA_LAST_DISPLAY", "projection_started previous=${previous ?: "unknown"}")
         return PreviousDisplay(previous)
