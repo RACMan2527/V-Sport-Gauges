@@ -17,6 +17,8 @@ object SpeedLimitController {
     private data class TimedOsm(val match: SpeedLimitRoads.Match?, val elapsedNs: Long)
     private val areas = ArrayList<OverpassRoadProvider.Area>()
     private var store: RoadCacheStore? = null
+    private var appContext: android.content.Context? = null
+    private val overspeed = OverspeedPolicy()
     private var official: OfficialRoadMatcher? = null
     private val roadPerformance = RoadLookupPerformance()
     private val disagreementBuffer = RoadDisagreementBuffer()
@@ -30,6 +32,7 @@ object SpeedLimitController {
     }
     @Synchronized fun initialize(context: android.content.Context) {
         if (store != null) return
+        appContext = context.applicationContext
         connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
         val cache = RoadCacheStore(context.applicationContext)
         store = cache
@@ -63,6 +66,7 @@ object SpeedLimitController {
     private var candidate: SourcedMatch? = null
     private var confirmed: SourcedMatch? = null
     private var lastFixMs = -1L
+    private var latestFixSpeedValid = false
     private var lastConfirmedMs = -1L
     private var unknownCandidateId: Long? = null
     private var lastSource: Source? = null
@@ -101,7 +105,23 @@ object SpeedLimitController {
     @Synchronized fun sourceAgreement(): String = roadPerformance.agreementText()
     @Synchronized fun sourceAgreementSnapshot(): Pair<String, Double?> = roadPerformance.agreementSnapshot()
 
-    data class SignState(val reading: Reading?, val dataUnavailable: Boolean)
+    data class SignState(val reading: Reading?, val dataUnavailable: Boolean, val currentMph: Double? = null)
+
+    /** Only a fresh, non-retained reading from the latest qualified GPS fix may notify. */
+    private fun qualifiedSpeed(value: Reading?, now: Long): Double? =
+        value?.takeIf { latestFixSpeedValid && !it.retained && now - it.fixMs in 0L..3500L }
+            ?.let { it.deltaMph?.plus(it.postedMph) }
+            ?.takeIf { it.isFinite() && it >= 0 }
+
+    private fun evaluateOverspeed(value: Reading, now: Long) {
+        val context = appContext ?: return
+        val settings = OverspeedSettings.read(context)
+        val mph = qualifiedSpeed(value.takeIf { it.fixMs == lastFixMs }, now)
+        if (overspeed.observe(value.postedMph, mph, settings.amount, settings.notification)) {
+            DiagnosticLog.event("OVERSPEED_ALERT", "limit=${value.postedMph} mph=$mph amount=${settings.amount}")
+            OverspeedAudio.play(settings)
+        }
+    }
 
     @Synchronized fun signState(): SignState {
         val value = current()
@@ -110,7 +130,7 @@ object SpeedLimitController {
             SystemClock.elapsedRealtime() - previousPointMs in 0L..3500L
         val uncovered = qualifiedPosition && point != null && areas.none { it.contains(point) }
         return SignState(value, PostedSpeedSignState.showWarning(
-            value != null, uncovered, loading, lastFetchFailed))
+            value != null, uncovered, loading, lastFetchFailed), qualifiedSpeed(value, SystemClock.elapsedRealtime()))
     }
 
     @Synchronized fun setEligible(allowed: Boolean) {
@@ -162,11 +182,13 @@ object SpeedLimitController {
         candidate = null
         confirmed = null
         lastFixMs = -1
+        latestFixSpeedValid = false
         lastConfirmedMs = -1L
         unknownCandidateId = null
         lastPublishedLimit = null
         pulseStartedMs = -1L
         reading = null
+        overspeed.reset()
     }
 
     private fun retainOrClear(now: Long) {
@@ -191,6 +213,8 @@ object SpeedLimitController {
             retainOrClear(now)
         }
         lastFixMs = fix
+        latestFixSpeedValid = location.hasAccuracy() && location.accuracy in 0f..20f &&
+            location.hasSpeed() && location.speed.isFinite() && location.speed >= 0f
         RoadDataManager.observeDrive(location)
         if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy > 20f) {
             disagreementBuffer.reset()
@@ -308,6 +332,7 @@ object SpeedLimitController {
                                 lastPublishedLimit = limit
                                 reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs, source = match.source, disagreement = buffer.confirmed,
                                     disagreementPending = pending)
+                                reading?.let { evaluateOverspeed(it, SystemClock.elapsedRealtime()) }
                                 matchedFixes++
                                 if (lastCacheAgeLogMs < 0L || now - lastCacheAgeLogMs >= 60_000L) {
                                     lastCacheAgeLogMs = now

@@ -116,6 +116,7 @@ object AppStateStore {
         return JSONObject()
             .put("schema", 1)
             .put("remoteStartPopupEnabled", remoteStartPopupEnabled(context))
+            .put("speedLimit", OverspeedSettings.read(context).toJson())
             .put("peaks", snapshotPrefs(prefs(context, "all_time_peaks"), "peak_"))
             .put("daily", JSONObject()
                 .put("date", date ?: "")
@@ -155,6 +156,7 @@ object AppStateStore {
     }
 
     private fun restore(context: Context, json: JSONObject) {
+        json.optJSONObject("speedLimit")?.let { OverspeedSettings.restore(context, it) }
         (json.opt("remoteStartPopupEnabled") as? Boolean)?.let {
             prefs(context, "remote_start").edit().putBoolean("popup_enabled", it).commit()
         }

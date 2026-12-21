@@ -44,6 +44,13 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
             title = titleText; summary = detail; isPersistent = false
             preferenceScreen.addPreference(this)
         }
+        preferenceScreen.addPreference(Preference(context).apply {
+            key = "speedLimitSettings"
+            title = "Speed Limit"
+            summary = "Display and overspeed notification"
+            fragment = SpeedLimitSettingsFragment::class.java.name
+            isPersistent = false
+        })
         storage = add("Road database storage access")
         storage.setOnPreferenceClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

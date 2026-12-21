@@ -75,6 +75,21 @@ open class DashboardFragment : CarFragment() {
     private var tankSummaryToggle: View? = null
     private val tankSummaryHandler = Handler(Looper.getMainLooper())
     private val aplIndicatorHandler = Handler(Looper.getMainLooper())
+    private var deltaRoundSlots = emptyList<Boolean>()
+    private var deltaViewSlots = emptyList<Boolean>()
+    private var deltaBar = false
+
+    private fun limitDeltaVisible(): Boolean {
+        val rounds = listOf(binding.gaugeLeft, binding.gaugeCenter, binding.gaugeRight)
+        val views = listOf(binding.display1, binding.display2, binding.display3, binding.display4)
+        return (binding.chartFrag.isShown && deltaRoundSlots.any { it }) ||
+            rounds.indices.any { deltaRoundSlots.getOrNull(it) == true && rounds[it].isShown } ||
+            views.indices.any { deltaViewSlots.getOrNull(it) == true && views[it].isShown } ||
+            (deltaBar && binding.loadBar.isShown)
+    }
+
+    private fun isDelta(display: Display) = !display.disabled && VirtualPid.isSpeedLimitDelta(display.pid)
+
     private val aplIndicatorCheck = object : Runnable {
         override fun run() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
@@ -82,8 +97,13 @@ open class DashboardFragment : CarFragment() {
             renderHeaderStatus()
             val sign = SpeedLimitController.signState()
             val limit = sign.reading
+            val settings = OverspeedSettings.read(requireContext())
+            binding.postedSpeedSign.visibility = if (settings.displayLimit) View.VISIBLE else View.GONE
+            val currentMph = if (settings.displayLimit) OverspeedPolicy.currentMph(
+                limit?.postedMph, sign.currentMph, settings.amount, settings.displayMode, limitDeltaVisible()
+            ) else null
             binding.postedSpeedSign.setLimit(limit?.postedMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM && limit?.disagreementPending != true,
-                limit?.disagreement == true)
+                limit?.disagreement == true, currentMph)
             val now = android.os.SystemClock.elapsedRealtime()
             val started = limit?.pulseStartedMs ?: -1L
             binding.postedSpeedSign.alpha = if (started >= 0L && now - started in 0L until 15000L)
@@ -380,7 +400,7 @@ open class DashboardFragment : CarFragment() {
         if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
     }
     private val quickMain = listOf("Reset Records", "Gauge Sizes", "Polling & Refresh",
-        "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL",
+        "Live Diagnostics", "Battery Stats", "Fuel Summary Preview", "APL", "Speed Limit",
         "Close Menu", "Version")
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
     private val quickReset = listOf("Reset TRIP 3", "Reset MIN/MAX", "Back")
@@ -704,6 +724,9 @@ open class DashboardFragment : CarFragment() {
                     loggedDashboardIndex = screenIndex
                 }
                 val screens = it.screensList[screenIndex]
+                deltaRoundSlots = screens.gaugesList.map(::isDelta)
+                deltaViewSlots = screens.displaysList.map(::isDelta)
+                deltaBar = isDelta(screens.horizontalGauge)
                 val showChartChanged = binding.showChart != it.showChart
                 dashboardTitle = screens.title
                 binding.title = screens.title
@@ -1593,6 +1616,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels", "fontOffset" -> "fonts"
             "fonts" -> "sizes"
             "aplLive", "aplStats", "aplFiles" -> "apl"
+            "speedAmount", "speedVolume" -> "speedLimit"
             else -> "main"
         })
     }
@@ -1614,6 +1638,8 @@ open class DashboardFragment : CarFragment() {
             "fonts" -> quickFonts.size
             "fontLevels" -> quickFontLevels.size
             "fontOffset" -> 3
+            "speedLimit" -> 8
+            "speedAmount", "speedVolume" -> 3
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1640,12 +1666,36 @@ open class DashboardFragment : CarFragment() {
                     openQuickControls("apl")
                     renderHeaderStatus()
                 }
-                7 -> closeQuickControls()
-                8 -> {
+                7 -> openQuickControls("speedLimit")
+                8 -> closeQuickControls()
+                9 -> {
                     openQuickControls("queen")
                     if (!queenBusy && queenRelease?.reinstall != false) checkQueenRelease()
                 }
                 else -> closeQuickControls()
+            }
+            "speedLimit" -> {
+                val current = OverspeedSettings.read(requireContext())
+                when (quickIndex) {
+                    0 -> updateOverspeed(current.copy(displayLimit = !current.displayLimit))
+                    1 -> updateOverspeed(current.copy(notification = !current.notification))
+                    2 -> openQuickControls("speedAmount")
+                    3 -> updateOverspeed(current.copy(displayMode = current.displayMode.next()))
+                    4 -> updateOverspeed(current.copy(tone = current.tone.next()))
+                    5 -> openQuickControls("speedVolume")
+                    6 -> OverspeedAudio.play(current)
+                    else -> openQuickControls()
+                }
+            }
+            "speedAmount", "speedVolume" -> {
+                val current = OverspeedSettings.read(requireContext())
+                if (quickIndex == 2) openQuickControls("speedLimit")
+                else {
+                    val step = if (quickIndex == 0) -1 else 1
+                    updateOverspeed(if (quickPage == "speedAmount")
+                        current.copy(amount = (current.amount + step).coerceIn(1, 20))
+                        else current.copy(volume = (current.volume + step * 10).coerceIn(0, 100)))
+                }
             }
             "timing" -> when (quickIndex) {
                 0 -> openQuickSlider(true)
@@ -1711,6 +1761,11 @@ open class DashboardFragment : CarFragment() {
             "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
         }
+    }
+
+    private fun updateOverspeed(settings: OverspeedSettings) {
+        OverspeedSettings.save(requireContext(), settings)
+        renderQuickControls()
     }
 
     private fun queenPrimaryAction() {
@@ -1942,6 +1997,9 @@ open class DashboardFragment : CarFragment() {
                 else -> "HORIZONTAL FONT"
             }
             "fontOffset" -> "ROUND TICK OFFSET"
+            "speedLimit" -> "SPEED LIMIT"
+            "speedAmount" -> "OVERSPEED AMOUNT"
+            "speedVolume" -> "NOTIFICATION VOLUME"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
             "battery" -> "BATTERY STATS"
@@ -1967,10 +2025,33 @@ open class DashboardFragment : CarFragment() {
                     available != null -> "Ver ${available.versionName} Available"
                     else -> "Ver ${BuildConfig.VERSION_NAME}"
                 }
-                row("Close Menu", quickIndex == 7, footer, 0.4f) { quickIndex = 7; quickSelect() }
-                row(versionText, quickIndex == 8, footer, 0.6f,
-                    if (available != null) QuickControlsTheme.GREEN else QuickControlsTheme.ICE) { quickIndex = 8; quickSelect() }
+                val closeIndex = quickMain.size - 2
+                val versionIndex = quickMain.lastIndex
+                row("Close Menu", quickIndex == closeIndex, footer, 0.4f) { quickIndex = closeIndex; quickSelect() }
+                row(versionText, quickIndex == versionIndex, footer, 0.6f,
+                    if (available != null) QuickControlsTheme.GREEN else QuickControlsTheme.ICE) { quickIndex = versionIndex; quickSelect() }
                 panel.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            }
+            "speedLimit" -> {
+                val settings = OverspeedSettings.read(context)
+                listOf(
+                    "Display Speed Limit: " + if (settings.displayLimit) "ON" else "OFF",
+                    "Overspeed Notification: " + if (settings.notification) "ON" else "OFF",
+                    "Overspeed Amount: ${settings.amount} mph",
+                    "Current Speed: ${settings.displayMode.label}",
+                    "Two-tone Sound: ${settings.tone.label}",
+                    "Notification Volume: ${settings.volume}%",
+                    "Test Notification Sound",
+                    "Back"
+                ).forEachIndexed { i, label -> row(label, i == quickIndex) { quickIndex = i; quickSelect() } }
+            }
+            "speedAmount", "speedVolume" -> {
+                val settings = OverspeedSettings.read(context)
+                val amount = quickPage == "speedAmount"
+                val value = if (amount) "${settings.amount} mph" else "${settings.volume}%"
+                val step = if (amount) "1 mph" else "10%"
+                listOf("Decrease $step [$value]", "Increase $step [$value]", "Back")
+                    .forEachIndexed { i, label -> row(label, i == quickIndex) { quickIndex = i; quickSelect() } }
             }
             "apl" -> {
                 row("APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF"), quickIndex == 0) { quickIndex = 0; quickSelect() }
