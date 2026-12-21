@@ -114,7 +114,6 @@ class BackgroundFuelService : Service() {
     private var lastState: String? = null
     private var lastAcquisitionReport = 0L
     private val watchdog = PidAvailabilityWatchdog()
-    private var pidSoundDegraded = false
     private val operating = BackgroundOperatingStateController()
     private var loggedOperatingState: BackgroundOperatingStateController.State? = null
     private var loggedReadiness: String? = null
@@ -453,8 +452,6 @@ class BackgroundFuelService : Service() {
             loggedOperatingState = state
         }
         if (previous != state) {
-            pidSoundDegraded = false
-            if (full) BackgroundSounds.play(this, healthy = true, test = false, source = "background_operational_ready")
             recoveryGeneration++
             watchdog.reset(clearObservations = false)
             requiredGaugePids = emptySet()
@@ -479,18 +476,8 @@ class BackgroundFuelService : Service() {
             // Do not request refreshes when two fresh zero RPM samples confirmed engine off.
             val recoveryAllowed = full && engine == EngineState.State.RUNNING ||
                 !full && (engine == EngineState.State.UNKNOWN || EngineState.shutdownOriginInferred())
-            watchdog.update(now, true, full && engine == EngineState.State.RUNNING,
-                false, required, { healthy ->
-                    // PID health notifications are independent of projection and foreground ownership.
-                    // Initial operational readiness is announced on entry to FULL, not here.
-                    if (healthy && pidSoundDegraded && full) {
-                        pidSoundDegraded = false
-                        BackgroundSounds.play(this@BackgroundFuelService, true, false, source = "pid_recovered")
-                    } else if (!healthy && full && !pidSoundDegraded) {
-                        pidSoundDegraded = true
-                        BackgroundSounds.play(this@BackgroundFuelService, false, false, source = "pid_degraded")
-                    }
-                }, { _, _ -> }, observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed, retryEnabled = false)
+            watchdog.update(now, true, false, required, { _, _ -> },
+                observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed, retryEnabled = false)
             saveCustomHistory()
             val customStalled = PidAvailability.stalledCustom(gaugePids, now, wall)
             val faults = coreMissing + otherMissing + customStalled
@@ -630,7 +617,6 @@ class BackgroundFuelService : Service() {
             if (firstServiceCycle) {
                 firstServiceCycle = false
                 DiagnosticLog.event("BACKGROUND_OP_START", "op=service_monitor stage=first_cycle_complete")
-                BackgroundSounds.play(this@BackgroundFuelService, healthy = true, test = false, source = "background_service_ready")
             }
             if (!sleepIfIdle(now)) handler.postDelayed(this, if (connected) 1_000L else 2_000L)
             else lastMode = null

@@ -132,7 +132,6 @@ object AppStateStore {
                     .getBoolean("all_round_gauges_large", false))
                 .put("center", center))
             .put("batteryStats", BatteryStats.snapshot(context))
-            .put("backgroundSoundsEnabled", BackgroundSounds.enabled(context))
             .put("autoLaunchEnabled", AndroidAutoDisplayController.autoLaunchEnabled(context))
             .put("autoLaunchRespectLastDisplay", AndroidAutoDisplayController.autoLaunchRespectLast(context))
             .put("autoLaunchLastDisplayed", AutoLaunchDisplayHistory.lastDisplayed(context) ?: JSONObject.NULL)
@@ -243,10 +242,7 @@ object AppStateStore {
                 }
             }
         }
-        if (json.has("backgroundSoundsEnabled")) {
-            prefs(context, BackgroundSounds.PREFS).edit().putBoolean(BackgroundSounds.ENABLED,
-                json.optBoolean("backgroundSoundsEnabled", true)).commit()
-        }
+        // Legacy backgroundSoundsEnabled values are intentionally ignored.
         // Preserve the local preference when restoring older files without this field.
         // Restore only an actual JSON boolean; malformed values must not enable auto-launch.
         (json.opt("autoLaunchEnabled") as? Boolean)?.let { enabled ->

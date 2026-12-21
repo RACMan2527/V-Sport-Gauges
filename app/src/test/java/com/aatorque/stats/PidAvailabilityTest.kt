@@ -48,21 +48,18 @@ class PidAvailabilityTest {
 
     @Test fun parkedCacheDoesNotTriggerWatchdogButMissingResponsesDo() {
         val watchdog = PidAvailabilityWatchdog()
-        val sounds = mutableListOf<Boolean>()
         val recoveries = mutableListOf<Set<String>>()
         val required = setOf(distance)
-        fun update(now: Long) = watchdog.update(now, true, true, false, required,
-            { sounds.add(it) }, { _, missing -> recoveries.add(missing) },
+        fun update(now: Long) = watchdog.update(now, true, false, required,
+            { _, missing -> recoveries.add(missing) },
             observedMissing = PidAvailability.missing(required, now, wall + now))
         for (now in 0L..300_000L step 2000L) {
             PidAvailability.observe(distance, wall, true, now)
             update(now)
         }
         assertTrue(recoveries.isEmpty())
-        assertFalse(false in sounds)
         for (now in 302_000L..350_000L step 2000L) update(now)
         assertEquals(listOf(required), recoveries)
-        assertTrue(false in sounds)
     }
     @Test fun recoveryDetectsPreviouslyAdvancingCustomPidWithoutChangingCachedValidity() {
         val gm = "221154,0"

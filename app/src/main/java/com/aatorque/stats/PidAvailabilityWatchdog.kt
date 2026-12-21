@@ -88,8 +88,8 @@ class PidAvailabilityWatchdog {
         if (clearObservations) PidAvailability.clearConnection()
     }
 
-    fun update(now: Long, connected: Boolean, running: Boolean, off: Boolean,
-               required: Set<String>, sound: (Boolean) -> Unit, recover: (Int, Set<String>) -> Unit,
+    fun update(now: Long, connected: Boolean, off: Boolean,
+               required: Set<String>, recover: (Int, Set<String>) -> Unit,
                observedMissing: Set<String>? = null, recoveryAllowed: Boolean = true, retryEnabled: Boolean = true) {
         if (!connected) { if (connectedAt >= 0L) reset(); return }
         if (inventory != required) {
@@ -106,7 +106,6 @@ class PidAvailabilityWatchdog {
             if (degraded) DiagnosticLog.event("PID_AVAILABILITY_RECOVERED",
                 "durationMs=${now - unhealthyAt} attempts=$attempts")
             if (!announced) DiagnosticLog.event("BACKGROUND_OP_START", "op=pid_watchdog stage=first_healthy required=${required.size}")
-            if (running && (!announced || degraded)) sound(true)
             announced = true; degraded = false; unhealthyAt = -1L; attempts = 0
             lastMissing = emptySet()
             return
@@ -116,7 +115,6 @@ class PidAvailabilityWatchdog {
         if (!degraded) {
             degraded = true
             DiagnosticLog.event("PID_AVAILABILITY_DEGRADED", "missing=${missing.joinToString(";")} durationMs=${now - unhealthyAt}")
-            if (recoveryAllowed) sound(false)
         } else if (lastMissing != missing) {
             DiagnosticLog.event("PID_AVAILABILITY_CHANGED", "missing=${missing.joinToString(";")}")
         }
