@@ -215,4 +215,9 @@ class OverspeedSettingsTest {
             for ((name, value) in saved) set(name, value)
         }
     }
+
+    @Test fun assumedBorderUsesLongerDashesWithoutChangingGap() {
+        assertArrayEquals(floatArrayOf(8.5f, 2.55f), PostedSpeedSignView.assumedDashIntervals(34f), .001f)
+        assertArrayEquals(floatArrayOf(17f, 5.1f), PostedSpeedSignView.assumedDashIntervals(68f), .001f)
+    }
 }

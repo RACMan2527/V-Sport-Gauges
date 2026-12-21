@@ -86,6 +86,8 @@ internal class AndroidAutoDisplayController(
             if (!launchAttempted) {
                 launchAttempted = true
                 val previous = AutoLaunchDisplayHistory.projectionStarted(service)
+                // A service recreation may retain display history; resume monitor ownership.
+                if (previous == null) StartupReleaseMonitor.projectionStarted()
                 if (previous != null && autoLaunchEnabled(service)) {
                     val respectLast = autoLaunchRespectLast(service)
                     if (AutoLaunchDisplayHistory.shouldLaunch(respectLast, previous.lastDisplayed)) {
@@ -289,6 +291,7 @@ internal class AndroidAutoDisplayController(
 
     fun stop() {
         projection.removeObserver(projectionObserver)
+        StartupReleaseMonitor.projectionEnded()
         launchPrefs.unregisterOnSharedPreferenceChangeListener(launchPreferenceListener)
         cancelPendingLaunch()
         launchWorker.shutdownNow()

@@ -18,6 +18,10 @@ import android.view.animation.AccelerateDecelerateInterpolator
 class PostedSpeedSignView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
+    companion object {
+        internal fun assumedDashIntervals(width: Float) = floatArrayOf(width * .25f, width * .075f)
+    }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
     private var limit: Int? = null
@@ -173,7 +177,7 @@ class PostedSpeedSignView @JvmOverloads constructor(
         if (assumed) {
             if (dashedBorder == null || dashWidth != w) {
                 dashWidth = w
-                dashedBorder = DashPathEffect(floatArrayOf(w * .10f, w * .075f), 0f)
+                dashedBorder = DashPathEffect(assumedDashIntervals(w), 0f)
             }
             paint.pathEffect = dashedBorder
         }

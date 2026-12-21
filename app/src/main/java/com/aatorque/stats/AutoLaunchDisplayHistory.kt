@@ -54,6 +54,7 @@ internal object AutoLaunchDisplayHistory {
         cancelBackground()
         session.end()?.let { remember(context, it, "projection_ended") }
         HeaderStatus.projectionEnded()
+        StartupReleaseMonitor.projectionEnded()
     }
 
     fun activityResumed(context: Context, token: Any) {

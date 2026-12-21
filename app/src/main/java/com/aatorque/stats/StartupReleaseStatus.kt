@@ -9,6 +9,35 @@ internal class StartupReleaseStatus {
     var updateAvailable = false
         private set
     private var shownAt: Long? = null
+    private var projected = false
+    private var refreshPending = false
+
+    fun projectionStarted(): Boolean {
+        if (projected) return false
+        projected = true
+        return true
+    }
+
+    /** Cancel only an automatic mid-session refresh, not startup/projection lookup. */
+    fun projectionEnded(): Boolean {
+        projected = false
+        return cancelRefresh()
+    }
+
+    fun cancelRefresh(): Boolean {
+        if (!refreshPending) return false
+        refreshPending = false
+        pending = false
+        return true
+    }
+
+    fun refreshDelayMs(): Long? = if (projected && !pending && !updateAvailable) 300_000L else null
+
+    fun requestRefresh(): Boolean {
+        if (refreshDelayMs() == null || !request()) return false
+        refreshPending = true
+        return true
+    }
 
     /** A cold start and an overlapping projection share a pending lookup. */
     fun request(): Boolean {
@@ -19,15 +48,19 @@ internal class StartupReleaseStatus {
 
     fun complete(version: String, available: Boolean) {
         pending = false
-        publish(version, available)
+        refreshPending = false
+        // Rechecking an identical release must not restart its pulse clock.
+        if (version != versionName || available != updateAvailable) publish(version, available)
     }
 
-    fun manualResult(version: String, available: Boolean) {
-        // A manual lookup may find a release published since the startup check.
-        // Do not pulse again for repeated identical manual checks.
-        if (available != updateAvailable || (available && version != versionName)) {
-            publish(version, available)
-        }
+    /** A completed manual lookup supersedes any in-flight automatic lookup. */
+    fun manualResult(version: String, available: Boolean): Boolean {
+        val superseded = pending
+        pending = false
+        refreshPending = false
+        // Do not pulse again for repeated identical results.
+        if (version != versionName || available != updateAvailable) publish(version, available)
+        return superseded
     }
 
     private fun publish(version: String, available: Boolean) {
