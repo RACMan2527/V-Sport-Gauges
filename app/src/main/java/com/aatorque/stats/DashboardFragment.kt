@@ -314,15 +314,18 @@ open class DashboardFragment : CarFragment() {
             val stats = fuelTracker.remoteSummary()
             row("Remote starts: ${stats.count}", "${duration(stats.durationMs)} / " +
                 String.format(java.util.Locale.US, "%.3f gal", stats.gallons))
-            panel.addView(android.widget.CheckBox(ctx).apply {
-                text = "Disable Remote Start Popup"
-                textSize = 16f
-                setTextColor(Color.WHITE)
-                isChecked = !AppStateStore.remoteStartPopupEnabled(ctx)
+            panel.addView(QuickControlRow(ctx, "Remote Start Popup",
+                toggle = AppStateStore.remoteStartPopupEnabled(ctx)).apply {
                 isFocusable = true
                 isFocusableInTouchMode = true
-                setOnCheckedChangeListener { _, checked ->
-                    AppStateStore.setRemoteStartPopupEnabled(ctx, !checked)
+                setOnFocusChangeListener { _, focused ->
+                    background = QuickControlsTheme.surface(ctx,
+                        if (focused) QuickControlsTheme.SELECTED else QuickControlsTheme.ROW)
+                }
+                setOnClickListener {
+                    val enabled = !AppStateStore.remoteStartPopupEnabled(ctx)
+                    AppStateStore.setRemoteStartPopupEnabled(ctx, enabled)
+                    setToggleState(enabled)
                 }
                 tankSummaryToggle = this
             })
@@ -1885,7 +1888,7 @@ open class DashboardFragment : CarFragment() {
         if (height > 0 && natural > height) {
             fun compact(view: View) {
                 // Keep typography and minimum action padding intact.
-                val floor = if (view.isClickable && view is TextView) (4 * density).toInt() else 0
+                val floor = if (view.isClickable && (view is TextView || view is QuickControlRow)) (4 * density).toInt() else 0
                 fun reduce(value: Int) = if (value <= floor) value else maxOf(floor, value / 2)
                 view.setPadding(view.paddingLeft, reduce(view.paddingTop),
                     view.paddingRight, reduce(view.paddingBottom))
@@ -1968,20 +1971,11 @@ open class DashboardFragment : CarFragment() {
         }
         var selectedView: View? = null
         fun row(label: String, selected: Boolean = false, parent: LinearLayout = panel,
-                weight: Float = 0f, tint: Int = Color.WHITE, action: () -> Unit) {
-            val view = TextView(context).apply {
-                text = if (label == "APL: ON" || label == "APL: OFF") android.text.SpannableString(label).apply {
-                    setSpan(android.text.style.ForegroundColorSpan(
-                        if (label.endsWith("ON")) QuickControlsTheme.GREEN else QuickControlsTheme.MUTED),
-                        5, label.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                } else label
-                textSize = 17f
-                setTextColor(tint)
-                gravity = if (weight > 0f) Gravity.CENTER else Gravity.CENTER_VERTICAL
-                val verticalPadding = if (compactApl) 8 else 9
-                setPadding(dp(14), dp(verticalPadding), dp(14), dp(verticalPadding))
-                background = QuickControlsTheme.surface(context, if (selected) QuickControlsTheme.SELECTED else QuickControlsTheme.ROW)
-                isClickable = true
+                weight: Float = 0f, tint: Int = Color.WHITE, value: String? = null,
+                toggle: Boolean? = null, submenu: Boolean = false, action: () -> Unit) {
+            val view = QuickControlRow(context, label, selected, value, toggle, submenu,
+                centered = weight > 0f || label.equals("Back", ignoreCase = true),
+                tint = tint, verticalPadding = if (compactApl) 8 else 9).apply {
                 setOnClickListener { quickTouch(); action() }
             }
             parent.addView(view, if (weight > 0f) LinearLayout.LayoutParams(0, -2, weight).apply {
@@ -2018,7 +2012,10 @@ open class DashboardFragment : CarFragment() {
         when (quickPage) {
             "main" -> {
                 quickMain.dropLast(2).forEachIndexed { i, item ->
-                    row(if (item == QuickMenuNavigation.MainItem.APL) "APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF") else item.label, i == quickIndex) { quickIndex = i; quickSelect() }
+                    row(item.label, i == quickIndex,
+                        value = if (item == QuickMenuNavigation.MainItem.APL)
+                            if (AplStatus.enabled(context)) "ON" else "OFF" else null,
+                        submenu = true) { quickIndex = i; quickSelect() }
                 }
                 val footer = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
                 val available = queenRelease?.takeUnless { it.reinstall }
@@ -2038,28 +2035,26 @@ open class DashboardFragment : CarFragment() {
             }
             "speedLimit" -> {
                 val settings = OverspeedSettings.read(context)
-                listOf(
-                    "Display Speed Limit: " + if (settings.displayLimit) "ON" else "OFF",
-                    "25 MPH Fallback: " + if (settings.assumedLimitEnabled) "ON" else "OFF",
-                    "Overspeed Notification: " + if (settings.notification) "ON" else "OFF",
-                    "Overspeed Amount: ${settings.amount} mph",
-                    "Current Speed: ${settings.displayMode.label}",
-                    "Two-tone Sound: ${settings.tone.label}",
-                    "Notification Volume: ${settings.volume}%",
-                    "Test Notification Sound",
-                    "Back"
-                ).forEachIndexed { i, label -> row(label, i == quickIndex) { quickIndex = i; quickSelect() } }
+                row("Display Speed Limit", quickIndex == 0, toggle = settings.displayLimit) { quickIndex = 0; quickSelect() }
+                row("25 MPH Fallback", quickIndex == 1, toggle = settings.assumedLimitEnabled) { quickIndex = 1; quickSelect() }
+                row("Overspeed Notification", quickIndex == 2, toggle = settings.notification) { quickIndex = 2; quickSelect() }
+                row("Overspeed Amount", quickIndex == 3, value = "${settings.amount} mph", submenu = true) { quickIndex = 3; quickSelect() }
+                row("Current Speed", quickIndex == 4, value = settings.displayMode.label) { quickIndex = 4; quickSelect() }
+                row("Two-tone Sound", quickIndex == 5, value = settings.tone.label) { quickIndex = 5; quickSelect() }
+                row("Notification Volume", quickIndex == 6, value = "${settings.volume}%", submenu = true) { quickIndex = 6; quickSelect() }
+                row("Test Notification Sound", quickIndex == 7) { quickIndex = 7; quickSelect() }
+                row("Back", quickIndex == 8) { quickIndex = 8; quickSelect() }
             }
             "speedAmount", "speedVolume" -> {
                 val settings = OverspeedSettings.read(context)
                 val amount = quickPage == "speedAmount"
                 val value = if (amount) "${settings.amount} mph" else "${settings.volume}%"
                 val step = if (amount) "1 mph" else "10%"
-                listOf("Decrease $step [$value]", "Increase $step [$value]", "Back")
-                    .forEachIndexed { i, label -> row(label, i == quickIndex) { quickIndex = i; quickSelect() } }
+                listOf("Decrease $step", "Increase $step", "Back")
+                    .forEachIndexed { i, label -> row(label, i == quickIndex, value = if (i < 2) value else null) { quickIndex = i; quickSelect() } }
             }
             "apl" -> {
-                row("APL: " + (if (AplStatus.enabled(context)) "ON" else "OFF"), quickIndex == 0) { quickIndex = 0; quickSelect() }
+                row("APL", quickIndex == 0, toggle = AplStatus.enabled(context)) { quickIndex = 0; quickSelect() }
                 val qualification = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -2080,10 +2075,10 @@ open class DashboardFragment : CarFragment() {
                 }
                 updateAplBar()
                 panel.addView(aplSummaryRows(context))
-                row("Recording Stats", quickIndex == 1) { quickIndex = 1; quickSelect() }
-                row("Live PID Diagnostics", quickIndex == 2) { quickIndex = 2; quickSelect() }
-                row("Performance Playback", quickIndex == 3) { quickIndex = 3; quickSelect() }
-                row("BACK", quickIndex == 4) { quickIndex = 4; quickSelect() }
+                row("Recording Stats", quickIndex == 1, submenu = true) { quickIndex = 1; quickSelect() }
+                row("Live PID Diagnostics", quickIndex == 2, submenu = true) { quickIndex = 2; quickSelect() }
+                row("Performance Playback", quickIndex == 3, submenu = true) { quickIndex = 3; quickSelect() }
+                row("Back", quickIndex == 4) { quickIndex = 4; quickSelect() }
             }
             "queen" -> {
                 val enabled = QueenInstaller.isHandsFreeServiceEnabled(QueenInstaller.phoneContext())
@@ -2114,51 +2109,57 @@ open class DashboardFragment : CarFragment() {
                     setPadding(dp(10), dp(4), dp(10), dp(4))
                 })
                 aplFiles.forEachIndexed { i, file -> row(file.label, quickIndex == i) { quickIndex = i; quickSelect() } }
-                row("BACK", quickIndex == aplFiles.size) { quickIndex = aplFiles.size; quickSelect() }
+                row("Back", quickIndex == aplFiles.size) { quickIndex = aplFiles.size; quickSelect() }
             }
             "aplStats" -> {
                 AplRecordingStatsStore.refresh(context)
                 panel.addView(aplSummaryRows(context))
-                row("BACK", true) { quickSelect() }
+                row("Back", true) { quickSelect() }
             }
             "aplLive" -> {
                 val stats = TextView(context).apply { textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE; setTextColor(Color.WHITE); setPadding(dp(6), dp(4), dp(6), dp(4)); setHorizontallyScrolling(true); text = styledAplLive() }
                 aplLiveText = stats
                 panel.addView(android.widget.HorizontalScrollView(context).apply { addView(stats) })
-                row("BACK", true) { quickSelect() }
+                row("Back", true) { quickSelect() }
             }
             "reset" -> quickReset.forEachIndexed { i, label ->
-                row(label, i == quickIndex) { quickIndex = i; quickSelect() }
+                row(label, i == quickIndex, submenu = i < 2) { quickIndex = i; quickSelect() }
             }
             "dailyReset" -> quickDailyReset.forEachIndexed { i, label ->
-                row(label, i == quickIndex) { quickIndex = i; quickSelect() }
+                row(label, i == quickIndex, submenu = i < 3) { quickIndex = i; quickSelect() }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
-                row(label, i == quickIndex) { quickIndex = i; quickSelect() }
+                val value = when (i) {
+                    0 -> "${TorqueRefresher.SAMPLE_INTERVAL} ms"
+                    1 -> "${TorqueRefresher.REFRESH_INTERVAL} ms"
+                    else -> null
+                }
+                row(label, i == quickIndex, value = value, submenu = i < 2) { quickIndex = i; quickSelect() }
             }
             "sizes" -> quickSizes.forEachIndexed { i, label ->
-                val suffix = when (i) {
-                    0 -> if (allRoundGaugesLarge) " - 110%" else " - 100%"
-                    1 -> if (centerGaugeLarge) " - 110%" else " - 100%"
-                    else -> ""
+                val value = when (i) {
+                    0 -> if (allRoundGaugesLarge) "110%" else "100%"
+                    1 -> if (centerGaugeLarge) "110%" else "100%"
+                    else -> null
                 }
-                row(label + suffix, i == quickIndex) { quickIndex = i; quickSelect() }
+                row(label, i == quickIndex, value = value, submenu = i == 2) { quickIndex = i; quickSelect() }
             }
             "fonts" -> quickFonts.forEachIndexed { i, label ->
-                val suffix = when (i) {
-                    0 -> " - " + quickFontLevels[typographyPrefs.getInt("round_font", 1).coerceIn(0, 2)]
-                    1 -> " - " + typographyPrefs.getInt("round_tick_offset", 0) + "dp"
-                    2 -> " - " + quickFontLevels[typographyPrefs.getInt("horizontal_font", 1).coerceIn(0, 2)]
-                    3 -> " - " + quickFontLevels[typographyPrefs.getInt("view_font", 1).coerceIn(0, 2)]
-                    else -> ""
+                val value = when (i) {
+                    0 -> quickFontLevels[typographyPrefs.getInt("round_font", 1).coerceIn(0, 2)]
+                    1 -> typographyPrefs.getInt("round_tick_offset", 0).toString() + " dp"
+                    2 -> quickFontLevels[typographyPrefs.getInt("horizontal_font", 1).coerceIn(0, 2)]
+                    3 -> quickFontLevels[typographyPrefs.getInt("view_font", 1).coerceIn(0, 2)]
+                    else -> null
                 }
-                row(label + suffix, i == quickIndex) { quickIndex = i; quickSelect() }
+                row(label, i == quickIndex, value = value, submenu = i < 4) { quickIndex = i; quickSelect() }
             }
             "fontLevels" -> quickFontLevels.forEachIndexed { i, label ->
-                row(label, i == quickIndex) { quickIndex = i; quickSelect() }
+                val current = typographyPrefs.getInt(quickFontTarget, 1).coerceIn(0, 2)
+                row(label, i == quickIndex, value = if (i == current) "✓" else null) { quickIndex = i; quickSelect() }
             }
             "fontOffset" -> listOf("Decrease (-1dp)", "Increase (+1dp)", "Back").forEachIndexed { i, label ->
-                row(label + if (i < 2) " [${typographyPrefs.getInt("round_tick_offset", 0)}dp]" else "", i == quickIndex) { quickIndex = i; quickSelect() }
+                row(label, i == quickIndex, value = if (i < 2) "${typographyPrefs.getInt("round_tick_offset", 0)} dp" else null) { quickIndex = i; quickSelect() }
             }
             "confirm" -> {
                 panel.addView(TextView(context).apply {
@@ -2247,9 +2248,9 @@ open class DashboardFragment : CarFragment() {
                         bottomMargin = dp(3)
                     })
                 }
-                row("BACK", true) { quickSelect() }
+                row("Back", true) { quickSelect() }
             }
-            else -> row("BACK", true) { quickSelect() }
+            else -> row("Back", true) { quickSelect() }
         }
         val availableHeightAtBuild = mLayoutDashboard.height
         attachHeightAwarePanel(overlay, panel,
