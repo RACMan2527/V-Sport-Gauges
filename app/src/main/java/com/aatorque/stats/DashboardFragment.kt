@@ -1690,7 +1690,7 @@ open class DashboardFragment : CarFragment() {
                     4 -> updateOverspeed(current.copy(displayMode = current.displayMode.next()))
                     5 -> updateOverspeed(current.copy(tone = current.tone.next()))
                     6 -> openQuickControls("speedVolume")
-                    7 -> OverspeedAudio.play(current)
+                    7 -> OverspeedAudio.play(current, source = "quick_test")
                     else -> openQuickControls()
                 }
             }
