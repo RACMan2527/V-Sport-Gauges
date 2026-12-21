@@ -39,7 +39,7 @@ class VSportAcraCompatibilityTest {
         assertEquals("Test crash", config().getPluginConfiguration<ToastConfiguration>().text)
     }
     @Test fun staticServiceProvidersDiscoverable() {
-        fun <T> providerNames(type: Class<T>): Set<String> =
+        fun <T : Any> providerNames(type: Class<T>): Set<String> =
             ServiceLoader.load(type, type.classLoader).map { it.javaClass.name }.toSet()
 
         assertEquals(setOf(
