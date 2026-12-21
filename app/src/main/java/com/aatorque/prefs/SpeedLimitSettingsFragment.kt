@@ -85,7 +85,7 @@ class SpeedLimitSettingsFragment : PreferenceFragmentCompat() {
         add(Preference(ctx).apply {
             title = "Test Notification Sound"
             setOnPreferenceClickListener {
-                OverspeedAudio.play(OverspeedSettings.read(ctx))
+                OverspeedAudio.play(ctx, OverspeedSettings.read(ctx), source = "phone_test")
                 true
             }
         })

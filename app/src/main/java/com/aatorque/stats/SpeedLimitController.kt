@@ -121,7 +121,7 @@ object SpeedLimitController {
         val mph = qualifiedSpeed(value.takeIf { it.fixMs == lastFixMs }, now)
         if (overspeed.observe(value.postedMph, mph, settings.amount, settings.notification)) {
             DiagnosticLog.event("OVERSPEED_ALERT", "limit=${value.postedMph} mph=$mph amount=${settings.amount}")
-            OverspeedAudio.play(settings)
+            OverspeedAudio.play(context, settings)
         }
     }
 

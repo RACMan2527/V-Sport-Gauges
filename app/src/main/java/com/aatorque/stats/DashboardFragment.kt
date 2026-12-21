@@ -1446,7 +1446,7 @@ open class DashboardFragment : CarFragment() {
                         mode.toggleHideDelta()))
                     QuickMenuNavigation.SpeedItem.TONE -> updateOverspeed(current.copy(tone = current.tone.next()))
                     QuickMenuNavigation.SpeedItem.VOLUME -> openQuickSlider(QuickSliderSpec.VOLUME)
-                    QuickMenuNavigation.SpeedItem.TEST -> OverspeedAudio.play(current, source = "quick_test")
+                    QuickMenuNavigation.SpeedItem.TEST -> OverspeedAudio.play(requireContext(), current, source = "quick_test")
                     QuickMenuNavigation.SpeedItem.BACK, null -> openQuickControls()
                 }
             }
