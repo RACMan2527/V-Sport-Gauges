@@ -94,7 +94,7 @@ object StartupReleaseMonitor {
         }
     }
 
-    fun visible(now: Long) = status.visible(now)
+    fun visible() = status.visible()
     fun pulsing(now: Long) = status.pulsing(now)
     fun description() = if (status.updateAvailable) "Update available: ${status.versionName}" else "No newer release available"
     fun displayed(now: Long) {

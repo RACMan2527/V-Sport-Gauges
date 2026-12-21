@@ -24,6 +24,7 @@ class NormalizedPidMonitorTest {
         assertEquals(2,h.active)
         assertEquals(2,h.intervalScored)
         assertEquals(100.0,h.efficiency!!,0.01)
+        assertEquals(100.0,h.deliveryAlertEfficiency!!,0.01)
         assertEquals(100.0,h.fresh!!+h.cached!!+h.bad!!,0.001)
         assertEquals(fast,h.fastest!!.id)
         assertEquals(100.0,h.fastest.referenceMs!!,0.01)
@@ -34,6 +35,7 @@ class NormalizedPidMonitorTest {
         }
         val damaged=m.snapshot(60_000,setOf(fast,slow))
         assertEquals(50.0,damaged.efficiency!!,0.01)
+        assertEquals(50.0,damaged.deliveryAlertEfficiency!!,0.01)
         assertEquals(50.0,damaged.bad!!,1.0)
     }
     @Test fun duplicateTokensDoNotIncreaseFreshRateAndSettingsRelearnReference() {

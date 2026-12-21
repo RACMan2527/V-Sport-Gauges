@@ -20,7 +20,8 @@ internal class NormalizedPidMonitor {
         val pollingMode: PollingPerformanceMonitor.Mode = PollingPerformanceMonitor.Mode.HIDDEN,
         val pollingChangedAt: Long = 0L, val deliveryReason: String = "inactive",
         val pollingReason: String = "inactive", val deliveryDurationMs: Long = 0L,
-        val pollingDurationMs: Long = 0L, val heldCaches: Int = 0)
+        val pollingDurationMs: Long = 0L, val heldCaches: Int = 0,
+        val deliveryAlertEfficiency: Double? = null)
     private data class Request(val at: Long, val owner: String)
     private data class Evidence(val at: Long, val sourceAt: Long?, val usable: Boolean,
         val maxAge: Long, val newToken: Boolean)
@@ -430,7 +431,7 @@ internal class NormalizedPidMonitor {
             execution,pollingConfirmed,if (pollingConfirmed != current.pollingMode) now else current.pollingChangedAt,
             if (confirmed == raw) reason else current.deliveryReason,
             if (pollingConfirmed == pollingRaw) pollingReason else current.pollingReason,
-            deliveryDuration,pollingDuration,rows.count { it.validCacheHeld })
+            deliveryDuration,pollingDuration,rows.count { it.validCacheHeld },alertEfficiency)
         return current
     }
     companion object {

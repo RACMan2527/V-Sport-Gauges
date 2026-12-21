@@ -68,8 +68,16 @@ object HeaderStatus {
 
     private val startupBattery = StartupBatterySession()
 
-    fun projectionStarted() = startupBattery.start()
-    fun projectionEnded() = startupBattery.end()
+    internal val indicatorAttention = HeaderIndicatorAttention()
+
+    fun projectionStarted() {
+        startupBattery.start()
+        indicatorAttention.reset()
+    }
+    fun projectionEnded() {
+        startupBattery.end()
+        indicatorAttention.reset()
+    }
     fun batteryWaiting(connectingEcu: Boolean, now: Long, dashboardConnected: Boolean) =
         startupBattery.waiting(connectingEcu, now, dashboardConnected)
     fun batteryDisplayed(now: Long) = startupBattery.displayed(now)

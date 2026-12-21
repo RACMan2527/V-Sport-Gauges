@@ -92,6 +92,7 @@ open class DashboardFragment : CarFragment() {
         }
     }
     private var statusIconManager: StatusIconManager? = null
+    private val previewIndicatorAttention = HeaderIndicatorAttention()
     private fun renderHeaderStatus() {
         val engine = EngineState.state()
         val broken = (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
@@ -110,13 +111,17 @@ open class DashboardFragment : CarFragment() {
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val roadStatus = RoadDataStatus.indicator(now)
+        val attention = if (previewHost() != null) previewIndicatorAttention else HeaderStatus.indicatorAttention
+        val aplHeader = AplStatus.headerState()
+        val state = aplHeader?.state ?: AplRecorder.State.WAITING
+        val unread = previewHost() == null && AplStatus.hasUnreadRecording(requireContext())
+        val aplVisible = attention.apl.visible(!stopped && AplStatus.enabled(requireContext()),
+            state, aplHeader?.changedAt ?: 0L, unread, now)
         val icons = HeaderStatus.visibleIcons(link != RecoveryLinkState.State.NONE,
-            if (stopped) EngineState.State.OFF else engine, AplStatus.enabled(requireContext()),
-            batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.visible(now))
+            if (stopped) EngineState.State.OFF else engine, aplVisible,
+            batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.visible())
 
         val candidates = mutableListOf<StatusIconManager.Item>()
-        val state = AplStatus.state()
-        val unread = previewHost() == null && AplStatus.hasUnreadRecording(requireContext())
         for (icon in icons) {
             val pulse = when (icon) {
                 HeaderStatus.Icon.ENGINE_UNKNOWN, HeaderStatus.Icon.BATTERY -> true
@@ -152,7 +157,7 @@ open class DashboardFragment : CarFragment() {
                     AplRecorder.State.INITIALIZING -> Color.YELLOW
                     AplRecorder.State.ARMED -> Color.rgb(141, 188, 232)
                     AplRecorder.State.RECORDING -> Color.RED
-                    AplRecorder.State.SAVED -> Color.GREEN
+                    AplRecorder.State.SAVED -> Color.rgb(141, 188, 232)
                 }
                 HeaderStatus.Icon.ROAD_DATABASE -> when (roadStatus) {
                     RoadDataStatus.Indicator.ACTIVE -> Color.rgb(141, 188, 232)
@@ -171,27 +176,40 @@ open class DashboardFragment : CarFragment() {
                 if (pulse) HeaderStatus.pulseAlpha(now) else 1f, description))
         }
         val snapshot = AcquisitionDiagnostics.health.latest()
-        fun health(key: String, drawable: Int, mode: PollingPerformanceMonitor.Mode, changedAt: Long) {
-            if (!connected || broken || engine != EngineState.State.RUNNING || mode == PollingPerformanceMonitor.Mode.HIDDEN) return
+        val healthAllowed = connected && !broken && !stopped && engine == EngineState.State.RUNNING
+        fun health(key: String, drawable: Int, notice: PidRecoveryNotice,
+                   confirmedMode: PollingPerformanceMonitor.Mode, changedAt: Long, healthy: Boolean) {
+            val mode = notice.displayMode(healthAllowed, confirmedMode, changedAt, healthy, now)
+            if (mode == PollingPerformanceMonitor.Mode.HIDDEN) return
             val color = when (mode) {
                 PollingPerformanceMonitor.Mode.BLUE -> Color.rgb(141, 188, 232)
                 PollingPerformanceMonitor.Mode.YELLOW -> Color.rgb(255, 211, 78)
                 PollingPerformanceMonitor.Mode.RED -> Color.rgb(255, 69, 69)
                 else -> Color.TRANSPARENT
             }
+            val description = if (confirmedMode == PollingPerformanceMonitor.Mode.HIDDEN) "$key: healthy" else "$key: " + mode.name
             candidates.add(StatusIconManager.Item(key, drawable, color,
                 if (mode != PollingPerformanceMonitor.Mode.BLUE && now - changedAt in 0L until 15_000L)
-                    HeaderStatus.pulseAlpha(now - changedAt) else 1f, "$key: " + mode.name))
+                    HeaderStatus.pulseAlpha(now - changedAt) else 1f, description))
         }
-        health("Polling efficiency", R.drawable.poll_performance_status, snapshot.pollingMode, snapshot.pollingChangedAt)
-        health("Gauge PID delivery", R.drawable.pid_delivery_status, snapshot.mode, snapshot.changedAt)
+        health("Polling efficiency", R.drawable.poll_performance_status, attention.polling,
+            snapshot.pollingMode, snapshot.pollingChangedAt,
+            snapshot.pollingReason == "healthy" && snapshot.pollingEfficiency != null)
+        health("Gauge PID delivery", R.drawable.pid_delivery_status, attention.delivery,
+            snapshot.mode, snapshot.changedAt,
+            snapshot.deliveryReason == "healthy" && snapshot.deliveryAlertEfficiency != null)
         binding.connectionIndicatorSeparator.visibility = View.GONE
         val manager = statusIconManager ?: StatusIconManager(binding.connectionIndicatorSlot,
             listOf(binding.statusIndicator, binding.statusIndicatorSecond, binding.statusIndicatorThird)).also {
             statusIconManager = it
         }
         manager.update(candidates)
-        if (isResumed && manager.isVisible(HeaderStatus.Icon.UPDATE.name)) StartupReleaseMonitor.displayed(now)
+        if (isResumed) {
+            if (manager.isVisible(HeaderStatus.Icon.UPDATE.name)) StartupReleaseMonitor.displayed(now)
+            if (manager.isVisible(HeaderStatus.Icon.APL.name)) attention.apl.displayed(now)
+            if (manager.isVisible("Polling efficiency")) attention.polling.displayed(now)
+            if (manager.isVisible("Gauge PID delivery")) attention.delivery.displayed(now)
+        }
         if (manager.isDisplayed(HeaderStatus.Icon.BATTERY.name)) {
             if (previewBattery != null) previewBattery.displayed(now) else HeaderStatus.batteryDisplayed(now)
         }
@@ -784,6 +802,7 @@ open class DashboardFragment : CarFragment() {
         Timber.i("onCreateView")
         binding = FragmentDashboardBinding.inflate(inflater, container, false)
         statusIconManager = null
+        previewIndicatorAttention.reset()
         binding.connectingEcu = false
         binding.brokenLink = false
         torqueStartupTimedOut = false

@@ -73,14 +73,21 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
     }
     private var lastTick = 0L
     private val detector = AplEventDetector()
-    @Volatile var state = State.WAITING
-        private set
+    // Publish state and transition time together so the header can notice
+    // re-arming even if the dashboard was in the background.
+    internal data class HeaderState(val state: State, val changedAt: Long)
+    @Volatile private var headerState = HeaderState(State.WAITING, 0L)
+    val state: State get() = headerState.state
+    internal fun headerState(): HeaderState = headerState
+    private fun transitionState(next: State) {
+        if (next != state) headerState = HeaderState(next, SystemClock.elapsedRealtime())
+    }
 
     fun start(generation: Long) = synchronized(lock) {
         if (session == generation) return@synchronized
         stopLocked("session_changed")
         session = generation
-        state = State.INITIALIZING
+        transitionState(State.INITIALIZING)
         task = worker.scheduleAtFixedRate({
             synchronized(lock) {
                 if (session == generation) {
@@ -212,7 +219,7 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
                     "${pid.key}AgeMs=${sample?.ageMs(now)} ${pid.key}LimitMs=${sample?.freshnessLimitMs} ${pid.key}Quality=${sample?.quality}"
                 }
             DiagnosticLog.event("APL_STATE", "old=$state new=$nextState reason=$readinessReason guard=${AplStatus.acquisitionStats()?.mode} buffer=${ring.size} $triggerDetails")
-            state = nextState
+            transitionState(nextState)
         }
     }
 
@@ -253,7 +260,7 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         lastSaved = null
         ticks = 0
         firstTick = 0
-        state = State.WAITING
+        transitionState(State.WAITING)
     }
 
     fun stop(reason: String) = synchronized(lock) { stopLocked(reason) }

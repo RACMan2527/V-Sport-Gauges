@@ -34,6 +34,7 @@ object AplStatus {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, true)
     @Volatile internal var engineStandby = false
     fun state(): AplRecorder.State = recorder?.state ?: AplRecorder.State.WAITING
+    internal fun headerState(): AplRecorder.HeaderState? = recorder?.headerState()
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ENABLED, enabled).apply()
         requestService(context)

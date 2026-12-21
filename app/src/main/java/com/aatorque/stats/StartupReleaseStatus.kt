@@ -36,14 +36,14 @@ internal class StartupReleaseStatus {
         shownAt = null
     }
 
-    fun visible(now: Long): Boolean = versionName != null && (updateAvailable || pulsing(now))
+    fun visible(): Boolean = updateAvailable
 
-    fun pulsing(now: Long): Boolean = versionName != null &&
+    fun pulsing(now: Long): Boolean = updateAvailable &&
         (shownAt?.let { now - it < 15_000L } ?: true)
 
     /** The pulse clock begins only after the FIFO manager actually displays the icon. */
     fun displayed(now: Long): Boolean {
-        if (versionName == null || shownAt != null) return false
+        if (!updateAvailable || shownAt != null) return false
         shownAt = now
         return true
     }
