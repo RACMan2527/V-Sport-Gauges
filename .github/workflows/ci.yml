@@ -25,7 +25,7 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
 
       - name: Lint Release with bounded diagnostics
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           touch local.properties
@@ -48,7 +48,7 @@ jobs:
           ) &
           probe=$!
           trap 'kill "$probe" 2>/dev/null || true' EXIT
-          timeout --kill-after=20s 12m ./gradlew :app:lintRelease --no-parallel --max-workers=2 --stacktrace --info --console=plain '-Dorg.gradle.jvmargs=-Xmx3g -XX:+HeapDumpOnOutOfMemoryError' 2>&1 | tee build/lint-diagnostics/gradle.log
+          timeout --kill-after=20s 25m ./gradlew :app:lintRelease --no-parallel --max-workers=2 --stacktrace --info --console=plain '-Dorg.gradle.jvmargs=-Xmx6g -XX:+HeapDumpOnOutOfMemoryError' 2>&1 | tee build/lint-diagnostics/gradle.log
 
       - name: Publish lint diagnostics
         if: always()
