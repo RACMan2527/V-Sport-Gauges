@@ -99,11 +99,15 @@ open class DashboardFragment : CarFragment() {
             val limit = sign.reading
             val settings = OverspeedSettings.read(requireContext())
             binding.postedSpeedSign.visibility = if (settings.displayLimit) View.VISIBLE else View.GONE
+            val deltaVisible = limitDeltaVisible()
             val currentMph = if (settings.displayLimit) OverspeedPolicy.currentMph(
-                limit?.postedMph, sign.currentMph, settings.amount, settings.displayMode, limitDeltaVisible()
+                limit?.postedMph, sign.currentMph, settings.amount, settings.displayMode, deltaVisible
             ) else null
+            val animateOverspeed = settings.displayLimit && OverspeedPolicy.valid(limit?.postedMph, sign.currentMph) &&
+                settings.displayMode != OverspeedDisplayMode.OFF &&
+                (settings.displayMode != OverspeedDisplayMode.WITHOUT_DELTA || !deltaVisible)
             binding.postedSpeedSign.setLimit(limit?.postedMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM && limit?.disagreementPending != true,
-                limit?.disagreement == true, currentMph)
+                limit?.disagreement == true, currentMph, animateTransition = animateOverspeed)
             val now = android.os.SystemClock.elapsedRealtime()
             val started = limit?.pulseStartedMs ?: -1L
             binding.postedSpeedSign.alpha = if (started >= 0L && now - started in 0L until 15000L)

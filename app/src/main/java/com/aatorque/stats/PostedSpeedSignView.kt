@@ -1,5 +1,8 @@
 package com.aatorque.stats
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 
 /** Compact posted speed sign. Never substitutes an inferred limit for an unknown value. */
 class PostedSpeedSignView @JvmOverloads constructor(
@@ -21,15 +25,24 @@ class PostedSpeedSignView @JvmOverloads constructor(
     private var disagreement = false
     private var currentMph: Int? = null
     private var originalWidth = 0
+    private var renderedMph: Int? = null
+    private var revealAnimator: ValueAnimator? = null
+    internal var revealFraction = 0f
+        private set
 
     init { contentDescription = "Posted speed limit unavailable" }
 
-    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false, sourcesDisagree: Boolean = false, currentSpeed: Int? = null) {
+    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false, sourcesDisagree: Boolean = false, currentSpeed: Int? = null, animateTransition: Boolean = true) {
         val warning = mph == null && unavailable
         val amber = mph != null && sourcesDisagree
         val blue = mph != null && osmFallback && !amber
         val speed = currentSpeed.takeIf { mph != null }
+        val canAnimate = animateTransition && mph != null && isAttachedToWindow
+        if (!canAnimate && speed == null && (revealFraction != 0f || revealAnimator != null || renderedMph != null)) {
+            settleReveal(null)
+        }
         if (limit == mph && dataUnavailable == warning && fallback == blue && disagreement == amber && currentMph == speed) return
+        val wasShowing = currentMph != null
         currentMph = speed
         limit = mph
         dataUnavailable = warning
@@ -41,7 +54,14 @@ class PostedSpeedSignView @JvmOverloads constructor(
             else -> "Posted speed limit $mph miles per hour, " + if (disagreement) "sources disagree, lower limit selected" else if (fallback) "OSM only" else "official state data"
         }
         if (speed != null) contentDescription = "$contentDescription; current speed $speed miles per hour"
-        resizeForSpeed()
+        if (speed != null) {
+            renderedMph = speed
+            reserveWidthForSpeed(speed)
+        }
+        when {
+            !canAnimate -> settleReveal(speed)
+            wasShowing != (speed != null) -> animateReveal(speed != null)
+        }
         invalidate()
     }
 
@@ -53,32 +73,86 @@ class PostedSpeedSignView @JvmOverloads constructor(
         return paint.textSize
     }
 
-    private fun resizeForSpeed() {
+    // Allocate the extension once, not on every animation frame. The sign remains
+    // anchored by its existing end constraint while the canvas reveals to the left.
+    private fun reserveWidthForSpeed(speed: Int) {
         val params = layoutParams ?: return
         if (originalWidth == 0) originalWidth = params.width
         if (originalWidth <= 0 || params.height <= 0) return
         val base = originalWidth.toFloat()
-        val extra = currentMph?.let {
-            labelSize(limit.toString(), base, params.height.toFloat())
-            maxOf(originalWidth, kotlin.math.ceil(paint.measureText(it.toString()) + base * .22f).toInt())
-        } ?: 0
+        labelSize(limit.toString(), base, params.height.toFloat())
+        val extra = maxOf(originalWidth, kotlin.math.ceil(paint.measureText(speed.toString()) + base * .22f).toInt())
         val desired = originalWidth + extra
-        if (params.width != desired) {
+        // Do not resize on ordinary digit changes or while closing. Grow only if
+        // a wider number requires it; release the extra space when fully closed.
+        if (params.width < desired) {
             params.width = desired
             layoutParams = params
         }
     }
 
+    private fun cancelReveal() {
+        val previous = revealAnimator
+        revealAnimator = null
+        previous?.cancel()
+    }
+
+    private fun settleReveal(speed: Int?) {
+        cancelReveal()
+        renderedMph = speed
+        revealFraction = if (speed == null) 0f else 1f
+        if (speed == null) {
+            val params = layoutParams
+            if (params != null && originalWidth > 0 && params.width != originalWidth) {
+                params.width = originalWidth
+                layoutParams = params
+            }
+        } else reserveWidthForSpeed(speed)
+        invalidate()
+    }
+
+    private fun animateReveal(open: Boolean) {
+        cancelReveal()
+        val target = if (open) 1f else 0f
+        if (revealFraction == target) {
+            settleReveal(if (open) currentMph else null)
+            return
+        }
+        val animation = ValueAnimator.ofFloat(revealFraction, target).apply {
+            duration = (1000L * kotlin.math.abs(target - revealFraction)).toLong().coerceAtLeast(1L)
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                revealFraction = it.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (revealAnimator !== animation) return
+                    revealAnimator = null
+                    settleReveal(if (open) currentMph else null)
+                }
+            })
+        }
+        revealAnimator = animation
+        animation.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        settleReveal(currentMph)
+        super.onDetachedFromWindow()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = (if (originalWidth > 0) originalWidth else width).toFloat()
-        val extra = width.toFloat() - w
+        val extra = (width.toFloat() - w).coerceAtLeast(0f)
+        val left = extra * (1f - revealFraction)
         val h = height.toFloat()
         if (w <= 0 || h <= 0) return
         val edge = w * 0.075f
         paint.style = Paint.Style.FILL
         paint.color = if (dataUnavailable) Color.rgb(255, 204, 80) else Color.WHITE
-        rect.set(0f, 0f, width.toFloat(), h)
+        rect.set(left, 0f, width.toFloat(), h)
         canvas.drawRoundRect(rect, w * .10f, w * .10f, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = w * .035f
@@ -96,13 +170,20 @@ class PostedSpeedSignView @JvmOverloads constructor(
         val numberSize = labelSize(label, w, h)
         val baseline = h / 2f - (paint.ascent() + paint.descent()) / 2f
         canvas.drawText(label, extra + w / 2f, baseline, paint)
-        currentMph?.takeIf { extra > 0f }?.let {
+        renderedMph?.takeIf { extra > 0f && revealFraction > 0f }?.let {
+            val saved = canvas.save()
+            canvas.clipRect(left, 0f, extra, h)
+            val textAlpha = (255 * revealFraction).toInt()
             paint.color = Color.rgb(198, 40, 40)
+            paint.alpha = textAlpha
             paint.textSize = numberSize
             canvas.drawText(it.toString(), extra / 2f, baseline - h * .15f, paint)
             paint.color = Color.BLACK
+            paint.alpha = textAlpha
             paint.textSize = h * .20f
             canvas.drawText("mph", extra / 2f, h * .91f - paint.descent(), paint)
+            paint.alpha = 255
+            canvas.restoreToCount(saved)
         }
     }
 }
