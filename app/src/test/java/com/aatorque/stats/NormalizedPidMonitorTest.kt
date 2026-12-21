@@ -12,6 +12,51 @@ class NormalizedPidMonitorTest {
         m.response(1,arrayOf(id),true,t)
         m.observe(1,id,wall+token,valid,t,wall+t,5000)
     }
+    @Test fun deliveryThresholdsAndMinimalHysteresisAreIndependentOfPolling() {
+        val hidden=PollingPerformanceMonitor.Mode.HIDDEN
+        val blue=PollingPerformanceMonitor.Mode.BLUE
+        val yellow=PollingPerformanceMonitor.Mode.YELLOW
+        val red=PollingPerformanceMonitor.Mode.RED
+        val m=NormalizedPidMonitor.Companion
+        assertEquals(hidden,m.deliveryMode(null))
+        assertEquals(hidden,m.deliveryMode(95.0))
+        assertEquals(blue,m.deliveryMode(94.99))
+        assertEquals(blue,m.deliveryMode(90.0))
+        assertEquals(yellow,m.deliveryMode(89.99))
+        assertEquals(yellow,m.deliveryMode(80.0))
+        assertEquals(red,m.deliveryMode(79.99))
+        assertEquals(blue,m.stableDeliveryMode(94.99,hidden))
+        assertEquals(yellow,m.stableDeliveryMode(89.99,blue))
+        assertEquals(red,m.stableDeliveryMode(79.99,yellow))
+        assertEquals(blue,m.stableDeliveryMode(95.49,blue))
+        assertEquals(hidden,m.stableDeliveryMode(95.5,blue))
+        assertEquals(yellow,m.stableDeliveryMode(90.49,yellow))
+        assertEquals(blue,m.stableDeliveryMode(90.5,yellow))
+        assertEquals(red,m.stableDeliveryMode(80.49,red))
+        assertEquals(yellow,m.stableDeliveryMode(80.5,red))
+        assertEquals(blue,m.stableDeliveryMode(95.49,red))
+        assertEquals(hidden,m.stableDeliveryMode(95.5,red))
+        assertEquals(red,m.stableDeliveryMode(70.0,hidden))
+        assertEquals(hidden,m.stableDeliveryMode(null,red))
+        assertEquals(blue,m.mode(96.0)) // Global diagnostic scale unchanged.
+        assertEquals(red,m.stableMode(85.0,hidden)) // Polling scale unchanged.
+    }
+
+    @Test fun minorDeliverySlowdownDoesNotShowWarning() {
+        val m=NormalizedPidMonitor()
+        m.reset(1,true,0,wall)
+        m.operating(0,true,setOf(fast))
+        for(t in 100L..30_000L step 100L) read(m,fast,t)
+        m.snapshot(30_000L,setOf(fast))
+        for(t in 30_105L..66_000L step 105L) {
+            read(m,fast,t)
+            if(t%1000L<105L) m.snapshot(t,setOf(fast))
+        }
+        val h=m.snapshot(66_000L,setOf(fast))
+        assertTrue(h.deliveryAlertEfficiency!! in 95.0..97.99)
+        assertEquals(PollingPerformanceMonitor.Mode.HIDDEN,h.mode)
+    }
+
     @Test fun independentCadenceAndEqualWeights() {
         val m=NormalizedPidMonitor()
         m.reset(1,true,0,wall)

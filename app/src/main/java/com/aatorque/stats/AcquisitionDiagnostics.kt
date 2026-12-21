@@ -53,11 +53,11 @@ internal object AcquisitionDiagnostics {
     @Synchronized fun updateHealth(now: Long, gauges: Set<String>): NormalizedPidMonitor.Snapshot {
         val s = health.snapshot(now,gauges)
         if (s.mode != lastDelivery) {
-            val responsible = s.rows.filter { it.alertTracked && !it.validCacheHeld && (it.faultForMs >= 2000L || (it.efficiency ?: 100.0) < 98.0) }
+            val responsible = s.rows.filter { it.alertTracked && !it.validCacheHeld && (it.faultForMs >= 2000L || (it.efficiency ?: 100.0) < 95.5) }
                 .sortedBy { it.efficiency ?: 100.0 }.joinToString(";") {
                     "${it.id}:eff=${it.efficiency},ref=${it.referenceMs},freshMs=${it.freshMs},badForMs=${it.badForMs},expiredForMs=${it.expiredForMs},responseAgeMs=${it.responseAgeMs},faultForMs=${it.faultForMs}"
                 }
-            DiagnosticLog.event("PID_ALERT_TRANSITION","indicator=delivery old=$lastDelivery new=${s.mode} reason=${s.deliveryReason} durationMs=${s.deliveryDurationMs} efficiency=${s.efficiency} heldCaches=${s.heldCaches} responsible=$responsible")
+            DiagnosticLog.event("PID_ALERT_TRANSITION","indicator=delivery old=$lastDelivery new=${s.mode} reason=${s.deliveryReason} durationMs=${s.deliveryDurationMs} efficiency=${s.efficiency} alertEfficiency=${s.deliveryAlertEfficiency} heldCaches=${s.heldCaches} responsible=$responsible")
             lastDelivery = s.mode
         }
         if (s.pollingMode != lastPolling) {
@@ -70,7 +70,7 @@ internal object AcquisitionDiagnostics {
     }
     fun reportHealth(now: Long) {
         val s = updateHealth(now,TorqueRefresher.activePhysicalPids())
-        DiagnosticLog.event("PID_NORMALIZED_HEALTH","active=${s.active} readsPerSec=${s.readsPerSec} intervalScored=${s.intervalScored}/${s.periodic-s.heldCaches} heldCaches=${s.heldCaches} qualityScored=${s.qualityScored}/${s.rows.size} efficiency=${s.efficiency} fresh=${s.fresh} cached=${s.cached} bad=${s.bad} fastest=${s.fastest?.id} mode=${s.mode} pollingEfficiency=${s.pollingEfficiency} pollingMode=${s.pollingMode} deliveryReason=${s.deliveryReason} pollingReason=${s.pollingReason}")
+        DiagnosticLog.event("PID_NORMALIZED_HEALTH","active=${s.active} readsPerSec=${s.readsPerSec} intervalScored=${s.intervalScored}/${s.periodic-s.heldCaches} heldCaches=${s.heldCaches} qualityScored=${s.qualityScored}/${s.rows.size} efficiency=${s.efficiency} alertEfficiency=${s.deliveryAlertEfficiency} fresh=${s.fresh} cached=${s.cached} bad=${s.bad} fastest=${s.fastest?.id} mode=${s.mode} pollingEfficiency=${s.pollingEfficiency} pollingMode=${s.pollingMode} deliveryReason=${s.deliveryReason} pollingReason=${s.pollingReason}")
         for (p in s.rows) DiagnosticLog.event("PID_NORMALIZED_DETAIL","pid=${p.id} attempts=${p.attempts} referenceMs=${p.referenceMs} freshMs=${p.freshMs} actualMs=${p.actualMs} delayMs=${p.delayMs} efficiency=${p.efficiency} fresh=${p.fresh} cached=${p.cached} bad=${p.bad} gauge=${p.gauge} periodic=${p.periodic} badForMs=${p.badForMs} expiredForMs=${p.expiredForMs} responding=${p.responding} responseAgeMs=${p.responseAgeMs} validCacheHeld=${p.validCacheHeld} alertTracked=${p.alertTracked} faultForMs=${p.faultForMs}")
     }
 }

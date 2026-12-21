@@ -391,7 +391,7 @@ internal class NormalizedPidMonitor {
         val alertRows = rows.filter { it.alertTracked && !it.validCacheHeld }
         val alertEfficiency = alertRows.mapNotNull { it.efficiency }
             .takeIf { it.isNotEmpty() }?.average()
-        val deliveryRaw = stableMode(alertEfficiency, current.mode)
+        val deliveryRaw = stableDeliveryMode(alertEfficiency, current.mode)
         val severe = alertRows.any { it.faultForMs >= 5000L }
         val warning = alertRows.any { it.faultForMs >= 2000L }
         val raw = when {
@@ -437,11 +437,28 @@ internal class NormalizedPidMonitor {
     companion object {
         private const val WINDOW = 30_000L
         private const val MIN_DELTAS = 8
-        // Both legacy polling logs and normalized dashboard indicators use
-        // identical bands and hysteresis; PID fault overrides remain separate.
+        // Polling and the detailed global diagnostic scale retain their existing
+        // thresholds. Only the dashboard delivery alert uses the separate bands.
         fun stableMode(value: Double?, previous: PollingPerformanceMonitor.Mode) =
             PollingPerformanceMonitor.stableMode(value,previous)
 
         fun mode(value: Double?) = PollingPerformanceMonitor.mode(value)
+
+        /** Delivery warnings are independent of polling and global diagnostics.
+         * Worsening crosses the nominal threshold; recovery requires 0.5
+         * additional percentage points. The existing 3-second confirmation
+         * and sustained-fault overrides are applied by snapshot(). */
+        fun deliveryMode(value: Double?): PollingPerformanceMonitor.Mode = when {
+            value == null || value >= 95.0 -> PollingPerformanceMonitor.Mode.HIDDEN
+            value >= 90.0 -> PollingPerformanceMonitor.Mode.BLUE
+            value >= 80.0 -> PollingPerformanceMonitor.Mode.YELLOW
+            else -> PollingPerformanceMonitor.Mode.RED
+        }
+
+        fun stableDeliveryMode(value: Double?, previous: PollingPerformanceMonitor.Mode): PollingPerformanceMonitor.Mode {
+            if (value == null) return PollingPerformanceMonitor.Mode.HIDDEN
+            val raw = deliveryMode(value)
+            return if (raw.ordinal < previous.ordinal) deliveryMode(value - 0.5) else raw
+        }
     }
 }
