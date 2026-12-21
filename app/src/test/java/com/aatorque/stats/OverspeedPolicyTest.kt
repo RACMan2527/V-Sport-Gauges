@@ -10,7 +10,7 @@ class OverspeedPolicyTest {
         assertTrue(policy.observe(55, 60.0, 5, true))
         assertFalse(policy.observe(55, 67.0, 5, true))
         assertFalse(policy.observe(55, 59.0, 5, true))
-        assertNull(OverspeedPolicy.currentMph(55, 59.0, 5, OverspeedDisplayMode.ON, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(55, 59.0, 5, OverspeedDisplayMode.ON, false))
         assertFalse(policy.observe(55, 60.0, 5, true))
         assertFalse(policy.observe(55, 58.0, 5, true))
         assertTrue(policy.observe(55, 60.0, 5, true))
@@ -24,8 +24,8 @@ class OverspeedPolicyTest {
         assertFalse(policy.observe(55, Double.NaN, 5, true))
         assertFalse(policy.observe(55, -1.0, 5, true))
         assertFalse(policy.observe(55, 60.0, 5, true))
-        assertNull(OverspeedPolicy.currentMph(55, null, 5, OverspeedDisplayMode.ON, false))
-        assertNull(OverspeedPolicy.currentMph(null, 60.0, 5, OverspeedDisplayMode.ON, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(55, null, 5, OverspeedDisplayMode.ON, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(null, 60.0, 5, OverspeedDisplayMode.ON, false))
     }
 
     @Test fun changedLimitOrNewSessionCanNotify() {
@@ -38,10 +38,10 @@ class OverspeedPolicyTest {
     }
 
     @Test fun currentSpeedDisplayModesAndNotificationAreIndependent() {
-        assertEquals(60, OverspeedPolicy.currentMph(55, 60.0, 5, OverspeedDisplayMode.ON, true))
-        assertNull(OverspeedPolicy.currentMph(55, 60.0, 5, OverspeedDisplayMode.OFF, false))
-        assertNull(OverspeedPolicy.currentMph(55, 60.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, true))
-        assertEquals(60, OverspeedPolicy.currentMph(55, 60.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, false))
+        assertEquals(60, OverspeedDisplayPolicy().currentMph(55, 60.0, 5, OverspeedDisplayMode.ON, true))
+        assertNull(OverspeedDisplayPolicy().currentMph(55, 60.0, 5, OverspeedDisplayMode.OFF, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(55, 60.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, true))
+        assertEquals(60, OverspeedDisplayPolicy().currentMph(55, 60.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, false))
         val policy = OverspeedPolicy()
         assertFalse(policy.observe(55, 60.0, 5, false))
         assertFalse(policy.observe(55, 60.0, 5, true))
@@ -50,9 +50,50 @@ class OverspeedPolicyTest {
     }
 
     @Test fun nonDefaultAmountsAndBounds() {
-        assertNull(OverspeedPolicy.currentMph(55, 60.0, 7, OverspeedDisplayMode.ON, false))
-        assertEquals(62, OverspeedPolicy.currentMph(55, 62.0, 7, OverspeedDisplayMode.ON, false))
-        assertEquals(56, OverspeedPolicy.currentMph(55, 56.0, 0, OverspeedDisplayMode.ON, false))
-        assertNull(OverspeedPolicy.currentMph(55, 74.0, 21, OverspeedDisplayMode.ON, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(55, 60.0, 7, OverspeedDisplayMode.ON, false))
+        assertEquals(62, OverspeedDisplayPolicy().currentMph(55, 62.0, 7, OverspeedDisplayMode.ON, false))
+        assertEquals(56, OverspeedDisplayPolicy().currentMph(55, 56.0, 0, OverspeedDisplayMode.ON, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(55, 74.0, 21, OverspeedDisplayMode.ON, false))
+    }
+
+    @Test fun visualRemainsOpenAtAndAbovePostedLimitUntilActuallyBelow() {
+        val display = OverspeedDisplayPolicy()
+        fun speed(mph: Double) = display.currentMph(55, mph, 5, OverspeedDisplayMode.ON, false)
+        assertNull(speed(59.99))
+        assertEquals(60, speed(60.0))
+        assertEquals(58, speed(58.0))
+        assertEquals(55, speed(55.0))
+        assertNull(speed(54.99))
+        assertNull(speed(55.0))
+        assertNull(speed(59.99))
+        assertEquals(60, speed(60.0))
+    }
+
+    @Test fun visualResetsOnInvalidGpsOrLimitChangeOrAmountChange() {
+        val display = OverspeedDisplayPolicy()
+        fun speed(mph: Double?, limit: Int? = 55, amount: Int = 5) =
+            display.currentMph(limit, mph, amount, OverspeedDisplayMode.ON, false)
+        assertEquals(60, speed(60.0))
+        assertNull(speed(null))
+        assertNull(speed(58.0))
+        assertEquals(60, speed(60.0))
+        assertNull(speed(60.0, null))
+        assertNull(speed(58.0))
+        assertEquals(60, speed(60.0))
+        assertNull(speed(60.0, 60))
+        assertEquals(65, speed(65.0, 60))
+        assertNull(speed(65.0, 60, 7))
+        assertEquals(67, speed(67.0, 60, 7))
+        display.reset()
+        assertNull(speed(65.0, 60, 7))
+    }
+
+    @Test fun visualConditionalModeSuppressesWithoutEndingExcursionButOffResets() {
+        val display = OverspeedDisplayPolicy()
+        assertEquals(60, display.currentMph(55, 60.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, false))
+        assertNull(display.currentMph(55, 58.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, true))
+        assertEquals(58, display.currentMph(55, 58.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, false))
+        assertNull(display.currentMph(55, 58.0, 5, OverspeedDisplayMode.OFF, false))
+        assertNull(display.currentMph(55, 58.0, 5, OverspeedDisplayMode.ON, false))
     }
 }

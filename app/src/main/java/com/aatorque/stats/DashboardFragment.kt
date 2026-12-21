@@ -89,6 +89,7 @@ open class DashboardFragment : CarFragment() {
 
     private fun isDelta(display: Display) = !display.disabled && VirtualPid.isSpeedLimitDelta(display.pid)
 
+    private val overspeedDisplayPolicy = OverspeedDisplayPolicy()
     private val aplIndicatorCheck = object : Runnable {
         override fun run() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
@@ -99,9 +100,10 @@ open class DashboardFragment : CarFragment() {
             val limit = sign.reading
             binding.postedSpeedSign.visibility = if (settings.displayLimit) View.VISIBLE else View.GONE
             val deltaVisible = limitDeltaVisible()
-            val currentMph = if (settings.displayLimit) OverspeedPolicy.currentMph(
-                limit?.postedMph, sign.currentMph, settings.amount, settings.displayMode, deltaVisible
-            ) else null
+            val currentMph = overspeedDisplayPolicy.currentMph(
+                limit?.postedMph, sign.currentMph, settings.amount,
+                if (settings.displayLimit) settings.displayMode else OverspeedDisplayMode.OFF, deltaVisible
+            )
             val animateOverspeed = settings.displayLimit && OverspeedPolicy.valid(limit?.postedMph, sign.currentMph) &&
                 settings.displayMode != OverspeedDisplayMode.OFF &&
                 (settings.displayMode != OverspeedDisplayMode.WITHOUT_DELTA || !deltaVisible)
@@ -1203,6 +1205,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     override fun onPause() {
+        overspeedDisplayPolicy.reset()
         queenObserver?.cancel()
         queenObserver = null
         val previewBattery = previewHost()?.startupBatterySession

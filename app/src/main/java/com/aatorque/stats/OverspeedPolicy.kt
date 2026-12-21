@@ -32,15 +32,40 @@ internal class OverspeedPolicy {
     companion object {
         fun valid(limit: Int?, mph: Double?): Boolean =
             limit != null && limit > 0 && mph != null && mph.isFinite() && mph >= 0
+    }
+}
 
-        fun currentMph(limit: Int?, mph: Double?, amount: Int,
-                       mode: OverspeedDisplayMode, deltaVisible: Boolean): Int? {
-            if (!valid(limit, mph) || mode == OverspeedDisplayMode.OFF ||
-                (mode == OverspeedDisplayMode.WITHOUT_DELTA && deltaVisible)) return null
-            return requireNotNull(mph).takeIf {
-                it >= requireNotNull(limit) + amount.coerceIn(1, 20)
-            }?.roundToInt()
+/** Independent visual hysteresis: enter at the configured excess, leave only below the posted limit. */
+internal class OverspeedDisplayPolicy {
+    private var lastLimit: Int? = null
+    private var lastAmount: Int? = null
+    private var showing = false
+
+    fun reset() {
+        lastLimit = null
+        lastAmount = null
+        showing = false
+    }
+
+    fun currentMph(limit: Int?, mph: Double?, amount: Int,
+                   mode: OverspeedDisplayMode, deltaVisible: Boolean): Int? {
+        if (!OverspeedPolicy.valid(limit, mph) || mode == OverspeedDisplayMode.OFF) {
+            reset()
+            return null
         }
+        val posted = requireNotNull(limit)
+        val speed = requireNotNull(mph)
+        val excess = amount.coerceIn(1, 20)
+        if (lastLimit != posted || lastAmount != excess) {
+            showing = false
+            lastLimit = posted
+            lastAmount = excess
+        }
+        if (speed < posted) showing = false
+        else if (speed >= posted + excess) showing = true
+        // Suppressing the overlay for a visible Delta gauge does not end the excursion.
+        if (mode == OverspeedDisplayMode.WITHOUT_DELTA && deltaVisible) return null
+        return speed.takeIf { showing }?.roundToInt()
     }
 }
 
