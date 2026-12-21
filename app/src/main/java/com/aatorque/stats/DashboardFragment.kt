@@ -108,6 +108,7 @@ open class DashboardFragment : CarFragment() {
         val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         val now = android.os.SystemClock.elapsedRealtime()
         val connected = currentConnectionStatus == ConnectStatus.CONNECTED
+        val headerEngine = HeaderStatus.engineForDisplay(connected, engine, stopped)
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val roadStatus = RoadDataStatus.indicator(now)
@@ -115,10 +116,10 @@ open class DashboardFragment : CarFragment() {
         val aplHeader = AplStatus.headerState()
         val state = aplHeader?.state ?: AplRecorder.State.WAITING
         val unread = previewHost() == null && AplStatus.hasUnreadRecording(requireContext())
-        val aplVisible = attention.apl.visible(!stopped && AplStatus.enabled(requireContext()),
-            state, aplHeader?.changedAt ?: 0L, unread, now)
+        val aplVisible = attention.apl.visible(HeaderStatus.aplEligible(headerEngine) &&
+            AplStatus.enabled(requireContext()), state, aplHeader?.changedAt ?: 0L, unread, now)
         val icons = HeaderStatus.visibleIcons(link != RecoveryLinkState.State.NONE,
-            if (stopped) EngineState.State.OFF else engine, aplVisible,
+            headerEngine, aplVisible,
             batteryWaiting, roadStatus != RoadDataStatus.Indicator.NONE, StartupReleaseMonitor.visible())
 
         val candidates = mutableListOf<StatusIconManager.Item>()

@@ -89,6 +89,18 @@ object HeaderStatus {
         else -> Discharge.OVER_TARGET
     }
 
+    /** Dashboard startup and the shared engine connection must both be established.
+     * A retained stopped flag is not current evidence while disconnected. */
+    internal fun engineForDisplay(dashboardConnected: Boolean, engine: EngineState.State,
+                                  stopped: Boolean): EngineState.State = when {
+        !dashboardConnected || engine == EngineState.State.DISCONNECTED -> EngineState.State.DISCONNECTED
+        stopped -> EngineState.State.OFF
+        else -> engine
+    }
+
+    internal fun aplEligible(engine: EngineState.State): Boolean =
+        engine != EngineState.State.DISCONNECTED && engine != EngineState.State.OFF
+
     fun select(broken: Boolean, engine: EngineState.State, aplEnabled: Boolean,
                batteryWaiting: Boolean = false, roadDatabaseActive: Boolean = false): Icon = when {
         roadDatabaseActive -> Icon.ROAD_DATABASE
@@ -97,7 +109,6 @@ object HeaderStatus {
         engine == EngineState.State.OFF -> Icon.ENGINE_OFF
         engine == EngineState.State.UNKNOWN -> Icon.ENGINE_UNKNOWN
         engine == EngineState.State.RUNNING && aplEnabled -> Icon.APL
-        engine == EngineState.State.DISCONNECTED && aplEnabled -> Icon.APL
         else -> Icon.NONE
     }
     /** Stable priority; compact visible icons into at most three header positions. */
@@ -108,7 +119,7 @@ object HeaderStatus {
         if (batteryWaiting) icons += Icon.BATTERY
         if (engine == EngineState.State.OFF) icons += Icon.ENGINE_OFF
         if (engine == EngineState.State.UNKNOWN) icons += Icon.ENGINE_UNKNOWN
-        if (aplEnabled && engine != EngineState.State.OFF) icons += Icon.APL
+        if (aplEnabled && aplEligible(engine)) icons += Icon.APL
         if (roadDatabaseActive) icons += Icon.ROAD_DATABASE
         if (update) icons += Icon.UPDATE
         return icons
