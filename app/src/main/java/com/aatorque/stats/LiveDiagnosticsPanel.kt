@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -26,14 +25,12 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     private var data = Data()
     private val content = Content(context)
     private val backView = TextView(context).apply {
-        text = "BACK"
+        text = "Back"
         gravity = Gravity.CENTER
-        setTextColor(ICE)
+        setTextColor(Color.WHITE)
         setTypeface(typeface, Typeface.BOLD)
         includeFontPadding = false
-        background = GradientDrawable().apply {
-            setColor(Color.rgb(21,31,42)); setStroke(1, ICE); cornerRadius = 5f
-        }
+        background = QuickControlsTheme.surface(context, QuickControlsTheme.SELECTED, 6)
         isFocusable = true
         setOnClickListener { back() }
     }

@@ -47,6 +47,12 @@ internal class OverspeedPolicy {
 internal enum class OverspeedDisplayMode(val label: String) {
     OFF("Off"), ON("On"), WITHOUT_DELTA("Only if Limit Delta is not visible");
     fun next() = values()[(ordinal + 1) % values().size]
+    fun toggleEnabled() = if (this == OFF) ON else OFF
+    fun toggleHideDelta() = when (this) {
+        OFF -> OFF
+        ON -> WITHOUT_DELTA
+        WITHOUT_DELTA -> ON
+    }
 }
 
 internal enum class OverspeedTone(val label: String, val firstHz: Double, val secondHz: Double) {

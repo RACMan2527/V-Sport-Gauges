@@ -24,7 +24,6 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.ImageButton
 import android.widget.RelativeLayout
 import android.widget.TextView
@@ -541,9 +540,10 @@ open class DashboardFragment : CarFragment() {
             val value = line.substringAfter(':', "").trimStart()
             views.second.text = value
             views.second.setTextColor(if (views.first.text == "Status") when (value) {
-                "ARMED" -> QuickControlsTheme.ICE
-                "RECORDING" -> QuickControlsTheme.RED
-                "OFF", "STANDBY" -> QuickControlsTheme.MUTED
+                "ARMED" -> QuickControlsTheme.YELLOW
+                "RECORDING" -> QuickControlsTheme.GREEN
+                "STANDBY" -> QuickControlsTheme.ICE
+                "OFF" -> QuickControlsTheme.MUTED
                 else -> Color.WHITE
             } else Color.WHITE)
         }
@@ -647,16 +647,11 @@ open class DashboardFragment : CarFragment() {
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
-    private var quickSliderMode = ""
-    private var quickSliderControl: SeekBar? = null
-    private var quickSliderSave: View? = null
+    private var quickSlider: QuickControlSlider? = null
+    private var quickSliderOverlay: View? = null
     private var allRoundGaugesLarge = false
     private var centerGaugeLarge = false
     private val logoLongPressHandler = Handler(Looper.getMainLooper())
-    private var refreshIntervalOverlay: View? = null
-    private var pollingIntervalOverlay: View? = null
-    private var pollingIntervalInitialValue = 200
-    private var refreshIntervalInitialValue = 300
     private var dashboardTitle: String = ""
     private var currentConnectionStatus = ConnectStatus.CONNECTING_TORQUE
     private var loggedDashboardIndex: Int? = null
@@ -1067,238 +1062,6 @@ open class DashboardFragment : CarFragment() {
         return true
     }
 
-    private fun showRefreshIntervalSlider() {
-        if (!isAdded || refreshIntervalOverlay != null) return
-
-        val context = requireContext()
-        val initialValue = TorqueRefresher.REFRESH_INTERVAL.toInt().coerceIn(50, 500)
-        refreshIntervalInitialValue = initialValue
-        val density = resources.displayMetrics.density
-        fun dp(value: Int): Int = (value * density).toInt()
-
-        val overlay = FrameLayout(context).apply {
-            setBackgroundColor(overlayDimColor)
-            elevation = dp(20).toFloat()
-            isClickable = true
-            isFocusable = true
-            contentDescription = "Gauge refresh interval controls"
-            setOnClickListener { dismissRefreshIntervalOverlay(restore = true) }
-        }
-
-        val panel = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(22), dp(28), dp(20))
-            background = QuickControlsTheme.surface(context, QuickControlsTheme.PANEL, 12)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { }
-        }
-
-        val title = QuickControlsTheme.heading(context, "Gauge Refresh Interval")
-        val valueLabel = TextView(context).apply {
-            text = "Gauge refresh: $initialValue ms"
-            textSize = 27f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-        val slider = SeekBar(context).apply {
-            max = 450
-            progress = initialValue - 50
-            progressTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
-            thumbTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
-            contentDescription = "Gauge refresh interval, 50 to 500 milliseconds"
-        }
-
-        panel.addView(title, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(12) })
-        panel.addView(valueLabel, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(8) })
-        panel.addView(slider, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(18) })
-
-        val buttonRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        val cancelButton = TextView(context).apply {
-            text = "CANCEL"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = QuickControlsTheme.surface(context, QuickControlsTheme.ROW, 6)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { dismissRefreshIntervalOverlay(restore = true) }
-        }
-        val saveButton = TextView(context).apply {
-            text = "SAVE"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = QuickControlsTheme.surface(context, QuickControlsTheme.SELECTED, 6)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                val value = 50 + slider.progress
-                TorqueRefresher.REFRESH_INTERVAL = value.toLong()
-                DiagnosticLog.event("REFRESH_INTERVAL", "old=$refreshIntervalInitialValue new=$value")
-                val appContext = context.applicationContext
-                lifecycleScope.launch {
-                    appContext.dataStore.updateData { current ->
-                        current.toBuilder().setRefreshIntervalMs(value).build()
-                    }
-                }
-                dismissRefreshIntervalOverlay(restore = false)
-            }
-        }
-        buttonRow.addView(cancelButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-            marginEnd = dp(10)
-        })
-        buttonRow.addView(saveButton, LinearLayout.LayoutParams(0, dp(48), 1f))
-        panel.addView(buttonRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val value = 50 + progress
-                valueLabel.text = "Gauge refresh: $value ms"
-                if (quickSliderMode == "refresh") quickTouch()
-                TorqueRefresher.REFRESH_INTERVAL = value.toLong()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-
-        val panelWidth = minOf(dp(520), overlayWidthPx() - dp(40))
-        overlay.addView(panel, FrameLayout.LayoutParams(
-            panelWidth, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-        ))
-        val overlayParams = ConstraintLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ).apply {
-            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
-            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-        }
-        mLayoutDashboard.addView(overlay, overlayParams)
-        refreshIntervalOverlay = overlay
-        if (quickSliderMode == "refresh") { quickSliderControl = slider; quickSliderSave = saveButton }
-    }
-
-    private fun dismissRefreshIntervalOverlay(restore: Boolean) {
-        val overlay = refreshIntervalOverlay ?: return
-        if (restore) {
-            TorqueRefresher.REFRESH_INTERVAL = refreshIntervalInitialValue.toLong()
-        }
-        (overlay.parent as? ViewGroup)?.removeView(overlay)
-        refreshIntervalOverlay = null
-        if (quickSliderMode == "refresh") openQuickControls()
-    }
-    private fun showPollingIntervalSlider() {
-        if (!isAdded || pollingIntervalOverlay != null || refreshIntervalOverlay != null) return
-        val context = requireContext()
-        val initialValue = TorqueRefresher.SAMPLE_INTERVAL.toInt().coerceIn(50, 500)
-        pollingIntervalInitialValue = initialValue
-        val density = resources.displayMetrics.density
-        fun dp(value: Int): Int = (value * density).toInt()
-        val overlay = FrameLayout(context).apply {
-            setBackgroundColor(overlayDimColor)
-            elevation = dp(20).toFloat()
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { dismissPollingIntervalOverlay(restore = true) }
-        }
-        val panel = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(22), dp(28), dp(20))
-            background = QuickControlsTheme.surface(context, QuickControlsTheme.PANEL, 12)
-            isClickable = true
-            setOnClickListener { }
-        }
-        val title = QuickControlsTheme.heading(context, "PID Polling Interval")
-        val valueLabel = TextView(context).apply {
-            text = "PID polling: $initialValue ms"
-            textSize = 27f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-        val slider = SeekBar(context).apply {
-            max = 450
-            progress = initialValue - 50
-            progressTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
-            thumbTintList = QuickControlsTheme.tint(QuickControlsTheme.ICE)
-            contentDescription = "PID polling interval, 50 to 500 milliseconds"
-        }
-        panel.addView(title, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        panel.addView(valueLabel, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        panel.addView(slider, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
-        val buttons = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        val cancel = TextView(context).apply {
-            text = "CANCEL"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = QuickControlsTheme.surface(context, QuickControlsTheme.ROW, 6)
-            isClickable = true
-            setOnClickListener { dismissPollingIntervalOverlay(restore = true) }
-        }
-        val save = TextView(context).apply {
-            text = "SAVE"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = QuickControlsTheme.surface(context, QuickControlsTheme.SELECTED, 6)
-            isClickable = true
-            setOnClickListener { dismissPollingIntervalOverlay(restore = false) }
-        }
-        buttons.addView(cancel, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(10) })
-        buttons.addView(save, LinearLayout.LayoutParams(0, dp(48), 1f))
-        panel.addView(buttons, LinearLayout.LayoutParams(-1, -2))
-        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (!fromUser && quickSliderMode != "poll") return
-                if (quickSliderMode == "poll") quickTouch()
-                val value = 50 + progress
-                valueLabel.text = "PID polling: $value ms"
-                TorqueRefresher.setGlobalPollingInterval(context, value.toLong())
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-        val panelWidth = minOf(dp(520), overlayWidthPx() - dp(40))
-        overlay.addView(panel, FrameLayout.LayoutParams(panelWidth, -2, Gravity.CENTER))
-        mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {
-            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
-            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-        })
-        pollingIntervalOverlay = overlay
-        if (quickSliderMode == "poll") { quickSliderControl = slider; quickSliderSave = save }
-    }
-
-    private fun dismissPollingIntervalOverlay(restore: Boolean) {
-        val overlay = pollingIntervalOverlay ?: return
-        if (restore) {
-            TorqueRefresher.setGlobalPollingInterval(requireContext(), pollingIntervalInitialValue.toLong())
-        }
-        (overlay.parent as? ViewGroup)?.removeView(overlay)
-        pollingIntervalOverlay = null
-        if (quickSliderMode == "poll") openQuickControls()
-    }
-
     private fun setupConfiguredBar(screenIndex: Int, settings: UserPreference) {
         // The horizontal bar uses the same persisted Display configuration as
         // a round gauge. Only its renderer is different.
@@ -1455,8 +1218,6 @@ open class DashboardFragment : CarFragment() {
         torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
         dismissAplPlayback(false)
         closeQuickControls()
-        dismissRefreshIntervalOverlay(restore = true)
-        dismissPollingIntervalOverlay(restore = true)
         super.onPause()
         torqueRefresher.stopExecutors()
         PerformancePollingOwnership.foregroundClosed()
@@ -1530,13 +1291,13 @@ open class DashboardFragment : CarFragment() {
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) { playback.select(); return true }
         }
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (quickOverlay == null && quickSliderMode.isEmpty()) return false
+            if (quickOverlay == null && quickSlider == null) return false
             quickBack()
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
             keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-            if (quickSliderMode.isNotEmpty()) quickSliderSave?.performClick()
+            if (quickSlider != null) dismissQuickSlider(save = true)
             else if (quickOverlay == null) openQuickControls()
             else quickSelect()
             return true
@@ -1579,18 +1340,15 @@ open class DashboardFragment : CarFragment() {
         quickHandler.removeCallbacks(quickTimeout)
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         quickOverlay = null
-        quickSliderMode = ""
-        quickSliderControl = null
-        quickSliderSave = null
-        dismissPollingIntervalOverlay(true)
-        dismissRefreshIntervalOverlay(true)
+        dismissQuickSlider(save = false, returnToParent = false)
     }
 
     private fun openQuickControls(page: String = "main") {
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         if (page != "aplFiles") cancelAplFileRequest()
         resetTorqueReadSpeed()
-        val returning = (quickOverlay != null && quickPage != "main") || quickSliderMode.isNotEmpty()
+        val returning = (quickOverlay != null && quickPage != "main") || quickSlider != null
+        dismissQuickSlider(save = false, returnToParent = false)
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
         aplLiveText = null
@@ -1601,7 +1359,7 @@ open class DashboardFragment : CarFragment() {
         quickOverlay = null
         quickPage = page
         quickIndex = QuickMenuNavigation.initialIndex(page, returning, quickMain.size)
-        quickSliderMode = ""
+        if (page == "fontLevels") quickIndex = typographyPrefs.getInt(quickFontTarget, 1).coerceIn(0, 2)
         renderQuickControls()
         if (page == "main" && !queenBusy && (queenCheckedAt < 0L ||
                 android.os.SystemClock.elapsedRealtime() - queenCheckedAt >= 60_000L)) {
@@ -1610,29 +1368,23 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun quickBack() {
-        if (quickSliderMode.isNotEmpty()) {
-            if (quickSliderMode == "poll") dismissPollingIntervalOverlay(true)
-            else dismissRefreshIntervalOverlay(true)
-            // The slider dismissal already returns to Quick Controls.
+        if (quickSlider != null) {
+            dismissQuickSlider(save = false)
         } else if (quickPage == "main") closeQuickControls()
         else if (quickPage == "queen" && queenCancellable) cancelQueenUpdate()
         else openQuickControls(when (quickPage) {
             "confirm" -> if (quickResetSelection == 3) "reset" else "dailyReset"
             "dailyReset" -> "reset"
-            "fontLevels", "fontOffset" -> "fonts"
+            "fontLevels" -> "fonts"
             "fonts" -> "sizes"
             "aplLive", "aplStats", "aplFiles" -> "apl"
-            "speedAmount", "speedVolume" -> "speedLimit"
             else -> "main"
         })
     }
 
     private fun quickRotate(direction: Int) {
         quickTouch()
-        if (quickSliderMode.isNotEmpty()) {
-            quickSliderControl?.let { it.progress = QuickMenuNavigation.sliderProgress(it.progress, direction, it.max) }
-            return
-        }
+        quickSlider?.let { it.rotate(direction); return }
         val count = when (quickPage) {
             "main" -> quickMain.size
             "apl" -> 5
@@ -1643,9 +1395,8 @@ open class DashboardFragment : CarFragment() {
             "sizes" -> quickSizes.size
             "fonts" -> quickFonts.size
             "fontLevels" -> quickFontLevels.size
-            "fontOffset" -> 3
-            "speedLimit" -> 9
-            "speedAmount", "speedVolume" -> 3
+            "speedLimit" -> QuickMenuNavigation.speedItems(
+                OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1682,31 +1433,26 @@ open class DashboardFragment : CarFragment() {
             }
             "speedLimit" -> {
                 val current = OverspeedSettings.read(requireContext())
-                when (quickIndex) {
-                    0 -> updateOverspeed(current.copy(displayLimit = !current.displayLimit))
-                    1 -> updateOverspeed(current.copy(assumedLimitEnabled = !current.assumedLimitEnabled))
-                    2 -> updateOverspeed(current.copy(notification = !current.notification))
-                    3 -> openQuickControls("speedAmount")
-                    4 -> updateOverspeed(current.copy(displayMode = current.displayMode.next()))
-                    5 -> updateOverspeed(current.copy(tone = current.tone.next()))
-                    6 -> openQuickControls("speedVolume")
-                    7 -> OverspeedAudio.play(current, source = "quick_test")
-                    else -> openQuickControls()
-                }
-            }
-            "speedAmount", "speedVolume" -> {
-                val current = OverspeedSettings.read(requireContext())
-                if (quickIndex == 2) openQuickControls("speedLimit")
-                else {
-                    val step = if (quickIndex == 0) -1 else 1
-                    updateOverspeed(if (quickPage == "speedAmount")
-                        current.copy(amount = (current.amount + step).coerceIn(1, 20))
-                        else current.copy(volume = (current.volume + step * 10).coerceIn(0, 100)))
+                val mode = current.displayMode
+                val item = QuickMenuNavigation.speedItems(mode != OverspeedDisplayMode.OFF).getOrNull(quickIndex)
+                when (item) {
+                    QuickMenuNavigation.SpeedItem.DISPLAY -> updateOverspeed(current.copy(displayLimit = !current.displayLimit))
+                    QuickMenuNavigation.SpeedItem.FALLBACK -> updateOverspeed(current.copy(assumedLimitEnabled = !current.assumedLimitEnabled))
+                    QuickMenuNavigation.SpeedItem.SOUND -> updateOverspeed(current.copy(notification = !current.notification))
+                    QuickMenuNavigation.SpeedItem.AMOUNT -> openQuickSlider(QuickSliderSpec.AMOUNT)
+                    QuickMenuNavigation.SpeedItem.CURRENT -> updateOverspeed(current.copy(displayMode =
+                        mode.toggleEnabled()))
+                    QuickMenuNavigation.SpeedItem.HIDE_DELTA -> updateOverspeed(current.copy(displayMode =
+                        mode.toggleHideDelta()))
+                    QuickMenuNavigation.SpeedItem.TONE -> updateOverspeed(current.copy(tone = current.tone.next()))
+                    QuickMenuNavigation.SpeedItem.VOLUME -> openQuickSlider(QuickSliderSpec.VOLUME)
+                    QuickMenuNavigation.SpeedItem.TEST -> OverspeedAudio.play(current, source = "quick_test")
+                    QuickMenuNavigation.SpeedItem.BACK, null -> openQuickControls()
                 }
             }
             "timing" -> when (quickIndex) {
-                0 -> openQuickSlider(true)
-                1 -> openQuickSlider(false)
+                0 -> openQuickSlider(QuickSliderSpec.POLLING)
+                1 -> openQuickSlider(QuickSliderSpec.REFRESH)
                 else -> openQuickControls()
             }
             "reset" -> when (quickIndex) {
@@ -1732,7 +1478,7 @@ open class DashboardFragment : CarFragment() {
             }
             "fonts" -> when (quickIndex) {
                 0 -> { quickFontTarget = "round_font"; openQuickControls("fontLevels") }
-                1 -> openQuickControls("fontOffset")
+                1 -> openQuickSlider(QuickSliderSpec.TICK_OFFSET)
                 2 -> { quickFontTarget = "horizontal_font"; openQuickControls("fontLevels") }
                 3 -> { quickFontTarget = "view_font"; openQuickControls("fontLevels") }
                 else -> openQuickControls("sizes")
@@ -1741,16 +1487,6 @@ open class DashboardFragment : CarFragment() {
                 typographyPrefs.edit().putInt(quickFontTarget, quickIndex).apply()
                 refreshGaugeTypography()
                 openQuickControls("fonts")
-            }
-            "fontOffset" -> when (quickIndex) {
-                0, 1 -> {
-                    val delta = if (quickIndex == 0) -1 else 1
-                    typographyPrefs.edit().putInt("round_tick_offset",
-                        (typographyPrefs.getInt("round_tick_offset", 0) + delta).coerceIn(-25, 25)).apply()
-                    refreshGaugeTypography()
-                    renderQuickControls()
-                }
-                else -> openQuickControls("fonts")
             }
             "apl" -> when (quickIndex) {
                 0 -> { AplStatus.setEnabled(requireContext(), !AplStatus.enabled(requireContext())); renderQuickControls() }
@@ -1866,12 +1602,80 @@ open class DashboardFragment : CarFragment() {
         }
     }
 
-    private fun openQuickSlider(polling: Boolean) {
+    private fun openQuickSlider(spec: QuickSliderSpec) {
+        if (!isAdded || quickSlider != null) return
+        val context = requireContext()
+        val initial = when (spec) {
+            QuickSliderSpec.POLLING -> TorqueRefresher.SAMPLE_INTERVAL.toInt()
+            QuickSliderSpec.REFRESH -> TorqueRefresher.REFRESH_INTERVAL.toInt()
+            QuickSliderSpec.AMOUNT -> OverspeedSettings.read(context).amount
+            QuickSliderSpec.VOLUME -> OverspeedSettings.read(context).volume
+            QuickSliderSpec.TICK_OFFSET -> typographyPrefs.getInt("round_tick_offset", 0)
+        }
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         quickOverlay = null
-        quickSliderMode = if (polling) "poll" else "refresh"
-        if (polling) showPollingIntervalSlider() else showRefreshIntervalSlider()
+        val overlay = FrameLayout(context).apply {
+            setBackgroundColor(overlayDimColor)
+            elevation = QuickControlsTheme.dp(context, 100).toFloat()
+            isClickable = true
+            setOnClickListener { dismissQuickSlider(save = false) }
+        }
+        val panel = QuickControlSlider(context, spec, initial, onPreview = { value ->
+            quickTouch()
+            when (spec) {
+                QuickSliderSpec.POLLING -> TorqueRefresher.setGlobalPollingInterval(context, value.toLong(), persist = false)
+                QuickSliderSpec.REFRESH -> TorqueRefresher.REFRESH_INTERVAL = value.toLong()
+                QuickSliderSpec.TICK_OFFSET -> guages.forEach { it?.applyGaugeTypography(value) }
+                else -> Unit // Amount and volume become effective only on Save.
+            }
+        }, onSave = { dismissQuickSlider(save = true) }, onCancel = { dismissQuickSlider(save = false) })
+        quickSlider = panel
+        quickSliderOverlay = overlay
+        attachHeightAwarePanel(overlay, panel,
+            minOf(QuickControlsTheme.dp(context, 520), overlayWidthPx() - QuickControlsTheme.dp(context, 40)))
+        mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {
+            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+        })
+        overlay.bringToFront()
         quickTouch()
+    }
+
+    private fun dismissQuickSlider(save: Boolean, returnToParent: Boolean = true) {
+        val slider = quickSlider ?: return
+        val spec = slider.spec
+        val value = if (save) slider.value else slider.original
+        quickSlider = null
+        quickSliderOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        quickSliderOverlay = null
+        val context = context ?: return
+        when (spec) {
+            QuickSliderSpec.POLLING ->
+                TorqueRefresher.setGlobalPollingInterval(context, value.toLong(), persist = save)
+            QuickSliderSpec.REFRESH -> {
+                TorqueRefresher.REFRESH_INTERVAL = value.toLong()
+                if (save) {
+                    DiagnosticLog.event("REFRESH_INTERVAL", "old=${slider.original} new=$value")
+                    val appContext = context.applicationContext
+                    lifecycleScope.launch {
+                        appContext.dataStore.updateData { current ->
+                            current.toBuilder().setRefreshIntervalMs(value).build()
+                        }
+                    }
+                }
+            }
+            QuickSliderSpec.TICK_OFFSET -> {
+                if (save) {
+                    typographyPrefs.edit().putInt("round_tick_offset", value).apply()
+                    refreshGaugeTypography()
+                } else guages.forEach { it?.applyGaugeTypography() }
+            }
+            QuickSliderSpec.AMOUNT -> if (save) OverspeedSettings.save(context, OverspeedSettings.read(context).copy(amount = value))
+            QuickSliderSpec.VOLUME -> if (save) OverspeedSettings.save(context, OverspeedSettings.read(context).copy(volume = value))
+        }
+        if (returnToParent) openQuickControls(spec.parentPage)
     }
 
     private fun attachHeightAwarePanel(overlay: FrameLayout, panel: LinearLayout,
@@ -1928,7 +1732,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun renderQuickControls() {
-        if (!isAdded || quickSliderMode.isNotEmpty() || !::binding.isInitialized) return
+        if (!isAdded || quickSlider != null || !::binding.isInitialized) return
         val context = requireContext()
         fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
         quickOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -1994,10 +1798,7 @@ open class DashboardFragment : CarFragment() {
                 "view_font" -> "VIEW 1–4 FONT"
                 else -> "HORIZONTAL FONT"
             }
-            "fontOffset" -> "ROUND TICK OFFSET"
             "speedLimit" -> "SPEED LIMIT"
-            "speedAmount" -> "OVERSPEED AMOUNT"
-            "speedVolume" -> "NOTIFICATION VOLUME"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
             "battery" -> "BATTERY STATS"
@@ -2035,23 +1836,27 @@ open class DashboardFragment : CarFragment() {
             }
             "speedLimit" -> {
                 val settings = OverspeedSettings.read(context)
-                row("Display Speed Limit", quickIndex == 0, toggle = settings.displayLimit) { quickIndex = 0; quickSelect() }
-                row("25 MPH Fallback", quickIndex == 1, toggle = settings.assumedLimitEnabled) { quickIndex = 1; quickSelect() }
-                row("Overspeed Notification", quickIndex == 2, toggle = settings.notification) { quickIndex = 2; quickSelect() }
-                row("Overspeed Amount", quickIndex == 3, value = "${settings.amount} mph", submenu = true) { quickIndex = 3; quickSelect() }
-                row("Current Speed", quickIndex == 4, value = settings.displayMode.label) { quickIndex = 4; quickSelect() }
-                row("Two-tone Sound", quickIndex == 5, value = settings.tone.label) { quickIndex = 5; quickSelect() }
-                row("Notification Volume", quickIndex == 6, value = "${settings.volume}%", submenu = true) { quickIndex = 6; quickSelect() }
-                row("Test Notification Sound", quickIndex == 7) { quickIndex = 7; quickSelect() }
-                row("Back", quickIndex == 8) { quickIndex = 8; quickSelect() }
-            }
-            "speedAmount", "speedVolume" -> {
-                val settings = OverspeedSettings.read(context)
-                val amount = quickPage == "speedAmount"
-                val value = if (amount) "${settings.amount} mph" else "${settings.volume}%"
-                val step = if (amount) "1 mph" else "10%"
-                listOf("Decrease $step", "Increase $step", "Back")
-                    .forEachIndexed { i, label -> row(label, i == quickIndex, value = if (i < 2) value else null) { quickIndex = i; quickSelect() } }
+                val mode = settings.displayMode
+                QuickMenuNavigation.speedItems(mode != OverspeedDisplayMode.OFF).forEachIndexed { i, item ->
+                    val toggle = when (item) {
+                        QuickMenuNavigation.SpeedItem.DISPLAY -> settings.displayLimit
+                        QuickMenuNavigation.SpeedItem.FALLBACK -> settings.assumedLimitEnabled
+                        QuickMenuNavigation.SpeedItem.SOUND -> settings.notification
+                        QuickMenuNavigation.SpeedItem.CURRENT -> mode != OverspeedDisplayMode.OFF
+                        QuickMenuNavigation.SpeedItem.HIDE_DELTA -> mode == OverspeedDisplayMode.WITHOUT_DELTA
+                        else -> null
+                    }
+                    val value = when (item) {
+                        QuickMenuNavigation.SpeedItem.AMOUNT -> "${settings.amount} mph"
+                        QuickMenuNavigation.SpeedItem.VOLUME -> "${settings.volume}%"
+                        QuickMenuNavigation.SpeedItem.TONE -> settings.tone.label
+                        else -> null
+                    }
+                    row(item.label, quickIndex == i, value = value, toggle = toggle,
+                        submenu = item == QuickMenuNavigation.SpeedItem.AMOUNT || item == QuickMenuNavigation.SpeedItem.VOLUME) {
+                        quickIndex = i; quickSelect()
+                    }
+                }
             }
             "apl" -> {
                 row("APL", quickIndex == 0, toggle = AplStatus.enabled(context)) { quickIndex = 0; quickSelect() }
@@ -2157,9 +1962,6 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.forEachIndexed { i, label ->
                 val current = typographyPrefs.getInt(quickFontTarget, 1).coerceIn(0, 2)
                 row(label, i == quickIndex, value = if (i == current) "✓" else null) { quickIndex = i; quickSelect() }
-            }
-            "fontOffset" -> listOf("Decrease (-1dp)", "Increase (+1dp)", "Back").forEachIndexed { i, label ->
-                row(label, i == quickIndex, value = if (i < 2) "${typographyPrefs.getInt("round_tick_offset", 0)} dp" else null) { quickIndex = i; quickSelect() }
             }
             "confirm" -> {
                 panel.addView(TextView(context).apply {
@@ -2404,7 +2206,7 @@ open class DashboardFragment : CarFragment() {
             return
         }
         aplPlayback?.let { it.rotate(direction); return }
-        if (quickOverlay != null || quickSliderMode.isNotEmpty()) quickRotate(direction)
+        if (quickOverlay != null || quickSlider != null) quickRotate(direction)
         else setScreen(direction)
     }
 

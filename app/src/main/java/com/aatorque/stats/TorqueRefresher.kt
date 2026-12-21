@@ -179,11 +179,11 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             java.util.WeakHashMap<TorqueRefresher, Boolean>()
         )
 
-        fun setGlobalPollingInterval(context: Context, interval: Long) {
+        fun setGlobalPollingInterval(context: Context, interval: Long, persist: Boolean = true) {
             val value = interval.coerceIn(50L, 500L)
             SAMPLE_INTERVAL = value
             AcquisitionDiagnostics.health.settingChanged(android.os.SystemClock.elapsedRealtime())
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (persist) context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putLong(KEY_INTERVAL_MS, value)
                 .putBoolean("manual_polling_initialized", true).apply()
             val targets = synchronized(instances) { instances.toList() }

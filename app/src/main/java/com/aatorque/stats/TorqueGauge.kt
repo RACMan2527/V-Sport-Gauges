@@ -186,13 +186,13 @@ class TorqueGauge : DashboardRenderFragment() {
         mClock.invalidate()
     }
 
-    fun applyGaugeTypography() {
+    fun applyGaugeTypography(tickOffsetPreview: Int? = null) {
         if (!isAdded || !::binding.isInitialized) return
         val prefs = requireContext().getSharedPreferences("gauge_typography", Context.MODE_PRIVATE)
         mClock.textSize = intArrayOf(10, 15, 20)[prefs.getInt("round_font", 1).coerceIn(0, 2)] * resources.displayMetrics.scaledDensity
         val attributes = requireContext().theme.obtainStyledAttributes(intArrayOf(com.github.anastr.speedviewlib.R.attr.sv_tickPadding))
         val baseline = try { attributes.getDimension(0, 0f) } finally { attributes.recycle() }
-        mClock.tickPadding = baseline + prefs.getInt("round_tick_offset", 0).coerceIn(-25, 25) * resources.displayMetrics.density
+        mClock.tickPadding = baseline + (tickOffsetPreview ?: prefs.getInt("round_tick_offset", 0)).coerceIn(-25, 25) * resources.displayMetrics.density
         setBackground(mClock, if (binding.ticksOn == true) NUM_TICKS else 0)
         mClock.invalidate()
     }

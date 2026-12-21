@@ -36,8 +36,10 @@ class QuickMenuNavigationTest {
         assertEquals(7, QuickMenuNavigation.initialIndex("main", true, 9))
         assertEquals(8, QuickMenuNavigation.rotate(7, -1, 9))
         assertEquals(7, QuickMenuNavigation.rotate(8, 1, 9))
+        assertEquals(1, QuickMenuNavigation.initialIndex("confirm", false, 8))
+        assertEquals(1, QuickMenuNavigation.initialIndex("confirm", true, 8))
         for (page in listOf("apl", "aplStats", "aplLive", "reset", "dailyReset",
-            "confirm", "timing", "sizes", "fonts", "fontLevels", "fontOffset",
+            "timing", "sizes", "fonts", "fontLevels", "fontOffset",
             "diagnostics", "battery")) {
             assertEquals(0, QuickMenuNavigation.initialIndex(page, true, 8))
         }
