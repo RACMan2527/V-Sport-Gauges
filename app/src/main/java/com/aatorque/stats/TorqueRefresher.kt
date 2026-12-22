@@ -528,7 +528,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private var lastDeltaComparisonMs = 0L
     private fun refreshSpeedLimitDelta(service: TorqueService, gauge: TorqueData, timing: PollTiming? = null) {
         if (!pollingEnabled) return
-        val reading = SpeedLimitController.current()
+        val reading = SpeedLimitController.currentForDelta(appContext)
         var obdMph: Double? = PidValidator.cachedObdMph()
         var speedToken = PidSampleCache.generation()?.let { PidSampleCache.coreSnapshot(it).latest[CorePidInventory.OBD_SPEED]?.sourceToken } ?: 0L
         if (reading != null && obdMph == null) {
@@ -570,7 +570,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         val now = android.os.SystemClock.elapsedRealtime()
         if (reading != null && (lastDeltaComparisonMs == 0L || now - lastDeltaComparisonMs >= 60_000L)) {
             lastDeltaComparisonMs = now
-            DiagnosticLog.event("LIMIT_DELTA_SPEED", "obdMph=$obdMph gpsMph=${reading.deltaMph?.plus(reading.postedMph)} limit=${reading.postedMph} retained=${reading.retained} obdToken=$speedToken")
+            DiagnosticLog.event("LIMIT_DELTA_SPEED", "obdMph=$obdMph gpsMph=${reading.deltaMph?.plus(reading.postedMph)} limit=${reading.postedMph} retained=${reading.retained} assumed=${reading.assumed} obdToken=$speedToken")
         }
         val value = if (reading != null) obdMph?.minus(reading.postedMph) else null
         if (reading == null || value == null || !value.isFinite()) {
@@ -583,7 +583,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         gauge.lastGpsFixMs = reading.fixMs
         gauge.hasReceivedReading = true
         gauge.hasReceivedNonZero = gauge.hasReceivedNonZero || value != 0.0
-        if (newSource && !reading.retained && !gauge.modifierWindowIncomplete) {
+        if (newSource && !reading.retained && !reading.assumed && !gauge.modifierWindowIncomplete) {
             val display = gauge.display
             val horizontal = data[7] === gauge
             val mode = display.maxMarksActive
@@ -613,7 +613,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 } else clearPeak(gauge, "not_above_record")
             }
         }
-        if (reading.retained) clearPeak(gauge, "limit_retained")
+        if (reading.retained || reading.assumed) clearPeak(gauge, if (reading.assumed) "limit_assumed" else "limit_retained")
         handler.post { gauge.sendNotifyUpdate() }
     }
 

@@ -101,13 +101,13 @@ open class DashboardFragment : CarFragment() {
             binding.postedSpeedSign.visibility = if (settings.displayLimit) View.VISIBLE else View.GONE
             val deltaVisible = limitDeltaVisible()
             val currentMph = overspeedDisplayPolicy.currentMph(
-                limit?.postedMph, sign.currentMph, settings.amount,
+                sign.effectiveLimitMph, sign.currentMph, settings.amount,
                 if (settings.displayLimit) settings.displayMode else OverspeedDisplayMode.OFF, deltaVisible
             )
-            val animateOverspeed = settings.displayLimit && OverspeedPolicy.valid(limit?.postedMph, sign.currentMph) &&
+            val animateOverspeed = settings.displayLimit && OverspeedPolicy.valid(sign.effectiveLimitMph, sign.currentMph) &&
                 settings.displayMode != OverspeedDisplayMode.OFF &&
                 (settings.displayMode != OverspeedDisplayMode.WITHOUT_DELTA || !deltaVisible)
-            binding.postedSpeedSign.setLimit(limit?.postedMph ?: sign.assumedLimitMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM && limit?.disagreementPending != true,
+            binding.postedSpeedSign.setLimit(sign.effectiveLimitMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM && limit?.disagreementPending != true,
                 limit?.disagreement == true, currentMph, animateTransition = animateOverspeed,
                 assumedLimit = sign.assumedLimitMph != null)
             val now = android.os.SystemClock.elapsedRealtime()

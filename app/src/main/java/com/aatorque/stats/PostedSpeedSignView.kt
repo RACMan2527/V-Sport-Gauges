@@ -45,8 +45,8 @@ class PostedSpeedSignView @JvmOverloads constructor(
         val gray = mph != null && assumedLimit
         val amber = mph != null && sourcesDisagree && !gray
         val blue = mph != null && osmFallback && !amber && !gray
-        val speed = currentSpeed.takeIf { mph != null && !gray }
-        val canAnimate = animateTransition && mph != null && !gray && isAttachedToWindow
+        val speed = currentSpeed.takeIf { mph != null }
+        val canAnimate = animateTransition && mph != null && isAttachedToWindow
         if (!canAnimate && speed == null && (revealFraction != 0f || revealAnimator != null || renderedMph != null)) {
             settleReveal(null)
         }
