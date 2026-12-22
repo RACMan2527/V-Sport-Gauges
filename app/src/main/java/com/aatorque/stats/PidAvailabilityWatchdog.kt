@@ -34,11 +34,27 @@ object PidAvailability {
                 (s.token >= 1_000_000_000_000L && wall - s.token > 30_000L))
         }
     /** Capture actual source tokens, not a successful Binder return. */
-    internal fun recoveryBaseline(ids: Set<String>): Map<String, Long?> =
-        ids.associateWith { samples[it]?.token }
+    internal fun recoveryBaseline(ids: Set<String>,
+                                  core: Map<String, PidSampleCache.Sample>? = null): Map<String, Long?> =
+        ids.associateWith { if (core != null && it in CorePidInventory.ids) core[it]?.sourceToken else samples[it]?.token }
 
-    internal fun recoveryPending(baseline: Map<String, Long?>, started: Long, now: Long, wall: Long): Set<String> =
+    internal fun recoveryPending(baseline: Map<String, Long?>, started: Long, now: Long, wall: Long,
+                                 core: Map<String, PidSampleCache.Sample>? = null,
+                                 connectionEpoch: Long = 0L): Set<String> =
         baseline.keys.filterTo(linkedSetOf()) { pid ->
+            if (core != null && pid in CorePidInventory.ids) {
+                // The readiness/APL worker publishes directly to the shared core
+                // cache, not PidValidator's separate availability observations.
+                val sample = core[pid] ?: return@filterTo true
+                val before = baseline[pid]
+                val token = sample.sourceToken
+                return@filterTo !(sample.quality != PidValidator.Quality.SUSPECT &&
+                    AplReadPolicy.plausible(pid, sample.value, token) &&
+                    sample.observedAtMs >= started &&
+                    BackgroundCoreReadiness.current(token, connectionEpoch, wall) &&
+                    (if (before != null && before > 0L) token > before
+                     else token >= wall - (now - started).coerceAtLeast(0L)))
+            }
             val s = samples[pid] ?: return@filterTo true
             if (!s.valid || s.observedAt < started || pid in missing(setOf(pid), now, wall)) return@filterTo true
             // Core and learned custom sensors must advance; stationary counters may hold.
@@ -51,7 +67,13 @@ object PidAvailability {
             !advanced || (s.token >= 1_000_000_000_000L && !currentWallToken)
         }
 
-    internal fun recoveryEvidence(ids: Set<String>, now: Long): String = ids.sorted().joinToString(";") { pid ->
+    internal fun recoveryEvidence(ids: Set<String>, now: Long,
+                                  core: Map<String, PidSampleCache.Sample>? = null): String = ids.sorted().joinToString(";") { pid ->
+        if (core != null && pid in CorePidInventory.ids) {
+            val sample = core[pid]
+            return@joinToString if (sample == null) "$pid:core_absent" else
+                "$pid:core_token=${sample.sourceToken},quality=${sample.quality},observedAgeMs=${(now-sample.observedAtMs).coerceAtLeast(0L)}"
+        }
         val s = samples[pid]
         if (s == null) "$pid:absent" else "$pid:token=${s.token},valid=${s.valid},observedAgeMs=${now-s.observedAt},unchangedMs=${now-s.changedAt}"
     }

@@ -117,4 +117,30 @@ class PidAvailabilityTest {
         assertFalse(TripSnapshot.validResponse(Double.NaN, wall, TripSnapshot.maximum(distance),
             wall + 60_000L, 17.0, wall))
     }
+
+    @Test fun restoredCoreReadinessVerifiesRecoveryWithoutSeparateAvailabilityLedger() {
+        val ids = CorePidInventory.ids
+        val generation = PidSampleCache.beginSession()
+        try {
+            val baseline = PidAvailability.recoveryBaseline(ids, emptyMap())
+            assertEquals(ids, PidAvailability.recoveryPending(baseline, 1000L, 1000L, wall+1000,
+                emptyMap(), wall))
+            for (pid in ids) {
+                val value = if (pid == rpm) 700.0 else 0.0
+                PidSampleCache.publish(generation, pid, value, wall+2000, PidValidator.Quality.VALID, 2000L, wall+2000)
+            }
+            val snapshot = PidSampleCache.coreSnapshot(generation).latest
+            assertTrue(PidAvailability.recoveryBaseline(ids).values.all { it == null })
+            assertTrue(PidAvailability.recoveryPending(baseline, 1000L, 2000L, wall+2000, snapshot, wall).isEmpty())
+            assertTrue(PidAvailability.recoveryEvidence(ids, 2000L, snapshot).contains("core_token="))
+            assertEquals(ids, PidAvailability.recoveryPending(baseline, 1000L, 5000L, wall+5000, snapshot, wall))
+            assertEquals(ids, PidAvailability.recoveryPending(baseline, 1000L, 2000L, wall+2000, snapshot, wall+2001))
+            val repeated = PidAvailability.recoveryBaseline(ids, snapshot)
+            assertEquals(ids, PidAvailability.recoveryPending(repeated, 2000L, 2000L, wall+2000, snapshot, wall))
+            PidSampleCache.publish(generation, rpm, null, wall+2100, PidValidator.Quality.SUSPECT, 2100L, wall+2100)
+            assertEquals(setOf(rpm), PidAvailability.recoveryPending(baseline, 1000L, 2100L, wall+2100,
+                PidSampleCache.coreSnapshot(generation).latest, wall))
+        } finally { PidSampleCache.endSession(generation) }
+    }
+
 }

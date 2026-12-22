@@ -16,6 +16,12 @@ internal class RecoveryLinkState(
     private var restartIssued = false
     private var healthyAt = -1L
     private var sessionEnded = false
+    var streamHealthy = false
+        private set
+
+    /** Use the existing normalized delivery assessment and current core readiness,
+     * not a second scoring window. Does not change the ten-second proof of recovery. */
+    fun observeStream(healthy: Boolean) { streamHealthy = healthy }
 
     private fun transition(next: State, reason: String) {
         if (state == next) return
@@ -64,12 +70,13 @@ internal class RecoveryLinkState(
         if (state == State.GREEN) transition(State.NONE, "live_diagnostics_open")
     }
 
-    /** A confirmed stop or unpowered disconnected vehicle marks the end.
+    /** A detected stop or unpowered disconnected vehicle marks the end.
      * A transport-only reconnect never starts a new vehicle session. */
     fun session(ended: Boolean, running: Boolean): Boolean {
         val newlyEnded = ended && !sessionEnded
         if (ended) {
             sessionEnded = true
+            observeStream(false)
             interrupted()
             // An incomplete attempt is not evidence of a failure in the next
             // vehicle session. Keep verified RED (including its baseline)
@@ -89,7 +96,8 @@ internal class RecoveryLinkState(
     fun visible(rawFault: Boolean, confirmedStopped: Boolean): State = when {
         confirmedStopped -> State.NONE
         state == State.RED -> State.RED
-        state == State.AMBER || rawFault -> State.AMBER
+        rawFault -> State.AMBER
+        state == State.AMBER && streamHealthy -> State.NONE
         else -> state
     }
 }

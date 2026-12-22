@@ -116,4 +116,29 @@ class RecoveryLinkStateTest {
         assertEquals(RecoveryLinkState.State.RED, state.visible(false, false))
         healthy()
     }
+
+    @Test fun healthyStreamDoesNotDisplayOldAmberButVerifiedRecoveryIsGreen() {
+        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
+        state.restartRequested()
+        state.observeStream(true)
+        assertEquals(RecoveryLinkState.State.NONE, state.visible(false, false))
+        assertEquals(RecoveryLinkState.State.AMBER, state.visible(true, false))
+        healthy()
+        assertEquals(RecoveryLinkState.State.GREEN, state.visible(false, false))
+        state.session(true, false)
+        assertFalse(state.streamHealthy)
+    }
+
+    @Test fun realFailureRemainsVisibleEvenAfterStreamReturnsUntilVerified() {
+        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
+        state.restartRequested()
+        state.observeStream(false)
+        assertEquals(RecoveryLinkState.State.AMBER, state.visible(false, false))
+        state.exhausted("real_failure")
+        state.observeStream(true)
+        assertEquals(RecoveryLinkState.State.RED, state.visible(false, false))
+        healthy()
+        assertEquals(RecoveryLinkState.State.GREEN, state.visible(false, false))
+    }
+
 }

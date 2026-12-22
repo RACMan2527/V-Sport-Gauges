@@ -149,3 +149,11 @@ internal object TorqueAdapterReset {
         return Result(lock, released, reinitialize)
     }
 }
+
+/** Shutdown inference already requires previously running, stationary speed and
+ * recently valid low RPM. Unknown startup is not a shutdown. */
+internal object RecoveryEngineEligibility {
+    fun permits(engine: EngineState.State, accConfirmed: Boolean, inferredShutdown: Boolean): Boolean =
+        !accConfirmed && !inferredShutdown &&
+            (engine == EngineState.State.RUNNING || engine == EngineState.State.UNKNOWN)
+}

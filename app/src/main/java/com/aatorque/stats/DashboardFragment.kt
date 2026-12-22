@@ -130,12 +130,12 @@ open class DashboardFragment : CarFragment() {
         val eligibility = headerConnection.evaluate(now, connected, engine, stopped,
             EngineState.connectionAgeMs(now),
             currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut,
-            communicationFaultActive)
+            communicationFaultActive && (previewHost() != null || !RecoveryLinkStatus.indicator.streamHealthy))
         val broken = eligibility.rawFault
         val link = if (previewHost() != null) {
             if (broken && !stopped) RecoveryLinkState.State.AMBER else RecoveryLinkState.State.NONE
         } else RecoveryLinkStatus.indicator.visible(broken && !stopped,
-            accConfirmed || EngineState.stopReason() == "OFF_CONFIRMED")
+            stopped)
         val headerEngine = eligibility.engine
         if (previewHost() == null) {
             val diagnostic = "engineIcon=${if (headerEngine == EngineState.State.OFF && accConfirmed) "ACC" else headerEngine} link=$link rawFault=$broken"

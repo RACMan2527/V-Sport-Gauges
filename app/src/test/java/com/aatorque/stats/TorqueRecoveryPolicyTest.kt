@@ -126,4 +126,14 @@ class TorqueRecoveryPolicyTest {
         assertNull(tick(184_999))
         assertEquals(TorqueRecoveryPolicy.Step.REFRESH, tick(185_000))
     }
+
+    @Test fun inferredShutdownBlocksRecoveryWithoutBlockingUnknownStartup() {
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.OFF, false, true))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.OFF, false, false))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.UNKNOWN, true, false))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.DISCONNECTED, false, false))
+        assertTrue(RecoveryEngineEligibility.permits(EngineState.State.UNKNOWN, false, false))
+        assertTrue(RecoveryEngineEligibility.permits(EngineState.State.RUNNING, false, false))
+    }
+
 }
