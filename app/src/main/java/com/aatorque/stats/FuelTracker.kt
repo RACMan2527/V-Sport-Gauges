@@ -556,7 +556,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         if (last != null && now - last < 30_000L) return false
         lastFuelMetadataCheckMs = now
         val fields = try {
-            ts.getPIDInformation(arrayOf("ff1271,0")).firstOrNull()?.split(",")
+            TorquePidSource.readMetadata(ts, arrayOf("ff1271,0")).firstOrNull()?.split(",")
         } catch (_: Exception) { null }
         val name = fields?.getOrNull(0)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
         val unit = fields?.getOrNull(2)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
@@ -1037,7 +1037,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         if (epoch > 0L && epoch != remoteEpoch) beginRemote(epoch)
         val ids = TripSnapshot.ids
         val batchValues = try { AcquisitionDiagnostics.read(ts, ids, "fuel") } catch (_: Exception) { DoubleArray(0) }
-        val batchTokens = try { ts.getPIDUpdateTime(ids) } catch (_: Exception) { LongArray(0) }
+        val batchTokens = try { TorquePidSource.readUpdateTimes(ts, ids) } catch (_: Exception) { LongArray(0) }
         // Compare source timestamps with the clock after reading them, not
         // the earlier accounting boundary. A fresh update during IPC is valid.
         val batchWall = System.currentTimeMillis()
@@ -1064,9 +1064,9 @@ class FuelTracker(context: Context, service: TorqueService) {
             if (!fuelReadRecovery.due(pid, values[i], tokens[i], now, batchWall, tripCounterFreshnessMs)) continue
             try {
                 val single = arrayOf(pid)
-                val before = ts.getPIDUpdateTime(single).singleOrNull() ?: 0L
+                val before = TorquePidSource.readUpdateTimes(ts, single).singleOrNull() ?: 0L
                 val value = AcquisitionDiagnostics.read(ts, single, "fuel").singleOrNull()
-                val after = ts.getPIDUpdateTime(single).singleOrNull() ?: 0L
+                val after = TorquePidSource.readUpdateTimes(ts, single).singleOrNull() ?: 0L
                 val recoveryWall = System.currentTimeMillis()
                 val recovered = FuelReadRecovery.usable(value, before, after, recoveryWall, tripCounterFreshnessMs)
                 AcquisitionDiagnostics.validated(pid, after, FuelReadRecovery.validResponse(value, before, after, recoveryWall) && value != null && value in 0.0..TripSnapshot.maximum(pid), "fuel", tripCounterFreshnessMs)
@@ -1156,7 +1156,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
         if (!flowMetadataChecked) {
             flowMetadataChecked = true
-            val info = try { ts.getPIDInformation(arrayOf("ff125d,0")).firstOrNull()?.split(",") } catch (_: Exception) { null }
+            val info = try { TorquePidSource.readMetadata(ts, arrayOf("ff125d,0")).firstOrNull()?.split(",") } catch (_: Exception) { null }
             val name = info?.getOrNull(0)?.lowercase().orEmpty()
             val unit = info?.getOrNull(2)?.trim()?.lowercase().orEmpty()
             flowUnitFactor = if (name.contains("fuel") && (name.contains("flow") || name.contains("rate")))

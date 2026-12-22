@@ -133,16 +133,16 @@ internal class RuntimeDiagnosticProbe {
                 supported = false
             }
             if (!supported) {
-                val fields = ts.getPIDInformation(ids).singleOrNull()?.split(",")
+                val fields = TorquePidSource.readMetadata(ts, ids).singleOrNull()?.split(",")
                 val name = fields?.take(2)?.joinToString(" ")?.lowercase(Locale.US).orEmpty()
                 val unit = fields?.getOrNull(2)?.trim()?.lowercase(Locale.US).orEmpty()
                 supported = name.contains("engine") && name.contains("run") && name.contains("time") &&
                     unit in setOf("s", "sec", "secs", "second", "seconds")
             }
             if (supported && stillCurrent() && (offDue || (screen != null && DiagnosticEngineRuntime.isCurrent(screen)))) {
-                before = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
+                before = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
                 raw = AcquisitionDiagnostics.read(ts, ids, "runtime_diagnostic").singleOrNull()
-                after = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
+                after = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
                 wall = System.currentTimeMillis()
                 AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.validResponse(raw, before, after, epoch, wall), "runtime_diagnostic", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
                 if (EngineRuntimeEvidence.valid(raw, before, after, epoch, wall)) {

@@ -138,9 +138,9 @@ class AplAcquisition(private val torque: TorqueService) {
         generation == session && PidSampleCache.generation() == session
 
     private fun verify(ts: ITorqueService, session: Long, required: Set<String>, restricted: Boolean) {
-        val ids = ts.listAllPIDs()
+        val ids = TorquePidSource.availablePidIds(ts)
         val wanted = AplPidInventory.requirements.map { it.id }.filter { it in ids && it in required }.toTypedArray()
-        val info = ts.getPIDInformation(wanted)
+        val info = TorquePidSource.readMetadata(ts, wanted)
         val keys = AplPidInventory.requirements.filter { it.id in required }.map { it.key }.toSet()
         val statuses = AplPidInventory.verify(wanted.toList(), info.toList()).filterKeys { it in keys }
         if (!current(session)) return
@@ -288,9 +288,9 @@ class AplAcquisition(private val torque: TorqueService) {
             // A value and its timestamp are separate Torque API transactions.
             // Require a stable timestamp on both sides for every PID, not just
             // the trigger PIDs. A newly arriving value can be read next cycle.
-            val before = ts.getPIDUpdateTime(ids)
+            val before = TorquePidSource.readUpdateTimes(ts, ids)
             val values = AcquisitionDiagnostics.read(ts, ids, diagnosticOwner)
-            val tokens = ts.getPIDUpdateTime(ids)
+            val tokens = TorquePidSource.readUpdateTimes(ts, ids)
             if (!current(session) || !ts.isConnectedToECU) return
             if (values.size != ids.size || tokens.size != ids.size || before.size != ids.size) {
                 failures++

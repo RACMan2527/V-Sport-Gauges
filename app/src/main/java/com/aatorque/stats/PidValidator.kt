@@ -129,8 +129,8 @@ object PidValidator {
             val admitted = TorqueRecoveryGate.enter()
             try {
                 if (!admitted) return@Thread
-                val ids = ts.listAllPIDs()
-                val info = ts.getPIDInformation(ids)
+                val ids = TorquePidSource.availablePidIds(ts)
+                val info = TorquePidSource.readMetadata(ts, ids)
                 val loaded = HashMap<String, Bounds>()
                 val loadedNames = HashMap<String, String>()
                 ids.zip(info).forEach { (id, csv) ->
@@ -204,7 +204,7 @@ object PidValidator {
                 }
                 Result(Quality.SUSPECT, 0L, suspectReason = suspectReason)
             } else {
-                val timestamp = suppliedTimestamp ?: ts.getPIDUpdateTime(arrayOf(pid)).firstOrNull() ?: 0L
+                val timestamp = suppliedTimestamp ?: TorquePidSource.readUpdateTimes(ts, arrayOf(pid)).firstOrNull() ?: 0L
                 if (timestamp <= 0L) {
                     suspectReason = "missing_timestamp"
                     Result(Quality.SUSPECT, timestamp, suspectReason = suspectReason)

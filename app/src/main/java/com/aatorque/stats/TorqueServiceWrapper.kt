@@ -53,8 +53,8 @@ class TorqueServiceWrapper: Service() {
         override fun run() {
             if (!TorqueRecoveryGate.enter()) { onDeferred(); return }
             try {
-            val pids = ts.listAllPIDs()
-            val pidAttributes = ts.getPIDInformation(pids).map { it.split(",") }
+            val pids = TorquePidSource.availablePidIds(ts)
+            val pidAttributes = TorquePidSource.readMetadata(ts, pids).map { it.split(",") }
 
             onComplete(
                 pids.zip(pidAttributes).sortedBy { it.second[0] }

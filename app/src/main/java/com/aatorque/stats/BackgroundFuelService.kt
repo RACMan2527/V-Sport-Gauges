@@ -271,14 +271,14 @@ class BackgroundFuelService : Service() {
      * No raw OBD commands, no added polling or timer. Binder errors remain distinguishable
      * from an empty active list. */
     private fun logRecoveryTransport(api: org.prowl.torque.remote.ITorqueService, phase: String, targets: Set<String>) {
-        val active = runCatching { api.listActivePIDs().toSet() }.getOrNull()
-        val tokens = runCatching { api.getPIDUpdateTime(targets.sorted().toTypedArray()).joinToString(";") }.getOrNull()
+        val active = runCatching { TorquePidSource.activePidIds(api).toSet() }.getOrNull()
+        val tokens = runCatching { TorquePidSource.readUpdateTimes(api, targets.sorted().toTypedArray()).joinToString(";") }.getOrNull()
         DiagnosticLog.event("PID_RECOVERY_TRANSPORT",
             "phase=$phase activeCount=${active?.size} activeTargets=${active?.let { targets.intersect(it).sorted().joinToString(";") }} " +
                 "targets=${targets.sorted().joinToString(";")} tokens=$tokens " +
-                "adapterErrors=${runCatching { api.getDataErrorCount() }.getOrNull()} " +
-                "adapterReadsPerSec=${runCatching { api.getPIDReadSpeed() }.getOrNull()} " +
-                "protocol=${runCatching { api.getProtocolNumber() }.getOrNull()}")
+                "adapterErrors=${runCatching { TorquePidSource.adapterErrorCount(api) }.getOrNull()} " +
+                "adapterReadsPerSec=${runCatching { TorquePidSource.adapterReadRate(api) }.getOrNull()} " +
+                "protocol=${runCatching { TorquePidSource.protocolNumber(api) }.getOrNull()}")
     }
 
     private fun recoverPids(step: TorqueRecoveryPolicy.Step, missing: Set<String>) {
@@ -335,8 +335,8 @@ class BackgroundFuelService : Service() {
                             if (generation != recoveryGeneration || !recoveryAllowedNow()) return@forEach
                             val result = runCatching {
                                 if (pid.matches(Regex("[0-9a-fA-F]{2},0")))
-                                    api.getValueForPid(("01" + pid.substringBefore(',')).toLong(16), true)
-                                else api.getPIDValuesAsDouble(arrayOf(pid))
+                                    TorquePidSource.requestStandardPidRefresh(api, ("01" + pid.substringBefore(',')).toLong(16))
+                                else TorquePidSource.readValues(api, arrayOf(pid))
                             }
                             DiagnosticLog.event("PID_RECOVERY_REFRESH", "attempt=$recoveryAttemptId pid=$pid " +
                                 "apiReturned=${result.isSuccess} error=${result.exceptionOrNull()?.javaClass?.simpleName ?: "none"}")

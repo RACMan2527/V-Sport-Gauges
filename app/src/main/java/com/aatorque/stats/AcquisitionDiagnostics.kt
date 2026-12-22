@@ -20,7 +20,7 @@ internal object AcquisitionDiagnostics {
         ids.forEach { requests[it] = Pending(session,owner) }
         val start = System.nanoTime()
         try {
-            val values = ts.getPIDValuesAsDouble(ids)
+            val values = TorquePidSource.readValues(ts, ids)
             val elapsed = (System.nanoTime()-start)/1_000_000.0
             health.response(session,ids,values.size == ids.size,SystemClock.elapsedRealtime())
             monitor.read(SystemClock.elapsedRealtime(),session,owner,if (values.size == ids.size) ids.size else 0,elapsed)

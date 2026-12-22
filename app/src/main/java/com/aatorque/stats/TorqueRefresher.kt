@@ -673,7 +673,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                             PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "minimum", aplRpmStarted)
                             val rpm = AcquisitionDiagnostics.read(ts, arrayOf("0c,0"), "minimum").firstOrNull()
                             initialRpm = rpm
-                            initialRpmUpdate = ts.getPIDUpdateTime(arrayOf("0c,0")).firstOrNull() ?: 0L
+                            initialRpmUpdate = TorquePidSource.readUpdateTimes(ts, arrayOf("0c,0")).firstOrNull() ?: 0L
                             PidSampleCache.completed(aplGeneration, AplPidInventory.RPM, android.os.SystemClock.elapsedRealtime() - aplRpmStarted)
                             initialAgeMs = rpmAgeMs(initialRpmUpdate, System.currentTimeMillis())
                             rpmValid = ts.isConnectedToECU && rpm != null && rpm.isFinite() &&
@@ -731,7 +731,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                             PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "minimum", aplRpmStarted)
                             val rpm = AcquisitionDiagnostics.read(ts, arrayOf("0c,0"), "minimum").firstOrNull()
                                             finalRpm = rpm
-                                            finalUpdate = ts.getPIDUpdateTime(arrayOf("0c,0")).firstOrNull() ?: 0L
+                                            finalUpdate = TorquePidSource.readUpdateTimes(ts, arrayOf("0c,0")).firstOrNull() ?: 0L
                                             PidSampleCache.completed(aplGeneration, AplPidInventory.RPM, android.os.SystemClock.elapsedRealtime() - aplRpmStarted)
                                             finalAgeMs = rpmAgeMs(finalUpdate, System.currentTimeMillis())
                                             finalRpmValid = ts.isConnectedToECU && rpm != null && rpm.isFinite() &&

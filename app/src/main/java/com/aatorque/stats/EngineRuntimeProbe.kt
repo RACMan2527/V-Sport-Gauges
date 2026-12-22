@@ -120,7 +120,7 @@ internal class EngineRuntimeProbe {
         val ids = arrayOf(EngineRuntimeEvidence.PID)
         try {
             if (!metadataVerified) {
-                val fields = ts.getPIDInformation(ids).singleOrNull()?.split(",")
+                val fields = TorquePidSource.readMetadata(ts, ids).singleOrNull()?.split(",")
                 val name = fields?.take(2)?.joinToString(" ")?.lowercase(Locale.US).orEmpty()
                 val unit = fields?.getOrNull(2)?.trim()?.lowercase(Locale.US).orEmpty()
                 metadataVerified = name.contains("engine") && name.contains("run") && name.contains("time") &&
@@ -133,9 +133,9 @@ internal class EngineRuntimeProbe {
                 if (!metadataVerified) return
             }
             if (!stillCurrent()) return
-            val before = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
+            val before = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
             val value = AcquisitionDiagnostics.read(ts, ids, "engine_runtime").singleOrNull()
-            val after = ts.getPIDUpdateTime(ids).singleOrNull() ?: 0L
+            val after = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
             val wall = System.currentTimeMillis()
             if (!stillCurrent()) return
             AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.validResponse(value, before, after, epoch, wall), "engine_runtime", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
