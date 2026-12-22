@@ -131,7 +131,7 @@ open class DashboardFragment : CarFragment() {
             EngineState.connectionAgeMs(now),
             currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut,
             communicationFaultActive && (previewHost() != null || !RecoveryLinkStatus.indicator.streamHealthy))
-        val intentionalRestart = QueenPostInstallRestart.suppressesConnectionFault(now)
+        val intentionalRestart = QueenUpdateShutdown.isPreparing() || QueenPostInstallRestart.suppressesConnectionFault(now)
         val broken = eligibility.rawFault && !intentionalRestart
         val link = if (intentionalRestart) RecoveryLinkState.State.NONE else if (previewHost() != null) {
             if (broken && !stopped) RecoveryLinkState.State.AMBER else RecoveryLinkState.State.NONE
@@ -215,7 +215,7 @@ open class DashboardFragment : CarFragment() {
                 if (pulse) HeaderStatus.pulseAlpha(now) else 1f, description))
         }
         val snapshot = AcquisitionDiagnostics.health.latest()
-        val healthAllowed = connected && !broken && !stopped && engine == EngineState.State.RUNNING
+        val healthAllowed = connected && !broken && !stopped && !intentionalRestart && engine == EngineState.State.RUNNING
         fun health(key: String, drawable: Int, notice: PidRecoveryNotice,
                    confirmedMode: PollingPerformanceMonitor.Mode, changedAt: Long, healthy: Boolean) {
             val mode = notice.displayMode(healthAllowed, confirmedMode, changedAt, healthy, now)
@@ -231,9 +231,8 @@ open class DashboardFragment : CarFragment() {
                 if (mode != PollingPerformanceMonitor.Mode.BLUE && now - changedAt in 0L until 15_000L)
                     HeaderStatus.pulseAlpha(now - changedAt) else 1f, description))
         }
-        health("Polling efficiency", R.drawable.poll_performance_status, attention.polling,
-            snapshot.pollingMode, snapshot.pollingChangedAt,
-            snapshot.pollingReason == "healthy" && snapshot.pollingEfficiency != null)
+        // Scheduler cadence (particularly on a foreground/background handoff)
+        // is diagnostic only, not evidence of missing ECU/PID delivery.
         health("Gauge PID delivery", R.drawable.pid_delivery_status, attention.delivery,
             snapshot.mode, snapshot.changedAt,
             snapshot.deliveryReason == "healthy" && snapshot.deliveryAlertEfficiency != null)
@@ -695,7 +694,8 @@ open class DashboardFragment : CarFragment() {
         if (!isAdded || view == null || !::binding.isInitialized) return
         binding.lowBattery = BatteryStats.warning(attachedContext)
         binding.connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
-        binding.brokenLink = !QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime()) &&
+        binding.brokenLink = !QueenUpdateShutdown.isPreparing() &&
+            !QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime()) &&
             ((currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
             (currentConnectionStatus == ConnectStatus.CONNECTED && communicationFaultActive))
     }

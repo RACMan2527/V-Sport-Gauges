@@ -18,10 +18,61 @@ internal class TorqueRecoveryPolicy {
     private var restarted = false
     private var adapterReset = false
     private var unpoweredSince = -1L
+    // Track continuous failure of the same PID, rather than inheriting a timer
+    // from a transient bootstrap/previous dashboard fault.
+    private val missingSince = mutableMapOf<String, Long>()
+    private var incidentTargets = emptySet<String>()
+
+    data class TargetedAction(val step: Step, val targets: Set<String>)
+
+    fun updateTargets(now: Long, powered: Boolean, eligible: Boolean, connected: Boolean,
+                      coreMissing: Set<String>, customStalled: Set<String>, activeGaugeMissing: Set<String>,
+                      busy: Boolean): TargetedAction? {
+        if (!powered || !eligible || !connected || busy) {
+            // An exclusive recovery intentionally pauses readers. Preserve the
+            // incident ladder, but never count that pause as PID failure time.
+            missingSince.clear()
+            update(now, powered, eligible, connected, false, false, busy)
+            return null
+        }
+        val core = coreMissing
+        val custom = customStalled.filterNotTo(linkedSetOf()) { isDerivedTorquePid(it) }
+        val faults = core + custom + activeGaugeMissing.filterNot { isDerivedTorquePid(it) }
+        missingSince.keys.retainAll(faults)
+        for (pid in faults) missingSince.putIfAbsent(pid, now)
+        val faultStart = missingSince.values.minOrNull()
+        // Two continuously missing core PIDs OR two continuously stalled
+        // learned custom PIDs. Unrelated/rotating faults cannot be combined.
+        fun pairStart(ids: Set<String>): Long? =
+            ids.mapNotNull { missingSince[it] }.sorted().getOrNull(1)
+        val correlationStart = listOfNotNull(pairStart(core), pairStart(custom)).minOrNull()
+        val sustained = faults.filterTo(linkedSetOf()) { now - (missingSince[it] ?: now) >= 30_000L }
+        // A momentary core warm-up during rebind must not reset a custom-PID
+        // incident. Only an independently sustained, unrelated fault may do so.
+        if (sustained.isNotEmpty() && incidentTargets.isNotEmpty() && faults.intersect(incidentTargets).isEmpty()) {
+            next = 0
+            softAttempts = 0
+            blocked = false
+            incidentTargets = emptySet()
+        }
+        val step = update(now, powered, eligible, connected, faults.isNotEmpty(),
+            correlationStart != null, busy, faultStart, correlationStart) ?: return null
+        incidentTargets = sustained
+        if (step != Step.REFRESH) missingSince.clear()
+        return TargetedAction(step, sustained)
+    }
+
+    companion object {
+        // Torque's ff-prefixed calculations (trip time/distance/MPG, etc.)
+        // are not ECU transport evidence. Their consumers retain local retry
+        // and diagnostics; they cannot trigger a global recovery/link icon.
+        internal fun isDerivedTorquePid(pid: String): Boolean = pid.startsWith("ff", ignoreCase = true)
+    }
 
     /** End the old incident on a confirmed vehicle-session boundary. The
      * service's persisted hard-reset rate limits remain independently enforced. */
     fun vehicleSessionEnded() {
+        missingSince.clear(); incidentTargets = emptySet()
         faultSince = -1; healthySince = -1; correlatedSince = -1; lastAction = -1
         next = 0; softAttempts = 0; blocked = false
         restarted = false; adapterReset = false; unpoweredSince = -1
@@ -42,7 +93,8 @@ internal class TorqueRecoveryPolicy {
     /** One ladder per incident, one adapter/quit attempt per powered interval.
      * No escalation on a single unsupported sensor, a momentary cache, or a known OFF/ACC. */
     fun update(now: Long, powered: Boolean, eligible: Boolean, connected: Boolean,
-               fault: Boolean, correlated: Boolean, busy: Boolean): Step? {
+               fault: Boolean, correlated: Boolean, busy: Boolean,
+               targetFaultSince: Long? = null, targetCorrelatedSince: Long? = null): Step? {
         if (!powered) {
             if (unpoweredSince < 0) unpoweredSince = now
             if (!busy && now - unpoweredSince >= 30_000L) {
@@ -64,12 +116,14 @@ internal class TorqueRecoveryPolicy {
             faultSince = -1
             correlatedSince = -1
             if (healthySince < 0) healthySince = now
-            if (now - healthySince >= 60_000L) { next = 0; softAttempts = 0; blocked = false }
+            if (now - healthySince >= 60_000L) { next = 0; softAttempts = 0; blocked = false; incidentTargets = emptySet() }
             return null
         }
         healthySince = -1
-        if (faultSince < 0) faultSince = now
+        if (targetFaultSince != null) faultSince = targetFaultSince
+        else if (faultSince < 0) faultSince = now
         if (!correlated) correlatedSince = -1
+        else if (targetCorrelatedSince != null) correlatedSince = targetCorrelatedSince
         else if (correlatedSince < 0) correlatedSince = now
         if (now - faultSince < 30_000L || (lastAction >= 0 && now - lastAction < 45_000L)) return null
         if (blocked || next >= Step.values().size) return null

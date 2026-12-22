@@ -27,19 +27,32 @@ internal object QueenPostInstallPolicy {
 internal class QueenPostInstallDelivery {
     private var firstRunning = -1L
     private var reported = false
+    private var healthySince = -1L
+    private var stableTargets = emptySet<String>()
     fun observe(now: Long, running: Boolean, coreMissing: Set<String>,
                 customTargets: Set<String>, customMissing: Set<String>): String? {
-        if (reported || !running) return null
+        if (reported) return null
+        if (!running) {
+            firstRunning = -1L
+            healthySince = -1L
+            stableTargets = emptySet()
+            return null
+        }
         if (firstRunning < 0L) firstRunning = now
-        if (coreMissing.isEmpty() && customTargets.isNotEmpty() && customMissing.isEmpty()) {
+        if (coreMissing.isNotEmpty() || customMissing.isNotEmpty()) {
+            healthySince = -1L
+            stableTargets = emptySet()
+        } else if (healthySince < 0L || stableTargets != customTargets) {
+            healthySince = now
+            stableTargets = customTargets.toSet()
+        }
+        val stable = healthySince >= 0L && now - healthySince >= 10_000L
+        if (stable && customTargets.isNotEmpty()) {
             reported = true
             return "verified_fresh_core_and_custom"
         }
         if (now - firstRunning < 60_000L) return null
         reported = true
-        return when {
-            coreMissing.isNotEmpty() || customMissing.isNotEmpty() -> "not_verified"
-            else -> "verified_core_custom_not_observed"
-        }
+        return if (stable && customTargets.isEmpty()) "verified_core_custom_not_observed" else "not_verified"
     }
 }

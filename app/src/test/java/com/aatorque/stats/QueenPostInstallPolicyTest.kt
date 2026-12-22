@@ -33,9 +33,24 @@ class QueenPostInstallPolicyTest {
         val check = QueenPostInstallDelivery()
         assertNull(check.observe(0, false, emptySet(), setOf("221000,0"), emptySet()))
         assertNull(check.observe(1000, true, emptySet(), setOf("221000,0"), setOf("221000,0")))
+        assertNull(check.observe(4000, true, emptySet(), setOf("221000,0"), emptySet()))
+        assertNull(check.observe(10000, true, emptySet(), setOf("221000,0"), setOf("221000,0")))
+        assertNull(check.observe(11000, true, emptySet(), setOf("221000,0"), emptySet()))
+        assertNull(check.observe(20999, true, emptySet(), setOf("221000,0"), emptySet()))
         assertEquals("verified_fresh_core_and_custom",
-            check.observe(4000, true, emptySet(), setOf("221000,0"), emptySet()))
-        assertNull(check.observe(5000, true, emptySet(), setOf("221000,0"), emptySet()))
+            check.observe(21000, true, emptySet(), setOf("221000,0"), emptySet()))
+        assertNull(check.observe(22000, true, emptySet(), setOf("221000,0"), emptySet()))
+    }
+
+    @Test fun interruptedOrChangedCustomInventoryRequiresNewStableInterval() {
+        val check = QueenPostInstallDelivery()
+        assertNull(check.observe(1000, true, emptySet(), setOf("221000,0"), emptySet()))
+        assertNull(check.observe(9000, false, emptySet(), emptySet(), emptySet()))
+        assertNull(check.observe(10000, true, emptySet(), setOf("221000,0"), emptySet()))
+        assertNull(check.observe(19000, true, emptySet(), setOf("221000,0", "e10000,0"), emptySet()))
+        assertNull(check.observe(28999, true, emptySet(), setOf("221000,0", "e10000,0"), emptySet()))
+        assertEquals("verified_fresh_core_and_custom", check.observe(29000, true, emptySet(),
+            setOf("221000,0", "e10000,0"), emptySet()))
     }
 
     @Test fun boundedVerificationReportsMissingOrUnobservedCustomHonestly() {

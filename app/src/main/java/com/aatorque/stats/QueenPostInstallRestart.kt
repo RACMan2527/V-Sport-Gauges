@@ -137,7 +137,10 @@ internal object QueenPostInstallRestart {
     fun observeDelivery(now: Long, wall: Long, engineRunning: Boolean, coreMissing: Collection<String>,
                         gaugePids: Set<String>, core: Map<String, PidSampleCache.Sample>, connectionEpoch: Long) {
         val check = delivery ?: return
-        if (!engineRunning) return
+        if (!engineRunning) {
+            check.observe(now, false, emptySet(), emptySet(), emptySet())
+            return
+        }
         val targets = gaugePids.intersect(PidAvailability.learnedCustom())
         val pending = PidAvailability.recoveryPending(
             (CorePidInventory.ids + targets).associateWith { null }, evidenceStarted, now, wall, core, connectionEpoch)
