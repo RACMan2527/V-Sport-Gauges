@@ -152,15 +152,19 @@ class OverspeedSettingsTest {
         assertTrue(OverspeedSettings.read(context).notification)
     }
 
-    @Test fun assumedSignNeverShowsCurrentSpeedAndRetainsOriginalDimensions() {
+    @Test fun assumedSignShowsCurrentSpeedAndRestoresOriginalDimensions() {
         val sign = PostedSpeedSignView(context)
         sign.layoutParams = ViewGroup.LayoutParams(34, 40)
         sign.setLimit(55, currentSpeed = 60)
         assertTrue(sign.layoutParams.width >= 68)
         sign.setLimit(25, currentSpeed = 30, assumedLimit = true)
+        assertTrue(sign.layoutParams.width >= 68)
+        assertEquals(40, sign.layoutParams.height)
+        assertEquals("Assumed speed limit 25 miles per hour, not a confirmed posted limit; current speed 30 miles per hour", sign.contentDescription)
+        assertEquals(1f, sign.revealFraction, .001f)
+        sign.setLimit(25, assumedLimit = true)
         assertEquals(34, sign.layoutParams.width)
         assertEquals(40, sign.layoutParams.height)
-        assertEquals("Assumed speed limit 25 miles per hour, not a confirmed posted limit", sign.contentDescription)
         assertEquals(0f, sign.revealFraction, .001f)
         sign.setLimit(25, osmFallback = true)
         assertTrue(sign.contentDescription.toString().contains("OSM only"))
@@ -170,10 +174,10 @@ class OverspeedSettingsTest {
         assertEquals("Posted speed limit unknown", sign.contentDescription)
     }
 
-    @Test fun controllerFallbackIsDisplayOnlyAndInvalidGpsClearsTheSign() {
+    @Test fun controllerFallbackSuppliesOverspeedAndDeltaAndInvalidGpsClearsTheSign() {
         val controller = SpeedLimitController
         val names = listOf("active", "gpsEligible", "previousPoint", "previousPointMs",
-            "missingLimitFixMs", "reading")
+            "missingLimitFixMs", "latestFixMph", "reading")
         val fields = names.associateWith { name ->
             controller.javaClass.getDeclaredField(name).apply { isAccessible = true }
         }
@@ -191,18 +195,31 @@ class OverspeedSettingsTest {
             set("previousPoint", point)
             set("previousPointMs", now)
             set("missingLimitFixMs", now)
+            set("latestFixMph", 30.0)
             set("reading", null)
             areas.clear()
             areas.add(OverpassRoadProvider.Area(38.0, -76.0, 40.0, -74.0, emptyList()))
             assertEquals(25, controller.signState().assumedLimitMph)
             assertNull(controller.signState().reading)
-            assertNull(controller.signState().currentMph)
-            assertNull(controller.current())
+            assertEquals(30.0, controller.signState().currentMph!!, .001)
+            assertNull(controller.current()) // never publish assumed as confirmed
+            assertEquals(25, controller.currentForDelta(context)?.postedMph)
+            assertTrue(controller.currentForDelta(context)?.assumed == true)
+            assertTrue(OverspeedPolicy().observe(controller.signState().effectiveLimitMph,
+                controller.signState().currentMph, 5, true))
             assertNull(controller.signState(false).assumedLimitMph)
+            OverspeedSettings.restore(context, JSONObject().put("assumedLimitEnabled", false))
+            assertNull(controller.currentForDelta(context))
+            OverspeedSettings.restore(context, JSONObject().put("assumedLimitEnabled", true))
+            set("previousPoint", null)
+            assertNull(controller.signState().effectiveLimitMph)
+            assertNull(controller.currentForDelta(context))
+            set("previousPoint", point)
 
             val confirmed = SpeedLimitController.Reading(35, 0.0, now)
             set("reading", confirmed)
             assertEquals(35, controller.signState().reading?.postedMph)
+            assertEquals(confirmed, controller.currentForDelta(context))
             assertNull(controller.signState().assumedLimitMph)
             set("previousPoint", null)
             assertNull(controller.signState().reading)
