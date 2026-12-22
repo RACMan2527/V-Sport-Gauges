@@ -50,7 +50,12 @@ object SharedRoadGps : LocationListener {
     private var satellites = 0
     private var used = 0
     private var cn0: Double? = null
-    private val expire = Runnable { average.clear(); elevation = "--′"; notifyViews() }
+    private var elevationState = ElevationAverage.State.UNAVAILABLE
+    private var lastElevationReason = "awaiting_samples"
+    private val expire = Runnable {
+        val reason = if (lastElevationReason == "qualified_average") "no_new_qualified_average" else lastElevationReason
+        refreshElevation(SystemClock.elapsedRealtime(), reason)
+    }
     private val nmeaListener = OnNmeaMessageListener { message, timestamp ->
         if (eligible && manager != null && timestamp > 0 && NmeaElevation.isGga(message)) {
             lastNmeaCallback = SystemClock.elapsedRealtime()
@@ -144,9 +149,9 @@ object SharedRoadGps : LocationListener {
         satelliteRegistered = runCatching { service.registerGnssStatusCallback(satelliteCallback, handler) }.getOrDefault(false)
         DiagnosticLog.event("ELEVATION_NMEA", "registered=$nmeaRegistered satelliteStatus=$satelliteRegistered")
     }
-    private fun resetFix() {
+    private fun resetFix(reason: String) {
         location = null; nmea = null; nmeaTime = 0L; nmeaReceived = 0L; average.clear(); handler.removeCallbacks(expire)
-        elevation = "--′"; notifyViews()
+        lastElevationReason = reason; refreshElevation(SystemClock.elapsedRealtime(), reason)
     }
     private fun stop(reason: String) {
         if (manager == null) return
@@ -157,31 +162,54 @@ object SharedRoadGps : LocationListener {
         }
         manager = null; nmeaRegistered = false; satelliteRegistered = false
         satellites = 0; used = 0; cn0 = null; lastLog = 0L; lastElevationLog = 0L
-        resetFix()
+        resetFix(reason)
         DiagnosticLog.event("ROAD_GPS", "stopped eligible=$eligible reason=$reason")
         DiagnosticLog.event("BACKGROUND_OP_STOP", "op=shared_gps reason=$reason")
     }
+    private fun refreshElevation(now: Long, reason: String) {
+        handler.removeCallbacks(expire)
+        val state = average.state(now)
+        val next = average.value(now)?.let { "${Math.round(it * 3.280839895)}′" } ?: "--′"
+        if (state != elevationState) {
+            DiagnosticLog.event("ELEVATION_STATE",
+                "from=$elevationState state=$state reason=$reason ageMs=${average.meanAge(now)} samples=${average.size()} elevation=$next")
+            elevationState = state
+        }
+        elevation = next
+        val delay = average.nextTransitionDelay(now)
+        if (delay > 0L) handler.postDelayed(expire, delay)
+        notifyViews()
+    }
+
     private fun updateElevation() {
         val now = SystemClock.elapsedRealtime()
         val fix = location
         val age = fix?.let { now - it.elapsedRealtimeNanos / 1000000L } ?: Long.MAX_VALUE
         val gga = nmea
-        handler.removeCallbacks(expire)
-        if (fix != null && age in 0L..3500L && fix.hasVerticalAccuracy() &&
-            fix.verticalAccuracyMeters in 0f..10f && gga != null &&
-            now - nmeaReceived in 0L..3500L && abs(fix.time - nmeaTime) <= 1500L) {
-            val mean = average.add(fix.elapsedRealtimeNanos / 1000000L, nmeaTime, gga.mslMetres, now)
-            elevation = mean?.let { "${Math.round(it * 3.280839895)}′" } ?: "--′"
-            handler.postDelayed(expire, maxOf(1L, minOf(3500L-age, 3500L-(now-nmeaReceived))))
-            if (lastElevationLog == 0L || now-lastElevationLog >= 60000L) {
-                lastElevationLog = now
-                DiagnosticLog.event("ELEVATION_MSL", "mslM=${gga.mslMetres} geoidM=${gga.geoidMetres} ellipsoidM=${if (fix.hasAltitude()) fix.altitude else Double.NaN} verticalAccuracyM=${fix.verticalAccuracyMeters} averageM=$mean averageSamples=${average.size()}")
+        val rejection = when {
+            fix == null -> "no_position"
+            age !in 0L..3500L -> "position_age"
+            !fix.hasVerticalAccuracy() || fix.verticalAccuracyMeters !in 0f..10f -> "vertical_accuracy"
+            gga == null -> "invalid_nmea"
+            now - nmeaReceived !in 0L..3500L -> "nmea_age"
+            abs(fix.time - nmeaTime) > 1500L -> "timestamp_mismatch"
+            else -> null
+        }
+        if (rejection == null && fix != null && gga != null) {
+            val accepted = average.add(fix.elapsedRealtimeNanos / 1000000L, nmeaTime, gga.mslMetres, now)
+            if (accepted) {
+                lastElevationReason = if (average.size() >= 3) "qualified_average" else "awaiting_samples"
+                if (lastElevationLog == 0L || now-lastElevationLog >= 60000L) {
+                    lastElevationLog = now
+                    DiagnosticLog.event("ELEVATION_MSL", "mslM=${gga.mslMetres} geoidM=${gga.geoidMetres} ellipsoidM=${if (fix.hasAltitude()) fix.altitude else Double.NaN} verticalAccuracyM=${fix.verticalAccuracyMeters} averageM=${average.value(now).takeIf { average.size() >= 3 }} averageSamples=${average.size()} displayState=${average.state(now)} meanAgeMs=${average.meanAge(now)}")
+                }
             }
         } else {
-            if (age !in 0L..3500L || now-nmeaReceived > 3500L) average.clear()
-            elevation = "--′"
+            lastElevationReason = rejection ?: "unqualified"
         }
-        notifyViews()
+        // A rejected or duplicate callback never clears the last qualified mean
+        // or refreshes its expiry. The timer handles silence even without callbacks.
+        refreshElevation(now, lastElevationReason)
     }
     override fun onLocationChanged(fix: Location) {
         if (!eligible || manager == null) return
@@ -207,6 +235,6 @@ object SharedRoadGps : LocationListener {
         updateElevation()
     }
     override fun onProviderEnabled(provider: String) {}
-    override fun onProviderDisabled(provider: String) { if (eligible && manager != null) resetFix() }
+    override fun onProviderDisabled(provider: String) { if (eligible && manager != null) resetFix("provider_disabled") }
     @Deprecated("Deprecated by Android") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
 }

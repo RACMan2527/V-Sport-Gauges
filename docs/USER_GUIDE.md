@@ -362,7 +362,7 @@ To add a Limit Delta gauge, select **V-Sport — Speed Limit Delta** in the PID 
 
 #### Elevation and GPS quality
 
-The header displays elevation in feet above mean sea level (MSL), derived from GPS NMEA GGA data rather than raw ellipsoid altitude. A 15-second rolling average requires at least five distinct qualified fixes. Vertical accuracy must be within 10 meters, and position and NMEA data must be fresh and time-aligned. The field shows `--′` while unavailable; a 100-foot display threshold is not applied in this version. Direction, elevation and speed-limit matching share the phone's GPS feed. GPS quality is logged periodically and when horizontal accuracy becomes degraded or recovers.
+The header displays elevation in feet above mean sea level (MSL), derived from GPS NMEA GGA data rather than raw ellipsoid altitude. A five-second rolling average requires at least three distinct qualified fixes. Vertical accuracy must be within 10 meters, and position and NMEA data must be fresh and time-aligned. The last averaged elevation is retained for up to 15 seconds after its newest qualified fix during temporary data interruptions. The field shows `--′` when no qualified average is available or the retained value expires; a 100-foot display threshold is not applied in this version. Direction, elevation and speed-limit matching share the phone's GPS feed. GPS quality is logged periodically and when horizontal accuracy becomes degraded or recovers.
 
 <a name="guide-road-data-settings"></a>
 
