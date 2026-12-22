@@ -497,6 +497,8 @@ class BackgroundFuelService : Service() {
         reconcileDashboardOne()
         if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
         val gaugePids = if (full) TorqueRefresher.activePhysicalPids() else emptySet()
+        QueenPostInstallRestart.observeDelivery(now, wall, connected && engine == EngineState.State.RUNNING,
+            missing, gaugePids, samples, connectionEpoch)
         val required = if (!connected) emptySet() else CorePidInventory.ids + gaugePids +
             (if (full && fuelOpened) setOf("2f,0", "ff1204,0", "ff1266,0", "ff1271,0") else emptySet())
         AcquisitionDiagnostics.health.operating(now, connected && engine == EngineState.State.RUNNING, required)

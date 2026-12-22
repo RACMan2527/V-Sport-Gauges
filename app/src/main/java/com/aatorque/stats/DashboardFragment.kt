@@ -131,8 +131,9 @@ open class DashboardFragment : CarFragment() {
             EngineState.connectionAgeMs(now),
             currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut,
             communicationFaultActive && (previewHost() != null || !RecoveryLinkStatus.indicator.streamHealthy))
-        val broken = eligibility.rawFault
-        val link = if (previewHost() != null) {
+        val intentionalRestart = QueenPostInstallRestart.suppressesConnectionFault(now)
+        val broken = eligibility.rawFault && !intentionalRestart
+        val link = if (intentionalRestart) RecoveryLinkState.State.NONE else if (previewHost() != null) {
             if (broken && !stopped) RecoveryLinkState.State.AMBER else RecoveryLinkState.State.NONE
         } else RecoveryLinkStatus.indicator.visible(broken && !stopped,
             stopped)
@@ -672,14 +673,20 @@ open class DashboardFragment : CarFragment() {
     private var torqueStartupTimedOut = false
     private val connectionLogStartMs = android.os.SystemClock.elapsedRealtime()
     private val torqueStartupHandler = Handler(Looper.getMainLooper())
-    private val torqueStartupTimeout = Runnable {
-        // A preview can be inflated and destroyed without ever reaching onResume.
-        // Never update a detached or non-resumed dashboard from a delayed callback.
-        if (isAdded && isResumed && view != null && ::binding.isInitialized &&
-            currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE) {
-            torqueStartupTimedOut = true
-            DiagnosticLog.event("TORQUE_CONNECT_TIMEOUT", "elapsedMs=${android.os.SystemClock.elapsedRealtime() - connectionLogStartMs} timeoutMs=5000")
-            updateConnectionIndicators()
+    private val torqueStartupTimeout = object : Runnable {
+        override fun run() {
+            // A preview can be inflated and destroyed without ever reaching onResume.
+            // Never update a detached or non-resumed dashboard from a delayed callback.
+            if (isAdded && isResumed && view != null && ::binding.isInitialized &&
+                currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE) {
+                if (QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime())) {
+                    torqueStartupHandler.postDelayed(this, 1_000L)
+                    return
+                }
+                torqueStartupTimedOut = true
+                DiagnosticLog.event("TORQUE_CONNECT_TIMEOUT", "elapsedMs=${android.os.SystemClock.elapsedRealtime() - connectionLogStartMs} timeoutMs=5000")
+                updateConnectionIndicators()
+            }
         }
     }
 
@@ -688,9 +695,9 @@ open class DashboardFragment : CarFragment() {
         if (!isAdded || view == null || !::binding.isInitialized) return
         binding.lowBattery = BatteryStats.warning(attachedContext)
         binding.connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
-        binding.brokenLink = (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE &&
-            torqueStartupTimedOut) ||
-            (currentConnectionStatus == ConnectStatus.CONNECTED && communicationFaultActive)
+        binding.brokenLink = !QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime()) &&
+            ((currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
+            (currentConnectionStatus == ConnectStatus.CONNECTED && communicationFaultActive))
     }
     private var mStarted = false
     lateinit var binding: FragmentDashboardBinding
