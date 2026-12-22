@@ -1,0 +1,97 @@
+package com.aatorque.stats
+
+import java.util.Collections
+
+/**
+ * Application-wide PID demand registry. Torque Pro owns ECU collection.
+ * Consumers independently register their requirements; the manager provides
+ * a single union for the future acquisition scheduler.
+ *
+ * No acquisition worker or persistence is started in this migration phase.
+ * Mutations occur on subscription lifecycle changes only; polling can read
+ * the immutable published snapshot without locking or allocating.
+ */
+internal class PidDataManager {
+    companion object {
+        val process: PidDataManager by lazy { PidDataManager() }
+    }
+
+    data class DemandSnapshot internal constructor(
+        val revision: Long,
+        val activePidIds: List<String>,
+        val ownersByPid: Map<String, List<String>>
+    ) {
+        fun subscriberCount(pid: String): Int = ownersByPid[pid]?.size ?: 0
+    }
+
+    private val lock = Any()
+    private val requirements = LinkedHashMap<Subscription, Set<String>>()
+    @Volatile private var demand = DemandSnapshot(0L, emptyList(), emptyMap())
+
+    /** Stable until effective demand changes; safe on the polling hot path. */
+    fun demandSnapshot(): DemandSnapshot = demand
+
+    /**
+     * A handle belongs to one consumer instance, not merely its display name.
+     * Two foreground instances can therefore coexist without releasing one
+     * another's requests. Closing is idempotent.
+     */
+    inner class Subscription internal constructor(val owner: String) : AutoCloseable {
+        /** Replace the entire set atomically. A closed handle cannot reactivate. */
+        fun replacePids(ids: Collection<String>): Boolean =
+            this@PidDataManager.replace(this, ids)
+
+        override fun close() {
+            this@PidDataManager.release(this)
+        }
+    }
+
+    fun subscribe(owner: String, ids: Collection<String> = emptyList()): Subscription {
+        require(owner.isNotBlank()) { "A PID consumer must have an owner name" }
+        val requested = distinctIds(ids)
+        return synchronized(lock) {
+            Subscription(owner).also {
+                requirements[it] = requested
+                if (requested.isNotEmpty()) publishDemand()
+            }
+        }
+    }
+
+    private fun distinctIds(ids: Collection<String>): Set<String> {
+        // Preserve the exact Torque identifier, including custom/header suffix.
+        require(ids.none { it.isBlank() }) { "PID identifiers must not be blank" }
+        return LinkedHashSet(ids)
+    }
+
+    private fun replace(subscription: Subscription, ids: Collection<String>): Boolean =
+        synchronized(lock) {
+            val previous = requirements[subscription] ?: return@synchronized false
+            val requested = distinctIds(ids)
+            if (previous != requested) {
+                requirements[subscription] = requested
+                publishDemand()
+            }
+            true
+        }
+
+    private fun release(subscription: Subscription) = synchronized(lock) {
+        val previous = requirements.remove(subscription) ?: return@synchronized
+        if (previous.isNotEmpty()) publishDemand()
+    }
+
+    /** Called only under lock and only for a demand/lifecycle mutation. */
+    private fun publishDemand() {
+        val grouped = LinkedHashMap<String, MutableList<String>>()
+        requirements.forEach { (subscription, ids) ->
+            ids.forEach { pid -> grouped.getOrPut(pid) { ArrayList() }.add(subscription.owner) }
+        }
+        val owners = LinkedHashMap<String, List<String>>(grouped.size)
+        grouped.forEach { (pid, names) -> owners[pid] = Collections.unmodifiableList(names) }
+        if (demand.ownersByPid == owners) return
+        demand = DemandSnapshot(
+            revision = demand.revision + 1L,
+            activePidIds = Collections.unmodifiableList(ArrayList(owners.keys)),
+            ownersByPid = Collections.unmodifiableMap(owners)
+        )
+    }
+}
