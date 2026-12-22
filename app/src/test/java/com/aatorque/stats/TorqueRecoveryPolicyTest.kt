@@ -74,6 +74,60 @@ class TorqueRecoveryPolicyTest {
         assertNull(p.linkLostFallback(300_000, true, false))
     }
 
+    private fun targets(t: Long, core: Set<String> = emptySet(), custom: Set<String> = emptySet(),
+                        gauge: Set<String> = emptySet(), busy: Boolean = false) =
+        p.updateTargets(t, true, true, true, core, custom, gauge, busy)
+
+    @Test fun postQueenTripTimeStartupNeverRequestsGlobalRecovery() {
+        assertNull(targets(0, core = setOf("04,0", "0c,0", "0d,0", "49,0")))
+        assertNull(targets(9300, gauge = setOf("ff1266,0")))
+        assertNull(targets(31000, gauge = setOf("ff1266,0")))
+        assertNull(targets(61000, gauge = setOf("ff1266,0")))
+        assertNull(targets(180000, gauge = setOf("ff1266,0", "ff1204,0")))
+    }
+
+    @Test fun rotatingMissingSensorsCannotInheritAnotherSensorsTimer() {
+        assertNull(targets(0, core = setOf("04,0", "0c,0")))
+        assertNull(targets(20000, core = setOf("0d,0", "49,0")))
+        assertNull(targets(30000, core = setOf("0d,0", "49,0")))
+        assertNull(targets(49999, core = setOf("0d,0", "49,0")))
+        assertEquals(TorqueRecoveryPolicy.TargetedAction(TorqueRecoveryPolicy.Step.REFRESH, setOf("0d,0", "49,0")),
+            targets(50000, core = setOf("0d,0", "49,0")))
+    }
+
+    @Test fun rotatingCorrelatedCompanionsDoNotEscalateAnIsolatedCoreFault() {
+        assertNull(targets(0, core = setOf("0c,0", "04,0")))
+        assertNull(targets(20000, core = setOf("0c,0", "0d,0")))
+        assertEquals(TorqueRecoveryPolicy.Step.REFRESH, targets(30000, core = setOf("0c,0", "0d,0"))?.step)
+        assertNull(targets(40000, core = setOf("0c,0", "49,0")))
+        assertNull(targets(60000, core = setOf("0c,0", "04,0")))
+        assertNull(targets(75000, core = setOf("0c,0", "04,0")))
+        assertEquals(TorqueRecoveryPolicy.Step.REBIND, targets(90000, core = setOf("0c,0", "04,0"))?.step)
+    }
+
+    @Test fun genuinePersistentCustomFreezeMayRecoverButCannotLoop() {
+        val pids = setOf("e15b07,-2138499810", "e1a236,1880094478")
+        assertNull(targets(0, custom = pids))
+        assertEquals(TorqueRecoveryPolicy.Step.REFRESH, targets(30000, custom = pids)?.step)
+        assertEquals(TorqueRecoveryPolicy.Step.REBIND, targets(75000, custom = pids)?.step)
+        assertNull(targets(80000, custom = pids, busy = true))
+        assertNull(targets(85000, custom = pids))
+        assertEquals(TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER, targets(120000, custom = pids)?.step)
+        assertNull(targets(130000, custom = pids))
+        assertEquals(TorqueRecoveryPolicy.Step.RESTART_TORQUE, targets(165000, custom = pids)?.step)
+        assertNull(targets(175000, custom = pids))
+        assertNull(targets(300000, custom = pids))
+        assertNull(targets(900000, custom = pids))
+    }
+
+    @Test fun unrelatedGaugeFailureStartsItsOwnIncidentWithSoftRefresh() {
+        assertNull(targets(0, gauge = setOf("221000,0")))
+        assertEquals(TorqueRecoveryPolicy.Step.REFRESH, targets(30000, gauge = setOf("221000,0"))?.step)
+        val pids = setOf("e15b07,-2138499810", "e1a236,1880094478")
+        assertNull(targets(45000, custom = pids))
+        assertEquals(TorqueRecoveryPolicy.Step.REFRESH, targets(75000, custom = pids)?.step)
+    }
+
     @Test fun adapterLockOwnershipAndPowerGuard() {
         val releases = mutableListOf<Boolean>()
         val denied = TorqueAdapterReset.perform({ -2 }, { releases.add(it); true }, { true })

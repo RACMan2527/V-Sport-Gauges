@@ -69,8 +69,8 @@ class BackgroundFuelService : Service() {
                     BatteryStats.sample(this@BackgroundFuelService, true, lastState != "ECU_CONNECTED")
                     if (before != externalPower) {
                         if (!externalPower) recoveryFailedLinkUntil = 0L
-                        recoveryPolicy.update(SystemClock.elapsedRealtime(), before && externalPower,
-                            false, false, false, false, recoveryBusy.get())
+                        recoveryPolicy.updateTargets(SystemClock.elapsedRealtime(), before && externalPower,
+                            false, false, emptySet(), emptySet(), emptySet(), recoveryBusy.get())
                         requestCheck("power_changed")
                     }
                 }
@@ -79,9 +79,12 @@ class BackgroundFuelService : Service() {
                     requestCheck("torque_broadcast")
                 }
                 "org.prowl.torque.OBD_DISCONNECTED" -> DiagnosticLog.event("BACKGROUND_WAKE", "source=torque_disconnect_broadcast")
-                "org.prowl.torque.APP_QUITTING", "org.prowl.torque.APP_LAUNCHED" ->
-                    if (restartingTorque || recoveryWaitingUntil > 0L)
-                        DiagnosticLog.event("PID_RECOVERY_TORQUE_LIFECYCLE", "action=${intent.action}")
+                "org.prowl.torque.APP_QUITTING", "org.prowl.torque.APP_LAUNCHED" -> {
+                    val recovery = restartingTorque || recoveryWaitingUntil > 0L
+                    DiagnosticLog.event(if (recovery) "PID_RECOVERY_TORQUE_LIFECYCLE" else "TORQUE_LIFECYCLE",
+                        "action=${intent.action} recovery=$recovery " +
+                            "queen=${QueenPostInstallRestart.suppressesConnectionFault(SystemClock.elapsedRealtime())}")
+                }
             }
         }
     }
@@ -169,6 +172,7 @@ class BackgroundFuelService : Service() {
         !externalPower -> "no_external_power"
         destroyed -> "service_destroyed"
         QueenUpdateShutdown.isPreparing() -> "queen_update"
+        QueenPostInstallRestart.suppressesConnectionFault(SystemClock.elapsedRealtime()) -> "queen_restart"
         EngineState.accConfirmed() -> "confirmed_acc"
         EngineState.shutdownOriginInferred() -> "inferred_shutdown"
         EngineState.state() == EngineState.State.OFF && EngineState.stopReason() == "OFF_CONFIRMED" -> "confirmed_off"
@@ -497,11 +501,16 @@ class BackgroundFuelService : Service() {
         reconcileDashboardOne()
         if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
         val gaugePids = if (full) TorqueRefresher.activePhysicalPids() else emptySet()
+        QueenPostInstallRestart.observeDelivery(now, wall, connected && engine == EngineState.State.RUNNING,
+            missing, gaugePids, samples, connectionEpoch)
         val required = if (!connected) emptySet() else CorePidInventory.ids + gaugePids +
             (if (full && fuelOpened) setOf("2f,0", "ff1204,0", "ff1266,0", "ff1271,0") else emptySet())
         AcquisitionDiagnostics.health.operating(now, connected && engine == EngineState.State.RUNNING, required)
         val health = AcquisitionDiagnostics.updateHealth(now, gaugePids)
-        val deliveryFault = health.rows.any { it.alertTracked && !it.validCacheHeld && it.faultForMs >= 2000L }
+        val deliveryFault = health.rows.any {
+            it.alertTracked && !it.validCacheHeld && it.faultForMs >= 2000L &&
+                (it.id in CorePidInventory.ids || (it.id in gaugePids && !TorqueRecoveryPolicy.isDerivedTorquePid(it.id)))
+        }
         val streamHealthy = connected && engine == EngineState.State.RUNNING && coreReady && !deliveryFault
         RecoveryLinkStatus.indicator.observeStream(streamHealthy)
         if (required != requiredGaugePids) {
@@ -519,7 +528,11 @@ class BackgroundFuelService : Service() {
                 observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed, retryEnabled = false)
             saveCustomHistory()
             val customStalled = PidAvailability.stalledCustom(gaugePids, now, wall)
-            val faults = coreMissing + otherMissing + customStalled
+            // Keep derived trip/fuel values on their own diagnostic and retry path.
+            // Only core and active ECU-backed gauge sensors are transport evidence.
+            val activeGaugeMissing = otherMissing.intersect(gaugePids)
+                .filterNotTo(linkedSetOf()) { TorqueRecoveryPolicy.isDerivedTorquePid(it) }
+            val faults = coreMissing + activeGaugeMissing + customStalled
             val correlated = coreMissing.size >= 2 || customStalled.size >= 2
             val indicator = RecoveryLinkStatus.indicator
             val attempt = indicator.attempt
@@ -555,7 +568,7 @@ class BackgroundFuelService : Service() {
             val block = recoveryBlockReason()
             val eligible = block == null && recoveryAllowed
             val decision = "engine=$engine eligible=$eligible block=${block ?: "none"} correlated=$correlated " +
-                "core=${coreMissing.sorted().joinToString(";")} custom=${customStalled.sorted().joinToString(";")} other=${otherMissing.sorted().joinToString(";")}"
+                "core=${coreMissing.sorted().joinToString(";")} custom=${customStalled.sorted().joinToString(";")} activeGauge=${activeGaugeMissing.sorted().joinToString(";")} auxiliary=${(otherMissing - activeGaugeMissing).sorted().joinToString(";")}"
             if (faults.isNotEmpty() && (decision != lastRecoveryDecision || now-lastRecoveryDecisionAt >= 60_000L)) {
                 DiagnosticLog.event("PID_RECOVERY_DECISION", "$decision ${recoveryPolicy.diagnostic(now)}")
                 lastRecoveryDecision = decision
@@ -564,8 +577,8 @@ class BackgroundFuelService : Service() {
                 DiagnosticLog.event("PID_RECOVERY_DECISION", "faults_cleared=true engine=$engine ${recoveryPolicy.diagnostic(now)}")
                 lastRecoveryDecision = null
             }
-            recoveryPolicy.update(now, externalPower, eligible, true, faults.isNotEmpty(), correlated,
-                recoveryBusy.get() || TorqueRecoveryGate.paused)?.let { recoverPids(it, faults) }
+            recoveryPolicy.updateTargets(now, externalPower, eligible, true, coreMissing, customStalled, activeGaugeMissing,
+                recoveryBusy.get() || TorqueRecoveryGate.paused)?.let { recoverPids(it.step, it.targets) }
         }
     }
     // Dashboard performance is independent of fuel-file access and of AA visibility.
@@ -610,8 +623,8 @@ class BackgroundFuelService : Service() {
                 contactJournal.connected(System.currentTimeMillis())
             }
             else if (changed) contactJournal.disconnected(System.currentTimeMillis(), state)
-            if (!connected) recoveryPolicy.update(now, externalPower, false, false,
-                false, false, recoveryBusy.get())
+            if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
+                emptySet(), emptySet(), emptySet(), recoveryBusy.get())
             if (connected || changed) monitorEngine(connected, now)
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) { indicator.interrupted(); indicator.observeStream(false) }

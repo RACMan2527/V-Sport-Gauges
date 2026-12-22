@@ -96,4 +96,18 @@ class OverspeedPolicyTest {
         assertNull(display.currentMph(55, 58.0, 5, OverspeedDisplayMode.OFF, false))
         assertNull(display.currentMph(55, 58.0, 5, OverspeedDisplayMode.ON, false))
     }
+
+    @Test fun assumedLimitRespectsNotificationAndDeltaVisibilitySettings() {
+        val assumed = 25
+        assertFalse(OverspeedPolicy().observe(assumed, 30.0, 5, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(assumed, 30.0, 5, OverspeedDisplayMode.OFF, false))
+        assertNull(OverspeedDisplayPolicy().currentMph(assumed, 30.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, true))
+        assertEquals(30, OverspeedDisplayPolicy().currentMph(assumed, 30.0, 5, OverspeedDisplayMode.WITHOUT_DELTA, false))
+        val policy = OverspeedPolicy()
+        assertTrue(policy.observe(assumed, 30.0, 5, true))
+        assertFalse(policy.observe(assumed, 31.0, 5, true))
+        assertFalse(policy.observe(35, 31.0, 5, true))
+        assertTrue(policy.observe(35, 40.0, 5, true))
+    }
+
 }

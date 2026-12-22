@@ -21,6 +21,8 @@ import androidx.core.content.FileProvider
 import com.aatorque.stats.BuildConfig
 import com.aatorque.stats.DiagnosticLog
 import com.aatorque.stats.QueenUpdateShutdown
+import com.aatorque.stats.QueenPostInstallRestart
+import com.aatorque.stats.QueenPostInstallPolicy
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,15 +83,17 @@ object QueenInstaller {
     fun initialize(context: Context) {
         phone = context.applicationContext
         val store = transactionStore()
-        val stage = store.getString("stage", null) ?: return
+        val stage = store.getString("stage", null)
+        val installed = runCatching { installedPackageInfo(phone.packageManager, phone.packageName) }.getOrNull()
+        val verifiedQuick = installed != null && QueenPostInstallPolicy.verifiedQuick(
+            stage, store.getString("target", null), store.getLong("previous_update_time", 0L),
+            installed.versionName, installed.lastUpdateTime, store.getLong("verified_update_time", 0L))
         val target = store.getString("target", "") ?: ""
         if (stage in setOf("selected", "enqueued", "validated", "waiting_unlock", "phone_ready", "launch_requested", "launched")) {
-            val installed = runCatching { installedPackageInfo(phone.packageManager, phone.packageName) }.getOrNull()
-            val verified = stage in setOf("launch_requested", "launched") &&
-                installed != null && installed.versionName == target &&
-                installed.lastUpdateTime > store.getLong("previous_update_time", Long.MAX_VALUE)
+            val verified = verifiedQuick
             val outcome = if (verified) "verified" else "interrupted"
-            checkpoint(outcome, target, "previous_stage=$stage installed=${installed?.versionName}")
+            checkpoint(outcome, target, "previous_stage=$stage installed=${installed?.versionName}",
+                verifiedAt = if (verified) installed?.lastUpdateTime else null)
             _quickStatus.value = QuickStatus(false, false,
                 if (verified) "Version $target installed" else "Update interrupted; check again")
             disarmAutoApprove(phone)
@@ -98,11 +102,14 @@ object QueenInstaller {
                 runCatching { cancelQuickDownload(phone) }
             }
         }
+        if (installed != null) QueenPostInstallRestart.initialize(phone, installed.versionName, installed.lastUpdateTime, verifiedQuick)
     }
 
     // Commit the last checkpoint before a package replacement can terminate this process.
-    private fun checkpoint(stage: String, target: String, detail: String = "") {
-        val saved = transactionStore().edit().putString("stage", stage).putString("target", target).commit()
+    private fun checkpoint(stage: String, target: String, detail: String = "", verifiedAt: Long? = null) {
+        val edit = transactionStore().edit().putString("stage", stage).putString("target", target)
+        if (verifiedAt != null) edit.putLong("verified_update_time", verifiedAt) else edit.remove("verified_update_time")
+        val saved = edit.commit()
         DiagnosticLog.event("QUEEN_AA_INSTALL", "state=$stage version=$target persisted=$saved $detail")
     }
 
@@ -439,9 +446,21 @@ object QueenInstaller {
             armCompletion(installer.packageName)
             armAutoApprove(activity, installer.packageName)
         } else disarmAutoApprove(activity)
+        // Arm the incoming process before the installer can replace this one.
+        val armed = runCatching {
+            val targetVersion = packageInfo(activity.packageManager, apk.absolutePath)?.versionName
+            val previous = installedPackageInfo(activity.packageManager, activity.packageName).lastUpdateTime
+            !targetVersion.isNullOrBlank() && QueenPostInstallRestart.arm(activity, targetVersion, previous)
+        }.getOrDefault(false)
+        if (!armed) {
+            disarmAutoApprove(activity)
+            if (autoApprove) clearCompletionArm()
+            return false
+        }
         try {
             activity.startActivity(install)
         } catch (e: Exception) {
+            QueenPostInstallRestart.clearArm(activity)
             disarmAutoApprove(activity)
             if (autoApprove) clearCompletionArm()
             return false
