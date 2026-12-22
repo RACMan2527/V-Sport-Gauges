@@ -66,15 +66,24 @@ internal class RecoveryLinkState(
 
     /** A confirmed stop or unpowered disconnected vehicle marks the end.
      * A transport-only reconnect never starts a new vehicle session. */
-    fun session(ended: Boolean, running: Boolean) {
+    fun session(ended: Boolean, running: Boolean): Boolean {
+        val newlyEnded = ended && !sessionEnded
         if (ended) {
             sessionEnded = true
             interrupted()
-        }
-        if (running && sessionEnded) {
+            // An incomplete attempt is not evidence of a failure in the next
+            // vehicle session. Keep verified RED (including its baseline)
+            // until actual delivery proves recovery, as before.
+            if (state == State.AMBER) {
+                attempt = null
+                restartIssued = false
+                transition(State.NONE, "vehicle_session_ended")
+            }
+        } else if (running && sessionEnded) {
             sessionEnded = false
             if (state == State.GREEN) transition(State.NONE, "new_vehicle_session")
         }
+        return newlyEnded
     }
 
     fun visible(rawFault: Boolean, confirmedStopped: Boolean): State = when {

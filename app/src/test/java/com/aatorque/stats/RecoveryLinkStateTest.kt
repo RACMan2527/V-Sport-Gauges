@@ -90,4 +90,30 @@ class RecoveryLinkStateTest {
         state.acknowledge()
         assertEquals(RecoveryLinkState.State.AMBER, state.state)
     }
+    @Test fun interruptedAmberDoesNotCarryIntoNextVehicleSession() {
+        begin(TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER)
+        assertTrue(state.session(true, false))
+        assertEquals(RecoveryLinkState.State.NONE, state.state)
+        assertNull(state.attempt)
+        assertFalse(state.session(true, false))
+        assertFalse(state.session(false, true))
+        assertEquals(RecoveryLinkState.State.NONE, state.visible(false, false))
+        assertFalse(state.delivery(20_000L, true))
+        begin()
+        assertEquals(RecoveryLinkState.State.AMBER, state.visible(false, false))
+    }
+
+    @Test fun amberSurvivesTransportOnlyReconnectAndRedSurvivesVehicleSession() {
+        begin()
+        state.session(false, false)
+        state.session(false, true)
+        assertEquals(RecoveryLinkState.State.AMBER, state.state)
+        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
+        state.restartRequested()
+        state.exhausted("timeout")
+        state.session(true, false)
+        state.session(false, true)
+        assertEquals(RecoveryLinkState.State.RED, state.visible(false, false))
+        healthy()
+    }
 }

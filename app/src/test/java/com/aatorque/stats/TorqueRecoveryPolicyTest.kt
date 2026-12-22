@@ -118,4 +118,12 @@ class TorqueRecoveryPolicyTest {
         assertTrue(TorqueRecoveryGate.enter())
         TorqueRecoveryGate.leave()
     }
+    @Test fun confirmedVehicleBoundaryRearmsIncidentFromSoftRefresh() {
+        tick(0); tick(30_000); tick(75_000); tick(120_000)
+        p.vehicleSessionEnded()
+        assertNull(p.linkLostFallback(150_000, true, false))
+        assertNull(tick(155_000))
+        assertNull(tick(184_999))
+        assertEquals(TorqueRecoveryPolicy.Step.REFRESH, tick(185_000))
+    }
 }

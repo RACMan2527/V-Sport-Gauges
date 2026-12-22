@@ -19,6 +19,14 @@ internal class TorqueRecoveryPolicy {
     private var adapterReset = false
     private var unpoweredSince = -1L
 
+    /** End the old incident on a confirmed vehicle-session boundary. The
+     * service's persisted hard-reset rate limits remain independently enforced. */
+    fun vehicleSessionEnded() {
+        faultSince = -1; healthySince = -1; correlatedSince = -1; lastAction = -1
+        next = 0; softAttempts = 0; blocked = false
+        restarted = false; adapterReset = false; unpoweredSince = -1
+    }
+
     /** Only called after our own rebind/reinit failed to restore contact, not
      * on an ordinary vehicle disconnect. There is no adapter lock to request
      * if it is no longer connected, so the remaining safe step is graceful quit. */
@@ -38,8 +46,9 @@ internal class TorqueRecoveryPolicy {
         if (!powered) {
             if (unpoweredSince < 0) unpoweredSince = now
             if (!busy && now - unpoweredSince >= 30_000L) {
-                faultSince = -1; healthySince = -1; correlatedSince = -1; lastAction = -1; next = 0; softAttempts = 0
-                restarted = false; adapterReset = false; blocked = false
+                val since = unpoweredSince
+                vehicleSessionEnded()
+                unpoweredSince = since
             }
             return null
         }

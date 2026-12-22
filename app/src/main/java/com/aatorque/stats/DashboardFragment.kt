@@ -119,22 +119,33 @@ open class DashboardFragment : CarFragment() {
     }
     private var statusIconManager: StatusIconManager? = null
     private val previewIndicatorAttention = HeaderIndicatorAttention()
+    private val headerConnection = HeaderConnectionSession()
+    private var lastHeaderConnectionDiagnostic: String? = null
     private fun renderHeaderStatus() {
-        val engine = EngineState.state()
-        val broken = (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
-            (currentConnectionStatus == ConnectStatus.CONNECTED &&
-                (communicationFaultActive || (EngineState.connectionKnown() && engine == EngineState.State.DISCONNECTED)))
+        val now = android.os.SystemClock.elapsedRealtime()
+        val engine = EngineState.state(now)
         val accConfirmed = EngineState.accConfirmed()
         val stopped = EngineState.stoppedForDisplay() || accConfirmed
+        val connected = currentConnectionStatus == ConnectStatus.CONNECTED
+        val eligibility = headerConnection.evaluate(now, connected, engine, stopped,
+            EngineState.connectionAgeMs(now),
+            currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut,
+            communicationFaultActive)
+        val broken = eligibility.rawFault
         val link = if (previewHost() != null) {
             if (broken && !stopped) RecoveryLinkState.State.AMBER else RecoveryLinkState.State.NONE
         } else RecoveryLinkStatus.indicator.visible(broken && !stopped,
             accConfirmed || EngineState.stopReason() == "OFF_CONFIRMED")
+        val headerEngine = eligibility.engine
+        if (previewHost() == null) {
+            val diagnostic = "engineIcon=${if (headerEngine == EngineState.State.OFF && accConfirmed) "ACC" else headerEngine} link=$link rawFault=$broken"
+            if (diagnostic != lastHeaderConnectionDiagnostic) {
+                DiagnosticLog.event("HEADER_CONNECTION_INDICATORS", "$diagnostic engine=$engine connection=$currentConnectionStatus")
+                lastHeaderConnectionDiagnostic = diagnostic
+            }
+        }
         val previewBattery = previewHost()?.startupBatterySession
         val connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
-        val now = android.os.SystemClock.elapsedRealtime()
-        val connected = currentConnectionStatus == ConnectStatus.CONNECTED
-        val headerEngine = HeaderStatus.engineForDisplay(connected, engine, stopped, EngineState.connectionAgeMs(now))
         val batteryWaiting = if (previewBattery != null) previewBattery.waiting(connectingEcu, now, connected)
             else AutoLaunchDisplayHistory.isForeground() && HeaderStatus.batteryWaiting(connectingEcu, now, connected)
         val roadStatus = RoadDataStatus.indicator(now)
@@ -830,6 +841,8 @@ open class DashboardFragment : CarFragment() {
         binding = FragmentDashboardBinding.inflate(inflater, container, false)
         statusIconManager = null
         previewIndicatorAttention.reset()
+        headerConnection.reset()
+        lastHeaderConnectionDiagnostic = null
         binding.connectingEcu = false
         binding.brokenLink = false
         torqueStartupTimedOut = false
@@ -1159,6 +1172,7 @@ open class DashboardFragment : CarFragment() {
         PerformancePollingOwnership.foregroundOpened()
         Timber.d("onResume")
         super.onResume()
+        headerConnection.reset()
         queenObserver?.cancel()
         queenObserver = viewLifecycleOwner.lifecycleScope.launch {
             QueenInstaller.quickStatus.collect { status ->

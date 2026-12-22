@@ -81,4 +81,53 @@ class HeaderConnectionEligibilityTest {
             HeaderStatus.Icon.ROAD_DATABASE, HeaderStatus.Icon.UPDATE),
             HeaderStatus.visibleIcons(true, disconnected, true, true, true, true))
     }
+
+    @Test fun initialDashboardConnectedBeforeSharedEcuIsNotALostLink() {
+        val session = HeaderConnectionSession()
+        assertFalse(session.evaluate(0L, true, disconnected, false, null, false, false).rawFault)
+        assertFalse(session.evaluate(27L, true, disconnected, false, null, false, false).rawFault)
+        assertFalse(session.evaluate(28L, true, unknown, false, 0L, false, true).rawFault)
+        val ready = session.evaluate(3_200L, true, running, false, 3_172L, false, true)
+        assertFalse(ready.rawFault)
+        assertEquals(running, ready.engine)
+    }
+
+    @Test fun backgroundConnectionAgeCannotConsumeDashboardGrace() {
+        val session = HeaderConnectionSession()
+        assertEquals(disconnected, session.evaluate(20_000L, true, unknown, false, 20_000L, false, true).engine)
+        assertEquals(disconnected, session.evaluate(23_000L, true, off, true, 23_000L, false, true).engine)
+        assertEquals(running, session.evaluate(24_000L, true, running, false, 24_000L, false, false).engine)
+        assertFalse(session.evaluate(29_999L, true, running, false, 29_999L, false, true).rawFault)
+        assertTrue(session.evaluate(30_000L, true, running, false, 30_000L, false, true).rawFault)
+    }
+
+    @Test fun genuineDisconnectedOrTorqueTimeoutStillWarns() {
+        val session = HeaderConnectionSession()
+        assertTrue(session.evaluate(5_000L, false, disconnected, false, null, true, false).rawFault)
+        assertFalse(session.evaluate(6_000L, true, disconnected, false, null, false, false).rawFault)
+        assertTrue(session.evaluate(16_000L, true, disconnected, false, null, false, false).rawFault)
+        assertFalse(session.evaluate(17_000L, true, running, false, 1_000L, false, false).rawFault)
+        assertTrue(session.evaluate(18_000L, true, disconnected, false, null, false, false).rawFault)
+    }
+
+    @Test fun unknownRequiresContinuousEvidenceAndRunningClearsItImmediately() {
+        val session = HeaderConnectionSession()
+        session.evaluate(0L, true, running, false, 50_000L, false, false)
+        assertEquals(disconnected, session.evaluate(20_000L, true, unknown, false, 70_000L, false, false).engine)
+        assertEquals(running, session.evaluate(29_999L, true, running, false, 79_999L, false, false).engine)
+        assertEquals(disconnected, session.evaluate(30_000L, true, unknown, false, 80_000L, false, false).engine)
+        assertEquals(unknown, session.evaluate(40_000L, true, unknown, false, 90_000L, false, false).engine)
+        assertEquals(running, session.evaluate(40_001L, true, running, false, 90_001L, false, false).engine)
+        assertEquals(off, session.evaluate(41_000L, true, off, true, 91_000L, false, false).engine)
+    }
+
+    @Test fun newDashboardResetsEligibilityButRunningAndOtherIconsRemainAvailable() {
+        val session = HeaderConnectionSession()
+        session.evaluate(0L, true, running, false, 100L, false, false)
+        session.reset()
+        val result = session.evaluate(60_000L, true, off, true, 60_100L, false, true)
+        assertEquals(disconnected, result.engine)
+        assertFalse(result.rawFault)
+        assertEquals(off, session.evaluate(70_000L, true, off, true, 70_100L, false, false).engine)
+    }
 }

@@ -96,7 +96,7 @@ class BackgroundFuelService : Service() {
     private fun mayScreen(now: Long): Boolean = externalPower || PerformancePollingOwnership.isForeground() || now < wakeUntil
     private fun sleepIfIdle(now: Long): Boolean {
         if (lastState == "ECU_CONNECTED" || mayScreen(now)) return false
-        RecoveryLinkStatus.indicator.session(ended = true, running = false)
+        reconcileRecoverySession(ended = true, running = false, now = now)
         // Foreground-only GPS must stop even if this cycle exits early for battery-only mode.
         reconcileRoadGps(false, now)
         if (!sleeping) {
@@ -175,6 +175,15 @@ class BackgroundFuelService : Service() {
         else -> null
     }
     private fun recoveryAllowedNow(): Boolean = recoveryBlockReason() == null
+
+    private fun reconcileRecoverySession(ended: Boolean, running: Boolean, now: Long) {
+        val indicator = RecoveryLinkStatus.indicator
+        if (!indicator.session(ended, running)) return
+        recoveryPolicy.vehicleSessionEnded()
+        recoveryFailedLinkUntil = 0L
+        if (indicator.state != RecoveryLinkState.State.RED && lastRecoveryStep != null && !recoveryOutcomeLogged)
+            logRecoveryOutcome("vehicle_session_ended", now, emptySet())
+    }
 
     private fun logRecoveryOutcome(result: String, now: Long, pending: Set<String>) {
         DiagnosticLog.event("PID_RECOVERY_RESULT", "attempt=$recoveryAttemptId step=$lastRecoveryStep result=$result " +
@@ -570,9 +579,9 @@ class BackgroundFuelService : Service() {
             if (connected || changed) monitorEngine(connected, now)
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) indicator.interrupted()
-            indicator.session(ended = EngineState.stopReason() == "OFF_CONFIRMED" ||
+            reconcileRecoverySession(ended = EngineState.stopReason() == "OFF_CONFIRMED" ||
                 EngineState.accConfirmed() || (!connected && !externalPower),
-                running = connected && EngineState.state(now) == EngineState.State.RUNNING)
+                running = connected && EngineState.state(now) == EngineState.State.RUNNING, now = now)
             reconcileRoadGps(connected, now)
             FuelMonitor.connectionChanged(connected)
             if (connected || changed) {

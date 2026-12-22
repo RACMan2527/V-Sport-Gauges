@@ -50,6 +50,58 @@ internal class StartupBatterySession {
     }
 }
 
+/** Presentation-only per dashboard view. A shared ECU connection can lag
+ * CONNECTED during startup, or predate the dashboard by many seconds. */
+internal class HeaderConnectionSession {
+    data class Result(val rawFault: Boolean, val engine: EngineState.State)
+    private var readySince: Long? = null
+    private var unknownSince: Long? = null
+    private var established = false
+    private var mismatchSince: Long? = null
+
+    fun reset() {
+        readySince = null
+        unknownSince = null
+        established = false
+        mismatchSince = null
+    }
+
+    fun evaluate(now: Long, dashboardConnected: Boolean, engine: EngineState.State,
+                 stopped: Boolean, connectionAgeMs: Long?, torqueTimedOut: Boolean,
+                 communicationFault: Boolean): Result {
+        val sharedReady = dashboardConnected && connectionAgeMs != null &&
+            engine != EngineState.State.DISCONNECTED
+        if (!sharedReady) {
+            readySince = null
+            unknownSince = null
+            // CONNECTED alone is not evidence of a lost link: the shared
+            // background monitor may not have observed its initial connection.
+            val mismatch = dashboardConnected && engine == EngineState.State.DISCONNECTED
+            val lost = if (mismatch) {
+                val since = mismatchSince ?: now.also { mismatchSince = it }
+                established || now - since >= HeaderStatus.ENGINE_STARTUP_GRACE_MS
+            } else {
+                mismatchSince = null
+                false
+            }
+            return Result(torqueTimedOut || lost, EngineState.State.DISCONNECTED)
+        }
+        mismatchSince = null
+        val readyAt = readySince ?: now.also { readySince = it }
+        val age = minOf(connectionAgeMs!!, (now - readyAt).coerceAtLeast(0L))
+        val settled = age >= HeaderStatus.ENGINE_STARTUP_GRACE_MS
+        if (settled || (engine == EngineState.State.RUNNING && !stopped)) established = true
+        if (engine == EngineState.State.UNKNOWN && !stopped) {
+            if (unknownSince == null) unknownSince = now
+        } else unknownSince = null
+        val unknownSettled = unknownSince?.let { now - it >= HeaderStatus.ENGINE_STARTUP_GRACE_MS } ?: true
+        val display = HeaderStatus.engineForDisplay(true, engine, stopped, age)
+        return Result(settled && communicationFault,
+            if (display == EngineState.State.UNKNOWN && !unknownSettled)
+                EngineState.State.DISCONNECTED else display)
+    }
+}
+
 /** Exactly one icon in the existing header slot. */
 object HeaderStatus {
     enum class Icon { NONE, BROKEN_LINK, BATTERY, ENGINE_OFF, ENGINE_UNKNOWN, APL, ROAD_DATABASE, UPDATE }
@@ -89,7 +141,7 @@ object HeaderStatus {
         else -> Discharge.OVER_TARGET
     }
 
-    private const val ENGINE_STARTUP_GRACE_MS = 10_000L
+    internal const val ENGINE_STARTUP_GRACE_MS = 10_000L
 
     /** Presentation only: suppress startup OFF/UNKNOWN until the shared ECU
      * connection has settled. RUNNING may enable APL as soon as established.
