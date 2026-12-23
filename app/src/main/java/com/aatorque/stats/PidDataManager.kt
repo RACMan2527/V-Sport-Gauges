@@ -5,7 +5,7 @@ import java.util.Collections
 /**
  * Application-wide PID demand and data owner. Torque Pro owns ECU collection.
  * Consumers independently register their requirements; the manager provides
- * a single union for the future acquisition scheduler and one session data store.
+ * a single union, shared gauge acquisition and one session data store.
  *
  * No acquisition worker or disk I/O is started by construction.
  * Mutations occur on subscription lifecycle changes only; polling can read
@@ -34,6 +34,17 @@ internal class PidDataManager {
         val values = AcquisitionDiagnostics.read(api, ids, owner)
         val after = TorquePidSource.readUpdateTimes(api, ids)
         return AssociatedRead(before, values, after)
+    }
+
+    private val gaugeReads = GaugePidReadCoordinator<GaugePidObservation?>()
+    @Volatile private var gaugeDemand: Set<String> = emptySet()
+    fun activeGaugePids(): Set<String> = gaugeDemand
+    private val gaugeAcquisition = GaugePidAcquisition(this, gaugeReads)
+
+    fun readGauge(api: org.prowl.torque.remote.ITorqueService, pid: String,
+                  owner: String, periodMs: Long): GaugePidReadCoordinator.Access<GaugePidObservation?>? {
+        if (pid !in gaugeDemand) return null
+        return gaugeAcquisition.read(api, pid, owner, periodMs)
     }
 
     fun runtimeReader(): RuntimePidReader = RuntimePidReader(this)
@@ -77,7 +88,7 @@ internal class PidDataManager {
         return synchronized(lock) {
             Subscription(owner).also {
                 requirements[it] = requested
-                if (requested.isNotEmpty()) publishDemand()
+                if (requested.isNotEmpty()) publishDemand(owner.startsWith("gauge:"))
             }
         }
     }
@@ -94,18 +105,18 @@ internal class PidDataManager {
             val requested = distinctIds(ids)
             if (previous != requested) {
                 requirements[subscription] = requested
-                publishDemand()
+                publishDemand(subscription.owner.startsWith("gauge:"))
             }
             true
         }
 
     private fun release(subscription: Subscription) = synchronized(lock) {
         val previous = requirements.remove(subscription) ?: return@synchronized
-        if (previous.isNotEmpty()) publishDemand()
+        if (previous.isNotEmpty()) publishDemand(subscription.owner.startsWith("gauge:"))
     }
 
     /** Called only under lock and only for a demand/lifecycle mutation. */
-    private fun publishDemand() {
+    private fun publishDemand(gaugeChanged: Boolean) {
         val grouped = LinkedHashMap<String, MutableList<String>>()
         requirements.forEach { (subscription, ids) ->
             ids.forEach { pid -> grouped.getOrPut(pid) { ArrayList() }.add(subscription.owner) }
@@ -113,6 +124,11 @@ internal class PidDataManager {
         val owners = LinkedHashMap<String, List<String>>(grouped.size)
         grouped.forEach { (pid, names) -> owners[pid] = Collections.unmodifiableList(names) }
         if (demand.ownersByPid == owners) return
+        if (gaugeChanged) {
+            val ids = Collections.unmodifiableSet(owners.filterValues { names -> names.any { it.startsWith("gauge:") } }.keys)
+            gaugeDemand = ids
+            gaugeReads.retain(ids)
+        }
         demand = DemandSnapshot(
             revision = demand.revision + 1L,
             activePidIds = Collections.unmodifiableList(ArrayList(owners.keys)),

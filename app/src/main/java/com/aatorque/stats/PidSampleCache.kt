@@ -128,7 +128,8 @@ object PidSampleCache {
                 quality: PidValidator.Quality,
                 observedAtMs: Long = android.os.SystemClock.elapsedRealtime(),
                 wallMs: Long = System.currentTimeMillis(),
-                suspectReason: String? = null) {
+                suspectReason: String? = null,
+                requestedAtMs: Long = observedAtMs) {
         if (generation == null || pid !in trackedIds) return
         synchronized(lock) {
             if (active != generation) return
@@ -148,8 +149,9 @@ object PidSampleCache {
                 val session = dataSession ?: return
                 val outcome = if (usable) PidDataStore.Outcome.VALID else
                     if (suspectReason == "missing_timestamp" || suspectReason == "response_size") PidDataStore.Outcome.MISSING
+                    else if (suspectReason?.startsWith("exception_") == true) PidDataStore.Outcome.UNRESPONSIVE
                     else PidDataStore.Outcome.INVALID
-                if (!manager.data.publish(session, pid, observedAtMs, observedAtMs, wallMs, outcome,
+                if (!manager.data.publish(session, pid, requestedAtMs, observedAtMs, wallMs, outcome,
                         if (usable) value else null, token, suspectReason, requireStableValueForToken = true)) return
             }
             val same = previous?.sourceToken == token

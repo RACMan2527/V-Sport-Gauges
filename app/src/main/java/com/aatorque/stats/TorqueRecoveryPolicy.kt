@@ -157,6 +157,8 @@ internal class TorqueRecoveryPolicy {
 internal object TorqueRecoveryGate {
     @Volatile var paused = false
         private set
+    @Volatile var generation = 0L
+        private set
     private var readers = 0
     private val depth = ThreadLocal.withInitial { 0 }
 
@@ -176,6 +178,7 @@ internal object TorqueRecoveryGate {
     @Synchronized fun begin(): Boolean {
         if (paused) return false
         paused = true
+        generation++
         return true
     }
     @Synchronized fun idle(): Boolean = readers == 0

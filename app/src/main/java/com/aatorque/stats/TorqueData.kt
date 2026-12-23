@@ -54,6 +54,9 @@ class TorqueData(var display: Display) {
     var hasReceivedNonZero = false
     var hasReceivedReading = false
     var lastGpsFixMs = -1L
+    private val gaugeCursor = GaugePidCursor()
+    internal fun consumeGaugeQuality(quality: PidValidator.Result, generation: Long?): PidValidator.Result =
+        gaugeCursor.consume(quality, generation)
 
     /** Invalidate the live value without discarding historical peaks. */
     fun invalidateGpsReading(): Boolean {
