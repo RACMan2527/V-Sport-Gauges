@@ -98,12 +98,9 @@ internal object EngineRuntimeEvidence {
 /** Called after existing core acquisition on its worker; no new worker or UI IPC. */
 internal class EngineRuntimeProbe {
     private val policy = EngineRuntimePolicy()
-    private var metadataEpoch = 0L
-    private var metadataVerified = false
-    private var metadataReported = false
 
     fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State,
-             stillCurrent: () -> Boolean) {
+             stillCurrent: () -> Boolean, reader: RuntimePidReader) {
         if (epoch <= 0L) return
         // Both confirmed and inferred OFF are recognized by the shared engine state.
         // Preserve the previous fresh runtime sample for bounded OFF-state
@@ -111,44 +108,23 @@ internal class EngineRuntimeProbe {
         val now = SystemClock.elapsedRealtime()
         // Gate before the binder connection check: normal driving adds no Torque IPC.
         val runtimeOnly = !EngineState.hasFreshRpm(now)
-        if (!policy.due(epoch, now, engine, runtimeOnly) || !stillCurrent()) return
-        if (metadataEpoch != epoch) {
-            metadataEpoch = epoch
-            metadataVerified = false
-            metadataReported = false
-        }
-        val ids = arrayOf(EngineRuntimeEvidence.PID)
+        if (!policy.due(epoch, now, engine, runtimeOnly)) return
         try {
-            if (!metadataVerified) {
-                val fields = TorquePidSource.readMetadata(ts, ids).singleOrNull()?.split(",")
-                val name = fields?.take(2)?.joinToString(" ")?.lowercase(Locale.US).orEmpty()
-                val unit = fields?.getOrNull(2)?.trim()?.lowercase(Locale.US).orEmpty()
-                metadataVerified = name.contains("engine") && name.contains("run") && name.contains("time") &&
-                    unit in setOf("s", "sec", "secs", "second", "seconds")
-                if (!metadataReported || metadataVerified) {
-                    DiagnosticLog.event("ENGINE_RUNTIME_PID_CHECK",
-                        "pid=${ids[0]} epoch=$epoch name=$name unit=$unit supported=$metadataVerified")
-                    metadataReported = true
-                }
-                if (!metadataVerified) return
-            }
-            if (!stillCurrent()) return
-            val before = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
-            val value = AcquisitionDiagnostics.read(ts, ids, "engine_runtime").singleOrNull()
-            val after = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
-            val wall = System.currentTimeMillis()
-            if (!stillCurrent()) return
-            AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.validResponse(value, before, after, epoch, wall), "engine_runtime", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
-            if (!EngineRuntimeEvidence.valid(value, before, after, epoch, wall)) {
+            val observed = reader.read(ts, epoch, "engine_runtime", stillCurrent) ?: return
+            if (observed.error == "unsupported") return
+            val r0 = observed.sample
+            if (r0 == null) {
                 DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
-                    "epoch=$epoch engine=$engine raw=$value before=$before after=$after ageMs=${wall - after}")
+                    "epoch=$epoch engine=$engine raw=${observed.raw} before=${observed.before} after=${observed.after} " +
+                        "ageMs=${observed.wall - observed.after} error=${observed.error}")
                 return
             }
-            val seconds = value!!.toLong()
+            val seconds = r0.seconds
+            val after = r0.token
             val previous = EngineRuntimeEvidence.current(epoch)
             if (previous != null && after <= previous.token) return
             val increasing = EngineRuntimeEvidence.increasing(previous, seconds, after)
-            val r = EngineRuntimeEvidence.Reading(epoch, seconds, after, SystemClock.elapsedRealtime(), wall - after, increasing)
+            val r = r0.copy(increasing = increasing)
             EngineRuntimeEvidence.publish(r)
             // Classify fresh runtime evidence without modifying fuel accounting.
             // The ECU is responding here
@@ -164,7 +140,6 @@ internal class EngineRuntimeProbe {
                 "epoch=$epoch mode=$mode rpmState=$engine seconds=$seconds " +
                     "previousSeconds=${previous?.seconds} token=$after previousToken=${previous?.token} " +
                     "sourceAgeMs=${r.sourceAgeMs} applied=$runtimePromoted shutdownCandidate=$shutdownCandidate stopReason=${EngineState.stopReason()}")
-            AcquisitionDiagnostics.fresh(ids[0], after, true, "engine_runtime")
             policy.accepted(engine, seconds, increasing)
             if (increasing && !r.saturated && engine == EngineState.State.RUNNING)
                 EngineSessionHistory.runtimeRunning(r.startWall, r.token)

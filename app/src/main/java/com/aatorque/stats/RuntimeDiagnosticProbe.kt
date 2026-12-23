@@ -110,50 +110,22 @@ internal class RuntimeShutdownCheck {
  * when due together; neither publishes to startup evidence or fuel accounting. */
 internal class RuntimeDiagnosticProbe {
     private val shutdown = RuntimeShutdownCheck()
-    private var metadataEpoch = 0L
-    private var supported = false
 
     fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State, shutdownEpisode: Long?,
-             stillCurrent: () -> Boolean) {
+             stillCurrent: () -> Boolean, reader: RuntimePidReader) {
         val now = SystemClock.elapsedRealtime()
         val offDue = shutdown.due(epoch, shutdownEpisode != null, now, System.currentTimeMillis(), shutdownEpisode ?: 0L)
         val screen = DiagnosticEngineRuntime.session()
         val screenDue = screen?.window?.due(epoch, now) == true
-        if ((!offDue && !screenDue) || !stillCurrent()) return
-        val ids = arrayOf(EngineRuntimeEvidence.PID)
-        var raw: Double? = null
-        var before = 0L
-        var after = 0L
-        var wall = System.currentTimeMillis()
-        var error = "none"
-        var sample: EngineRuntimeEvidence.Reading? = null
-        try {
-            if (metadataEpoch != epoch) {
-                metadataEpoch = epoch
-                supported = false
-            }
-            if (!supported) {
-                val fields = TorquePidSource.readMetadata(ts, ids).singleOrNull()?.split(",")
-                val name = fields?.take(2)?.joinToString(" ")?.lowercase(Locale.US).orEmpty()
-                val unit = fields?.getOrNull(2)?.trim()?.lowercase(Locale.US).orEmpty()
-                supported = name.contains("engine") && name.contains("run") && name.contains("time") &&
-                    unit in setOf("s", "sec", "secs", "second", "seconds")
-            }
-            if (supported && stillCurrent() && (offDue || (screen != null && DiagnosticEngineRuntime.isCurrent(screen)))) {
-                before = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
-                raw = AcquisitionDiagnostics.read(ts, ids, "runtime_diagnostic").singleOrNull()
-                after = TorquePidSource.readUpdateTimes(ts, ids).singleOrNull() ?: 0L
-                wall = System.currentTimeMillis()
-                AcquisitionDiagnostics.validated(ids[0], after, EngineRuntimeEvidence.validResponse(raw, before, after, epoch, wall), "runtime_diagnostic", EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
-                if (EngineRuntimeEvidence.valid(raw, before, after, epoch, wall)) {
-                    sample = EngineRuntimeEvidence.Reading(epoch, raw!!.toLong(), after,
-                        SystemClock.elapsedRealtime(), wall - after, false)
-                    AcquisitionDiagnostics.fresh(ids[0], after, true, "runtime_diagnostic")
-                }
-            } else if (!supported) error = "unsupported"
-        } catch (e: Exception) {
-            error = e.javaClass.simpleName
-        }
+        if (!offDue && !screenDue) return
+        if (!offDue && (screen == null || !DiagnosticEngineRuntime.isCurrent(screen))) return
+        val observation = reader.read(ts, epoch, "runtime_diagnostic", stillCurrent) ?: return
+        val raw = observation.raw
+        val before = observation.before
+        val after = observation.after
+        val wall = observation.wall
+        val error = observation.error
+        val sample = observation.sample
         if (!stillCurrent()) return
         val screenCurrent = screenDue && screen != null && DiagnosticEngineRuntime.isCurrent(screen)
         if (screenCurrent) screen?.window?.record(epoch, sample)

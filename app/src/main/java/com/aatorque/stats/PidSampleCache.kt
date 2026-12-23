@@ -86,18 +86,26 @@ object PidSampleCache {
         counts.clear()
         result
     }
-    private var counter = 0L
+    private val manager = PidDataManager.process
+    private var dataSession: PidDataStore.Session? = null
+    private var coreSubscription: PidDataManager.Subscription? = null
     @Volatile private var active: Long? = null
 
     fun generation(): Long? = active
-    fun beginSession(): Long = synchronized(lock) {
+    fun beginSession(nowMs: Long = 0L, wallMs: Long = 0L): Long = synchronized(lock) {
         latest.clear()
         lastUsable.clear(); regularAt.clear(); intervals.clear(); counts.clear()
-        (++counter).also { active = it }
+        coreSubscription?.close()
+        coreSubscription = manager.subscribe("core-readiness", CorePidInventory.ids)
+        manager.data.beginSession(nowMs, wallMs).also { dataSession = it }.generation.also { active = it }
     }
     fun endSession(generation: Long) = synchronized(lock) {
         if (active == generation) {
             active = null
+            dataSession?.let(manager.data::endSession)
+            dataSession = null
+            coreSubscription?.close()
+            coreSubscription = null
             latest.clear()
             lastUsable.clear(); regularAt.clear(); intervals.clear(); counts.clear()
         }
@@ -133,6 +141,17 @@ object PidSampleCache {
                 (token < 1_000_000_000_000L || token <= wallMs)
             if (usable && previous != null && token < previous.sourceToken &&
                 token >= 1_000_000_000_000L && previous.sourceToken >= 1_000_000_000_000L) return
+            // During migration the old API is a synchronous compatibility projection.
+            // The manager accepts the core observation first; no legacy view is updated
+            // for retired or out-of-order manager observations. Optional APL PIDs follow later.
+            if (pid in CorePidInventory.ids) {
+                val session = dataSession ?: return
+                val outcome = if (usable) PidDataStore.Outcome.VALID else
+                    if (suspectReason == "missing_timestamp" || suspectReason == "response_size") PidDataStore.Outcome.MISSING
+                    else PidDataStore.Outcome.INVALID
+                if (!manager.data.publish(session, pid, observedAtMs, observedAtMs, wallMs, outcome,
+                        if (usable) value else null, token, suspectReason, requireStableValueForToken = true)) return
+            }
             val same = previous?.sourceToken == token
             val firstSeen = if (same) previous!!.firstSeenAtMs else observedAtMs
             val changed = if (same) previous!!.changedTokenObserved else previous != null && usable

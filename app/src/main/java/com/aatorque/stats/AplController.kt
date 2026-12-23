@@ -66,9 +66,11 @@ class AplController(private val context: Context, private val torque: TorqueServ
             stop("ecu_disconnected")
             return
         }
-        val session = generation ?: PidSampleCache.beginSession().also {
+        val session = generation ?: PidSampleCache.beginSession(android.os.SystemClock.elapsedRealtime(),
+            EngineState.connectionStartedAt()).also {
             generation = it
-            acquisition = AplAcquisition(torque).also { acquire ->
+            PidDataManager.process.checkpointCatalog(context)
+            acquisition = AplAcquisition(torque) { PidDataManager.process.checkpointCatalog(context) }.also { acquire ->
                 acquire.setOperation(fullOperation, false)
                 acquire.start(it)
             }
@@ -130,6 +132,7 @@ class AplController(private val context: Context, private val torque: TorqueServ
         stopRecording(reason)
         generation = null
         PidSampleCache.endSession(session)
+        PidDataManager.process.checkpointCatalog(context)
         acquisition?.close()
         acquisition = null
         DiagnosticLog.event("CORE_SESSION_END", "session=$session reason=$reason")

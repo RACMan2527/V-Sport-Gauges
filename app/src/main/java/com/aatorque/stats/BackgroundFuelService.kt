@@ -445,10 +445,10 @@ class BackgroundFuelService : Service() {
     private fun monitorEngine(connected: Boolean, now: Long) {
         EngineState.connection(connected)
         if (!connected) return
-        val generation = PidSampleCache.generation() ?: return
-        val rpm = PidSampleCache.coreSnapshot(generation).latest[CorePidInventory.RPM] ?: return
-        if (rpm.quality != PidValidator.Quality.SUSPECT)
-            EngineState.observe(rpm.value, rpm.sourceToken, now, System.currentTimeMillis())
+        val data = PidDataManager.process.data
+        val session = data.activeSession() ?: return
+        val rpm = data.currentReading(session, CorePidInventory.RPM) ?: return
+        EngineState.observe(rpm.value, rpm.sourceToken, now, System.currentTimeMillis())
     }
     private var fuelOpened = false
     private var firstServiceCycle = true

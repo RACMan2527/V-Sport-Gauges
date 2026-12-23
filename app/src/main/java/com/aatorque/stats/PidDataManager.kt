@@ -25,6 +25,18 @@ internal class PidDataManager {
     }
 
     val data = PidDataStore()
+
+    /** Keep value/timestamp pairing in one acquisition interface. Existing caller guards
+     * and instrumentation still surround the exact same three Torque transactions. */
+    data class AssociatedRead(val before: LongArray, val values: DoubleArray, val after: LongArray)
+    fun readAssociated(api: org.prowl.torque.remote.ITorqueService, ids: Array<String>, owner: String): AssociatedRead {
+        val before = TorquePidSource.readUpdateTimes(api, ids)
+        val values = AcquisitionDiagnostics.read(api, ids, owner)
+        val after = TorquePidSource.readUpdateTimes(api, ids)
+        return AssociatedRead(before, values, after)
+    }
+
+    fun runtimeReader(): RuntimePidReader = RuntimePidReader(this)
     @Volatile private var catalogPersistence: PidCatalogPersistence? = null
 
     /** Explicit checkpoint API. No caller is added until the production migration. */

@@ -106,10 +106,11 @@ object PidValidator {
     }
 
     fun cachedObdMph(): Double? {
-        val generation = PidSampleCache.generation() ?: return null
-        val sample = PidSampleCache.coreSnapshot(generation).latest[CorePidInventory.OBD_SPEED] ?: return null
-        val raw = sample.value ?: return null
-        if (sample.quality == Quality.SUSPECT || raw !in 0.0..255.0 ||
+        val data = PidDataManager.process.data
+        val session = data.activeSession() ?: return null
+        val sample = data.currentReading(session, CorePidInventory.OBD_SPEED) ?: return null
+        val raw = sample.value
+        if (raw !in 0.0..255.0 ||
             !BackgroundCoreReadiness.current(sample.sourceToken, EngineState.connectionStartedAt(),
                 System.currentTimeMillis())) return null
         return when (bounds(CorePidInventory.OBD_SPEED)?.unit?.trim()?.lowercase(java.util.Locale.US)) {

@@ -25,7 +25,7 @@ internal object AplReadPolicy {
 
 /** One supplemental worker, fixed delay, no request backlog and no gauge-thread waits.
  * Recording has its own clock; lifecycle owner supplies an active cache generation. */
-class AplAcquisition(private val torque: TorqueService) {
+class AplAcquisition(private val torque: TorqueService, private val catalogCheckpoint: () -> Unit = {}) {
     companion object {
         private val workers = java.util.Collections.newSetFromMap(
             java.util.WeakHashMap<AplAcquisition, Boolean>()
@@ -69,6 +69,8 @@ class AplAcquisition(private val torque: TorqueService) {
     private val individuallyVerified = mutableSetOf<String>()
     private var batchQuarantined = false
     private val lastRejectedAt = HashMap<String, Long>()
+    private val manager = PidDataManager.process
+    private val runtimeReader = manager.runtimeReader()
     private val engineRuntime = EngineRuntimeProbe()
     private val runtimeDiagnostic = RuntimeDiagnosticProbe()
     private fun updateRate(now: Long) {
@@ -109,9 +111,10 @@ class AplAcquisition(private val torque: TorqueService) {
                             current(session) && EngineState.connectionStartedAt() == epoch &&
                                 torque.torqueService === api && runCatching { api.isConnectedToECU }.getOrDefault(false)
                         }
-                        engineRuntime.poll(api, epoch, engine, stillCurrent)
+                        runtimeReader.beginCycle(session, epoch)
+                        engineRuntime.poll(api, epoch, engine, stillCurrent, runtimeReader)
                         runtimeDiagnostic.poll(api, epoch, engine,
-                            EngineState.pendingRuntimeShutdownEpisode(), stillCurrent)
+                            EngineState.pendingRuntimeShutdownEpisode(), stillCurrent, runtimeReader)
                     }
                 }
             }
@@ -144,6 +147,12 @@ class AplAcquisition(private val torque: TorqueService) {
         val keys = AplPidInventory.requirements.filter { it.id in required }.map { it.key }.toSet()
         val statuses = AplPidInventory.verify(wanted.toList(), info.toList()).filterKeys { it in keys }
         if (!current(session)) return
+        if (wanted.size == info.size) wanted.indices.forEach { i ->
+            if (wanted[i] in CorePidInventory.ids) {
+                val fields = info[i].split(",")
+                manager.data.describe(wanted[i], fields.getOrNull(0), fields.getOrNull(2))
+            }
+        }
         verified = AplPidInventory.requirements.filter {
             statuses[it.key] == "metadata_present"
         }.map { it.id }.toSet()
@@ -288,9 +297,7 @@ class AplAcquisition(private val torque: TorqueService) {
             // A value and its timestamp are separate Torque API transactions.
             // Require a stable timestamp on both sides for every PID, not just
             // the trigger PIDs. A newly arriving value can be read next cycle.
-            val before = TorquePidSource.readUpdateTimes(ts, ids)
-            val values = AcquisitionDiagnostics.read(ts, ids, diagnosticOwner)
-            val tokens = TorquePidSource.readUpdateTimes(ts, ids)
+            val (before, values, tokens) = manager.readAssociated(ts, ids, diagnosticOwner)
             if (!current(session) || !ts.isConnectedToECU) return
             if (values.size != ids.size || tokens.size != ids.size || before.size != ids.size) {
                 failures++
@@ -331,9 +338,13 @@ class AplAcquisition(private val torque: TorqueService) {
                 }
                 if (!current(session) || !ts.isConnectedToECU) return
                 if (!batch) individuallyVerified.add(pid)
-                if (pid == AplPidInventory.RPM) EngineState.observe(value, token,
-                    SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 PidSampleCache.publish(session, pid, value, token, PidValidator.Quality.VALID)
+                if (pid == CorePidInventory.RPM) {
+                    val dataSession = manager.data.activeSession()?.takeIf { it.generation == session }
+                    val rpm = dataSession?.let { manager.data.currentReading(it, pid) }
+                    if (rpm != null) EngineState.observe(rpm.value, rpm.sourceToken,
+                        SystemClock.elapsedRealtime(), System.currentTimeMillis())
+                }
                 AcquisitionDiagnostics.fresh(pid, token, true, diagnosticOwner)
                 val phase = operation
                 if (loggedUsableOperation != phase && BackgroundCoreReadiness.current(token,
@@ -367,6 +378,7 @@ class AplAcquisition(private val torque: TorqueService) {
         if (session != null && now - metricsAt >= 60_000L) {
             PidSampleCache.drainMetrics(session, now, now - metricsAt).forEach { DiagnosticLog.event("APL_PID_METRICS", it) }
             metricsAt = now
+            catalogCheckpoint()
         }
         if (now - lastReport < 60_000L) return
         lastReport = now
