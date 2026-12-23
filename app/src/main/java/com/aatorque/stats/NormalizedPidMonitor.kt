@@ -66,7 +66,7 @@ internal class NormalizedPidMonitor {
     @Volatile private var current = Snapshot()
     fun latest(): Snapshot = current
     private fun key(pid: String) = pid.lowercase(java.util.Locale.US).replace(" ", "")
-    private fun gauge(owner: String) = owner == "foreground" || owner == "background"
+    private fun gauge(owner: String) = owner == "foreground" || owner == "background" || owner == "gauge_manager"
     private fun conditional(owner: String) = owner == "minimum" || owner == "engine_runtime" ||
         owner == "runtime_diagnostic"
     @Synchronized fun reset(session: Long, connected: Boolean, now: Long, wall: Long) {

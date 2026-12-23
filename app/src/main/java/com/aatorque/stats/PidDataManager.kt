@@ -41,10 +41,86 @@ internal class PidDataManager {
     fun activeGaugePids(): Set<String> = gaugeDemand
     private val gaugeAcquisition = GaugePidAcquisition(this, gaugeReads)
 
-    fun readGauge(api: org.prowl.torque.remote.ITorqueService, pid: String,
-                  owner: String, periodMs: Long): GaugePidReadCoordinator.Access<GaugePidObservation?>? {
-        if (pid !in gaugeDemand) return null
-        return gaugeAcquisition.read(api, pid, owner, periodMs)
+    private val gaugeScheduler = GaugePidScheduler<GaugePidTarget>(
+        onError = { timber.log.Timber.w(it, "PID scheduler cycle failed") },
+        poll = ::pollGauge
+    )
+
+    fun setGaugePollingInterval(periodMs: Long) = gaugeScheduler.setPeriod(periodMs)
+    fun gaugeWorkersIdle(): Boolean = gaugeScheduler.idle()
+
+    /** A dashboard owner registers slots, never creates acquisition timers. */
+    inner class GaugeOwner internal constructor(owner: String) : AutoCloseable {
+        private val demandSubscription = subscribe("gauge:$owner")
+        private var targets: List<GaugePidTarget> = emptyList()
+        private var closed = false
+
+        @Synchronized fun replace(next: List<GaugePidTarget>) {
+            if (closed || targets == next) return
+            targets.forEach { if (it !in next) it.retire() }
+            targets = next.toList()
+            demandSubscription.replacePids(targets.map { it.pid })
+            gaugeScheduler.replace(this, targets.map { GaugePidScheduler.Request(it.pid, it) })
+        }
+
+        fun hasTerminated(): Boolean = gaugeScheduler.hasTerminated(this)
+
+        @Synchronized override fun close() {
+            if (closed) return
+            closed = true
+            targets.forEach(GaugePidTarget::retire)
+            targets = emptyList()
+            gaugeScheduler.remove(this)
+            demandSubscription.close()
+        }
+    }
+
+    fun registerGaugeOwner(owner: String): GaugeOwner = GaugeOwner(owner)
+
+    /** One manager task performs the IPC, validates/publishes and then distributes
+     * the immutable observation. All consumers must still have the same live
+     * Torque binder; an unbound or retired dashboard gets no stale delivery. */
+    private fun pollGauge(pid: String, targets: List<GaugePidTarget>, periodMs: Long) {
+        if (!TorqueRecoveryGate.enter()) return
+        try {
+            val started = android.os.SystemClock.elapsedRealtime()
+            val healthEpoch = AcquisitionDiagnostics.monitor.session()
+            val first = targets.firstNotNullOfOrNull { target ->
+                if (target.active) target.service.torqueService else null
+            }
+            // Usually both owners resolve to the same binder. A transient
+            // stale binding must not prevent the other live owner from polling.
+            val firstConnected = first != null && runCatching { first.isConnectedToECU }.getOrDefault(false)
+            val source = if (firstConnected) first else targets.firstNotNullOfOrNull { target ->
+                val alternate = if (target.active) target.service.torqueService else null
+                alternate?.takeIf { it.asBinder() != first?.asBinder() &&
+                    runCatching { it.isConnectedToECU }.getOrDefault(false) }
+            }
+            val connected = source != null
+            val access = if (connected && source != null && pid in gaugeDemand)
+                gaugeAcquisition.read(source, pid, "gauge_manager", periodMs) else null
+            val observation = access?.value
+            val stillConnected = connected && source != null &&
+                (observation != null || runCatching { source.isConnectedToECU }.getOrDefault(false))
+            val binder = source?.asBinder()
+            val acquired = access?.acquired == true && observation?.responseMs != null
+            if (acquired) runCatching {
+                AcquisitionDiagnostics.health.task(healthEpoch, pid, "manager:$pid", started, periodMs)
+            }
+            val delivery = GaugePidDelivery(stillConnected, observation, periodMs, started, acquired)
+            var unavailable: GaugePidDelivery? = if (stillConnected) null else delivery
+            for (target in targets) {
+                if (!target.active) continue
+                val current = target.service.torqueService
+                runCatching {
+                    target.deliver(if (stillConnected && binder != null && current?.asBinder() == binder)
+                        delivery else unavailable ?: GaugePidDelivery(false, null, periodMs, started)
+                            .also { unavailable = it })
+                }.onFailure { timber.log.Timber.w(it, "Gauge PID delivery failed: %s", pid) }
+            }
+        } finally {
+            TorqueRecoveryGate.leave()
+        }
     }
 
     fun runtimeReader(): RuntimePidReader = RuntimePidReader(this)

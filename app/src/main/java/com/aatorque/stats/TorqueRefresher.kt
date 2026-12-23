@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import timber.log.Timber
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -41,9 +40,10 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         if (!pollingEnabled) return
         AcquisitionDiagnostics.fresh(pid, quality.updateTime, quality.quality != PidValidator.Quality.SUSPECT, pollingOwner)
     }
-    internal fun hasTerminatedTimers(): Boolean = pollingEnabled && data.values.any {
-        it.refreshTimer?.let { timer -> timer.isDone || timer.isCancelled } == true
-    }
+    internal fun hasTerminatedTimers(): Boolean = pollingEnabled &&
+        (gaugeSubscription?.hasTerminated() == true || data.values.any {
+            it.refreshTimer?.let { timer -> timer.isDone || timer.isCancelled } == true
+        })
     val data = HashMap<Int, TorqueData>()
     private val executor = ScheduledThreadPoolExecutor(7)
     private val rpmValidationExecutor = ScheduledThreadPoolExecutor(1)
@@ -67,16 +67,42 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private val pendingMinimums = ConcurrentHashMap<TorqueData, PendingMinimum>()
     val handler = Handler(Looper.getMainLooper())
     @Volatile private var pollingEnabled = false
-    private var activeService: TorqueService? = null
-    private var gaugeSubscription: PidDataManager.Subscription? = null
+    @Volatile private var activeService: TorqueService? = null
+    private var gaugeSubscription: PidDataManager.GaugeOwner? = null
+    private val gaugeTargets = HashMap<Int, GaugePidTarget>()
+    private val gaugeTargetData = HashMap<Int, TorqueData>()
 
-    private fun updateGaugeDemand() {
+    /** Called by dashboard configuration on the main thread. Only the manager
+     * schedules physical PID acquisition; these targets receive its readings. */
+    private fun updateGaugeDemand(service: TorqueService) {
         if (!pollingEnabled) return
-        val ids = data.values.mapNotNull { it.pid }.filter { VirtualPid.find(it) == null }
-        val subscription = gaugeSubscription
-        if (subscription == null) {
-            gaugeSubscription = PidDataManager.process.subscribe("gauge:$pollingOwner", ids)
-        } else subscription.replacePids(ids)
+        val owner = gaugeSubscription ?: PidDataManager.process.registerGaugeOwner(pollingOwner)
+            .also { gaugeSubscription = it }
+        val desired = HashMap<Int, GaugePidTarget>()
+        val desiredData = HashMap<Int, TorqueData>()
+        for ((slot, gauge) in data) {
+            val pid = gauge.pid ?: continue
+            if (VirtualPid.find(gauge.display.pid) != null) continue
+            val existing = gaugeTargets[slot]
+            val target = if (existing != null && existing.active && existing.pid == pid &&
+                existing.service === service && gaugeTargetData[slot] === gauge) existing
+            else GaugePidTarget(pid, service, pollingOwner) { recipient, delivery ->
+                consumePhysicalGauge(service, slot, gauge, recipient, delivery)
+            }
+            desired[slot] = target
+            desiredData[slot] = gauge
+        }
+        owner.replace(desired.values.toList())
+        gaugeTargets.clear()
+        gaugeTargets.putAll(desired)
+        gaugeTargetData.clear()
+        gaugeTargetData.putAll(desiredData)
+    }
+
+    private fun retireGaugeTarget(slot: Int) {
+        gaugeTargets.remove(slot)?.retire()
+        gaugeTargetData.remove(slot)
+        gaugeSubscription?.replace(gaugeTargets.values.toList())
     }
     private lateinit var appContext: Context
     private var conWatcher = MutableStateFlow(ConnectStatus.CONNECTING_TORQUE)
@@ -169,7 +195,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
 
         /** Scheduled workers can still finish an in-flight IPC read after cancellation. */
         fun allQueenWorkersIdle(): Boolean =
-            synchronized(instances) { instances.toList() }.all {
+            PidDataManager.process.gaugeWorkersIdle() && synchronized(instances) { instances.toList() }.all {
                 it.executor.activeCount == 0 && it.rpmValidationExecutor.activeCount == 0
             }
 
@@ -189,6 +215,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         fun setGlobalPollingInterval(context: Context, interval: Long, persist: Boolean = true) {
             val value = interval.coerceIn(50L, 500L)
             SAMPLE_INTERVAL = value
+            PidDataManager.process.setGaugePollingInterval(value)
             AcquisitionDiagnostics.health.settingChanged(android.os.SystemClock.elapsedRealtime())
             if (persist) context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putLong(KEY_INTERVAL_MS, value)
@@ -208,6 +235,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 .putBoolean("manual_polling_initialized", true).apply()
         }
         SAMPLE_INTERVAL = prefs.getLong(KEY_INTERVAL_MS, DEFAULT_SAMPLE_INTERVAL).coerceIn(50L, 500L)
+        PidDataManager.process.setGaugePollingInterval(SAMPLE_INTERVAL)
     }
 
     private fun diagnosticPid(gauge: TorqueData): String = "gauge=\"${gauge.display.label}\" pid=${gauge.display.pid}"
@@ -240,6 +268,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 }
             }
         }
+        retireGaugeTarget(pos)
         data[pos]?.pauseModifierHistory()
         data[pos]?.stopRefreshing(true)
         val cacheItem = cache[screen]?.get(pos)
@@ -255,7 +284,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         // Cached gauges retain their statistical samples until a fresh source update.
         data[pos] = torqueData
         slotScreens[pos] = screen
-        updateGaugeDemand()
         Timber.i("Setting query: $query for pos $pos on screen $screen")
         return torqueData
     }
@@ -264,9 +292,9 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         if (QueenUpdateShutdown.isPreparing()) return
         pollingEnabled = true
         activeService = service
-        updateGaugeDemand()
         failedPolls.clear()
         commFaultState.value = false
+        updateGaugeDemand(service)
         val foundValid = data.values.any { it.pid != null }
         if (!foundValid) {
             conWatcher.value = ConnectStatus.SETUP_GAUGE
@@ -284,23 +312,23 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         data.entries.forEachIndexed { index, entry ->
             val slot = entry.key
             val torqueData = entry.value
+            // Physical gauges are driven exclusively by PidDataManager.
+            if (VirtualPid.find(torqueData.display.pid) == null) return@forEachIndexed
             val period = if (VirtualPid.isSpeedLimitDelta(torqueData.display.pid)) 250L else SAMPLE_INTERVAL
             val refreshOffset = (period / data.size) * index
             if (torqueData.pid != null) {
                 if (torqueData.refreshTimer == null) {
                     Timber.i("Scheduled item in position $index with $refreshOffset delay")
                     // The scheduled task must survive initial connection/API failures.
-                    val physical = VirtualPid.find(torqueData.display.pid) == null ||
-                        VirtualPid.isSpeedLimitDelta(torqueData.display.pid)
+                    val physical = VirtualPid.isSpeedLimitDelta(torqueData.display.pid)
                     torqueData.refreshTimer = executor.scheduleWithFixedDelay({
                         if (!TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
                         try {
                         val monitorEpoch = performanceMonitor.generation()
-                        val healthEpoch = AcquisitionDiagnostics.monitor.session()
                         val monitorStart = android.os.SystemClock.elapsedRealtime()
                         val timing = if (physical) PollTiming() else null
                         try {
-                            doRefresh(service, torqueData, timing)
+                            refreshVirtualGauge(service, torqueData, timing)
                         } catch (e: Exception) {
                             Timber.e("Refresh failed in pos $index", e)
                             if (VirtualPid.isSpeedLimitDelta(torqueData.display.pid)) {
@@ -313,9 +341,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                 // Observational only; never let diagnostics terminate a polling task.
                                 runCatching {
                                     val end = android.os.SystemClock.elapsedRealtime()
-                                    if (timing?.responseMs != null && VirtualPid.find(torqueData.display.pid) == null) {
-                                        torqueData.pid?.let { pid -> AcquisitionDiagnostics.health.task(healthEpoch, pid, "${System.identityHashCode(this)}:$slot", monitorStart, period) }
-                                    }
                                     val change = if (timing?.responseMs != null)
                                         performanceMonitor.record(monitorEpoch, slot, monitorStart, end,
                                             period, timing.responseMs, conWatcher.value == ConnectStatus.CONNECTED &&
@@ -343,7 +368,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
 
     class PollTiming(var responseMs: Long? = null)
 
-    fun doRefresh(service: TorqueService, torqueData: TorqueData, timing: PollTiming? = null) {
+    private fun refreshVirtualGauge(service: TorqueService, torqueData: TorqueData, timing: PollTiming? = null) {
         // GPS and fuel virtual readings never contact Torque.
         val virtual = VirtualPid.find(torqueData.display.pid)
         if (virtual != null) {
@@ -369,131 +394,148 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             }
             return
         }
-        if (!pollingEnabled) return
-        val queried = service.runIfConnected { ts ->
-            if (!ts.isConnectedToECU) {
-                suspendPhysicalPolling()
-                return@runIfConnected
-            }
-            // ECU connectivity is independent of the configured PID's value,
-            // conversion, modifier warm-up, and validation outcome.
-            if (conWatcher.value != ConnectStatus.CONNECTED) {
-                runBlocking { conWatcher.emit(ConnectStatus.CONNECTED) }
-            }
-            val pid = torqueData.pid ?: return@runIfConnected
-            val access = PidDataManager.process.readGauge(ts, pid, pollingOwner, SAMPLE_INTERVAL)
-            val observation = access?.value
-            if (!pollingEnabled || activeService !== service || torqueData !in data.values) return@runIfConnected
-            if (observation == null) {
-                if (!ts.isConnectedToECU) suspendPhysicalPolling()
-                return@runIfConnected
-            }
-            if (access?.acquired == true) observation.responseMs?.let { response ->
-                timing?.responseMs = response
-                diagLastResponseMs.set(response)
-            }
-            if (observation.generation != PidSampleCache.generation() ||
-                observation.recoveryEpoch != TorqueRecoveryGate.generation) return@runIfConnected
-            val quality = torqueData.consumeGaugeQuality(observation.quality,
-                observation.generation)
-            val modifierEnabled = torqueData.display.modifierEnabled && torqueData.display.modifierType in 1..2
-            // A cached repeat remains a usable transport response. Each gauge keeps
-            // its own source-token cursor for modifiers and corroborated peaks.
-            markPollResult(torqueData, !quality.requestFailed)
-            if (quality.suspectReason == "response_size") {
-                DiagnosticLog.event("PID_RESPONSE_MISSING", diagnosticPid(torqueData))
-            }
-            val value = observation.value
-            if (quality.quality == PidValidator.Quality.SUSPECT) {
-                clearPeak(torqueData, "suspect")
-                return@runIfConnected
-            }
-            if (value == null) return@runIfConnected
-            if (modifierEnabled && quality.quality != PidValidator.Quality.VALID) {
-                return@runIfConnected
-            }
-            // The first observed timestamp may belong to Torque's old cache.
-            // Wait for a subsequent distinct source timestamp before seeding history.
-            if (modifierEnabled && torqueData.modifierAwaitingFreshSample) {
-                torqueData.modifierAwaitingFreshSample = false
-                return@runIfConnected
-            }
-            if (modifierEnabled) torqueData.resumeModifierHistory()
-            if (!torqueData.updateReading(value)) {
-                clearPeak(torqueData, "reading_rejected")
-                DiagnosticLog.event("PID_REJECTED", "${diagnosticPid(torqueData)} raw=$value")
-                return@runIfConnected
-            }
-            torqueData.hasReceivedReading = true
-            if (pollingOwner == "background" && quality.quality == PidValidator.Quality.VALID &&
-                !PidValidator.sourceExpired(pid, quality.updateTime) &&
-                backgroundStarted.compareAndSet(false, true)) {
-                DiagnosticLog.event("BACKGROUND_OP_START", "op=dashboard_1 stage=first_valid_physical_read pid=$pid token=${quality.updateTime}")
-            }
-            // All-time PEAK must persist even when no gauge view exists.
-            if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete &&
-                data.entries.any { it.key in 0..2 && it.value === torqueData }) {
-                val display = torqueData.display
-                val previous = AllTimePeakStore.get(appContext, display)
-                if (display.pid.isNotBlank() && (previous == null || torqueData.lastData > previous)) {
-                    val bounds = PidValidator.bounds(display.pid)
-                    val context = "recordedAt=${java.time.ZonedDateTime.now()} " +
-                        "raw=$value nativeUnit=${bounds?.unit ?: "unknown"} " +
-                        "pidMin=${bounds?.minimum ?: "unknown"} pidMax=${bounds?.maximum ?: "unknown"} " +
-                        "tolerance=1 sourceTimestamp=${quality.updateTime} quality=VALID " +
-                        "dashboard=${activeScreen ?: "unknown"} " +
-                        "mode=unspecified"
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    val candidate = pendingPeaks[torqueData]
-                    if (candidate != null && quality.updateTime > candidate.token &&
-                        now - candidate.elapsedMs <= 2_000L) {
-                        // Commit the lower of two corroborating readings, not an isolated spike.
-                        val confirmed = minOf(candidate.value, torqueData.lastData)
-                        pendingPeaks.remove(torqueData)
-                        synchronized(AllTimePeakStore) {
-                            val latest = AllTimePeakStore.get(appContext, display)
-                            if (latest == null || confirmed > latest) {
-                                AllTimePeakStore.set(appContext, display, confirmed, display.label,
-                                    "$context candidate=${candidate.value} candidateToken=${candidate.token} corroborated=${torqueData.lastData}")
-                            }
-                        }
-                    } else if (candidate == null || quality.updateTime != candidate.token) {
-                        clearPeak(torqueData, "expired_or_reordered")
-                        pendingPeaks[torqueData] = PeakCandidate(torqueData.lastData, quality.updateTime, now)
-                        DiagnosticLog.event("PEAK_CANDIDATE", "${diagnosticPid(torqueData)} value=${torqueData.lastData} $context")
-                    }
-                } else clearPeak(torqueData, "not_above_record")
-            }
-            if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete && data[7] === torqueData) {
-                val mode = torqueData.display.maxMarksActive
-                val legacyMax = mode == MaxControl.OFF &&
-                    (!torqueData.display.hasHorizontalDailyMaxEnabled() || torqueData.display.horizontalDailyMaxEnabled)
-                if (mode == MaxControl.MAX || mode == MaxControl.BOTH || legacyMax) {
-                    DailyPeakStore.recordMaximum(appContext, torqueData.display, torqueData.lastData, horizontalBar = true)
+    }
+
+    /** Runs on the manager's per-PID worker. No normal gauge PID IPC here. */
+    private fun consumePhysicalGauge(service: TorqueService, slot: Int, torqueData: TorqueData,
+                                     target: GaugePidTarget, delivery: GaugePidDelivery) {
+        if (!target.active || !pollingEnabled || activeService !== service || data[slot] !== torqueData) return
+        if (!delivery.connected) {
+            suspendPhysicalPolling()
+            return
+        }
+        conWatcher.value = ConnectStatus.CONNECTED
+        val observation = delivery.observation ?: return
+        if (observation.generation != PidSampleCache.generation() ||
+            observation.recoveryEpoch != TorqueRecoveryGate.generation) return
+        val monitorEpoch = performanceMonitor.generation()
+        val response = observation.responseMs.takeIf { delivery.acquisitionPerformed }
+        response?.let { diagLastResponseMs.set(it) }
+        try {
+            applyPhysicalObservation(service, torqueData, target.pid, observation)
+        } catch (e: Exception) {
+            Timber.w(e, "Gauge processing failed in slot %s", slot)
+            if (target.active && pollingEnabled && activeService === service) markPollResult(torqueData, false)
+        } finally {
+            if (target.active && pollingEnabled && activeService === service) runCatching {
+                val end = android.os.SystemClock.elapsedRealtime()
+                val period = delivery.periodMs
+                val change = if (response != null)
+                    performanceMonitor.record(monitorEpoch, slot, delivery.startedAtMs, end,
+                        period, response, conWatcher.value == ConnectStatus.CONNECTED &&
+                            (!EngineState.connectionKnown() || EngineState.state(end) != EngineState.State.DISCONNECTED))
+                else {
+                    performanceMonitor.skip(monitorEpoch, slot)
+                    null
                 }
-                if (mode == MaxControl.MIN || mode == MaxControl.BOTH) {
-                    validateMinimumIfNeeded(service, torqueData, torqueData.lastData)
-                }
-            } else if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete) when (torqueData.display.maxMarksActive) {
-                MaxControl.MAX -> DailyPeakStore.recordMaximum(appContext, torqueData.display, torqueData.lastData)
-                MaxControl.MIN -> validateMinimumIfNeeded(service, torqueData, torqueData.lastData)
-                MaxControl.BOTH -> {
-                    DailyPeakStore.recordMaximum(appContext, torqueData.display, torqueData.lastData)
-                    validateMinimumIfNeeded(service, torqueData, torqueData.lastData)
-                }
-                else -> Unit
-            }
-            Timber.d("Got valid $value from torque for ${torqueData.display.label}")
-            if (value != 0.0) {
-                torqueData.hasReceivedNonZero = true
-            }
-            if (value != 0.0 || torqueData.hasReceivedNonZero || torqueData.allowInitialZeroUpdates) {
-                handler.post {
-                    torqueData.sendNotifyUpdate()
-                }
+                if (change != null) DiagnosticLog.event("POLL_PERFORMANCE_" + change.mode.name,
+                    "owner=$pollingOwner dashboard=${activeScreen?.plus(1)} targetDelayMs=$period " +
+                    "percent=${change.percent} actualMs=${change.actualMs} expectedMs=${change.expectedMs} " +
+                    "workMs=${change.workMs} schedulerMs=${change.schedulerMs} " +
+                    "responseMs=${change.responseMs} slots=${change.slots} rate=${change.rate}")
             }
         }
-        if (!queried) suspendPhysicalPolling()
+    }
+
+    private fun applyPhysicalObservation(service: TorqueService, torqueData: TorqueData,
+                                         pid: String, observation: GaugePidObservation) {
+        val quality = torqueData.consumeGaugeQuality(observation.quality, observation.generation)
+        val modifierEnabled = torqueData.display.modifierEnabled && torqueData.display.modifierType in 1..2
+        // A cached repeat remains a usable transport response. Each gauge keeps
+        // its own source-token cursor for modifiers and corroborated peaks.
+        markPollResult(torqueData, !quality.requestFailed)
+        if (quality.suspectReason == "response_size") {
+            DiagnosticLog.event("PID_RESPONSE_MISSING", diagnosticPid(torqueData))
+        }
+        val value = observation.value
+        if (quality.quality == PidValidator.Quality.SUSPECT) {
+            clearPeak(torqueData, "suspect")
+            return
+        }
+        if (value == null) return
+        if (modifierEnabled && quality.quality != PidValidator.Quality.VALID) {
+            return
+        }
+        // The first observed timestamp may belong to Torque's old cache.
+        // Wait for a subsequent distinct source timestamp before seeding history.
+        if (modifierEnabled && torqueData.modifierAwaitingFreshSample) {
+            torqueData.modifierAwaitingFreshSample = false
+            return
+        }
+        if (modifierEnabled) torqueData.resumeModifierHistory()
+        if (!torqueData.updateReading(value)) {
+            clearPeak(torqueData, "reading_rejected")
+            DiagnosticLog.event("PID_REJECTED", "${diagnosticPid(torqueData)} raw=$value")
+            return
+        }
+        torqueData.hasReceivedReading = true
+        if (pollingOwner == "background" && quality.quality == PidValidator.Quality.VALID &&
+            !PidValidator.sourceExpired(pid, quality.updateTime) &&
+            backgroundStarted.compareAndSet(false, true)) {
+            DiagnosticLog.event("BACKGROUND_OP_START", "op=dashboard_1 stage=first_valid_physical_read pid=$pid token=${quality.updateTime}")
+        }
+        // All-time PEAK must persist even when no gauge view exists.
+        if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete &&
+            data.entries.any { it.key in 0..2 && it.value === torqueData }) {
+            val display = torqueData.display
+            val previous = AllTimePeakStore.get(appContext, display)
+            if (display.pid.isNotBlank() && (previous == null || torqueData.lastData > previous)) {
+                val bounds = PidValidator.bounds(display.pid)
+                val context = "recordedAt=${java.time.ZonedDateTime.now()} " +
+                    "raw=$value nativeUnit=${bounds?.unit ?: "unknown"} " +
+                    "pidMin=${bounds?.minimum ?: "unknown"} pidMax=${bounds?.maximum ?: "unknown"} " +
+                    "tolerance=1 sourceTimestamp=${quality.updateTime} quality=VALID " +
+                    "dashboard=${activeScreen ?: "unknown"} " +
+                    "mode=unspecified"
+                val now = android.os.SystemClock.elapsedRealtime()
+                val candidate = pendingPeaks[torqueData]
+                if (candidate != null && quality.updateTime > candidate.token &&
+                    now - candidate.elapsedMs <= 2_000L) {
+                    // Commit the lower of two corroborating readings, not an isolated spike.
+                    val confirmed = minOf(candidate.value, torqueData.lastData)
+                    pendingPeaks.remove(torqueData)
+                    synchronized(AllTimePeakStore) {
+                        val latest = AllTimePeakStore.get(appContext, display)
+                        if (latest == null || confirmed > latest) {
+                            AllTimePeakStore.set(appContext, display, confirmed, display.label,
+                                "$context candidate=${candidate.value} candidateToken=${candidate.token} corroborated=${torqueData.lastData}")
+                        }
+                    }
+                } else if (candidate == null || quality.updateTime != candidate.token) {
+                    clearPeak(torqueData, "expired_or_reordered")
+                    pendingPeaks[torqueData] = PeakCandidate(torqueData.lastData, quality.updateTime, now)
+                    DiagnosticLog.event("PEAK_CANDIDATE", "${diagnosticPid(torqueData)} value=${torqueData.lastData} $context")
+                }
+            } else clearPeak(torqueData, "not_above_record")
+        }
+        if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete && data[7] === torqueData) {
+            val mode = torqueData.display.maxMarksActive
+            val legacyMax = mode == MaxControl.OFF &&
+                (!torqueData.display.hasHorizontalDailyMaxEnabled() || torqueData.display.horizontalDailyMaxEnabled)
+            if (mode == MaxControl.MAX || mode == MaxControl.BOTH || legacyMax) {
+                DailyPeakStore.recordMaximum(appContext, torqueData.display, torqueData.lastData, horizontalBar = true)
+            }
+            if (mode == MaxControl.MIN || mode == MaxControl.BOTH) {
+                validateMinimumIfNeeded(service, torqueData, torqueData.lastData)
+            }
+        } else if (quality.quality == PidValidator.Quality.VALID && !torqueData.modifierWindowIncomplete) when (torqueData.display.maxMarksActive) {
+            MaxControl.MAX -> DailyPeakStore.recordMaximum(appContext, torqueData.display, torqueData.lastData)
+            MaxControl.MIN -> validateMinimumIfNeeded(service, torqueData, torqueData.lastData)
+            MaxControl.BOTH -> {
+                DailyPeakStore.recordMaximum(appContext, torqueData.display, torqueData.lastData)
+                validateMinimumIfNeeded(service, torqueData, torqueData.lastData)
+            }
+            else -> Unit
+        }
+        Timber.d("Got valid $value from torque for ${torqueData.display.label}")
+        if (value != 0.0) {
+            torqueData.hasReceivedNonZero = true
+        }
+        if (value != 0.0 || torqueData.hasReceivedNonZero || torqueData.allowInitialZeroUpdates) {
+            handler.post {
+                torqueData.sendNotifyUpdate()
+            }
+        }
     }
 
     private var lastDeltaComparisonMs = 0L
@@ -768,6 +810,8 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         pollingEnabled = false
         gaugeSubscription?.close()
         gaugeSubscription = null
+        gaugeTargets.clear()
+        gaugeTargetData.clear()
         backgroundStarted.set(false)
         diagLastResponseMs.set(-1L)
         diagLastSuccessAtMs.set(0L)
@@ -794,12 +838,12 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
 
     fun removeQuery(pos: Int) {
         val old = data.remove(pos) ?: return
+        retireGaugeTarget(pos)
         clearPeak(old, "gauge_removed")
         synchronized(pendingMinimums) { pendingMinimums.remove(old)?.task?.cancel(false) }
         old.pauseModifierHistory()
         old.stopRefreshing(true)
         slotScreens.remove(pos)
-        updateGaugeDemand()
     }
 
     fun hasChanged(idx: Int, otherScreen: Display?, screen: Int? = null): Boolean {
