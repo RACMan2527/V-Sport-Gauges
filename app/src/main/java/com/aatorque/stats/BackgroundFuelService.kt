@@ -203,7 +203,7 @@ class BackgroundFuelService : Service() {
     private fun finishRecovery(reason: String) {
         recoveryWaitingUntil = 0L
         recoveryEarliestCheck = 0L
-        TorqueRecoveryGate.end()
+        TorqueRecoveryGate.end(SystemClock.elapsedRealtime())
         recoveryBusy.set(false)
         if (!destroyed) {
             val targets = recoveryBaseline.keys.toSet()

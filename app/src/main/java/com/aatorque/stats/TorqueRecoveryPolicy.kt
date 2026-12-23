@@ -159,6 +159,8 @@ internal object TorqueRecoveryGate {
         private set
     @Volatile var generation = 0L
         private set
+    @Volatile var resumedAtMs = Long.MIN_VALUE
+        private set
     private var readers = 0
     private val depth = ThreadLocal.withInitial { 0 }
 
@@ -182,7 +184,10 @@ internal object TorqueRecoveryGate {
         return true
     }
     @Synchronized fun idle(): Boolean = readers == 0
-    @Synchronized fun end() { paused = false }
+    @Synchronized fun end(nowMs: Long = Long.MIN_VALUE) {
+        if (paused) resumedAtMs = nowMs
+        paused = false
+    }
 }
 
 /** Torque owns the adapter; only a lock returned as acquired may be released.

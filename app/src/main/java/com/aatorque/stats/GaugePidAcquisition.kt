@@ -18,7 +18,8 @@ internal class GaugePidAcquisition(
     private val manager: PidDataManager,
     private val coordinator: GaugePidReadCoordinator<GaugePidObservation?>
 ) {
-    fun read(api: ITorqueService, pid: String, owner: String, periodMs: Long):
+    fun read(api: ITorqueService, pid: String, owner: String, periodMs: Long,
+             producer: String = "gauge", normalGauge: Boolean = true):
         GaugePidReadCoordinator.Access<GaugePidObservation?> {
         val generation = PidSampleCache.generation()
         val session = manager.data.activeSession()?.takeIf { it.generation == generation }
@@ -34,7 +35,7 @@ internal class GaugePidAcquisition(
                 EngineState.connectionStartedAt() == connection
             if (!current()) return@acquire null
             val shared = if (fromTrip) TripSnapshot.read(api, pid) ?: return@acquire null else null
-            if (shared == null) PidSampleCache.request(generation, pid, "gauge", started)
+            if (shared == null) PidSampleCache.request(generation, pid, producer, started)
             var result: PidValidator.Result? = null
             var responseMs: Long? = null
             try {
@@ -88,7 +89,7 @@ internal class GaugePidAcquisition(
                 if (shared == null) {
                     val duration = SystemClock.elapsedRealtime() - started
                     PidSampleCache.completed(generation, pid, duration)
-                    if (generation != null && PidSampleCache.generation() == generation) {
+                    if (normalGauge && generation != null && PidSampleCache.generation() == generation) {
                         val checked = result
                         val usable = checked != null && checked.quality != PidValidator.Quality.SUSPECT
                         AplPollingGuard.observeGauge("manager:$pid", duration, usable,

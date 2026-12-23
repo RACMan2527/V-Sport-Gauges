@@ -123,6 +123,76 @@ internal class PidDataManager {
         }
     }
 
+    /** Passive lookup: no Binder calls and no new demand. */
+    fun cachedSpecializedCore(request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
+        if (TorqueRecoveryGate.paused) return null
+        val generation = PidSampleCache.generation()
+        val session = data.activeSession()?.takeIf { it.generation == generation } ?: return null
+        val connection = EngineState.connectionStartedAt()
+        val recovery = TorqueRecoveryGate.generation
+        val wall = System.currentTimeMillis()
+        val maxObservationAge = if (request == SpecializedCoreRequest.LIMIT_DELTA)
+            SpecializedCorePidPolicy.MAX_SOURCE_AGE_MS else periodMs
+        val cached = SpecializedCorePidPolicy.reusable(data.state(session, request.pid),
+            android.os.SystemClock.elapsedRealtime(), wall, maxObservationAge, TorqueRecoveryGate.resumedAtMs)
+            ?: return null
+        if (request == SpecializedCoreRequest.LIMIT_DELTA &&
+            !BackgroundCoreReadiness.current(cached.sourceToken, connection, wall)) return null
+        val reading = SpecializedCoreReading(cached.value, cached.sourceToken, true,
+            generation = generation, connectionEpoch = connection, recoveryEpoch = recovery)
+        return reading.takeIf(::specializedReadingCurrent)
+    }
+
+    fun specializedReadingCurrent(reading: SpecializedCoreReading): Boolean =
+        !TorqueRecoveryGate.paused && reading.generation == PidSampleCache.generation() &&
+            reading.connectionEpoch == EngineState.connectionStartedAt() &&
+            reading.recoveryEpoch == TorqueRecoveryGate.generation
+
+    /**
+     * Conditional RPM/speed consumer. Reuse the canonical current-session
+     * observation first, then admit a read through the same per-PID coordinator
+     * as the gauge scheduler. Existing consumer deadlines remain external.
+     * Caller holds the recovery gate and has a live Torque binding.
+     */
+    fun readSpecializedCore(api: org.prowl.torque.remote.ITorqueService,
+                            request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
+        val generation = PidSampleCache.generation()
+        val session = data.activeSession()?.takeIf { it.generation == generation }
+        val connection = EngineState.connectionStartedAt()
+        val recovery = TorqueRecoveryGate.generation
+        fun current(): Boolean = !TorqueRecoveryGate.paused &&
+            generation == PidSampleCache.generation() && connection == EngineState.connectionStartedAt() &&
+            recovery == TorqueRecoveryGate.generation
+        if (!current() || !api.isConnectedToECU) return null
+        cachedSpecializedCore(request, periodMs)?.let { if (current()) return it }
+        // Register only actual conditional demand; passive cache consumers
+        // do not churn the catalog or schedule a second periodic worker.
+        val handle = subscribe(request.owner, listOf(request.pid))
+        try {
+            val access = gaugeAcquisition.read(api, request.pid, request.owner, periodMs,
+                producer = request.producer, normalGauge = false)
+            val observation = access.value ?: return null
+            if (!current() || !api.isConnectedToECU ||
+                observation.generation != generation || observation.recoveryEpoch != recovery) return null
+            // If another core producer completed a newer accepted sample while
+            // we were acquiring, deliver that shared observation rather than
+            // the older transport result. Attribute IPC only to the actual read.
+            cachedSpecializedCore(request, periodMs)?.let { cached ->
+                if (current()) return cached.copy(responseMs = observation.responseMs.takeIf { access.acquired },
+                    requestFailed = observation.quality.requestFailed)
+            }
+            val canonical = session?.let { data.currentReading(it, request.pid) }
+            // Do not give a specialized consumer an observation rejected by
+            // the canonical core store (e.g. conflicting same-token RPM).
+            val accepted = observation.quality.quality != PidValidator.Quality.SUSPECT &&
+                (session == null || (canonical != null && canonical.value == observation.value &&
+                    canonical.sourceToken == observation.quality.updateTime))
+            return SpecializedCoreReading(observation.value, observation.quality.updateTime, accepted,
+                observation.responseMs.takeIf { access.acquired }, observation.quality.requestFailed,
+                generation, connection, recovery)
+        } finally { handle.close() }
+    }
+
     fun runtimeReader(): RuntimePidReader = RuntimePidReader(this)
     @Volatile private var catalogPersistence: PidCatalogPersistence? = null
 
@@ -203,7 +273,7 @@ internal class PidDataManager {
         if (gaugeChanged) {
             val ids = Collections.unmodifiableSet(owners.filterValues { names -> names.any { it.startsWith("gauge:") } }.keys)
             gaugeDemand = ids
-            gaugeReads.retain(ids)
+            gaugeReads.retain(ids + CorePidInventory.ids)
         }
         demand = DemandSnapshot(
             revision = demand.revision + 1L,
