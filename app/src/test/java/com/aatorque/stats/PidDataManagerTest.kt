@@ -100,4 +100,40 @@ class PidDataManagerTest {
         } catch (_: IllegalArgumentException) { }
         assertSame(prior, manager.demandSnapshot())
     }
+
+    @Test fun sharedEscaladeInputsRemainRegisteredUntilLastConsumerReleasesThem() {
+        val hp = "e15b07,-2138499810"
+        val dashboard = manager.subscribe("dashboard", listOf(hp, oil))
+        val background = manager.subscribe("background", listOf(hp, oil))
+        val apl = manager.subscribe("apl", listOf(rpm, hp, oil))
+        val engine = manager.subscribe("engine", listOf(rpm))
+        val minimum = manager.subscribe("minimum-validation", listOf(rpm, oil))
+        val core = manager.subscribe("core", listOf(rpm))
+
+        val running = manager.demandSnapshot()
+        assertEquals(setOf(rpm, hp, oil), running.activePidIds.toSet())
+        assertEquals(3, running.activePidIds.size)
+        assertEquals(4, running.subscriberCount(rpm))
+        assertEquals(3, running.subscriberCount(hp))
+        assertEquals(4, running.subscriberCount(oil))
+
+        dashboard.close()
+        background.close()
+        assertEquals(setOf(rpm, hp, oil), manager.demandSnapshot().activePidIds.toSet())
+        assertEquals(1, manager.demandSnapshot().subscriberCount(hp))
+
+        apl.close()
+        assertEquals(setOf(rpm, oil), manager.demandSnapshot().activePidIds.toSet())
+        minimum.close()
+        assertEquals(listOf(rpm), manager.demandSnapshot().activePidIds)
+        engine.close()
+        assertEquals(listOf(rpm), manager.demandSnapshot().activePidIds)
+        core.close()
+        assertTrue(manager.demandSnapshot().activePidIds.isEmpty())
+
+        // Previously published demand remains independent of lifecycle changes.
+        assertEquals(3, running.activePidIds.size)
+        assertEquals(4, running.subscriberCount(rpm))
+    }
+
 }
