@@ -3,11 +3,11 @@ package com.aatorque.stats
 import java.util.Collections
 
 /**
- * Application-wide PID demand registry. Torque Pro owns ECU collection.
+ * Application-wide PID demand and data owner. Torque Pro owns ECU collection.
  * Consumers independently register their requirements; the manager provides
- * a single union for the future acquisition scheduler.
+ * a single union for the future acquisition scheduler and one session data store.
  *
- * No acquisition worker or persistence is started in this migration phase.
+ * No acquisition worker or disk I/O is started by construction.
  * Mutations occur on subscription lifecycle changes only; polling can read
  * the immutable published snapshot without locking or allocating.
  */
@@ -23,6 +23,19 @@ internal class PidDataManager {
     ) {
         fun subscriberCount(pid: String): Int = ownersByPid[pid]?.size ?: 0
     }
+
+    val data = PidDataStore()
+    @Volatile private var catalogPersistence: PidCatalogPersistence? = null
+
+    /** Explicit checkpoint API. No caller is added until the production migration. */
+    @Synchronized fun checkpointCatalog(context: android.content.Context): Boolean {
+        val persistence = catalogPersistence ?: PidCatalogPersistence.forApplication(context, data)
+            .also { catalogPersistence = it }
+        return persistence.requestCheckpoint()
+    }
+
+    fun historicalCatalog(): Map<String, PidDataCatalog.Summary> =
+        catalogPersistence?.snapshot() ?: emptyMap()
 
     private val lock = Any()
     private val requirements = LinkedHashMap<Subscription, Set<String>>()
