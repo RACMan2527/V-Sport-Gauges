@@ -38,6 +38,13 @@ internal class RecoveryLinkState(
         if (state != State.RED) transition(State.AMBER, "recovery_started attempt=${value.id} step=${value.step}")
     }
 
+    /** Final escalation is manual until Torque's shutdown can be confirmed.
+     * Red is justified by exhausted permitted recovery, not a claimed quit. */
+    fun manualRequired(reason: String) {
+        if (attempt?.step == TorqueRecoveryPolicy.Step.RESTART_TORQUE)
+            transition(State.RED, "attempt=${attempt?.id} step=RESTART_TORQUE reason=$reason")
+    }
+
     fun restartRequested() {
         if (attempt?.step == TorqueRecoveryPolicy.Step.RESTART_TORQUE) restartIssued = true
     }
@@ -95,6 +102,7 @@ internal class RecoveryLinkState(
 
     fun visible(rawFault: Boolean, confirmedStopped: Boolean): State = when {
         confirmedStopped -> State.NONE
+        TorqueTransportCircuit.guard.tripped -> State.RED
         state == State.RED -> State.RED
         rawFault -> State.AMBER
         state == State.AMBER && streamHealthy -> State.NONE

@@ -14,7 +14,8 @@ import timber.log.Timber
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-class TorqueService(private val quietReconnectLogs: Boolean = false) {
+class TorqueService(private val quietReconnectLogs: Boolean = false,
+                    private val unexpectedDisconnect: (() -> Unit)? = null) {
     companion object {
         private val clients = java.util.Collections.newSetFromMap(
             java.util.WeakHashMap<TorqueService, Boolean>()
@@ -115,7 +116,8 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
                 if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} reason=dead_object")
                 Timber.e("Disconnected from service", e)
                 torqueService = null
-                forceReconnect?.invoke()
+                unexpectedDisconnect?.invoke()
+                if (!TorqueTransportCircuit.guard.tripped) forceReconnect?.invoke()
             }
         }
 
@@ -126,7 +128,9 @@ class TorqueService(private val quietReconnectLogs: Boolean = false) {
          */
         override fun onServiceDisconnected(name: ComponentName) {
             if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} component=$name")
+            val wasConnected = torqueService != null
             torqueService = null
+            if (wasConnected && hasBound) unexpectedDisconnect?.invoke()
         }
     }
 

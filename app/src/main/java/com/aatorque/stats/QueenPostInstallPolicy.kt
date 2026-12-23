@@ -4,8 +4,6 @@ package com.aatorque.stats
  * by Android's installed package timestamp, not merely by an app launch. */
 internal object QueenPostInstallPolicy {
     const val INSTALL_WINDOW_MS = 15 * 60_000L
-    const val QUIT_DELAY_MS = 5_000L
-    const val BIND_TIMEOUT_MS = 3_000L
     const val STARTUP_GRACE_MS = 5_000L
 
     fun verified(target: String?, previous: Long, installed: String?, updated: Long,
@@ -33,9 +31,14 @@ internal class QueenPostInstallDelivery {
                 customTargets: Set<String>, customMissing: Set<String>): String? {
         if (reported) return null
         if (!running) {
-            firstRunning = -1L
             healthySince = -1L
             stableTargets = emptySet()
+            // Wait for initial engine operation, but never restart the wall-clock
+            // verification budget on a disconnect after running was observed.
+            if (firstRunning >= 0L && now - firstRunning >= 60_000L) {
+                reported = true
+                return "not_verified_interrupted"
+            }
             return null
         }
         if (firstRunning < 0L) firstRunning = now
