@@ -8,9 +8,6 @@ import org.json.JSONObject
 import org.prowl.torque.remote.ITorqueService
 import java.io.File
 import java.io.FileNotFoundException
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -29,10 +26,10 @@ class FuelTracker(context: Context, service: TorqueService) {
     private val app = context.applicationContext
     private val file = AtomicFile(File(app.filesDir, "Fuel-Tracker.json"))
     private val historyFile = AtomicFile(File(app.filesDir, "Fuel-Up-History.csv"))
-    private val executor = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "V-Sport-Fuel-Tracker").apply { isDaemon = true }
-    }
-    private var task: ScheduledFuture<*>? = null
+    private val pidManager = PidDataManager.process
+    private val pidCycle = pidManager.fuelCycle()
+    private var rpmCursor = GaugePidCursor()
+    private var fuelCursor = GaugePidCursor()
     private var state = load().also { migrateLegacyFuelAccounting(it); writeHistory(it) }
     private var lastSampleMs = 0L
     private val rollingMpg = RollingMpg()
@@ -556,7 +553,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         if (last != null && now - last < 30_000L) return false
         lastFuelMetadataCheckMs = now
         val fields = try {
-            TorquePidSource.readMetadata(ts, arrayOf("ff1271,0")).firstOrNull()?.split(",")
+            pidManager.fuel.metadata(ts, "ff1271,0")?.split(",")
         } catch (_: Exception) { null }
         val name = fields?.getOrNull(0)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
         val unit = fields?.getOrNull(2)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
@@ -875,17 +872,11 @@ class FuelTracker(context: Context, service: TorqueService) {
         return api.takeIf { runCatching { it.isConnectedToECU }.getOrDefault(false) }
     }
 
-    @Synchronized fun workerRunning(): Boolean = task?.let { !it.isDone && !it.isCancelled } == true
+    @Synchronized fun workerRunning(): Boolean = pidCycle.running()
 
     @Synchronized fun start() {
         if (workerRunning() || !FuelMonitor.workerPermitted()) return
-        task = executor.scheduleWithFixedDelay({
-            if (!TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
-            try { sample() }
-            catch (e: Exception) {
-                DiagnosticLog.event("FUEL_TRACKER_ERROR", e.javaClass.simpleName + " " + e.message)
-            } finally { TorqueRecoveryGate.leave() }
-        }, 0L, 2L, TimeUnit.SECONDS)
+        pidCycle.start(::sample)
     }
 
     private fun finishComparison() {
@@ -902,9 +893,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         remoteStartEstimate.reset()
         rollingMpg.clear()
         finishComparison()
-        TripSnapshot.clear()
-        task?.cancel(false)
-        task = null
+        pidCycle.stop()
         // Persist the latest confirmed baseline and tank counters on normal stop.
         save()
         lastSampleMs = 0L
@@ -921,12 +910,14 @@ class FuelTracker(context: Context, service: TorqueService) {
         observedEngineOff = false
         engineStartedMs = 0L
         lastRpmToken = 0L
+        rpmCursor = GaugePidCursor()
+        fuelCursor = GaugePidCursor()
         warnedNoFuelTimestamp = false
     }
 
     @Synchronized fun close() {
         stop()
-        executor.shutdown()
+        pidCycle.close()
     }
 
     @Synchronized fun pendingSummary(): Summary? = latest ?: run {
@@ -964,19 +955,13 @@ class FuelTracker(context: Context, service: TorqueService) {
             o.getLong("seconds"), gallons?.takeIf { it > 0.0 }?.let { o.optDouble("mpgMiles", o.getDouble("miles")) / it })
     }
 
-    private fun read(ts: ITorqueService, pid: String): Double? = try {
-        val v = AcquisitionDiagnostics.read(ts, arrayOf(pid), "fuel").firstOrNull()
-        v?.takeIf { it.isFinite() && it >= 0.0 }
-    } catch (_: Exception) { null }
-
     @Synchronized fun armRemoteStartAfterDisconnect() {
         remoteStartEstimate.disconnected(SystemClock.elapsedRealtime())
         DiagnosticLog.event("REMOTE_START_ARMED", "reason=disconnect_before_tracker_attachment")
     }
 
     @Synchronized fun suspendDisconnected() {
-        task?.cancel(false)
-        task = null
+        pidCycle.stop()
         logRemoteStart(remoteStartEstimate.disconnected(SystemClock.elapsedRealtime()))
         settleRemote()
         partialSessionEstablished = false
@@ -984,13 +969,12 @@ class FuelTracker(context: Context, service: TorqueService) {
         fuelReadRecovery.reset()
         rollingMpg.clear()
         finishComparison()
-        TripSnapshot.clear()
         lastSampleMs = 0L
         save()
     }
 
-    @Synchronized private fun sample() {
-        if (!workerRunning()) return
+    @Synchronized private fun sample(token: Long) {
+        if (!pidCycle.current(token)) return
         val now = SystemClock.elapsedRealtime()
         if (lastSampleMs != 0L && now - lastSampleMs !in 0L..120_000L) partialSessionEstablished = false
         // Choose once per sample, on the sampler thread. Dashboard visibility alone
@@ -1013,7 +997,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             fuelReadRecovery.reset()
             rollingMpg.clear()
             finishComparison()
-            TripSnapshot.clear()
+            pidManager.fuel.clearProjection()
             lastSampleMs = 0L
             return
         }
@@ -1036,50 +1020,27 @@ class FuelTracker(context: Context, service: TorqueService) {
         val epoch = EngineState.connectionStartedAt()
         if (epoch > 0L && epoch != remoteEpoch) beginRemote(epoch)
         val ids = TripSnapshot.ids
-        val batchValues = try { AcquisitionDiagnostics.read(ts, ids, "fuel") } catch (_: Exception) { DoubleArray(0) }
-        val batchTokens = try { TorquePidSource.readUpdateTimes(ts, ids) } catch (_: Exception) { LongArray(0) }
-        // Compare source timestamps with the clock after reading them, not
-        // the earlier accounting boundary. A fresh update during IPC is valid.
-        val batchWall = System.currentTimeMillis()
-        // Do not associate truncated batch results with the wrong PID.
-        val values = if (batchValues.size == ids.size) batchValues else DoubleArray(ids.size) { Double.NaN }
-        val tokens = if (batchTokens.size == ids.size) batchTokens else LongArray(ids.size)
-        if (batchValues.size != ids.size || batchTokens.size != ids.size) {
-            values.fill(Double.NaN)
-            tokens.fill(0L)
-        }
-        for (i in ids.indices) {
-            val pid = ids[i]
-            val token = tokens[i]
-            val raw = values[i]
-            val prior = observedCounters[pid]?.reading
-            val validResponse = TripSnapshot.validResponse(raw, token, TripSnapshot.maximum(pid), batchWall,
-                prior?.value, prior?.token)
-            // Aging alone does not invalidate the response in diagnostics. The
-            // accounting consumer still enforces its own source-age requirements.
-            AcquisitionDiagnostics.validated(pid, token, validResponse, "fuel", tripCounterFreshnessMs)
-        }
+        val batch = pidManager.fuel.readBatch(ts, tripCounterFreshnessMs) { pid ->
+            observedCounters[pid]?.reading?.let { TripSnapshot.Reading(it.value, it.token) }
+        } ?: return
+        val values = batch.values
+        val tokens = batch.tokens
+        val batchWall = batch.wall
         for (i in ids.indices) {
             val pid = ids[i]
             if (!fuelReadRecovery.due(pid, values[i], tokens[i], now, batchWall, tripCounterFreshnessMs)) continue
             try {
-                val single = arrayOf(pid)
-                val before = TorquePidSource.readUpdateTimes(ts, single).singleOrNull() ?: 0L
-                val value = AcquisitionDiagnostics.read(ts, single, "fuel").singleOrNull()
-                val after = TorquePidSource.readUpdateTimes(ts, single).singleOrNull() ?: 0L
-                val recoveryWall = System.currentTimeMillis()
-                val recovered = FuelReadRecovery.usable(value, before, after, recoveryWall, tripCounterFreshnessMs)
-                AcquisitionDiagnostics.validated(pid, after, FuelReadRecovery.validResponse(value, before, after, recoveryWall) && value != null && value in 0.0..TripSnapshot.maximum(pid), "fuel", tripCounterFreshnessMs)
-                if (recovered && value != null) {
-                    values[i] = value
-                    tokens[i] = after
+                val result = pidManager.fuel.recoverCounter(ts, batch.epoch, pid, tripCounterFreshnessMs) ?: return
+                if (result.recovered && result.value != null) {
+                    values[i] = result.value
+                    tokens[i] = result.after
                 }
-                DiagnosticLog.event("FUEL_PID_SINGLE_RECOVERY", "pid=$pid recovered=$recovered before=$before after=$after")
+                DiagnosticLog.event("FUEL_PID_SINGLE_RECOVERY", "pid=$pid recovered=${result.recovered} before=${result.before} after=${result.after}")
             } catch (e: Exception) {
-                AcquisitionDiagnostics.validated(pid, 0L, false, "fuel", tripCounterFreshnessMs)
                 DiagnosticLog.event("FUEL_PID_SINGLE_RECOVERY", "pid=$pid error=${e.javaClass.simpleName}")
             }
         }
+        if (!pidManager.fuel.current(ts, batch.epoch)) return
         val sampleWall = System.currentTimeMillis()
         val readings = ids.mapIndexed { i, pid ->
             pid to readTripCounter(pid, values[i], tokens[i],
@@ -1101,7 +1062,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             reading?.let { pid to TripSnapshot.Reading(it.value, it.token) }
         }.toMap().toMutableMap()
         if (heldDistance != null && held != null) snapshot["ff1204,0"] = held
-        TripSnapshot.publish(ts, now, snapshot)
+        if (!pidManager.fuel.publishProjection(ts, batch.epoch, now, snapshot)) return
         val time = readings["ff1266,0"]
         val metadataVerified = useCumulativeFuel(ts, now)
         val directReading = if (metadataVerified)
@@ -1156,7 +1117,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
         if (!flowMetadataChecked) {
             flowMetadataChecked = true
-            val info = try { TorquePidSource.readMetadata(ts, arrayOf("ff125d,0")).firstOrNull()?.split(",") } catch (_: Exception) { null }
+            val info = try { pidManager.fuel.metadata(ts, "ff125d,0")?.split(",") } catch (_: Exception) { null }
             val name = info?.getOrNull(0)?.lowercase().orEmpty()
             val unit = info?.getOrNull(2)?.trim()?.lowercase().orEmpty()
             flowUnitFactor = if (name.contains("fuel") && (name.contains("flow") || name.contains("rate")))
@@ -1253,18 +1214,10 @@ class FuelTracker(context: Context, service: TorqueService) {
 
         // Only an observed engine-off -> running transition grants the immediate
         // post-start refill path. App/AA reconnects never count as engine starts.
-        val aplGeneration = PidSampleCache.generation()
-        val aplRpmStarted = android.os.SystemClock.elapsedRealtime()
-        PidSampleCache.request(aplGeneration, AplPidInventory.RPM, "fuel", aplRpmStarted)
-        val rpm = read(ts, "0c,0")?.takeIf { it <= 7000.0 }
-        if (rpm == null) AcquisitionDiagnostics.validated("0c,0", 0L, false, "fuel")
-        if (rpm != null) {
-            val rpmQuality = PidValidator.inspect(ts, "0c,0", rpm, 0.0, 7000.0, "fuel_rpm")
-            AcquisitionDiagnostics.fresh("0c,0", rpmQuality.updateTime, rpmQuality.quality != PidValidator.Quality.SUSPECT, "fuel")
-            if (rpmQuality.quality != PidValidator.Quality.SUSPECT)
-                EngineState.observe(rpm, rpmQuality.updateTime, SystemClock.elapsedRealtime(), System.currentTimeMillis())
-            PidSampleCache.publish(aplGeneration, AplPidInventory.RPM, rpm, rpmQuality.updateTime, rpmQuality.quality,
-                suspectReason = rpmQuality.suspectReason)
+        val rpmObservation = pidManager.readFuelScalar(ts, CorePidInventory.RPM, TorqueRefresher.SAMPLE_INTERVAL)
+        val rpm = rpmObservation?.value?.takeIf { it.isFinite() && it in 0.0..7000.0 }
+        if (rpm != null && rpmObservation != null) {
+            val rpmQuality = rpmCursor.consume(rpmObservation.quality, rpmObservation.generation)
             if (rpmQuality.quality == PidValidator.Quality.VALID &&
                 rpmQuality.updateTime != lastRpmToken) {
                 lastRpmToken = rpmQuality.updateTime
@@ -1279,11 +1232,10 @@ class FuelTracker(context: Context, service: TorqueService) {
                 }
             }
         }
-        PidSampleCache.completed(aplGeneration, AplPidInventory.RPM, android.os.SystemClock.elapsedRealtime() - aplRpmStarted)
         // Level availability gates only refill detection, not any trip totals.
-        val level = read(ts, "2f,0")?.takeIf { it <= 100.0 }
+        val levelObservation = pidManager.readFuelScalar(ts, FuelPidAcquisition.LEVEL, TorqueRefresher.SAMPLE_INTERVAL)
+        val level = levelObservation?.value?.takeIf { it.isFinite() && it in 0.0..100.0 }
             ?: run {
-                AcquisitionDiagnostics.validated("2f,0", 0L, false, "fuel", 15_000L)
                 if (now - lastPersistMs > 30_000L) {
                     save()
                     lastPersistMs = now
@@ -1292,9 +1244,8 @@ class FuelTracker(context: Context, service: TorqueService) {
             }
 
         // Fuel readings must represent distinct ECU updates, not cached API returns.
-        val fuelQuality = PidValidator.inspect(ts, "2f,0", level, 0.0, 100.0, "fuel")
-        AcquisitionDiagnostics.validated("2f,0", fuelQuality.updateTime, fuelQuality.quality != PidValidator.Quality.SUSPECT, "fuel", 15_000L)
-        AcquisitionDiagnostics.fresh("2f,0", fuelQuality.updateTime, fuelQuality.quality != PidValidator.Quality.SUSPECT, "fuel")
+        val sample = requireNotNull(levelObservation)
+        val fuelQuality = fuelCursor.consume(sample.quality, sample.generation)
         if (fuelQuality.updateTime <= 0L && !warnedNoFuelTimestamp) {
             warnedNoFuelTimestamp = true
             DiagnosticLog.event("FUEL_TIMESTAMP_UNAVAILABLE",

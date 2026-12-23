@@ -25,6 +25,8 @@ internal class PidDataManager {
     }
 
     val data = PidDataStore()
+    val fuel = FuelPidAcquisition(this)
+    fun fuelCycle(): FuelPidCycle = FuelPidCycle(this)
 
     /** Keep value/timestamp pairing in one acquisition interface. Existing caller guards
      * and instrumentation still surround the exact same three Torque transactions. */
@@ -193,6 +195,41 @@ internal class PidDataManager {
         } finally { handle.close() }
     }
 
+    /** Share RPM/fuel-level reads with the gauge scheduler. A slow-moving level
+     * is valid even when its source token repeats; refill logic tracks distinct tokens. */
+    fun readFuelScalar(api: org.prowl.torque.remote.ITorqueService, pid: String,
+                       periodMs: Long): GaugePidObservation? {
+        require(pid == CorePidInventory.RPM || pid == FuelPidAcquisition.LEVEL)
+        val generation = PidSampleCache.generation()
+        val session = data.activeSession()?.takeIf { it.generation == generation }
+        val connection = EngineState.connectionStartedAt()
+        val recovery = TorqueRecoveryGate.generation
+        fun current() = !TorqueRecoveryGate.paused && generation == PidSampleCache.generation() &&
+            connection == EngineState.connectionStartedAt() && recovery == TorqueRecoveryGate.generation
+        if (!current() || !api.isConnectedToECU) return null
+        val maximum = if (pid == CorePidInventory.RPM) 7000.0 else 100.0
+        val now = android.os.SystemClock.elapsedRealtime()
+        val state = session?.let { data.state(it, pid) }
+        val cached = state?.currentReading?.takeIf {
+            now - state.lastObservedAtMs in 0L..periodMs &&
+                state.lastObservedAtMs > TorqueRecoveryGate.resumedAtMs && it.value in 0.0..maximum
+        }
+        if (cached != null && current()) return GaugePidObservation(cached.value,
+            PidValidator.Result(PidValidator.Quality.VALID, cached.sourceToken), null, generation, recovery)
+        val observation = gaugeAcquisition.read(api, pid, "fuel", periodMs,
+            producer = "fuel", normalGauge = false).value ?: return null
+        if (!current() || !api.isConnectedToECU || observation.generation != generation ||
+            observation.recoveryEpoch != recovery) return null
+        val canonical = session?.let { data.state(it, pid) }
+        val accepted = canonical?.lastUsable
+        if (session != null && observation.quality.quality != PidValidator.Quality.SUSPECT &&
+            (canonical?.outcome != PidDataStore.Outcome.VALID || accepted?.value != observation.value ||
+                accepted?.sourceToken != observation.quality.updateTime)) return observation.copy(
+            quality = PidValidator.Result(PidValidator.Quality.SUSPECT, observation.quality.updateTime,
+                suspectReason = "canonical_rejected"))
+        return observation
+    }
+
     fun runtimeReader(): RuntimePidReader = RuntimePidReader(this)
     @Volatile private var catalogPersistence: PidCatalogPersistence? = null
 
@@ -273,7 +310,7 @@ internal class PidDataManager {
         if (gaugeChanged) {
             val ids = Collections.unmodifiableSet(owners.filterValues { names -> names.any { it.startsWith("gauge:") } }.keys)
             gaugeDemand = ids
-            gaugeReads.retain(ids + CorePidInventory.ids)
+            gaugeReads.retain(ids + CorePidInventory.ids + FuelPidAcquisition.LEVEL)
         }
         demand = DemandSnapshot(
             revision = demand.revision + 1L,

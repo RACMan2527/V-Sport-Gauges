@@ -49,8 +49,14 @@ internal class GaugePidAcquisition(
                 if (!current() || !api.isConnectedToECU) return@acquire null
                 val quality = if (raw == null)
                     PidValidator.Result(PidValidator.Quality.SUSPECT, 0L, true, "response_size")
-                else PidValidator.inspect(api, pid, raw, consumer = "gauge_manager",
-                    suppliedTimestamp = shared?.token)
+                else PidValidator.inspect(api, pid, raw,
+                    minimum = if (pid == CorePidInventory.RPM || pid == FuelPidAcquisition.LEVEL) 0.0 else Double.NEGATIVE_INFINITY,
+                    maximum = when (pid) {
+                        CorePidInventory.RPM -> 7000.0
+                        FuelPidAcquisition.LEVEL -> 100.0
+                        else -> Double.POSITIVE_INFINITY
+                    },
+                    consumer = "gauge_manager", suppliedTimestamp = shared?.token, record = shared == null)
                 if (!current() || !api.isConnectedToECU) return@acquire null
                 result = quality
                 val observed = SystemClock.elapsedRealtime()
@@ -58,11 +64,11 @@ internal class GaugePidAcquisition(
                 val usable = quality.quality != PidValidator.Quality.SUSPECT
                 if (pid == AplPidInventory.RPM && usable)
                     EngineState.observe(raw, quality.updateTime, observed, wall)
-                PidSampleCache.publish(generation, pid, raw, quality.updateTime, quality.quality,
+                if (shared == null) PidSampleCache.publish(generation, pid, raw, quality.updateTime, quality.quality,
                     observed, wall, quality.suspectReason, requestedAtMs = started)
                 // The legacy compatibility cache already publishes core observations.
                 // All other requested physical gauge PIDs get their own manager entry.
-                if (session != null && pid !in CorePidInventory.ids) {
+                if (shared == null && session != null && pid !in CorePidInventory.ids) {
                     manager.data.publish(session, pid, started, observed, wall,
                         if (usable) PidDataStore.Outcome.VALID
                         else if (quality.requestFailed && raw != null) PidDataStore.Outcome.UNRESPONSIVE
@@ -70,7 +76,11 @@ internal class GaugePidAcquisition(
                         else PidDataStore.Outcome.INVALID,
                         if (usable) raw else null, quality.updateTime, quality.suspectReason)
                 }
-                if (shared == null) AcquisitionDiagnostics.fresh(pid, quality.updateTime, usable, owner)
+                if (shared == null) {
+                    if (owner == "fuel" && pid == FuelPidAcquisition.LEVEL)
+                        AcquisitionDiagnostics.validated(pid, quality.updateTime, usable, owner, 15_000L)
+                    AcquisitionDiagnostics.fresh(pid, quality.updateTime, usable, owner)
+                }
                 GaugePidObservation(raw, quality, responseMs, generation, recovery)
             } catch (e: Exception) {
                 if (!runCatching { current() && api.isConnectedToECU }.getOrDefault(false)) return@acquire null
@@ -79,10 +89,10 @@ internal class GaugePidAcquisition(
                     "exception_${e.javaClass.simpleName}")
                 val observed = SystemClock.elapsedRealtime()
                 val wall = System.currentTimeMillis()
-                if (pid in CorePidInventory.ids)
+                if (shared == null && pid in CorePidInventory.ids)
                     PidSampleCache.publish(generation, pid, null, 0L, quality.quality, observed, wall,
                         quality.suspectReason, requestedAtMs = started)
-                else if (session != null) manager.data.publish(session, pid, started, observed, wall,
+                else if (shared == null && session != null) manager.data.publish(session, pid, started, observed, wall,
                     PidDataStore.Outcome.UNRESPONSIVE, reason = quality.suspectReason)
                 GaugePidObservation(null, quality, responseMs, generation, recovery)
             } finally {

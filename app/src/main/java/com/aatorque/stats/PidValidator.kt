@@ -184,7 +184,7 @@ object PidValidator {
     fun inspect(ts: ITorqueService, pid: String, value: Double?,
                 minimum: Double = Double.NEGATIVE_INFINITY,
                 maximum: Double = Double.POSITIVE_INFINITY,
-                consumer: String = "gauges", suppliedTimestamp: Long? = null): Result {
+                consumer: String = "gauges", suppliedTimestamp: Long? = null, record: Boolean = true): Result {
         // A disconnected ECU is a connection state, not a data-quality sample.
         // Preserve SUSPECT for callers that reject unusable values, but do not count it.
         var disconnected = false
@@ -220,6 +220,8 @@ object PidValidator {
             suspectReason = "exception_${e.javaClass.simpleName}"
             Result(Quality.SUSPECT, 0L, requestFailed = true, suspectReason = suspectReason)
         }
+        // A consumer projection is not another Torque observation.
+        if (!record) return result
         // Do not alter Quality, counters, or the existing Suspect Data denominator.
         recordFreshness(pid, result.updateTime, !disconnected && result.quality != Quality.SUSPECT)
         if (pid == "0d,0") {
