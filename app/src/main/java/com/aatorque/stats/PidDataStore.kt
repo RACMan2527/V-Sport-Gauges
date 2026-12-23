@@ -221,7 +221,7 @@ internal class PidDataStore {
         synchronized(lock) {
             if (session != expected) emptyMap() else buildMap {
                 for (pid in ids) {
-                    val e = entries[pid] ?: continue
+                    val e = this@PidDataStore.entries[pid] ?: continue
                     val sample = if (usable) e.usableProjection else e.latestProjection
                     if (sample != null) put(pid, sample)
                 }
