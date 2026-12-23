@@ -14,6 +14,13 @@ internal data class GaugePidObservation(
     val recoveryEpoch: Long
 )
 
+/** Reconcile preliminary gauge validation with the same canonical publication.
+ * A repeated valid cached token is not a communication failure. */
+internal fun canonicalGaugeQuality(quality: PidValidator.Result, outcome: PidDataStore.Outcome): PidValidator.Result =
+    if (outcome == PidDataStore.Outcome.VALID || quality.quality == PidValidator.Quality.SUSPECT) quality
+    else PidValidator.Result(PidValidator.Quality.SUSPECT, quality.updateTime,
+        requestFailed = outcome == PidDataStore.Outcome.UNRESPONSIVE, suspectReason = "canonical_rejected")
+
 internal class GaugePidAcquisition(
     private val manager: PidDataManager,
     private val coordinator: PidReadCoordinator<GaugePidObservation?>
@@ -73,16 +80,14 @@ internal class GaugePidAcquisition(
                 // The compatibility projection already publishes all core/APL observations.
                 // Other requested physical gauge PIDs get their own manager entry.
                 if (shared == null && session != null && pid !in AplPidInventory.ids) {
-                    val published = manager.data.publish(session, pid, started, observed, wall,
+                    val outcome = manager.data.publishOutcome(session, pid, started, observed, wall,
                         if (usable) PidDataStore.Outcome.VALID
                         else if (quality.requestFailed && raw != null) PidDataStore.Outcome.UNRESPONSIVE
                         else if ((quality.suspectReason == "response_size" || quality.suspectReason == "missing_timestamp")) PidDataStore.Outcome.MISSING
                         else PidDataStore.Outcome.INVALID,
                         if (usable) raw else null, quality.updateTime, quality.suspectReason)
-                    if (!published) return@acquire null
-                    // Defensive clock screening must agree with canonical validity.
-                    if (usable && quality.updateTime >= 1_000_000_000_000L && quality.updateTime > wall)
-                        quality = PidValidator.Result(PidValidator.Quality.SUSPECT, quality.updateTime, suspectReason = "future_source_timestamp")
+                        ?: return@acquire null
+                    quality = canonicalGaugeQuality(quality, outcome)
                 }
                 GaugePidObservation(raw, quality, responseMs, generation, recovery)
             } catch (e: Exception) {

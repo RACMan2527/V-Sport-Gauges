@@ -80,13 +80,23 @@ internal class PidDataStore {
     fun publish(expected: Session, pid: String, requestedAtMs: Long, observedAtMs: Long,
                 observedWallMs: Long, outcome: Outcome, value: Double? = null,
                 sourceToken: Long = 0L, reason: String? = null,
-                requireStableValueForToken: Boolean = false): Boolean = synchronized(lock) {
+                requireStableValueForToken: Boolean = false): Boolean =
+        publishOutcome(expected, pid, requestedAtMs, observedAtMs, observedWallMs, outcome,
+            value, sourceToken, reason, requireStableValueForToken) != null
+
+    /** Null means the observation was superseded; otherwise return the actual
+     * canonical outcome (which can differ from the caller's preliminary validation).
+     * This needs no second lock, snapshot or per-sample result allocation. */
+    fun publishOutcome(expected: Session, pid: String, requestedAtMs: Long, observedAtMs: Long,
+                       observedWallMs: Long, outcome: Outcome, value: Double? = null,
+                       sourceToken: Long = 0L, reason: String? = null,
+                       requireStableValueForToken: Boolean = false): Outcome? = synchronized(lock) {
         if (expected != session || pid.isBlank() || requestedAtMs < expected.startedAtMs ||
-            observedAtMs < requestedAtMs) return@synchronized false
+            observedAtMs < requestedAtMs) return@synchronized null
         val entry = entries.getOrPut(pid) { Entry() }
         if (requestedAtMs < entry.requestedAt ||
             requestedAtMs == entry.requestedAt && observedAtMs <= entry.observedAt ||
-            observedAtMs < entry.observedAt) return@synchronized false
+            observedAtMs < entry.observedAt) return@synchronized null
 
         val previous = entry.usable
         val previousOutcome = entry.outcome
@@ -143,7 +153,7 @@ internal class PidDataStore {
             catalog.fault(pid, result)
         }
         if (pid in AplPidInventory.ids) updateProjection(expected, pid, entry, sourceToken, observedAtMs, observedWallMs)
-        true
+        result
     }
 
     /** APL/engine views live inside the same entry, atomically with raw evidence.

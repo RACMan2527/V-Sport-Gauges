@@ -118,4 +118,21 @@ class PidAvailabilityTest {
         assertFalse(TripSnapshot.validResponse(17.1,wall,TripSnapshot.maximum(distance),wall+60_000,17.0,wall))
         assertFalse(TripSnapshot.validResponse(Double.NaN,wall,TripSnapshot.maximum(distance),wall+60_000,17.0,wall))
     }
+    @Test fun aplOnlyCustomFreezeIsVisibleWithoutPromotingItToCoreRecoveryFault() {
+        val hp = AplPidInventory.requirements.first { it.key == "horsepower" }.id
+        val ids = CorePidInventory.ids + hp
+        val owners = ids.associateWith { if (it == hp) listOf("apl") else listOf("core") }
+        val monitor = PidHealthMonitor()
+        core(0); publish(hp, 0, wall, 30.0)
+        core(1000, speedValue = 60.0); publish(hp, 1000, wall + 1000, 30.0)
+        monitor.update(session.generation, evidence(1000, ids), owners, emptySet(), true)
+        core(32_000, speedValue = 60.0); publish(hp, 32_000, wall + 1000, 30.0)
+        val stopped = monitor.update(session.generation, evidence(32_000, ids), owners, emptySet(), true)
+        assertEquals(PidHealthEvidence.Status.SOURCE_STOPPED, stopped.rows.single { it.id == hp }.status)
+        assertFalse(stopped.rows.single { it.id == hp }.alertTracked)
+        assertEquals(PidHealthMode.HIDDEN, stopped.mode)
+        core(33_000, speedValue = 0.0); publish(hp, 33_000, wall + 1000, 30.0)
+        val stationary = monitor.update(session.generation, evidence(33_000, ids), owners, emptySet(), true)
+        assertEquals(PidHealthEvidence.Status.RESPONDING, stationary.rows.single { it.id == hp }.status)
+    }
 }

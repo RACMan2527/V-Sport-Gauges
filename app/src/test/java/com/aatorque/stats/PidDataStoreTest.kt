@@ -111,4 +111,27 @@ class PidDataStoreTest {
         assertEquals(43.0, snapshot.getValue(oil).currentReading!!.value, 0.0)
         assertEquals(900.0, data.currentReading(session, rpm)!!.value, 0.0)
     }
+    @Test fun ordinaryGaugeReconcilesCanonicalRejectionWithoutRejectingValidRepeatedTokens() {
+        val pid = "05,0" // not a core/APL PID
+        fun observe(at: Long, token: Long, quality: PidValidator.Result): PidValidator.Result? =
+            data.publishOutcome(session, pid, at, at, wall + at, PidDataStore.Outcome.VALID,
+                90.0, token)?.let { canonicalGaugeQuality(quality, it) }
+        val validQuality = PidValidator.Result(PidValidator.Quality.VALID, wall + 90)
+        val cachedQuality = PidValidator.Result(PidValidator.Quality.STALE, wall + 90)
+        assertSame(validQuality, observe(100L, wall + 90, validQuality))
+        assertSame(cachedQuality, observe(200L, wall + 90, cachedQuality))
+        val regressed = observe(300L, wall + 50,
+            PidValidator.Result(PidValidator.Quality.VALID, wall + 50))!!
+        assertEquals(PidValidator.Quality.SUSPECT, regressed.quality)
+        assertEquals(PidDataStore.Outcome.INVALID, data.state(session, pid)?.outcome)
+        assertEquals("source_timestamp_regressed", data.state(session, pid)?.reason)
+        assertNull(data.currentReading(session, pid))
+        assertNull(observe(250L, wall + 200, validQuality))
+        val restored = PidValidator.Result(PidValidator.Quality.VALID, wall + 350)
+        assertSame(restored, observe(400L, wall + 350, restored))
+        val future = observe(500L, wall + 600,
+            PidValidator.Result(PidValidator.Quality.VALID, wall + 600))!!
+        assertEquals(PidValidator.Quality.SUSPECT, future.quality)
+        assertEquals("future_source_timestamp", data.state(session, pid)?.reason)
+    }
 }

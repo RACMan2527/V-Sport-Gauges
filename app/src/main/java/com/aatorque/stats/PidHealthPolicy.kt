@@ -121,7 +121,7 @@ internal class PidHealthMonitor {
         faultSince.keys.retainAll(ids)
         if (!running) faultSince.clear()
         val core = if (running) evidence.coreFaults() else emptySet()
-        val custom = if (running) evidence.stalledCustom(gaugeIds) else emptySet()
+        val custom = if (running) evidence.stalledCustom(ids) else emptySet()
         val rows = ids.map { pid ->
             val expected = expectedSince.getOrPut(pid) { evidence.now }
             val raw = evidence.status(pid)
