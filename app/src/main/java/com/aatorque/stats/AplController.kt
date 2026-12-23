@@ -27,7 +27,7 @@ object AplStatus {
         }
     }
     @Volatile internal var recorder: AplRecorder? = null
-    @Volatile internal var acquisition: AplAcquisition? = null
+    @Volatile internal var acquisition: CoreAplPidAcquisition? = null
     fun recorderStats() = recorder?.stats()
     fun acquisitionStats() = acquisition?.stats()
     fun enabled(context: Context): Boolean =
@@ -52,7 +52,7 @@ object AplStatus {
 /** One owner per foreground service; dashboard visibility never owns APL. */
 class AplController(private val context: Context, private val torque: TorqueService) {
     private var generation: Long? = null
-    private var acquisition: AplAcquisition? = null
+    private var acquisition: CoreAplPidAcquisition? = null
     private var recorder: AplRecorder? = null
     private val writer by lazy { AplLogWriter(context) }
     private var writerUsed = false
@@ -70,7 +70,7 @@ class AplController(private val context: Context, private val torque: TorqueServ
             EngineState.connectionStartedAt()).also {
             generation = it
             PidDataManager.process.checkpointCatalog(context)
-            acquisition = AplAcquisition(torque) { PidDataManager.process.checkpointCatalog(context) }.also { acquire ->
+            acquisition = PidDataManager.process.coreAplAcquisition(torque) { PidDataManager.process.checkpointCatalog(context) }.also { acquire ->
                 acquire.setOperation(fullOperation, false)
                 acquire.start(it)
             }

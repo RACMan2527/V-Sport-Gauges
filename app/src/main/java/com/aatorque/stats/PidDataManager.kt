@@ -27,6 +27,8 @@ internal class PidDataManager {
     val data = PidDataStore()
     val fuel = FuelPidAcquisition(this)
     fun fuelCycle(): FuelPidCycle = FuelPidCycle(this)
+    fun coreAplAcquisition(torque: TorqueService, checkpoint: () -> Unit): CoreAplPidAcquisition =
+        CoreAplPidAcquisition(this, torque, checkpoint)
 
     /** Keep value/timestamp pairing in one acquisition interface. Existing caller guards
      * and instrumentation still surround the exact same three Torque transactions. */
@@ -38,7 +40,7 @@ internal class PidDataManager {
         return AssociatedRead(before, values, after)
     }
 
-    private val gaugeReads = GaugePidReadCoordinator<GaugePidObservation?>()
+    private val gaugeReads = PidReadCoordinator<GaugePidObservation?>()
     @Volatile private var gaugeDemand: Set<String> = emptySet()
     fun activeGaugePids(): Set<String> = gaugeDemand
     private val gaugeAcquisition = GaugePidAcquisition(this, gaugeReads)
@@ -47,6 +49,24 @@ internal class PidDataManager {
         onError = { timber.log.Timber.w(it, "PID scheduler cycle failed") },
         poll = ::pollGauge
     )
+
+    /** A regular manager producer already owns this PID, even for a repeated or
+     * invalid source token. Do not ask Torque again solely because it has not changed. */
+    fun regularPidOwned(session: Long, pid: String, now: Long, periodMs: Long): Boolean =
+        pid in gaugeDemand && PidSampleCache.regularPolling(session, pid, now, periodMs)
+
+    fun readSupplementalGroup(api: org.prowl.torque.remote.ITorqueService, session: Long,
+                              ids: List<String>, periodMs: Long, manualPeriodMs: Long,
+                              acquire: (List<String>, Long) -> Map<String, GaugePidObservation?>): Int {
+        val connection = EngineState.connectionStartedAt()
+        val recovery = TorqueRecoveryGate.generation
+        return gaugeReads.tryGroup(ids, api.asBinder(), session, connection, recovery, periodMs,
+            android.os.SystemClock::elapsedRealtime, eligible = { pid ->
+                !TorqueRecoveryGate.paused && PidSampleCache.generation() == session &&
+                    EngineState.connectionStartedAt() == connection && TorqueRecoveryGate.generation == recovery &&
+                    !regularPidOwned(session, pid, android.os.SystemClock.elapsedRealtime(), manualPeriodMs)
+            }, acquire = acquire)
+    }
 
     fun setGaugePollingInterval(periodMs: Long) = gaugeScheduler.setPeriod(periodMs)
     fun gaugeWorkersIdle(): Boolean = gaugeScheduler.idle()
@@ -102,6 +122,8 @@ internal class PidDataManager {
             val access = if (connected && source != null && pid in gaugeDemand)
                 gaugeAcquisition.read(source, pid, "gauge_manager", periodMs) else null
             val observation = access?.value
+            if (access?.acquired == false && observation != null)
+                PidSampleCache.regularOwnerObserved(observation.generation, pid, started)
             val stillConnected = connected && source != null &&
                 (observation != null || runCatching { source.isConnectedToECU }.getOrDefault(false))
             val binder = source?.asBinder()
@@ -310,7 +332,7 @@ internal class PidDataManager {
         if (gaugeChanged) {
             val ids = Collections.unmodifiableSet(owners.filterValues { names -> names.any { it.startsWith("gauge:") } }.keys)
             gaugeDemand = ids
-            gaugeReads.retain(ids + CorePidInventory.ids + FuelPidAcquisition.LEVEL)
+            gaugeReads.retain(ids + AplPidInventory.ids + FuelPidAcquisition.LEVEL)
         }
         demand = DemandSnapshot(
             revision = demand.revision + 1L,

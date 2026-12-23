@@ -44,6 +44,13 @@ internal object AcquisitionDiagnostics {
         map.remove(pid)
         health.observe(p.session,pid,token,qualified,SystemClock.elapsedRealtime(),System.currentTimeMillis(),maxAge)
     }
+    /** A source update between the before/value/after transactions is neither
+     * an accepted observation nor a PID fault. The IPC response is still recorded. */
+    fun discardValidation(pid: String, owner: String) {
+        val map = pending.get()!!
+        if (map[pid]?.owner == owner) map.remove(pid)
+    }
+
     fun fresh(pid: String, token: Long, qualified: Boolean, owner: String) {
         validated(pid,token,qualified,owner)
         monitor.observe(SystemClock.elapsedRealtime(),System.currentTimeMillis(),pid,token,qualified,owner)

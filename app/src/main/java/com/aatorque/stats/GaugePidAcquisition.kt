@@ -16,18 +16,18 @@ internal data class GaugePidObservation(
 
 internal class GaugePidAcquisition(
     private val manager: PidDataManager,
-    private val coordinator: GaugePidReadCoordinator<GaugePidObservation?>
+    private val coordinator: PidReadCoordinator<GaugePidObservation?>
 ) {
     fun read(api: ITorqueService, pid: String, owner: String, periodMs: Long,
              producer: String = "gauge", normalGauge: Boolean = true):
-        GaugePidReadCoordinator.Access<GaugePidObservation?> {
+        PidReadCoordinator.Access<GaugePidObservation?> {
         val generation = PidSampleCache.generation()
         val session = manager.data.activeSession()?.takeIf { it.generation == generation }
         val connection = EngineState.connectionStartedAt()
         val recovery = TorqueRecoveryGate.generation
         val fromTrip = TripSnapshot.owns(pid) && FuelMonitor.active()
         return coordinator.read(pid, api.asBinder(), generation, connection, recovery, fromTrip,
-            periodMs, SystemClock::elapsedRealtime) acquire@ { started ->
+            periodMs, SystemClock::elapsedRealtime, onBusy = if (normalGauge) ({ null }) else null) acquire@ { started ->
             // The caller already holds the recovery gate. Reject a superseded session
             // before acquisition and again before publication.
             fun current(): Boolean = PidSampleCache.generation() == generation &&
@@ -36,7 +36,6 @@ internal class GaugePidAcquisition(
             if (!current()) return@acquire null
             val shared = if (fromTrip) TripSnapshot.read(api, pid) ?: return@acquire null else null
             if (shared == null) PidSampleCache.request(generation, pid, producer, started)
-            var result: PidValidator.Result? = null
             var responseMs: Long? = null
             try {
                 val raw = if (shared != null) shared.value else {
@@ -47,7 +46,7 @@ internal class GaugePidAcquisition(
                     }
                 }
                 if (!current() || !api.isConnectedToECU) return@acquire null
-                val quality = if (raw == null)
+                var quality = if (raw == null)
                     PidValidator.Result(PidValidator.Quality.SUSPECT, 0L, true, "response_size")
                 else PidValidator.inspect(api, pid, raw,
                     minimum = if (pid == CorePidInventory.RPM || pid == FuelPidAcquisition.LEVEL) 0.0 else Double.NEGATIVE_INFINITY,
@@ -58,17 +57,22 @@ internal class GaugePidAcquisition(
                     },
                     consumer = "gauge_manager", suppliedTimestamp = shared?.token, record = shared == null)
                 if (!current() || !api.isConnectedToECU) return@acquire null
-                result = quality
                 val observed = SystemClock.elapsedRealtime()
                 val wall = System.currentTimeMillis()
+                if (shared == null && generation != null && pid in AplPidInventory.ids) {
+                    val accepted = PidSampleCache.publish(generation, pid, raw, quality.updateTime, quality.quality,
+                        observed, wall, quality.suspectReason, requestedAtMs = started)
+                        ?: return@acquire null
+                    if (accepted.quality == PidValidator.Quality.SUSPECT && quality.quality != PidValidator.Quality.SUSPECT)
+                        quality = PidValidator.Result(PidValidator.Quality.SUSPECT, accepted.sourceToken,
+                            suspectReason = accepted.suspectReason ?: "canonical_rejected")
+                }
                 val usable = quality.quality != PidValidator.Quality.SUSPECT
                 if (pid == AplPidInventory.RPM && usable)
                     EngineState.observe(raw, quality.updateTime, observed, wall)
-                if (shared == null) PidSampleCache.publish(generation, pid, raw, quality.updateTime, quality.quality,
-                    observed, wall, quality.suspectReason, requestedAtMs = started)
-                // The legacy compatibility cache already publishes core observations.
-                // All other requested physical gauge PIDs get their own manager entry.
-                if (shared == null && session != null && pid !in CorePidInventory.ids) {
+                // The compatibility projection already publishes all core/APL observations.
+                // Other requested physical gauge PIDs get their own manager entry.
+                if (shared == null && session != null && pid !in AplPidInventory.ids) {
                     manager.data.publish(session, pid, started, observed, wall,
                         if (usable) PidDataStore.Outcome.VALID
                         else if (quality.requestFailed && raw != null) PidDataStore.Outcome.UNRESPONSIVE
@@ -89,7 +93,7 @@ internal class GaugePidAcquisition(
                     "exception_${e.javaClass.simpleName}")
                 val observed = SystemClock.elapsedRealtime()
                 val wall = System.currentTimeMillis()
-                if (shared == null && pid in CorePidInventory.ids)
+                if (shared == null && pid in AplPidInventory.ids)
                     PidSampleCache.publish(generation, pid, null, 0L, quality.quality, observed, wall,
                         quality.suspectReason, requestedAtMs = started)
                 else if (shared == null && session != null) manager.data.publish(session, pid, started, observed, wall,
@@ -99,12 +103,6 @@ internal class GaugePidAcquisition(
                 if (shared == null) {
                     val duration = SystemClock.elapsedRealtime() - started
                     PidSampleCache.completed(generation, pid, duration)
-                    if (normalGauge && generation != null && PidSampleCache.generation() == generation) {
-                        val checked = result
-                        val usable = checked != null && checked.quality != PidValidator.Quality.SUSPECT
-                        AplPollingGuard.observeGauge("manager:$pid", duration, usable,
-                            usable && PidValidator.sourceExpired(pid, checked!!.updateTime))
-                    }
                 }
             }
         }

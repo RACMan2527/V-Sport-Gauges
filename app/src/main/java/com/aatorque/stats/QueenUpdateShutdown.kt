@@ -28,7 +28,7 @@ object QueenUpdateShutdown {
         // Cancellation stops future schedules, but not a Binder call already in progress.
         repeat(100) {
             if (backgroundGone && TorqueRecoveryGate.idle() && TorqueRefresher.allQueenWorkersIdle() &&
-                AplAcquisition.allQueenWorkersStopped()) {
+                CoreAplPidAcquisition.allQueenWorkersStopped()) {
                 val wrapperBindings = TorqueServiceWrapper.releaseAllForQueenUpdate()
                 previousBindings = TorqueService.releaseForQueenUpdate()
                 DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",

@@ -46,6 +46,12 @@ object PidSampleCache {
         c.duration += durationMs.coerceAtLeast(0L)
         c.completed++
     }
+    /** A gauge may have reused a physical supplemental result. Record ownership
+     * without inventing a request or response in the transport metrics. */
+    fun regularOwnerObserved(generation: Long?, pid: String, now: Long) = synchronized(lock) {
+        if (generation != null && active == generation && pid in trackedIds) regularAt[pid] = now
+    }
+
     fun regularPolling(generation: Long, pid: String, now: Long, period: Long): Boolean = synchronized(lock) {
         if (active != generation) return@synchronized false
         regularAt[pid]?.let { now - it <= maxOf(350L, period * 3) } ?: false
@@ -129,30 +135,29 @@ object PidSampleCache {
                 observedAtMs: Long = android.os.SystemClock.elapsedRealtime(),
                 wallMs: Long = System.currentTimeMillis(),
                 suspectReason: String? = null,
-                requestedAtMs: Long = observedAtMs) {
-        if (generation == null || pid !in trackedIds) return
-        synchronized(lock) {
-            if (active != generation) return
+                requestedAtMs: Long = observedAtMs): Sample? {
+        if (generation == null || pid !in trackedIds) return null
+        return synchronized(lock) {
+            if (active != generation) return@synchronized null
             val previous = lastUsable[pid]
-            if ((latest[pid]?.observedAtMs ?: Long.MIN_VALUE) > observedAtMs) return
+            if ((latest[pid]?.observedAtMs ?: Long.MIN_VALUE) > observedAtMs) return@synchronized null
             val usable = quality != PidValidator.Quality.SUSPECT &&
                 AplReadPolicy.plausible(pid, value, token) &&
                 (pid != CorePidInventory.OBD_SPEED || value != null && value in 0.0..255.0) &&
                 !conflicts(previous, pid, value, token) &&
                 (token < 1_000_000_000_000L || token <= wallMs)
             if (usable && previous != null && token < previous.sourceToken &&
-                token >= 1_000_000_000_000L && previous.sourceToken >= 1_000_000_000_000L) return
-            // During migration the old API is a synchronous compatibility projection.
-            // The manager accepts the core observation first; no legacy view is updated
-            // for retired or out-of-order manager observations. Optional APL PIDs follow later.
-            if (pid in CorePidInventory.ids) {
-                val session = dataSession ?: return
+                token >= 1_000_000_000_000L && previous.sourceToken >= 1_000_000_000_000L) return@synchronized null
+            // The manager accepts every core/APL observation before the recorder's
+            // consumer-specific age and distinct-token projection is updated.
+            run {
+                val session = dataSession ?: return@synchronized null
                 val outcome = if (usable) PidDataStore.Outcome.VALID else
                     if (suspectReason == "missing_timestamp" || suspectReason == "response_size") PidDataStore.Outcome.MISSING
                     else if (suspectReason?.startsWith("exception_") == true) PidDataStore.Outcome.UNRESPONSIVE
                     else PidDataStore.Outcome.INVALID
                 if (!manager.data.publish(session, pid, requestedAtMs, observedAtMs, wallMs, outcome,
-                        if (usable) value else null, token, suspectReason, requireStableValueForToken = true)) return
+                        if (usable) value else null, token, suspectReason, requireStableValueForToken = pid in strictIdentity)) return@synchronized null
             }
             val same = previous?.sourceToken == token
             val firstSeen = if (same) previous!!.firstSeenAtMs else observedAtMs
@@ -166,7 +171,7 @@ object PidSampleCache {
             }
             val c = counts.getOrPut(pid) { Counts() }
             if (!usable) c.suspect++ else if (same) c.repeated++ else c.changes++
-            val interval = if (usable) learnInterval(pid, previous, token) else previous?.sourceIntervalMs
+            val interval = if (usable && !same) learnInterval(pid, previous, token) else previous?.sourceIntervalMs
             // Untrusted raw values are recorded at acquisition in diagnostic
             // logs, never published as an associated APL telemetry value.
             val sample = Sample(pid, if (usable) value else null, token, observedAtMs, firstSeen,
@@ -174,6 +179,7 @@ object PidSampleCache {
                 if (usable) null else suspectReason)
             latest[pid] = sample
             if (usable) lastUsable[pid] = sample
+            sample
         }
     }
 
