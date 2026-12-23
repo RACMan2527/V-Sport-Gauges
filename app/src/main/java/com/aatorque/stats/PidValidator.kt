@@ -19,14 +19,6 @@ object PidValidator {
         val total: Long get() = valid + stale + suspect
     }
 
-    // Independent, passive freshness diagnostic. Existing quality and suspect accounting stay intact.
-    private data class SourceAge(val token: Long, val observedAtMs: Long)
-    private data class AgeObservation(val atMs: Long, val expired: Boolean)
-    private val sourceAges = ConcurrentHashMap<String, SourceAge>()
-    private val recentAges = ArrayDeque<AgeObservation>()
-    private data class QualityObservation(val atMs: Long, val quality: Quality)
-    private val recentQuality = ArrayDeque<QualityObservation>()
-    private const val WINDOW_MS = 60_000L
     internal fun freshnessLimitMs(pid: String): Long {
         val id = pid.lowercase(java.util.Locale.US).replace(" ", "")
         // Standard OBD temperature modes; GM extended temperatures require field calibration.
@@ -42,43 +34,14 @@ object PidValidator {
         }
     }
 
-    private fun recordFreshness(pid: String, timestamp: Long, eligible: Boolean) {
-        if (!eligible || timestamp <= 0L) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        // An initial cached token is not proof of a fresh ECU sample.
-        val old = sourceAges[pid]
-        val updated = if (old == null || old.token != timestamp) {
-            SourceAge(timestamp, now)
-        } else old
-        sourceAges[pid] = updated
-        val expired = old != null && old.token == timestamp &&
-            now - updated.observedAtMs > freshnessLimitMs(pid)
-        synchronized(recentAges) {
-            recentAges.addLast(AgeObservation(now, expired))
-            while (recentAges.isNotEmpty() && now - recentAges.first().atMs > WINDOW_MS) {
-                recentAges.removeFirst()
-            }
-        }
-    }
-
     /** Guard uses actual source age where available, without changing dashboard diagnostics. */
     fun sourceExpired(pid: String, token: Long, now: Long = android.os.SystemClock.elapsedRealtime(),
                       wall: Long = System.currentTimeMillis()): Boolean {
         if (token <= 0L) return false
         if (token >= 1_000_000_000_000L) return token > wall || wall - token > freshnessLimitMs(pid)
-        val observed = sourceAges[pid] ?: return false
-        return observed.token == token && now - observed.observedAtMs > freshnessLimitMs(pid)
-    }
-
-    data class ExpiredSnapshot(val expired: Int, val total: Int)
-    fun expiredSnapshot(): ExpiredSnapshot {
-        val now = android.os.SystemClock.elapsedRealtime()
-        synchronized(recentAges) {
-            while (recentAges.isNotEmpty() && now - recentAges.first().atMs > WINDOW_MS) {
-                recentAges.removeFirst()
-            }
-            return ExpiredSnapshot(recentAges.count { it.expired }, recentAges.size)
-        }
+        val data = PidDataManager.process.data
+        val sample = data.activeSession()?.let { data.state(it, pid)?.lastUsable } ?: return false
+        return sample.sourceToken == token && sample.tokenHeldForMs(now) > freshnessLimitMs(pid)
     }
 
     /** Bounds are supplied by Torque Pro, not by a gauge's display range. */
@@ -93,16 +56,13 @@ object PidValidator {
 
     fun bounds(pid: String): Bounds? = metadata[pid]
 
-    // Passive observation of already validated OBD speed; no new Torque calls.
-    private data class RollingSpeed(val binder: android.os.IBinder, val token: Long,
-                                    val value: Double)
-    @Volatile private var rollingSpeed: RollingSpeed? = null
+    // Stationary evidence comes from the same canonical speed used by other consumers.
     fun rollingStationary(ts: ITorqueService): Boolean? {
-        cachedObdMph()?.let { return it == 0.0 }
-        val s = rollingSpeed ?: return null
-        if (s.binder != ts.asBinder() || s.token < 1_000_000_000_000L ||
-            !BackgroundCoreReadiness.current(s.token, EngineState.connectionStartedAt(), System.currentTimeMillis())) return null
-        return s.value == 0.0
+        val data = PidDataManager.process.data
+        val sample = data.activeSession()?.let { data.currentReading(it, CorePidInventory.OBD_SPEED) } ?: return null
+        if (sample.value !in 0.0..255.0 || !BackgroundCoreReadiness.current(sample.sourceToken,
+                EngineState.connectionStartedAt(), System.currentTimeMillis())) return null
+        return sample.value == 0.0
     }
 
     fun cachedObdMph(): Double? {
@@ -222,23 +182,6 @@ object PidValidator {
         }
         // A consumer projection is not another Torque observation.
         if (!record) return result
-        // Do not alter Quality, counters, or the existing Suspect Data denominator.
-        recordFreshness(pid, result.updateTime, !disconnected && result.quality != Quality.SUSPECT)
-        if (pid == "0d,0") {
-            val stamp = result.updateTime
-            val usable = !disconnected && result.quality != Quality.SUSPECT &&
-                value != null && value in 0.0..255.0 && stamp >= 1_000_000_000_000L &&
-                System.currentTimeMillis() - stamp in 0L..2000L
-            rollingSpeed = if (usable && value != null) RollingSpeed(ts.asBinder(), stamp, value) else null
-        }
-        if (!disconnected) {
-            PidAvailability.observe(pid, result.updateTime, result.quality != Quality.SUSPECT)
-            val now = android.os.SystemClock.elapsedRealtime()
-            synchronized(recentQuality) {
-                recentQuality.addLast(QualityObservation(now, result.quality))
-                while (recentQuality.isNotEmpty() && now - recentQuality.first().atMs > WINDOW_MS) recentQuality.removeFirst()
-            }
-        }
         when (result.quality) {
             Quality.VALID -> validCount.incrementAndGet()
             Quality.STALE -> staleCount.incrementAndGet()
@@ -251,14 +194,6 @@ object PidValidator {
     }
 
     fun snapshot() = Snapshot(validCount.get(), staleCount.get(), suspectCount.get())
-    fun rollingSnapshot(): Snapshot = synchronized(recentQuality) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        while (recentQuality.isNotEmpty() && now - recentQuality.first().atMs > WINDOW_MS) recentQuality.removeFirst()
-        Snapshot(recentQuality.count { it.quality == Quality.VALID }.toLong(),
-            recentQuality.count { it.quality == Quality.STALE }.toLong(),
-            recentQuality.count { it.quality == Quality.SUSPECT }.toLong())
-    }
-
     // Reset source-update history when the ECU connection is lost or recreated.
-    fun resetSource() { rollingSpeed = null; previousUpdates.clear(); sourceAges.clear(); synchronized(recentAges) { recentAges.clear() }; synchronized(recentQuality) { recentQuality.clear() } }
+    fun resetSource() { previousUpdates.clear() }
 }

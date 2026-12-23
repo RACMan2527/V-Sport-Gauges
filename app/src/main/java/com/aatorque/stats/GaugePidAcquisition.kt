@@ -73,17 +73,16 @@ internal class GaugePidAcquisition(
                 // The compatibility projection already publishes all core/APL observations.
                 // Other requested physical gauge PIDs get their own manager entry.
                 if (shared == null && session != null && pid !in AplPidInventory.ids) {
-                    manager.data.publish(session, pid, started, observed, wall,
+                    val published = manager.data.publish(session, pid, started, observed, wall,
                         if (usable) PidDataStore.Outcome.VALID
                         else if (quality.requestFailed && raw != null) PidDataStore.Outcome.UNRESPONSIVE
                         else if ((quality.suspectReason == "response_size" || quality.suspectReason == "missing_timestamp")) PidDataStore.Outcome.MISSING
                         else PidDataStore.Outcome.INVALID,
                         if (usable) raw else null, quality.updateTime, quality.suspectReason)
-                }
-                if (shared == null) {
-                    if (owner == "fuel" && pid == FuelPidAcquisition.LEVEL)
-                        AcquisitionDiagnostics.validated(pid, quality.updateTime, usable, owner, 15_000L)
-                    AcquisitionDiagnostics.fresh(pid, quality.updateTime, usable, owner)
+                    if (!published) return@acquire null
+                    // Defensive clock screening must agree with canonical validity.
+                    if (usable && quality.updateTime >= 1_000_000_000_000L && quality.updateTime > wall)
+                        quality = PidValidator.Result(PidValidator.Quality.SUSPECT, quality.updateTime, suspectReason = "future_source_timestamp")
                 }
                 GaugePidObservation(raw, quality, responseMs, generation, recovery)
             } catch (e: Exception) {
@@ -99,11 +98,6 @@ internal class GaugePidAcquisition(
                 else if (shared == null && session != null) manager.data.publish(session, pid, started, observed, wall,
                     PidDataStore.Outcome.UNRESPONSIVE, reason = quality.suspectReason)
                 GaugePidObservation(null, quality, responseMs, generation, recovery)
-            } finally {
-                if (shared == null) {
-                    val duration = SystemClock.elapsedRealtime() - started
-                    PidSampleCache.completed(generation, pid, duration)
-                }
             }
         }
     }

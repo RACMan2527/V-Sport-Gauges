@@ -71,7 +71,6 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
             val previous = prior(pid)
             val valid = TripSnapshot.validResponse(raw, token, TripSnapshot.maximum(pid), wall,
                 previous?.value, previous?.token)
-            AcquisitionDiagnostics.validated(pid, token, valid, "fuel", freshnessMs)
             val outcome = when {
                 valid -> PidDataStore.Outcome.VALID
                 responseFailed -> PidDataStore.Outcome.UNRESPONSIVE
@@ -88,11 +87,7 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
                        freshnessMs: Long): Recovery? {
         if (!current(api, expected)) return null
         val started = SystemClock.elapsedRealtime()
-        val (before, values, after) = try { manager.readAssociated(api, arrayOf(pid), "fuel") }
-            catch (e: Exception) {
-                AcquisitionDiagnostics.validated(pid, 0L, false, "fuel", freshnessMs)
-                throw e
-            }
+        val (before, values, after) = manager.readAssociated(api, arrayOf(pid), "fuel")
         val first = before.singleOrNull() ?: 0L
         val value = values.singleOrNull()
         val last = after.singleOrNull() ?: 0L
@@ -100,7 +95,6 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
         if (!current(api, expected) || !api.isConnectedToECU) return null
         val valid = FuelReadRecovery.validResponse(value, first, last, wall) &&
             value != null && value in 0.0..TripSnapshot.maximum(pid)
-        AcquisitionDiagnostics.validated(pid, last, valid, "fuel", freshnessMs)
         if (valid) publishRaw(expected, pid, started, SystemClock.elapsedRealtime(), wall,
             PidDataStore.Outcome.VALID, value, last, null)
         // An unsuccessful conditional retry does not overwrite the batch's

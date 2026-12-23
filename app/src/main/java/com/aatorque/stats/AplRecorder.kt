@@ -16,14 +16,15 @@ internal object AplWindowQuality {
             age in 0L..sample.freshnessLimitMs
     }
 
-    fun qualifiedRows(rows: Iterable<AplRecorder.Row>): Int =
-        rows.count { row -> AplPidInventory.requirements.all { usable(row, it.id) } }
+    fun qualified(row: AplRecorder.Row): Boolean = AplPidInventory.requirements.all { usable(row, it.id) }
+
+    fun qualifiedRows(rows: Iterable<AplRecorder.Row>): Int = rows.count(::qualified)
 
     fun incompletePids(rows: Iterable<AplRecorder.Row>): List<String> =
         AplPidInventory.requirements.filter { pid -> rows.any { !usable(it, pid.id) } }.map { it.key }
 }
 
-/** Separate 200 ms recording clock; no IPC and no disk access here.
+/** Separate 100 ms recording clock; no IPC and no disk access here.
  * Only the lifecycle owner starts/stops this recorder. */
 class AplRecorder(private val writer: AplLogWriter, private val triggerVerified: (Long) -> Boolean = { false }) {
     enum class State { WAITING, INITIALIZING, ARMED, RECORDING, SAVED }
@@ -38,7 +39,7 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
     private val lock = Any()
     private var task: ScheduledFuture<*>? = null
     private var session: Long? = null
-    private val ring = ArrayDeque<Row>(50)
+    private val ring = ArrayDeque<Row>(AplRecordingTiming.BUFFER_ROWS)
     private var event: ArrayList<Row>? = null
     private var triggerMs = 0L
     private var triggerWallMs = 0L
@@ -98,7 +99,7 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
                     }
                 }
             }
-        }, 0, 200, TimeUnit.MILLISECONDS)
+        }, 0, AplRecordingTiming.PERIOD_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun input(row: Row): AplEventDetector.Input? {
@@ -119,9 +120,10 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         if (PidSampleCache.generation() != generation) return
         val now = SystemClock.elapsedRealtime()
         // Scheduled executor catch-up must never fabricate multiple rows.
-        if (lastTick > 0L && now - lastTick < 150L) return
-        if (lastTick > 0L && now - lastTick > 400L) {
+        if (lastTick > 0L && now - lastTick < AplRecordingTiming.MIN_TICK_SPACING_MS) return
+        if (lastTick > 0L && now - lastTick > AplRecordingTiming.MAX_GAP_MS) {
             ring.clear()
+            qualifiedRows = 0
             if (!detector.recording) detector.reset()
         }
         lastTick = now
@@ -134,7 +136,8 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         val signal = if (triggerVerified(generation)) input(row) else null
         // Trigger inputs use bounded adaptive freshness. Optional telemetry may have
         // slower native update rates (GPS/gear), and is quality-tagged in every CSV row.
-        val bufferReady = ring.size == 50 && now - ring.first().elapsedMs >= 9_500L
+        val bufferReady = AplRecordingTiming.bufferReady(ring.size,
+            ring.firstOrNull()?.let { now - it.elapsedMs } ?: 0L)
         val ready = bufferReady && signal != null
         if (ready) {
             if (lastReadyAt == null) DiagnosticLog.event("BACKGROUND_OP_START", "op=apl_trigger stage=armed session=$generation buffer=${ring.size}")
@@ -143,12 +146,11 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
         triggerReady = ready
         // Qualify the actual pre-trigger rows that would be written, not just
         // the newest row. No new PID reads, no timestamp rewriting.
-        qualifiedRows = AplWindowQuality.qualifiedRows(ring)
-        telemetryReady = ready && qualifiedRows == 50 &&
-            AplPidInventory.requirements.all { AplWindowQuality.usable(row, it.id) }
+        val rowQualified = AplWindowQuality.qualified(row)
+        telemetryReady = ready && qualifiedRows == AplRecordingTiming.BUFFER_ROWS && rowQualified
         if (telemetryReady != lastTelemetryReady) {
             DiagnosticLog.event("APL_TELEMETRY_STATE",
-                "qualified=$telemetryReady rows=$qualifiedRows/50 triggerReady=$ready" +
+                "qualified=$telemetryReady rows=$qualifiedRows/${AplRecordingTiming.BUFFER_ROWS} triggerReady=$ready" +
                     " incomplete=${AplWindowQuality.incompletePids(ring).joinToString(";")}" +
                     " currentMissing=${AplPidInventory.requirements.filterNot { AplWindowQuality.usable(row, it.id) }.joinToString(";") { it.key }}")
             lastTelemetryReady = telemetryReady
@@ -177,7 +179,7 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
                 .joinToString(",") { it.key }
             !bufferReady -> "Filling pre-trigger buffer"
             telemetryReady -> "Full telemetry ready"
-            else -> "Trigger ready; telemetry $qualifiedRows/50"
+            else -> "Trigger ready; telemetry $qualifiedRows/${AplRecordingTiming.BUFFER_ROWS}"
         }
         if (readinessReason != loggedReadiness) { readinessChanges++; loggedReadiness = readinessReason }
         if (lastReadinessReport == 0L || now - lastReadinessReport >= 60_000L) {
@@ -186,12 +188,12 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
             readinessChanges = 0
         }
         val existing = event
-        if (existing != null && existing.size < 660) existing.add(row)
+        if (existing != null && existing.size < AplRecordingTiming.MAX_ROWS) existing.add(row)
         when (detector.update(now, signal, ready)) {
             AplEventDetector.Action.START -> {
                 triggerMs = now
                 triggerWallMs = row.wallMs
-                event = ArrayList<Row>(660).apply {
+                event = ArrayList<Row>(AplRecordingTiming.MAX_ROWS).apply {
                     addAll(ring)
                     add(row)
                 }
@@ -200,12 +202,14 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
             AplEventDetector.Action.FINISH -> finishLocked("event_complete")
             AplEventDetector.Action.NONE -> Unit
         }
-        if (event?.size == 660) {
+        if (event?.size == AplRecordingTiming.MAX_ROWS) {
             finishLocked("capacity_limit")
             detector.capacityReached()
         }
-        if (ring.size == 50) ring.removeFirst()
+        if (ring.size == AplRecordingTiming.BUFFER_ROWS && AplWindowQuality.qualified(ring.removeFirst()))
+            qualifiedRows--
         ring.addLast(row)
+        if (rowQualified) qualifiedRows++
         val nextState = when {
             event != null -> State.RECORDING
             !displayReady -> State.INITIALIZING

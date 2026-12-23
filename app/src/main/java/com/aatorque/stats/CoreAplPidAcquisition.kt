@@ -286,7 +286,6 @@ class CoreAplPidAcquisition internal constructor(
                 val pid = ids[i]
                 individuallyVerified.remove(pid)
                 val token = after?.getOrNull(i) ?: 0L
-                AcquisitionDiagnostics.validated(pid, token, false, diagnosticOwner)
                 record(pid, null, token, PidValidator.Quality.SUSPECT, reason)
             }
         }
@@ -294,7 +293,6 @@ class CoreAplPidAcquisition internal constructor(
             if (!stillCurrent()) return results
             for (id in ids) {
                 lastAttempt[id] = started
-                PidSampleCache.request(session, id, "apl", started)
                 results[id] = null
             }
             calls++
@@ -332,7 +330,6 @@ class CoreAplPidAcquisition internal constructor(
                 if (!AplReadPolicy.stable(before[i], token)) {
                     // The source advanced during the transaction; preserve the prior
                     // accepted value, and retry only on the next scheduled cycle.
-                    AcquisitionDiagnostics.discardValidation(pid, diagnosticOwner)
                     continue
                 }
                 if (!acceptable(i)) {
@@ -350,7 +347,6 @@ class CoreAplPidAcquisition internal constructor(
                     if (rpm != null) EngineState.observe(rpm.value, rpm.sourceToken,
                         SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 }
-                AcquisitionDiagnostics.fresh(pid, token, accepted, diagnosticOwner)
                 if (accepted && loggedUsableOperation != requestedOperation && BackgroundCoreReadiness.current(token,
                     connection, System.currentTimeMillis())) {
                     loggedUsableOperation = requestedOperation
@@ -358,16 +354,12 @@ class CoreAplPidAcquisition internal constructor(
                 }
             }
         } catch (e: Exception) {
-            ids.forEach { AcquisitionDiagnostics.validated(it, 0L, false, diagnosticOwner) }
             failures++
             if (runCatching { stillCurrent() }.getOrDefault(false)) {
                 val reason = "exception_${e.javaClass.simpleName}"
                 quarantine(reason)
                 ids.forEach { record(it, null, 0L, PidValidator.Quality.SUSPECT, reason) }
             }
-        } finally {
-            val ended = SystemClock.elapsedRealtime()
-            if (current(session, run)) ids.forEach { PidSampleCache.completed(session, it, ended - started) }
         }
         return results
     }
@@ -375,7 +367,6 @@ class CoreAplPidAcquisition internal constructor(
     private fun report(now: Long, mode: String) {
         val session = generation
         if (session != null && now - metricsAt >= 60_000L) {
-            PidSampleCache.drainMetrics(session, now, now - metricsAt).forEach { DiagnosticLog.event("APL_PID_METRICS", it) }
             metricsAt = now
             catalogCheckpoint()
         }

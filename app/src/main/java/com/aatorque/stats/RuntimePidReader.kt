@@ -108,10 +108,6 @@ internal class RuntimePidReader(private val manager: PidDataManager) {
             manager.data.currentReading(session, ids[0]) else null
         val qualified = canonical != null && canonical.sourceToken == after && canonical.value == raw
         if (!qualified) sample = null
-        if (attemptedRead) {
-            AcquisitionDiagnostics.validated(ids[0], after, qualified, owner, EngineRuntimeEvidence.MAX_SOURCE_AGE_MS)
-            if (sample != null) AcquisitionDiagnostics.fresh(ids[0], after, true, owner)
-        }
         return Observation(raw, before, after, wall, error, sample)
     }
 }

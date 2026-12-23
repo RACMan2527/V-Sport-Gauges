@@ -22,17 +22,7 @@ enum class ConnectStatus {
 }
 
 class TorqueRefresher(private val pollingOwner: String = "foreground") {
-    private val performanceMonitor = PollingPerformanceMonitor()
     private val backgroundStarted = java.util.concurrent.atomic.AtomicBoolean(false)
-    internal fun performanceSnapshot(): PollingPerformanceMonitor.Snapshot {
-        // A foreground virtual-only dashboard must still report the active
-        // Dashboard 1 background polling. Use the least performant active owner
-        // so a healthy owner cannot conceal another owner's degradation.
-        val active = synchronized(instances) { instances.toList() }.filter { it.pollingEnabled }
-        return active.map { it.performanceMonitor.snapshot() }
-            .filter { it.percent != null }.minByOrNull { it.percent!! }
-            ?: PollingPerformanceMonitor.Snapshot()
-    }
     internal fun combinedRequestDiagnostics(now: Long): GaugeRequestDiagnostics.Summary {
         return AcquisitionDiagnostics.monitor.summary(now)
     }
@@ -134,7 +124,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         !runCatching { service.torqueService?.isConnectedToECU == true }.getOrDefault(false)
 
     private fun suspendPhysicalPolling() {
-        performanceMonitor.reset()
         clearPeaks("ecu_disconnected")
         cancelPendingMinimums()
         failedPolls.clear()
@@ -209,7 +198,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             val value = interval.coerceIn(50L, 500L)
             SAMPLE_INTERVAL = value
             PidDataManager.process.setGaugePollingInterval(value)
-            AcquisitionDiagnostics.health.settingChanged(android.os.SystemClock.elapsedRealtime())
             if (persist) context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putLong(KEY_INTERVAL_MS, value)
                 .putBoolean("manual_polling_initialized", true).apply()
@@ -244,7 +232,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     }
 
     fun populateQuery(pos: Int, screen: Int, query: Display): TorqueData {
-        performanceMonitor.reset()
         if (activeScreen != screen) {
             diagLastResponseMs.set(-1L)
             diagLastSuccessAtMs.set(0L)
@@ -317,8 +304,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                     torqueData.refreshTimer = executor.scheduleWithFixedDelay({
                         if (!TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
                         try {
-                        val monitorEpoch = performanceMonitor.generation()
-                        val monitorStart = android.os.SystemClock.elapsedRealtime()
+
                         val timing = if (physical) PollTiming() else null
                         try {
                             refreshVirtualGauge(service, torqueData, timing)
@@ -329,26 +315,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                 DiagnosticLog.event("SPEED_LIMIT_PID_ERROR", e.javaClass.simpleName)
                             } else if (ecuUnavailable(service)) suspendPhysicalPolling()
                             else markPollResult(torqueData, false)
-                        } finally {
-                            if (physical && pollingEnabled && activeService === service) {
-                                // Observational only; never let diagnostics terminate a polling task.
-                                runCatching {
-                                    val end = android.os.SystemClock.elapsedRealtime()
-                                    val change = if (timing?.responseMs != null)
-                                        performanceMonitor.record(monitorEpoch, slot, monitorStart, end,
-                                            period, timing.responseMs, conWatcher.value == ConnectStatus.CONNECTED &&
-                                                (!EngineState.connectionKnown() || EngineState.state(end) != EngineState.State.DISCONNECTED))
-                                    else {
-                                        performanceMonitor.skip(monitorEpoch, slot)
-                                        null
-                                    }
-                                    if (change != null) DiagnosticLog.event("POLL_PERFORMANCE_" + change.mode.name,
-                                        "owner=$pollingOwner dashboard=${activeScreen?.plus(1)} targetDelayMs=$period " +
-                                        "percent=${change.percent} actualMs=${change.actualMs} expectedMs=${change.expectedMs} " +
-                                        "workMs=${change.workMs} schedulerMs=${change.schedulerMs} " +
-                                        "responseMs=${change.responseMs} slots=${change.slots} rate=${change.rate}")
-                                }
-                            }
                         }
                         } finally { TorqueRecoveryGate.leave() }
                     }, refreshOffset, period, TimeUnit.MILLISECONDS)
@@ -401,7 +367,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         val observation = delivery.observation ?: return
         if (observation.generation != PidSampleCache.generation() ||
             observation.recoveryEpoch != TorqueRecoveryGate.generation) return
-        val monitorEpoch = performanceMonitor.generation()
         val response = observation.responseMs.takeIf { delivery.acquisitionPerformed }
         response?.let { diagLastResponseMs.set(it) }
         try {
@@ -409,24 +374,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         } catch (e: Exception) {
             Timber.w(e, "Gauge processing failed in slot %s", slot)
             if (target.active && pollingEnabled && activeService === service) markPollResult(torqueData, false)
-        } finally {
-            if (target.active && pollingEnabled && activeService === service) runCatching {
-                val end = android.os.SystemClock.elapsedRealtime()
-                val period = delivery.periodMs
-                val change = if (response != null)
-                    performanceMonitor.record(monitorEpoch, slot, delivery.startedAtMs, end,
-                        period, response, conWatcher.value == ConnectStatus.CONNECTED &&
-                            (!EngineState.connectionKnown() || EngineState.state(end) != EngineState.State.DISCONNECTED))
-                else {
-                    performanceMonitor.skip(monitorEpoch, slot)
-                    null
-                }
-                if (change != null) DiagnosticLog.event("POLL_PERFORMANCE_" + change.mode.name,
-                    "owner=$pollingOwner dashboard=${activeScreen?.plus(1)} targetDelayMs=$period " +
-                    "percent=${change.percent} actualMs=${change.actualMs} expectedMs=${change.expectedMs} " +
-                    "workMs=${change.workMs} schedulerMs=${change.schedulerMs} " +
-                    "responseMs=${change.responseMs} slots=${change.slots} rate=${change.rate}")
-            }
         }
     }
 
@@ -774,7 +721,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         handler.post {
             val service = activeService ?: return@post
             if (!pollingEnabled) return@post
-            performanceMonitor.reset()
             data.values.forEach { it.stopRefreshing() }
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                 if (pollingEnabled) makeExecutors(service)
@@ -791,7 +737,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         backgroundStarted.set(false)
         diagLastResponseMs.set(-1L)
         diagLastSuccessAtMs.set(0L)
-        performanceMonitor.reset()
         clearPeaks("polling_stopped")
         failedPolls.clear()
         commFaultState.value = false

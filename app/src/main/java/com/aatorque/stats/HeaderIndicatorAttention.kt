@@ -4,11 +4,9 @@ package com.aatorque.stats
 internal class HeaderIndicatorAttention {
     val apl = AplReadyNotice()
     val delivery = PidRecoveryNotice()
-    val polling = PidRecoveryNotice()
     fun reset() {
         apl.reset()
         delivery.reset()
-        polling.reset()
     }
 }
 
@@ -64,9 +62,9 @@ internal class PidRecoveryNotice {
      * to healthy gets a brief blue recovery confirmation. HIDDEN at startup
      * or while learning is not evidence of a recovered PID.
      */
-    fun displayMode(allowed: Boolean, mode: PollingPerformanceMonitor.Mode,
-                    changedAt: Long, healthy: Boolean, now: Long): PollingPerformanceMonitor.Mode {
-        val hidden = PollingPerformanceMonitor.Mode.HIDDEN
+    fun displayMode(allowed: Boolean, mode: PidHealthMode,
+                    changedAt: Long, healthy: Boolean, now: Long): PidHealthMode {
+        val hidden = PidHealthMode.HIDDEN
         if (!allowed) {
             reset()
             return hidden
@@ -84,7 +82,7 @@ internal class PidRecoveryNotice {
             shownAt = null
         }
         return if (shownAt?.let { now - it < 15_000L } != false)
-            PollingPerformanceMonitor.Mode.BLUE else hidden
+            PidHealthMode.BLUE else hidden
     }
 
     fun displayed(now: Long) {

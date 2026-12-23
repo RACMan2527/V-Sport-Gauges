@@ -20,8 +20,8 @@ import kotlin.math.roundToInt
 internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameLayout(context) {
     data class Data(val ecu: String = "ECU Waiting", val connected: Boolean = false,
         val runtime: String = "", val errors: Int? = null,
-        val health: NormalizedPidMonitor.Snapshot = NormalizedPidMonitor.Snapshot(),
-        val reads: Double? = null, val torquePeak: Double? = null, val roads: Double? = null)
+        val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
+        val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null, val roads: Double? = null)
     private var data = Data()
     private val content = Content(context)
     private val backView = TextView(context).apply {
@@ -68,8 +68,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
-            "Global PID delivery: ${percent(h.efficiency)}, ${h.intervalScored} of ${h.periodic-h.heldCaches} eligible periodic PIDs measured; ${h.heldCaches} valid held caches. " +
-            "Polling efficiency: ${percent(h.pollingEfficiency)}. Fastest PID: ${h.fastest?.id ?: "unknown"}. Source interval: ${ms(h.fastest?.referenceMs)}. Configured: ${ms(h.fastest?.delayMs)}. Actual: ${ms(h.fastest?.actualMs)}. Fresh: ${percent(h.fresh)}. Cached: ${percent(h.cached)}. Bad: ${percent(h.bad)}. " +
+            "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. Average value IPC: ${ms(value.ipcMs)}. " +
             "Roads Agree: ${percent(value.roads)}."
         content.invalidate()
     }
@@ -80,11 +79,11 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         x > 0 && x < 0.1 -> "<0.1%"
         else -> number(x)+"%"
     }
-    private fun alarmColor(mode: PollingPerformanceMonitor.Mode) = when (mode) {
-        PollingPerformanceMonitor.Mode.HIDDEN -> GREEN
-        PollingPerformanceMonitor.Mode.BLUE -> ICE
-        PollingPerformanceMonitor.Mode.YELLOW -> YELLOW
-        PollingPerformanceMonitor.Mode.RED -> RED
+    private fun alarmColor(mode: PidHealthMode) = when (mode) {
+        PidHealthMode.HIDDEN -> GREEN
+        PidHealthMode.BLUE -> ICE
+        PidHealthMode.YELLOW -> YELLOW
+        PidHealthMode.RED -> RED
     }
     private inner class Content(context: Context) : View(context) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -144,80 +143,31 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 text(c,m.third,x,220f,17f,MUTED,center)
             }
             rect(c,660f,140f,1f,79f,TRACK)
-            val eff=h.efficiency
-            text(c,"Global PID Delivery",685f,155f,23f,max=365f)
-            text(c,percent(eff),1238f,155f,29f,if(eff==null) MUTED else alarmColor(NormalizedPidMonitor.mode(eff)),right,true,max=165f)
-            val bx=685f; val bw=553f
-            if (eff==null) rect(c,bx,171f,bw,25f,TRACK,3f)
-            else {
-                rect(c,bx,171f,bw*.5f,25f,RED)
-                rect(c,bx+bw*.5f,171f,bw*.25f,25f,YELLOW)
-                rect(c,bx+bw*.75f,171f,bw*.15f,25f,BLUE)
-                rect(c,bx+bw*.9f,171f,bw*.1f,25f,GREEN)
-                val mark=bx+bw*((eff-80.0)/20.0).coerceIn(0.0,1.0).toFloat()
-                rect(c,mark-2f,163f,4f,40f,Color.WHITE)
-            }
-            for(v in listOf(80,90,95,98,100)) {
-                val labelY=when(v){98->212f;100->229f;else->222f}
-                text(c,if(v==80) "≤80%" else "$v%",bx+bw*(v-80)/20f,labelY,17f,MUTED,
-                    when(v){80->Paint.Align.LEFT;100->right;else->center},
-                    max=if(v>=95) 57f else Float.MAX_VALUE)
-            }
-            // Indicate a partial learning window without presenting it as a full
-            // aggregate; indicate a per-PID alarm override independently of score.
-            val note=when {
-                h.deliveryReason=="sustained_pid_fault" -> "PID fault"
-                h.deliveryReason=="inactive" -> "Engine inactive"
-                h.heldCaches>0 -> "${h.heldCaches} valid cached"
-                h.intervalScored<h.periodic -> "Learning ${h.intervalScored}/${h.periodic}"
-                h.qualityScored<h.rows.size && h.rows.isNotEmpty() -> "Quality learning"
-                else -> ""
-            }
-            if(note.isNotEmpty()) text(c,note,1238f,129f,17f,if(note=="PID fault") alarmColor(h.mode) else MUTED,right,max=220f)
+            text(c,"PID RESPONSE STATUS",685f,155f,21f,ICE,bold=true)
+            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",1238f,155f,30f,
+                if(!d.connected) MUTED else alarmColor(h.mode),right,true)
+            text(c,"Avg Torque IPC",685f,190f,22f)
+            text(c,ms(d.ipcMs),1238f,190f,26f,Color.WHITE,right,true)
+            text(c,"Configured polling",685f,220f,22f)
+            text(c,"${d.pollingMs} ms",1238f,220f,26f,Color.WHITE,right,true)
             rect(c,20f,248f,1240f,205f,BOX,8f)
             text(c,"PID HEALTH",38f,277f,20f,ICE,bold=true)
-            val fast=h.fastest
-            val name=fast?.id?.let { PidValidator.displayName(it) }
-            val reference=fast?.referenceMs
-            val actual=fast?.takeIf { it.gauge }?.actualMs
-            val configured=fast?.delayMs
-            val polling=h.pollingEfficiency
-            text(c,"Polling Efficiency",38f,305f,22f,max=380f)
-            text(c,percent(polling),635f,305f,26f,if(polling==null) MUTED else alarmColor(h.pollingMode),right,true,max=165f)
-            val px=38f; val pw=597f
-            if(polling==null) rect(c,px,315f,pw,16f,TRACK,3f)
-            else {
-                rect(c,px,315f,pw*.5f,16f,RED)
-                rect(c,px+pw*.5f,315f,pw*.25f,16f,YELLOW)
-                rect(c,px+pw*.75f,315f,pw*.15f,16f,BLUE)
-                rect(c,px+pw*.9f,315f,pw*.1f,16f,GREEN)
-                val mark=px+pw*((polling-80.0)/20.0).coerceIn(0.0,1.0).toFloat()
-                rect(c,mark-2f,310f,4f,26f,Color.WHITE)
-            }
-            for(v in listOf(80,90,95,98,100)) {
-                text(c,if(v==80) "≤80%" else "$v%",px+pw*(v-80)/20f,
-                    if(v==98) 341f else 352f,15f,MUTED,
-                    when(v){80->Paint.Align.LEFT;100->right;else->center},max=55f)
-            }
-            text(c,"Fastest PID: "+(name ?: "—"),38f,374f,20f,max=597f)
-            text(c,"Source interval",38f,395f,20f)
-            text(c,ms(reference),635f,395f,22f,ICE,right,true,max=165f)
-            text(c,"Configured / Actual",38f,417f,20f,max=285f)
-            text(c,number(configured)+" / "+number(actual)+" ms",635f,417f,22f,Color.WHITE,right,true,max=300f)
-            val overhead=if(configured!=null && actual!=null) actual-configured else null
-            val headroom=if(reference!=null && actual!=null) reference-actual else null
-            text(c,"Overhead",38f,441f,19f,max=140f)
-            text(c,ms(overhead),290f,441f,20f,ICE,right,true,max=115f)
-            text(c,"Timing headroom",310f,441f,19f,max=195f)
-            // Negative headroom can be an intentional manual setting. The
-            // polling score, not a source-interval comparison, signals a fault.
-            text(c,ms(headroom),635f,441f,20f,if(headroom==null) MUTED else ICE,right,true,max=125f)
             rect(c,660f,287f,1f,151f,TRACK)
-            listOf(Triple("Fresh",h.fresh,GREEN),Triple("Cached",h.cached,ICE),Triple("Bad",h.bad,RED)).forEachIndexed { i,m ->
-                val y=295f+i*58f
-                text(c,m.first,685f,y,23f)
-                text(c,percent(m.second),1238f,y,26f,m.third,right)
-                bar(c,685f,y+12f,553f,19f,m.second,m.third)
+            val statuses = listOf(
+                Triple("Responding",PidHealthEvidence.Status.RESPONDING,GREEN),
+                Triple("Awaiting data",PidHealthEvidence.Status.WAITING,MUTED),
+                Triple("Source stopped",PidHealthEvidence.Status.SOURCE_STOPPED,YELLOW),
+                Triple("Invalid",PidHealthEvidence.Status.INVALID,RED),
+                Triple("Missing",PidHealthEvidence.Status.MISSING,RED),
+                Triple("Unresponsive",PidHealthEvidence.Status.UNRESPONSIVE,RED))
+            statuses.forEachIndexed { i,m ->
+                val x = if(i<3) 38f else 685f
+                val rx = if(i<3) 635f else 1238f
+                val y = 315f+(i%3)*55f
+                text(c,m.first,x,y,23f)
+                val count=h.count(m.second)
+                text(c,if(d.connected) count.toString() else "—",rx,y,27f,
+                    if(count==0) MUTED else m.third,right,true)
             }
             rect(c,20f,464f,1240f,39f,BOX,6f)
             text(c,"ROAD DATA",38f,490f,20f,ICE,bold=true,max=175f)

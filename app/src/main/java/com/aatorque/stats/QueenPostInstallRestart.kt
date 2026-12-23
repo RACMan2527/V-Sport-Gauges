@@ -134,16 +134,15 @@ internal object QueenPostInstallRestart {
 
     /** Called by the existing background readiness pass, with no extra PID reads.
      * Require post-restart source evidence for standard and learned custom PIDs. */
-    fun observeDelivery(now: Long, wall: Long, engineRunning: Boolean, coreMissing: Collection<String>,
-                        gaugePids: Set<String>, core: Map<String, PidSampleCache.Sample>, connectionEpoch: Long) {
+    fun observeDelivery(now: Long, engineRunning: Boolean, coreMissing: Collection<String>,
+                        gaugePids: Set<String>, evidence: PidHealthEvidence) {
         val check = delivery ?: return
         if (!engineRunning) {
             check.observe(now, false, emptySet(), emptySet(), emptySet())
             return
         }
-        val targets = gaugePids.intersect(PidAvailability.learnedCustom())
-        val pending = PidAvailability.recoveryPending(
-            (CorePidInventory.ids + targets).associateWith { null }, evidenceStarted, now, wall, core, connectionEpoch)
+        val targets = gaugePids.intersect(evidence.learned)
+        val pending = evidence.pending((CorePidInventory.ids + targets).associateWith { null }, evidenceStarted)
         val corePending = coreMissing.toSet() + pending.intersect(CorePidInventory.ids)
         val customPending = pending.intersect(targets)
         val outcome = check.observe(now, true, corePending, targets, customPending) ?: return

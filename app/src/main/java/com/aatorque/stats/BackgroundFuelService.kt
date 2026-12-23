@@ -148,7 +148,7 @@ class BackgroundFuelService : Service() {
     private val recoveryPrefs by lazy { getSharedPreferences("torque_recovery_limits", MODE_PRIVATE) }
     private var savedCustom = emptySet<String>()
     private fun saveCustomHistory() {
-        val learned = PidAvailability.learnedCustom()
+        val learned = pidManager.data.learnedCustom()
         if (learned != savedCustom) {
             recoveryPrefs.edit().putStringSet("learned_custom", learned).apply()
             savedCustom = learned
@@ -190,13 +190,14 @@ class BackgroundFuelService : Service() {
             logRecoveryOutcome("vehicle_session_ended", now, emptySet())
     }
 
-    private fun recoveryCoreSamples() = PidSampleCache.generation()
-        ?.let { PidSampleCache.coreSnapshot(it).latest }.orEmpty()
+    private val pidManager get() = PidDataManager.process
+    private fun recoveryEvidence(ids: Set<String>, now: Long) =
+        pidManager.evidence(ids, now, System.currentTimeMillis(), EngineState.connectionStartedAt())
 
     private fun logRecoveryOutcome(result: String, now: Long, pending: Set<String>) {
         DiagnosticLog.event("PID_RECOVERY_RESULT", "attempt=$recoveryAttemptId step=$lastRecoveryStep result=$result " +
             "elapsedMs=${now-lastRecoveryAttemptAt} pending=${pending.sorted().joinToString(";")} " +
-            "evidence=${PidAvailability.recoveryEvidence(recoveryBaseline.keys, now, recoveryCoreSamples())}")
+            "evidence=${recoveryEvidence(recoveryBaseline.keys, now).describe(recoveryBaseline.keys)}")
         recoveryOutcomeLogged = true
     }
 
@@ -309,11 +310,10 @@ class BackgroundFuelService : Service() {
         recoveryStarted = SystemClock.elapsedRealtime()
         if (lastRecoveryStep != null && !recoveryOutcomeLogged) {
             logRecoveryOutcome("not_verified_before_escalation", recoveryStarted,
-                PidAvailability.recoveryPending(recoveryBaseline, lastRecoveryAttemptAt, recoveryStarted,
-                    System.currentTimeMillis(), recoveryCoreSamples(), EngineState.connectionStartedAt()))
+                recoveryEvidence(recoveryBaseline.keys, recoveryStarted).pending(recoveryBaseline, lastRecoveryAttemptAt))
         }
         val targets = if (missing.isEmpty()) recoveryBaseline.keys else missing
-        recoveryBaseline = PidAvailability.recoveryBaseline(targets, recoveryCoreSamples())
+        recoveryBaseline = recoveryEvidence(targets, recoveryStarted).baseline(targets)
         recoveryAttemptId++
         lastRecoveryStep = step
         lastRecoveryAttemptAt = recoveryStarted
@@ -321,7 +321,7 @@ class BackgroundFuelService : Service() {
         RecoveryLinkStatus.indicator.begin(RecoveryLinkState.Attempt(recoveryAttemptId, step, recoveryStarted, recoveryBaseline))
         recoveryTimeoutLogged = false
         DiagnosticLog.event("PID_RECOVERY_ATTEMPT", "attempt=$recoveryAttemptId step=$step engine=${EngineState.state()} " +
-            "missing=${targets.sorted().joinToString(";")} baseline=${PidAvailability.recoveryEvidence(targets, recoveryStarted, recoveryCoreSamples())}")
+            "missing=${targets.sorted().joinToString(";")} baseline=${recoveryEvidence(targets, recoveryStarted).describe(targets)}")
         recoveryWorker.execute {
             try {
                 if (!recoveryAllowedNow() || generation != recoveryGeneration) {
@@ -468,16 +468,9 @@ class BackgroundFuelService : Service() {
         if (connected) activateFuelIfReady(now)
         val engine = EngineState.state(now)
         val previous = operating.state
-        val generation = PidSampleCache.generation()
-        val samples = generation?.let { PidSampleCache.coreSnapshot(it).latest }.orEmpty()
         val wall = System.currentTimeMillis()
         val connectionEpoch = EngineState.connectionStartedAt()
-        val missing = CorePidInventory.ids.filterNot { id ->
-            val sample = samples[id]
-            sample != null && sample.quality != PidValidator.Quality.SUSPECT &&
-                BackgroundCoreReadiness.current(sample.sourceToken, connectionEpoch, wall) &&
-                AplReadPolicy.plausible(id, sample.value, sample.sourceToken)
-        }
+        val missing = pidManager.evidence(CorePidInventory.ids, now, wall, connectionEpoch).readinessMissing()
         val coreReady = missing.isEmpty()
         val state = operating.update(connected, engine, coreReady)
         val readiness = if (!connected || state == BackgroundOperatingStateController.State.FULL) null
@@ -494,40 +487,47 @@ class BackgroundFuelService : Service() {
         }
         if (previous != state) {
             recoveryGeneration++
-            watchdog.reset(clearObservations = false)
+            watchdog.reset()
             requiredGaugePids = emptySet()
         }
         apl.update(connected, full, engine)
         reconcileDashboardOne()
         if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
-        val gaugePids = if (full) TorqueRefresher.activePhysicalPids() else emptySet()
-        QueenPostInstallRestart.observeDelivery(now, wall, connected && engine == EngineState.State.RUNNING,
-            missing, gaugePids, samples, connectionEpoch)
-        val required = if (!connected) emptySet() else CorePidInventory.ids + gaugePids +
-            (if (full && fuelOpened) setOf("2f,0", "ff1204,0", "ff1266,0", "ff1271,0") else emptySet())
-        AcquisitionDiagnostics.health.operating(now, connected && engine == EngineState.State.RUNNING, required)
-        val health = AcquisitionDiagnostics.updateHealth(now, gaugePids)
-        val deliveryFault = health.rows.any {
-            it.alertTracked && !it.validCacheHeld && it.faultForMs >= 2000L &&
-                (it.id in CorePidInventory.ids || (it.id in gaugePids && !TorqueRecoveryPolicy.isDerivedTorquePid(it.id)))
+        val gaugePids = if (full) pidManager.activeGaugePids() else emptySet()
+        val demand = pidManager.demandSnapshot()
+        val required = if (connected) demand.activePidIds.toSet() + CorePidInventory.ids else emptySet()
+        val targets = RecoveryLinkStatus.indicator.attempt?.baseline?.keys.orEmpty()
+        val evidence = pidManager.evidence(required + targets + recoveryBaseline.keys, now, wall, connectionEpoch)
+        QueenPostInstallRestart.observeDelivery(now, connected && engine == EngineState.State.RUNNING,
+            missing, gaugePids, evidence)
+        val previousHealth = pidManager.health.latest()
+        val health = pidManager.health.update(pidManager.data.activeSession()?.generation, evidence,
+            if (connected) demand.ownersByPid else emptyMap(), gaugePids, connected && engine == EngineState.State.RUNNING)
+        if (previousHealth.mode != health.mode) {
+            val responsible = health.rows.filter { it.alertTracked && it.faultForMs >= 2000L }
+                .joinToString(";") { "${it.id}:${it.status}:${it.reason}:${it.faultForMs}ms" }
+            DiagnosticLog.event("PID_ALERT_TRANSITION", "indicator=delivery old=${previousHealth.mode} new=${health.mode} responsible=$responsible")
         }
-        val streamHealthy = connected && engine == EngineState.State.RUNNING && coreReady && !deliveryFault
+        val deliveryFault = health.rows.any { it.alertTracked && it.faultForMs >= 2000L }
+        val streamHealthy = connected && engine == EngineState.State.RUNNING && evidence.coreFaults().isEmpty() && !deliveryFault
         RecoveryLinkStatus.indicator.observeStream(streamHealthy)
-        if (required != requiredGaugePids) {
+        // Transient diagnostic/minimum subscriptions must not cancel a recovery.
+        val recoveryInventory = if (connected) CorePidInventory.ids + gaugePids else emptySet()
+        if (recoveryInventory != requiredGaugePids) {
             recoveryGeneration++
-            requiredGaugePids = required
+            requiredGaugePids = recoveryInventory
             DiagnosticLog.event("PID_WATCHDOG_INVENTORY", "state=$state required=${required.sorted().joinToString(";")}")
         }
         if (connected) {
-            val coreMissing = missing.toSet()
-            val otherMissing = PidAvailability.missing(required - CorePidInventory.ids, now, wall)
+            val coreMissing = evidence.coreFaults()
+            val otherMissing = evidence.missing(required - CorePidInventory.ids)
             // Bootstrap recovery cannot require the very fresh RPM/core data it is recovering.
             // Do not request refreshes when two fresh zero RPM samples confirmed engine off.
             val recoveryAllowed = RecoveryEngineEligibility.permits(engine, EngineState.accConfirmed(), EngineState.shutdownOriginInferred())
             watchdog.update(now, true, engine == EngineState.State.OFF || EngineState.accConfirmed(), required, { _, _ -> },
                 observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed, retryEnabled = false)
             saveCustomHistory()
-            val customStalled = PidAvailability.stalledCustom(gaugePids, now, wall)
+            val customStalled = evidence.stalledCustom(gaugePids)
             // Keep derived trip/fuel values on their own diagnostic and retry path.
             // Only core and active ECU-backed gauge sensors are transport evidence.
             val activeGaugeMissing = otherMissing.intersect(gaugePids)
@@ -543,14 +543,13 @@ class BackgroundFuelService : Service() {
                 // A failed restart can leave RPM unavailable and engine UNKNOWN.
                 // Requiring RUNNING to declare failure would hide that very fault.
                 val eligibleForFailure = idle && recoveryAllowedNow()
-                val pending = PidAvailability.recoveryPending(attempt.baseline, attempt.started, now, wall,
-                    samples, connectionEpoch)
+                val pending = evidence.pending(attempt.baseline, attempt.started)
                 // An unrelated auxiliary PID must not make a recovered core link
                 // appear broken. Verify the original targets and current shared delivery.
-                val healthy = eligibleForVerification && streamHealthy && pending.isEmpty()
+                val healthy = eligibleForVerification && coreMissing.isEmpty() && pending.isEmpty()
                 val targetFaults = pending.intersect(faults)
                 val stillDegraded = targetFaults.isNotEmpty() ||
-                    (pending.isNotEmpty() && (coreMissing.isNotEmpty() || deliveryFault))
+                    (pending.isNotEmpty() && coreMissing.isNotEmpty())
                 val currentAttempt = lastRecoveryStep == attempt.step && lastRecoveryAttemptAt == attempt.started
                 if (indicator.delivery(now, healthy)) {
                     if (currentAttempt) logRecoveryOutcome("verified_fresh_delivery", now, emptySet())
@@ -692,7 +691,7 @@ class BackgroundFuelService : Service() {
         EngineSessionHistory.initialize(this)
         contactJournal
         savedCustom = recoveryPrefs.getStringSet("learned_custom", emptySet()).orEmpty().toSet()
-        PidAvailability.restoreLearnedCustom(savedCustom)
+        pidManager.data.restoreLearnedCustom(savedCustom)
         displayController.start()
         DiagnosticLog.event("BACKGROUND_OP_START", "op=android_auto_observer stage=registered")
         PerformancePollingOwnership.registerBackgroundChange {

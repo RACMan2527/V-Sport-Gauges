@@ -25,6 +25,12 @@ internal class PidDataManager {
     }
 
     val data = PidDataStore()
+    val health = PidHealthMonitor()
+    fun evidence(ids: Set<String>, now: Long, wall: Long, connection: Long): PidHealthEvidence {
+        val session = data.activeSession()
+        return PidHealthEvidence(session?.let { data.snapshot(it, ids) }.orEmpty(),
+            data.learnedCustom(), now, wall, connection)
+    }
     val fuel = FuelPidAcquisition(this)
     fun fuelCycle(): FuelPidCycle = FuelPidCycle(this)
     fun coreAplAcquisition(torque: TorqueService, checkpoint: () -> Unit): CoreAplPidAcquisition =
@@ -106,7 +112,6 @@ internal class PidDataManager {
         if (!TorqueRecoveryGate.enter()) return
         try {
             val started = android.os.SystemClock.elapsedRealtime()
-            val healthEpoch = AcquisitionDiagnostics.monitor.session()
             val first = targets.firstNotNullOfOrNull { target ->
                 if (target.active) target.service.torqueService else null
             }
@@ -128,9 +133,6 @@ internal class PidDataManager {
                 (observation != null || runCatching { source.isConnectedToECU }.getOrDefault(false))
             val binder = source?.asBinder()
             val acquired = access?.acquired == true && observation?.responseMs != null
-            if (acquired) runCatching {
-                AcquisitionDiagnostics.health.task(healthEpoch, pid, "manager:$pid", started, periodMs)
-            }
             val delivery = GaugePidDelivery(stillConnected, observation, periodMs, started, acquired)
             var unavailable: GaugePidDelivery? = if (stillConnected) null else delivery
             for (target in targets) {

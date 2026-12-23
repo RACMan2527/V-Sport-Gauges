@@ -164,8 +164,6 @@ class FuelTracker(context: Context, service: TorqueService) {
     private fun readTripCounter(pid: String, value: Double?, token: Long, maximum: Double,
                                 now: Long, wall: Long): TripReading? {
         val previous = observedCounters[pid]
-        val validResponse = TripSnapshot.validResponse(value, token, maximum, wall,
-            previous?.reading?.value, previous?.reading?.token)
         val result = try {
         if (value == null || !value.isFinite() || value < 0.0 || value > maximum || token <= 0L ||
             (token >= 1_000_000_000_000L && (wall - token > tripCounterFreshnessMs || token - wall > 5_000L))) {
@@ -180,8 +178,6 @@ class FuelTracker(context: Context, service: TorqueService) {
             TripReading(value, token).also { observedCounters[pid] = ObservedCounter(it, now) }
         }
         } catch (_: Exception) { null }
-        // Availability is independent of the accounting consumer's strict freshness gate.
-        PidAvailability.observe(pid, token, validResponse, now)
         return result
     }
 

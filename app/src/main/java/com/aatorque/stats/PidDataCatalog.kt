@@ -8,7 +8,7 @@ import java.util.Collections
 
 /**
  * Diagnostic history only. Mutable primitive counters are protected by the
- * enclosing PidDataStore lock. Repeated valid tokens do not touch this catalog.
+ * enclosing PidDataStore lock. Repeated valid tokens do not update source-interval aggregates.
  * No live readings, session state, polling settings or recommendations persist.
  */
 internal class PidDataCatalog {
@@ -21,10 +21,15 @@ internal class PidDataCatalog {
         val lastObservedWallMs: Long = 0,
         val invalidIncidents: Long = 0,
         val missingIncidents: Long = 0,
-        val unresponsiveIncidents: Long = 0
+        val unresponsiveIncidents: Long = 0,
+        val transportAttempts: Long = 0,
+        val transportResponses: Long = 0,
+        val valueIpcTotalMs: Double = 0.0
     ) {
         val meanSourceIntervalMs: Double? get() =
             if (intervalCount > 0) intervalTotalMs / intervalCount else null
+
+        val meanValueIpcMs: Double? get() = if (transportAttempts > 0) valueIpcTotalMs / transportAttempts else null
 
         /** Combine persisted baseline and this process's cumulative observations. */
         fun plus(delta: Summary): Summary = Summary(
@@ -33,7 +38,9 @@ internal class PidDataCatalog {
             intervalCount + delta.intervalCount, intervalTotalMs + delta.intervalTotalMs,
             maxOf(lastObservedWallMs, delta.lastObservedWallMs),
             invalidIncidents + delta.invalidIncidents, missingIncidents + delta.missingIncidents,
-            unresponsiveIncidents + delta.unresponsiveIncidents
+            unresponsiveIncidents + delta.unresponsiveIncidents,
+            transportAttempts + delta.transportAttempts, transportResponses + delta.transportResponses,
+            valueIpcTotalMs + delta.valueIpcTotalMs
         )
     }
 
@@ -47,8 +54,11 @@ internal class PidDataCatalog {
         var invalid = 0L
         var missing = 0L
         var unresponsive = 0L
+        var attempts = 0L
+        var responses = 0L
+        var ipcTotal = 0.0
         fun summary() = Summary(name, unit, observations, intervals, intervalTotal,
-            lastWall, invalid, missing, unresponsive)
+            lastWall, invalid, missing, unresponsive, attempts, responses, ipcTotal)
     }
     private val rows = HashMap<String, Counter>()
 
@@ -66,6 +76,15 @@ internal class PidDataCatalog {
             row.intervals++
             row.intervalTotal += intervalMs.toDouble()
         }
+    }
+
+    /** One aggregate per actual value IPC; for a batch this is shared call latency, not per-PID ECU latency. */
+    fun transport(pid: String, responded: Boolean, ms: Double) {
+        if (!ms.isFinite() || ms < 0.0) return
+        val row = rows.getOrPut(pid) { Counter() }
+        row.attempts++
+        if (responded) row.responses++
+        row.ipcTotal += ms
     }
 
     /** A sustained failure is one incident, not hundreds of failed-poll counts. */
@@ -93,7 +112,7 @@ internal class PidDataCatalog {
 
 /** Small versioned binary summary; no Android dependency or raw sample storage. */
 internal object PidCatalogCodec {
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_ROWS = 10_000
     fun encode(rows: Map<String, PidDataCatalog.Summary>): ByteArray {
         require(rows.size <= MAX_ROWS)
@@ -114,6 +133,9 @@ internal object PidCatalogCodec {
                 out.writeLong(s.invalidIncidents)
                 out.writeLong(s.missingIncidents)
                 out.writeLong(s.unresponsiveIncidents)
+                out.writeLong(s.transportAttempts)
+                out.writeLong(s.transportResponses)
+                out.writeDouble(s.valueIpcTotalMs)
             }
         }
         return bytes.toByteArray()
@@ -121,7 +143,8 @@ internal object PidCatalogCodec {
 
     fun decode(bytes: ByteArray): Map<String, PidDataCatalog.Summary> =
         DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-            require(input.readInt() == VERSION)
+            val version = input.readInt()
+            require(version in 1..VERSION)
             val count = input.readInt()
             require(count in 0..MAX_ROWS)
             val rows = LinkedHashMap<String, PidDataCatalog.Summary>()
@@ -130,13 +153,17 @@ internal object PidCatalogCodec {
                 require(id.isNotBlank() && id !in rows)
                 val name = if (input.readBoolean()) input.readUTF() else null
                 val unit = if (input.readBoolean()) input.readUTF() else null
-                val s = PidDataCatalog.Summary(name, unit, input.readLong(), input.readLong(),
+                val base = PidDataCatalog.Summary(name, unit, input.readLong(), input.readLong(),
                     input.readDouble(), input.readLong(), input.readLong(), input.readLong(), input.readLong())
+                val s = if (version >= 2) base.copy(transportAttempts = input.readLong(),
+                    transportResponses = input.readLong(), valueIpcTotalMs = input.readDouble()) else base
                 require(s.sourceObservations >= 0 && s.intervalCount in 0..s.sourceObservations &&
                     s.intervalTotalMs.isFinite() && s.intervalTotalMs >= 0 &&
                     (s.intervalCount > 0 || s.intervalTotalMs == 0.0) &&
                     s.lastObservedWallMs >= 0 && s.invalidIncidents >= 0 &&
-                    s.missingIncidents >= 0 && s.unresponsiveIncidents >= 0)
+                    s.missingIncidents >= 0 && s.unresponsiveIncidents >= 0 &&
+                    s.transportAttempts >= 0 && s.transportResponses in 0..s.transportAttempts &&
+                    s.valueIpcTotalMs.isFinite() && s.valueIpcTotalMs >= 0.0)
                 rows[id] = s
             }
             require(input.read() == -1)

@@ -152,7 +152,7 @@ object EngineState {
         connectionElapsed = if (value) connectionNow else 0L
         EngineSessionHistory.connection(connectionWall)
         AcquisitionDiagnostics.monitor.connection(value, android.os.SystemClock.elapsedRealtime(), connectionWall)
-        AcquisitionDiagnostics.health.reset(AcquisitionDiagnostics.monitor.session(), value, android.os.SystemClock.elapsedRealtime(), connectionWall)
+        PidDataManager.process.health.reset()
         runtimeConfirmedStopped = false
         runtimeAccConfirmed = false
         runtimeRunningObservedAt = 0L

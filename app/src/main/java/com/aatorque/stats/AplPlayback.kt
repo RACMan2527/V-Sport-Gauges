@@ -71,7 +71,7 @@ internal object AplPlayback {
                 }
             }
             rows.add(Row(relative, readings))
-            require(rows.size <= 660) { "APL recording exceeds supported capacity" }
+            require(rows.size <= AplRecordingTiming.MAX_ROWS) { "APL recording exceeds supported capacity" }
         }
         require(rows.isNotEmpty())
         Run(rows)

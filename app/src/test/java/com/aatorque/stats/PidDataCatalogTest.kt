@@ -90,6 +90,16 @@ class PidDataCatalogTest {
         assertArrayEquals(original, storage.bytes)
     }
 
+    @Test fun actualTransportAggregatesSurviveCodecAndMerge() {
+        val catalog=PidDataCatalog()
+        catalog.transport(pid,true,0.4)
+        catalog.transport(pid,false,0.6)
+        val row=PidCatalogCodec.decode(PidCatalogCodec.encode(catalog.snapshot())).getValue(pid)
+        assertEquals(2L,row.transportAttempts)
+        assertEquals(1L,row.transportResponses)
+        assertEquals(0.5,row.meanValueIpcMs!!,0.0001)
+        assertEquals(4L,row.plus(row).transportAttempts)
+    }
     @Test fun persistenceCodecPreservesExactIdsAndAggregatesOnly() {
         val values = mapOf(pid to PidDataCatalog.Summary("Oil Pressure", "psi", 4, 3, 1200.0,
             1_800_000_000_000L, 1, 2, 3), "221c1b,0" to PidDataCatalog.Summary())

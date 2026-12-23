@@ -25,6 +25,19 @@ class AplPlaybackTest {
         assertEquals(50, run.indexAt(10000L))
         assertEquals(659, run.indexAt(131800L))
     }
+    @Test fun fullTenHertzRecordingRetainsAllRowsAndOldTimeline() {
+        val run = AplPlayback.parse(csv((0..1319).map { it * 100L - 10000L }).reader())
+        assertEquals(1320, run.rows.size)
+        assertEquals(-10000L, run.firstMs)
+        assertEquals(131900L, run.durationMs)
+        assertEquals(100, run.indexAt(10000L))
+        assertEquals(1319, run.indexAt(131900L))
+        assertEquals(100L,AplRecordingTiming.PERIOD_MS)
+        assertTrue(AplRecordingTiming.bufferReady(100,9900L))
+        assertFalse(AplRecordingTiming.bufferReady(99,9900L))
+        assertFalse(AplRecordingTiming.bufferReady(100,9400L))
+        assertEquals(100.0,AplRecordingTiming.qualifiedPercent(100),0.0)
+    }
     @Test fun qualityAndSpeed() {
         val run = AplPlayback.parse(csv(listOf(-10000L,-9800L,0L)).reader())
         assertEquals(62.1371192237334, run.rows[0].readings.getValue(AplPlayback.Channel.SPEED).value, 0.0001)

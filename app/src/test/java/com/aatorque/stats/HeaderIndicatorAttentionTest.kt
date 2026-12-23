@@ -9,10 +9,10 @@ class HeaderIndicatorAttentionTest {
     private val ready = AplRecorder.State.ARMED
     private val recording = AplRecorder.State.RECORDING
     private val saved = AplRecorder.State.SAVED
-    private val hidden = PollingPerformanceMonitor.Mode.HIDDEN
-    private val blue = PollingPerformanceMonitor.Mode.BLUE
-    private val yellow = PollingPerformanceMonitor.Mode.YELLOW
-    private val red = PollingPerformanceMonitor.Mode.RED
+    private val hidden = PidHealthMode.HIDDEN
+    private val blue = PidHealthMode.BLUE
+    private val yellow = PidHealthMode.YELLOW
+    private val red = PidHealthMode.RED
 
     @Test fun readyTimerStartsOnlyWhenVisibleAndRearmsAfterBuffering() {
         val n = AplReadyNotice()
@@ -69,14 +69,12 @@ class HeaderIndicatorAttentionTest {
         assertEquals(blue, n.displayMode(true, hidden, 120_000, true, 120_000))
     }
 
-    @Test fun learningOrStoppedNeverShowsFalseRecoveryAndIndicatorsAreIndependent() {
+    @Test fun startupOrStoppedNeverShowsFalseRecovery() {
         val s = HeaderIndicatorAttention()
         assertEquals(hidden, s.delivery.displayMode(true, hidden, 123, false, 125))
         assertEquals(hidden, s.delivery.displayMode(false, red, 120, false, 125))
         assertEquals(blue, s.delivery.displayMode(true, hidden, 200, true, 200))
         s.delivery.displayed(200)
         assertEquals(hidden, s.delivery.displayMode(true, hidden, 200, true, 15_200))
-        assertEquals(yellow, s.polling.displayMode(true, yellow, 200, false, 15_200))
-        assertEquals(blue, s.polling.displayMode(true, hidden, 16_000, true, 16_000))
     }
 }

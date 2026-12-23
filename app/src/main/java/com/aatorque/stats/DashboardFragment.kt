@@ -214,28 +214,28 @@ open class DashboardFragment : CarFragment() {
             candidates.add(StatusIconManager.Item(icon.name, drawable, color,
                 if (pulse) HeaderStatus.pulseAlpha(now) else 1f, description))
         }
-        val snapshot = AcquisitionDiagnostics.health.latest()
+        val snapshot = PidDataManager.process.health.latest()
         val healthAllowed = connected && !broken && !stopped && !intentionalRestart && engine == EngineState.State.RUNNING
         fun health(key: String, drawable: Int, notice: PidRecoveryNotice,
-                   confirmedMode: PollingPerformanceMonitor.Mode, changedAt: Long, healthy: Boolean) {
+                   confirmedMode: PidHealthMode, changedAt: Long, healthy: Boolean) {
             val mode = notice.displayMode(healthAllowed, confirmedMode, changedAt, healthy, now)
-            if (mode == PollingPerformanceMonitor.Mode.HIDDEN) return
+            if (mode == PidHealthMode.HIDDEN) return
             val color = when (mode) {
-                PollingPerformanceMonitor.Mode.BLUE -> Color.rgb(141, 188, 232)
-                PollingPerformanceMonitor.Mode.YELLOW -> Color.rgb(255, 211, 78)
-                PollingPerformanceMonitor.Mode.RED -> Color.rgb(255, 69, 69)
+                PidHealthMode.BLUE -> Color.rgb(141, 188, 232)
+                PidHealthMode.YELLOW -> Color.rgb(255, 211, 78)
+                PidHealthMode.RED -> Color.rgb(255, 69, 69)
                 else -> Color.TRANSPARENT
             }
-            val description = if (confirmedMode == PollingPerformanceMonitor.Mode.HIDDEN) "$key: healthy" else "$key: " + mode.name
+            val description = if (confirmedMode == PidHealthMode.HIDDEN) "$key: healthy" else "$key: " + mode.name
             candidates.add(StatusIconManager.Item(key, drawable, color,
-                if (mode != PollingPerformanceMonitor.Mode.BLUE && now - changedAt in 0L until 15_000L)
+                if (mode != PidHealthMode.BLUE && now - changedAt in 0L until 15_000L)
                     HeaderStatus.pulseAlpha(now - changedAt) else 1f, description))
         }
         // Scheduler cadence (particularly on a foreground/background handoff)
         // is diagnostic only, not evidence of missing ECU/PID delivery.
         health("Gauge PID delivery", R.drawable.pid_delivery_status, attention.delivery,
             snapshot.mode, snapshot.changedAt,
-            snapshot.deliveryReason == "healthy" && snapshot.deliveryAlertEfficiency != null)
+            snapshot.recovered)
         binding.connectionIndicatorSeparator.visibility = View.GONE
         val manager = statusIconManager ?: StatusIconManager(binding.connectionIndicatorSlot,
             listOf(binding.statusIndicator, binding.statusIndicatorSecond, binding.statusIndicatorThird)).also {
@@ -245,7 +245,6 @@ open class DashboardFragment : CarFragment() {
         if (isResumed) {
             if (manager.isVisible(HeaderStatus.Icon.UPDATE.name)) StartupReleaseMonitor.displayed(now)
             if (manager.isVisible(HeaderStatus.Icon.APL.name)) attention.apl.displayed(now)
-            if (manager.isVisible("Polling efficiency")) attention.polling.displayed(now)
             if (manager.isVisible("Gauge PID delivery")) attention.delivery.displayed(now)
         }
         if (manager.isDisplayed(HeaderStatus.Icon.BATTERY.name)) {
@@ -499,7 +498,7 @@ open class DashboardFragment : CarFragment() {
     }
     private fun qualifiedPercent(): Double? {
         if (!AplStatus.enabled(requireContext()) || AplStatus.engineStandby) return null
-        return AplStatus.recorderStats()?.qualifiedRows?.let { (it * 2.0).coerceIn(0.0, 100.0) }
+        return AplStatus.recorderStats()?.qualifiedRows?.let { AplRecordingTiming.qualifiedPercent(it) }
     }
     private fun percent(count: Number, total: Number): Double? =
         if (total.toDouble() > 0.0) 100.0 * count.toDouble() / total.toDouble() else null
@@ -606,7 +605,7 @@ open class DashboardFragment : CarFragment() {
     private fun aplLive(): String {
         val now = android.os.SystemClock.elapsedRealtime()
         val samples = PidSampleCache.generation()?.let { PidSampleCache.snapshot(it) }.orEmpty()
-        return String.format(java.util.Locale.US, "%-14s %10s %-19s %8s %8s", "PID", "VALUE", "QUALITY", "AGE", "CADENCE") + "\n" + AplPidInventory.requirements.joinToString("\n") { pid ->
+        return String.format(java.util.Locale.US, "%-14s %10s %-19s %8s", "PID", "VALUE", "QUALITY", "AGE") + "\n" + AplPidInventory.requirements.joinToString("\n") { pid ->
             val s = samples[pid.id]
             val age = s?.ageMs(now)
             val value = s?.value?.takeIf { it.isFinite() && kotlin.math.abs(it) < Float.MAX_VALUE.toDouble() }
@@ -620,8 +619,7 @@ open class DashboardFragment : CarFragment() {
                 age > s.freshnessLimitMs -> "EXPIRED"
                 else -> if (s.quality == PidValidator.Quality.STALE) "CACHED" else s.quality.name
             }
-            val cadence = s?.sourceIntervalMs?.let { String.format(java.util.Locale.US, "%.1fHz", 1000.0 / it) } ?: "—"
-            String.format(java.util.Locale.US, "%-14s %10s %-19s %8s %8s", pid.key, value, quality, age?.let { "${it}ms" } ?: "—", cadence)
+            String.format(java.util.Locale.US, "%-14s %10s %-19s %8s", pid.key, value, quality, age?.let { "${it}ms" } ?: "—")
         }
     }
     private val diagnosticsRefresh = object : Runnable {
@@ -641,8 +639,9 @@ open class DashboardFragment : CarFragment() {
             sampleTorqueReadSpeed(connected)
             val source = torqueReadSpeed.intervalMs(now)
             val peak = source?.takeIf { it > 0.0 }?.let { 1000.0 / it }
-            val health = if (connected) AcquisitionDiagnostics.health.latest() else NormalizedPidMonitor.Snapshot()
-            val reads = if (connected) torqueRefresher.combinedRequestDiagnostics(now).rate else null
+            val health = if (connected) PidDataManager.process.health.latest() else PidHealthMonitor.Snapshot()
+            val transport = if (connected) torqueRefresher.combinedRequestDiagnostics(now) else null
+            val reads = transport?.rate
             val roads = SpeedLimitController.sourceAgreementSnapshot()
             if (isResumed && previewHost() == null) DiagnosticEngineRuntime.open(diagnosticRuntimeOwner)
             else DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
@@ -656,7 +655,7 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
-                health = health, reads = reads, torquePeak = peak, roads = roads.second))
+                health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL, torquePeak = peak, roads = roads.second))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
