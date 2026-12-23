@@ -518,6 +518,22 @@ class BackgroundFuelService : Service() {
         val deliveryFault = health.rows.any { it.alertTracked && it.faultForMs >= 2000L }
         val streamHealthy = connected && engine == EngineState.State.RUNNING && evidence.coreFaults().isEmpty() && !deliveryFault
         RecoveryLinkStatus.indicator.observeStream(streamHealthy)
+        // Advisory measurement only. Compare the same manually scheduled cohort
+        // during healthy moving operation; do not learn from restricted startup,
+        // stationary cached signals, APL events or recovery.
+        val pollingSession = pidManager.data.activeSession()
+        val cadenceIds = gaugePids
+            .filterNotTo(linkedSetOf()) { TorqueRecoveryPolicy.isDerivedTorquePid(it) || it == "2f,0" }
+        val moving = evidence.states[CorePidInventory.OBD_SPEED]?.currentReading?.value?.let { it > 0.0 } == true
+        val pollingScope = pollingSession?.let {
+            PollingEffectivenessMonitor.Scope(it.generation, cadenceIds, gaugePids)
+        }
+        pidManager.pollingEffectiveness.observe(now, pollingScope, TorqueRefresher.SAMPLE_INTERVAL,
+            full && streamHealthy && coreReady && moving && !TorqueRecoveryGate.paused &&
+                AplStatus.state() != AplRecorder.State.RECORDING &&
+                cadenceIds.isNotEmpty()) {
+            pollingSession?.let { pidManager.data.pollingCounters(it, cadenceIds) }.orEmpty()
+        }
         if (transportGuard.observe(now, streamHealthy && coreReady &&
                 health.rows.none { it.alertTracked && it.status != PidHealthEvidence.Status.RESPONDING }))
             DiagnosticLog.event("TORQUE_TRANSPORT_LOOP", "state=cleared reason=60s_continuous_fresh_delivery")
@@ -641,6 +657,7 @@ class BackgroundFuelService : Service() {
                 indicator.observeStream(false)
                 transportGuard.observe(now, false)
                 QueenPostInstallRestart.observeUnavailable(now)
+                pidManager.pollingEffectiveness.observe(now, null, TorqueRefresher.SAMPLE_INTERVAL, false) { emptyMap() }
             }
             reconcileRecoverySession(ended = EngineState.stopReason() == "OFF_CONFIRMED" || EngineState.shutdownOriginInferred() ||
                 EngineState.accConfirmed() || (!connected && !externalPower),
@@ -671,6 +688,11 @@ class BackgroundFuelService : Service() {
                 lastAcquisitionReport = now
                 DiagnosticLog.event("PID_ACQUISITION_THROUGHPUT", AcquisitionDiagnostics.monitor.report(now))
                 AcquisitionDiagnostics.reportHealth(now)
+                val polling = pidManager.pollingEffectiveness.latest()
+                DiagnosticLog.event("PID_POLLING_EFFECTIVENESS",
+                    "settingMs=${TorqueRefresher.SAMPLE_INTERVAL} mode=${polling.mode} capture=${polling.capturePercent} " +
+                        "actualMs=${polling.actualMs} recommendedMs=${polling.recommendedMs} " +
+                        "sourceMs=${polling.observedSourceMs} reference=${polling.referencePid} tested=${polling.testedSettings}")
             }
             BatteryStats.sample(this@BackgroundFuelService, monitoring = true,
                 ecuDisconnected = state != "ECU_CONNECTED")

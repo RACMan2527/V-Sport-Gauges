@@ -21,7 +21,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     data class Data(val ecu: String = "ECU Waiting", val connected: Boolean = false,
         val runtime: String = "", val errors: Int? = null,
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
-        val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null, val roads: Double? = null)
+        val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null,
+        val roads: Double? = null, val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot())
     private var data = Data()
     private val content = Content(context)
     private val backView = TextView(context).apply {
@@ -41,24 +42,24 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         addView(content, LayoutParams(1,1))
         addView(backView, LayoutParams(1,1))
     }
-    private fun scale(w: Int,h: Int) = minOf(w/1280f,h/555f).coerceAtLeast(0f)
+    private fun scale(w: Int,h: Int) = minOf(w/1280f,h/637f).coerceAtLeast(0f)
     override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         val k = scale(w,h)
         val kx = k*WIDTH_FRACTION
         val left = (w-1280*kx)/2
-        val top = (h-555*k)/2
+        val top = (h-637*k)/2
         val contentLp = content.layoutParams as LayoutParams
         contentLp.width = (1280*kx).roundToInt().coerceAtLeast(1)
-        contentLp.height = (555*k).roundToInt().coerceAtLeast(1)
+        contentLp.height = (637*k).roundToInt().coerceAtLeast(1)
         contentLp.leftMargin = left.roundToInt()
         contentLp.topMargin = top.roundToInt()
         val lp = backView.layoutParams as LayoutParams
         lp.width = (1240*kx).roundToInt().coerceAtLeast(1)
         lp.height = (32*k).roundToInt().coerceAtLeast(1)
         lp.leftMargin = (left+20*kx).roundToInt()
-        lp.topMargin = (top+514*k).roundToInt()
+        lp.topMargin = (top+596*k).roundToInt()
         backView.setTextSize(TypedValue.COMPLEX_UNIT_PX,21*k)
         super.onMeasure(widthMeasureSpec,heightMeasureSpec)
     }
@@ -69,7 +70,9 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             "Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. Average value IPC: ${ms(value.ipcMs)}. " +
-            "Roads Agree: ${percent(value.roads)}."
+            "Polling effectiveness ${pollingLabel(value.polling)}: ${percent(value.polling.capturePercent)}. " +
+            "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${value.polling.recommendedMs?.let { "$it ms" } ?: "—"}. " +
+            "Fastest observed source interval: ${ms(value.polling.observedSourceMs)}. Roads Agree: ${percent(value.roads)}."
         content.invalidate()
     }
     private fun number(x: Double?) = x?.takeIf { it.isFinite() }?.let { String.format(Locale.US,"%.1f",it) } ?: "—"
@@ -78,6 +81,18 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         x == null || !x.isFinite() -> "—"
         x > 0 && x < 0.1 -> "<0.1%"
         else -> number(x)+"%"
+    }
+    private fun pollingLabel(s: PollingEffectivenessMonitor.Snapshot) = when (s.mode) {
+        PollingEffectivenessMonitor.Mode.LEARNING -> if (s.testedSettings == 1) "Learning — try another setting" else "Learning"
+        PollingEffectivenessMonitor.Mode.OPTIMAL -> "Optimal"
+        PollingEffectivenessMonitor.Mode.TOO_FAST -> "Too fast"
+        PollingEffectivenessMonitor.Mode.TOO_SLOW -> "Too slow"
+    }
+    private fun pollingColor(mode: PollingEffectivenessMonitor.Mode) = when (mode) {
+        PollingEffectivenessMonitor.Mode.LEARNING -> MUTED
+        PollingEffectivenessMonitor.Mode.OPTIMAL -> GREEN
+        PollingEffectivenessMonitor.Mode.TOO_FAST -> ICE
+        PollingEffectivenessMonitor.Mode.TOO_SLOW -> YELLOW
     }
     private fun alarmColor(mode: PidHealthMode) = when (mode) {
         PidHealthMode.HIDDEN -> GREEN
@@ -112,14 +127,14 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
             // Content is already measured to the compressed panel bounds.
-            val k=minOf(width/(1280f*WIDTH_FRACTION),height/555f)
+            val k=minOf(width/(1280f*WIDTH_FRACTION),height/637f)
             if (k<=0f) return
             c.save()
             val kx=k*WIDTH_FRACTION
-            c.translate((width-1280*kx)/2,(height-555*k)/2)
+            c.translate((width-1280*kx)/2,(height-637*k)/2)
             c.scale(kx,k)
             val d=data; val h=d.health; val right=Paint.Align.RIGHT; val center=Paint.Align.CENTER
-            rect(c,0f,0f,1280f,555f,BG,8f)
+            rect(c,0f,0f,1280f,637f,BG,8f)
             text(c,"LIVE DIAGNOSTICS",640f,30f,25f,ICE,center,true)
             rect(c,20f,37f,1240f,1.5f,ICE)
             rect(c,20f,45f,1240f,45f,BOX,7f)
@@ -166,14 +181,29 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 val y = 315f+(i%3)*55f
                 text(c,m.first,x,y,23f)
                 val count=h.count(m.second)
-                text(c,if(d.connected) count.toString() else "—",rx,y,27f,
-                    if(count==0) MUTED else m.third,right,true)
+                val share=pidHealthPercent(d.connected,count,h.active)
+                text(c,if(d.connected) "$count · ${percent(share)}" else "—",rx,y,25f,
+                    if(count==0) MUTED else m.third,right,true,max=235f)
+                bar(c,x,y+8f,rx-x,11f,share,m.third)
             }
-            rect(c,20f,464f,1240f,39f,BOX,6f)
-            text(c,"ROAD DATA",38f,490f,20f,ICE,bold=true,max=175f)
-            text(c,"Roads Agree",225f,490f,21f,max=155f)
-            bar(c,400f,476f,745f,15f,d.roads,ICE)
-            text(c,percent(d.roads),1238f,491f,24f,Color.WHITE,right,max=87f)
+            rect(c,20f,464f,1240f,72f,BOX,6f)
+            text(c,"POLLING EFFECTIVENESS",38f,485f,20f,ICE,bold=true,max=410f)
+            val polling = d.polling
+            val pc = pollingColor(polling.mode)
+            text(c,pollingLabel(polling),1080f,485f,21f,pc,right,max=605f)
+            text(c,percent(polling.capturePercent),1238f,485f,23f,pc,right,true,max=135f)
+            bar(c,38f,492f,1200f,9f,polling.capturePercent,pc)
+            val timings = listOf("Set: ${d.pollingMs} ms", "Actual avg: ${ms(polling.actualMs)}",
+                "Recommended: ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",
+                "Fastest source avg: ${ms(polling.observedSourceMs)}")
+            timings.forEachIndexed { i, label ->
+                text(c,label,38f+i*303f,524f,20f,if(i==2 && polling.recommendedMs!=null) pc else Color.WHITE,max=291f)
+            }
+            rect(c,20f,546f,1240f,39f,BOX,6f)
+            text(c,"ROAD DATA",38f,572f,20f,ICE,bold=true,max=175f)
+            text(c,"Roads Agree",225f,572f,21f,max=155f)
+            bar(c,400f,558f,745f,15f,d.roads,ICE)
+            text(c,percent(d.roads),1238f,573f,24f,Color.WHITE,right,max=87f)
             c.restore()
         }
     }

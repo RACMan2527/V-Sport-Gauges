@@ -98,6 +98,12 @@ internal class PidDataCatalog {
         }
     }
 
+    /** Read only the current cadence cohort; never walk the persisted catalog. */
+    fun pollingCounters(ids: Set<String>): Map<String, PollingEffectivenessMonitor.Counters> =
+        ids.mapNotNull { id -> rows[id]?.let {
+            id to PollingEffectivenessMonitor.Counters(it.intervals, it.intervalTotal, it.attempts, it.responses)
+        } }.toMap()
+
     fun snapshot(): Map<String, Summary> =
         Collections.unmodifiableMap(rows.mapValues { it.value.summary() })
 

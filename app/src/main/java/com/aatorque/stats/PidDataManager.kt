@@ -26,6 +26,7 @@ internal class PidDataManager {
 
     val data = PidDataStore()
     val health = PidHealthMonitor()
+    val pollingEffectiveness = PollingEffectivenessMonitor()
     fun evidence(ids: Set<String>, now: Long, wall: Long, connection: Long): PidHealthEvidence {
         val session = data.activeSession()
         return PidHealthEvidence(session?.let { data.snapshot(it, ids) }.orEmpty(),

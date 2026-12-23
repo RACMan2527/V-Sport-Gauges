@@ -289,6 +289,11 @@ internal class PidDataStore {
         if (pid.isNotBlank()) catalog.describe(pid, name, unit)
     }
 
+    /** Capture existing primitive counters at a window boundary, under the
+     * existing lock. Deltas are compared only inside the same ECU session. */
+    fun pollingCounters(expected: Session, ids: Set<String>): Map<String, PollingEffectivenessMonitor.Counters> =
+        synchronized(lock) { if (session == expected) catalog.pollingCounters(ids) else emptyMap() }
+
     /** Only used at a diagnostic/checkpoint boundary, never on each sample. */
     fun catalogSnapshot(): Map<String, PidDataCatalog.Summary> = synchronized(lock) { catalog.snapshot() }
 

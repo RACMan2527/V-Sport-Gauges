@@ -655,7 +655,9 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
-                health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL, torquePeak = peak, roads = roads.second))
+                health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
+                torquePeak = peak, roads = roads.second, polling = if (connected)
+                    PidDataManager.process.pollingEffectiveness.latest() else PollingEffectivenessMonitor.Snapshot()))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
