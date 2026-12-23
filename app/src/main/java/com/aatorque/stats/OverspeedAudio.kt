@@ -15,6 +15,8 @@ import kotlin.math.sin
 
 /** Short independent guidance sound. No diagnostic-tone or polling dependency. */
 internal object OverspeedAudio {
+    // Retain a little PCM headroom while allowing the user volume slider to reach a strong maximum.
+    private const val PCM_PEAK_AMPLITUDE = 30000
     private val playing = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor()
 
@@ -45,7 +47,7 @@ internal object OverspeedAudio {
                 fun fill(offset: Int, hz: Double) {
                     for (i in 0 until toneSamples) {
                         val envelope = minOf(1.0, i.toDouble() / ramp, (toneSamples - 1 - i).toDouble() / ramp)
-                        samples[offset + i] = (sin(2 * PI * hz * i / rate) * envelope * 16000).toInt().toShort()
+                        samples[offset + i] = (sin(2 * PI * hz * i / rate) * envelope * PCM_PEAK_AMPLITUDE).toInt().toShort()
                     }
                 }
                 fill(0, settings.tone.firstHz)
