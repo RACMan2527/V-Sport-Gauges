@@ -566,7 +566,7 @@ class SettingsActivity : AppCompatActivity(),
                         protobufBytes = inputBytes
                         importedBarSettings = null
                     }
-                    val importedPrefs = DashboardModifierMigration.normalize(UserPreference.parseFrom(ByteArrayInputStream(protobufBytes)))
+                    val importedPrefs = DashboardImportCompatibility.normalize(UserPreference.parseFrom(ByteArrayInputStream(protobufBytes)))
                     this@SettingsActivity.applicationContext.dataStore.updateData {
                         val imported = importedPrefs
                         if (importedBarSettings == null) {

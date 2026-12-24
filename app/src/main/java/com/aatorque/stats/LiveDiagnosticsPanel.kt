@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -22,7 +23,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val runtime: String = "", val errors: Int? = null,
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
         val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null,
-        val roads: Double? = null, val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot())
+        val roads: RoadSourceUsage.Snapshot = RoadSourceUsage.Snapshot(), val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot())
     private var data = Data()
     private val content = Content(context)
     private val backView = TextView(context).apply {
@@ -72,7 +73,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. Average value IPC: ${ms(value.ipcMs)}. " +
             "Polling effectiveness ${pollingLabel(value.polling)}: ${percent(value.polling.capturePercent)}. " +
             "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${value.polling.recommendedMs?.let { "$it ms" } ?: "—"}. " +
-            "Fastest observed source interval: ${ms(value.polling.observedSourceMs)}. Roads Agree: ${percent(value.roads)}."
+            "Fastest observed source interval: ${ms(value.polling.observedSourceMs)}. Road data: sources agree ${value.roads.agreed}, OSM used ${value.roads.osm}, state database used ${value.roads.state}, assumed ${value.roads.assumed}. Agreement share ${percent(value.roads.agreementPercent)}."
         content.invalidate()
     }
     private fun number(x: Double?) = x?.takeIf { it.isFinite() }?.let { String.format(Locale.US,"%.1f",it) } ?: "—"
@@ -124,6 +125,26 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val fraction=(value?.takeIf { it.isFinite() } ?: 0.0).coerceIn(0.0,100.0)/100.0
             rect(c,x,y,(w*fraction).toFloat(),h,color,4f)
         }
+        private fun roadBar(c: Canvas,x: Float,y: Float,w: Float,h: Float,usage: RoadSourceUsage.Snapshot) {
+            rect(c,x,y,w,h,TRACK,4f)
+            if (usage.total == 0L) return
+            // Clip the segments to one continuous rounded track, so no unfilled seams.
+            val path = android.graphics.Path().apply {
+                addRoundRect(RectF(x,y,x+w,y+h),4f/WIDTH_FRACTION,4f,android.graphics.Path.Direction.CW)
+            }
+            val saved = c.save()
+            c.clipPath(path)
+            var previous = x
+            var cumulative = 0L
+            val colors = listOf(RoadSourcePalette.AGREED,RoadSourcePalette.OSM,RoadSourcePalette.STATE,RoadSourcePalette.ASSUMED)
+            usage.counts.forEachIndexed { index, count ->
+                cumulative += count
+                val next = x + (w * (cumulative.toDouble() / usage.total)).toFloat()
+                if (next > previous) rect(c,previous,y,next-previous,h,colors[index])
+                previous = next
+            }
+            c.restoreToCount(saved)
+        }
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
             // Content is already measured to the compressed panel bounds.
@@ -165,9 +186,22 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,ms(d.ipcMs),1238f,190f,26f,Color.WHITE,right,true)
             text(c,"Configured polling",685f,220f,22f)
             text(c,"${d.pollingMs} ms",1238f,220f,26f,Color.WHITE,right,true)
-            rect(c,20f,248f,1240f,205f,BOX,8f)
-            text(c,"PID HEALTH",38f,277f,20f,ICE,bold=true)
-            rect(c,660f,287f,1f,151f,TRACK)
+            rect(c,20f,248f,1240f,86f,BOX,6f)
+            text(c,"POLLING EFFECTIVENESS",38f,273f,20f,ICE,bold=true,max=410f)
+            val polling = d.polling
+            val pc = pollingColor(polling.mode)
+            text(c,pollingLabel(polling),1080f,273f,23f,pc,right,max=605f)
+            text(c,percent(polling.capturePercent),1238f,273f,25f,pc,right,true,max=135f)
+            bar(c,38f,281f,1200f,11f,polling.capturePercent,pc)
+            val timings = listOf("Set: ${d.pollingMs} ms", "Actual avg: ${ms(polling.actualMs)}",
+                "Recommended: ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",
+                "Fastest source avg: ${ms(polling.observedSourceMs)}")
+            timings.forEachIndexed { i, label ->
+                text(c,label,38f+i*303f,319f,23f,if(i==2 && polling.recommendedMs!=null) pc else Color.WHITE,max=291f)
+            }
+            rect(c,20f,345f,1240f,191f,BOX,8f)
+            text(c,"PID HEALTH",38f,371f,20f,ICE,bold=true)
+            rect(c,660f,381f,1f,140f,TRACK)
             val statuses = listOf(
                 Triple("Responding",PidHealthEvidence.Status.RESPONDING,GREEN),
                 Triple("Awaiting data",PidHealthEvidence.Status.WAITING,MUTED),
@@ -178,32 +212,19 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             statuses.forEachIndexed { i,m ->
                 val x = if(i<3) 38f else 685f
                 val rx = if(i<3) 635f else 1238f
-                val y = 315f+(i%3)*55f
+                val y = 395f+(i%3)*49f
                 text(c,m.first,x,y,23f)
                 val count=h.count(m.second)
                 val share=pidHealthPercent(d.connected,count,h.active)
                 text(c,if(d.connected) "$count · ${percent(share)}" else "—",rx,y,25f,
                     if(count==0) MUTED else m.third,right,true,max=235f)
-                bar(c,x,y+8f,rx-x,11f,share,m.third)
-            }
-            rect(c,20f,464f,1240f,72f,BOX,6f)
-            text(c,"POLLING EFFECTIVENESS",38f,485f,20f,ICE,bold=true,max=410f)
-            val polling = d.polling
-            val pc = pollingColor(polling.mode)
-            text(c,pollingLabel(polling),1080f,485f,21f,pc,right,max=605f)
-            text(c,percent(polling.capturePercent),1238f,485f,23f,pc,right,true,max=135f)
-            bar(c,38f,492f,1200f,9f,polling.capturePercent,pc)
-            val timings = listOf("Set: ${d.pollingMs} ms", "Actual avg: ${ms(polling.actualMs)}",
-                "Recommended: ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",
-                "Fastest source avg: ${ms(polling.observedSourceMs)}")
-            timings.forEachIndexed { i, label ->
-                text(c,label,38f+i*303f,524f,20f,if(i==2 && polling.recommendedMs!=null) pc else Color.WHITE,max=291f)
+                bar(c,x,y+8f,rx-x,9f,share,m.third)
             }
             rect(c,20f,546f,1240f,39f,BOX,6f)
             text(c,"ROAD DATA",38f,572f,20f,ICE,bold=true,max=175f)
-            text(c,"Roads Agree",225f,572f,21f,max=155f)
-            bar(c,400f,558f,745f,15f,d.roads,ICE)
-            text(c,percent(d.roads),1238f,573f,24f,Color.WHITE,right,max=87f)
+            roadBar(c,225f,558f,900f,15f,d.roads)
+            text(c,percent(d.roads.agreementPercent),1238f,573f,24f,
+                if (d.roads.total > 0) RoadSourcePalette.AGREED else MUTED,right,max=105f)
             c.restore()
         }
     }

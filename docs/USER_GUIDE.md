@@ -328,15 +328,16 @@ The posted-speed sign uses phone GPS independently of OBD speed. It matches enab
 
 | Appearance | Meaning |
 | --- | --- |
-| White, black inset | Official state, agreement, state preferred when geometry is not comparable, or pending disagreement |
-| White, ice-blue inset | OSM-only usable limit |
-| White, amber inset | Comparable disagreement persists for at least 300 feet of qualified travel and five seconds |
+| White, green inset | Comparable official state and OSM limits agree |
+| White, ice-blue inset | OSM supplied the selected limit |
+| White, lavender inset | Official state database supplied the selected limit without confirmed agreement |
+| White, dashed gray inset | Assumed limit (when enabled and eligible) |
 | White with black `--` | Unknown limit, uncertain match or unavailable GPS |
 | Yellow with black `!` | No usable limit, qualified position outside cached coverage, and failed OSM download after loading ends |
 
 Both sources must independently match and their snapped positions must be within 8 meters, with unoriented headings within 25 degrees, to compare. If rounded MPH differs, the lower limit is selected; equal limits favor the state. Non-comparable geometry favors state without counting disagreement. These checks reduce cross-road comparisons but do not prove both refer to the same carriageway.
 
-The **disagreement buffer** delays amber and statistical classification, not the lower-limit choice. The same state and conflicting MPH pair must persist for both five seconds and 300 feet (91.44 meters) of qualified travel. Standing still cannot accumulate that distance. Agreement, loss of comparable sources, a changed pair/state, GPS continuity loss or a new session resets the buffer. Pending samples are excluded from the agreement percentage. Normal match confirmation still applies to changes in MPH.
+The **disagreement buffer** delays classification of a persistent disagreement in the lookup statistics, not the lower-limit choice or the selected-source border. The same state and conflicting MPH pair must persist for both five seconds and 300 feet (91.44 meters) of qualified travel. Standing still cannot accumulate that distance. Agreement, loss of comparable sources, a changed pair/state, GPS continuity loss or a new session resets the buffer. Pending samples are excluded from the comparable-source agreement statistic in the lookup logs. Normal match confirmation still applies to changes in MPH.
 
 Interchanges, parallel roads, poor GPS accuracy, missing tags and coverage gaps may prevent a unique match. A previously confirmed numerical limit can be retained briefly (up to five seconds) during uncertainty.
 
@@ -430,7 +431,7 @@ Press the rotary controller to open Quick Controls, rotate clockwise to move dow
 
 **Reset Records** opens **Reset TRIP 3**, **Reset MIN/MAX**, and **Back**. **Reset TRIP 3** opens a CONFIRM/CANCEL screen to clear Trip 3 totals. **Reset MIN/MAX** opens **Reset Daily MAX**, **Reset Daily MIN**, **Reset Both**, and **Back**; each daily selection has its own CONFIRM/CANCEL screen. Daily resets apply across dashboards sharing PID identities and do not affect saved all-time peaks.
 
-**Live Diagnostics** displays connection, runtime, data-stream and PID-health measurements, with road-source agreement. **Battery Stats** shows host-phone discharge and charge state; **Fuel Summary Preview** shows the current tank without resetting it; **APL** opens the recorder's status and playback controls.
+**Live Diagnostics** displays connection, runtime, data-stream, polling-effectiveness and PID-health measurements, with a road-source breakdown. **Battery Stats** shows host-phone discharge and charge state; **Fuel Summary Preview** shows the current tank without resetting it; **APL** opens the recorder's status and playback controls.
 
 <a name="guide-version-footer"></a>
 
@@ -460,18 +461,17 @@ Select **Live Diagnostics** from Quick Controls. The centered panel leaves the s
 | **Active PIDs** | Number of distinct PIDs requested within the health measurement window. |
 | **V-Sport Reads (PID/s)** | Rate of PID values returned by the Torque API across V-Sport acquisition owners over the recent ten-second window. Returned cached or invalid values can contribute; failed or incomplete batches do not. It is not a measure of fresh ECU updates. |
 | **Torque Peak Rate (PID/s)** | Mean of Torque's reported maximum PID read rates over the recent ten-second measurement window. It is not the V-Sport read rate or individual request latency. |
-| **Global Interval Efficiency** | Average normalized efficiency across eligible periodic PIDs, comparing a learned source reference interval with the cadence of captured distinct source updates; capped at 100%. |
-| **Fastest PID** | Learned source interval for the fastest eligible gauge PID, or a periodic source when no gauge reference is available. |
-| **Actual polling interval** | Observed polling interval for that PID; the timing bar separates the measured scheduling delay from the remaining interval. |
-| **Timing headroom** | Reference interval minus observed polling interval. A negative value means observed polling is slower than the reference. |
-| **Fresh / Cached / Bad** | Average per-PID data availability across the rolling 30-second health window. Fresh estimates the interval with timely usable source evidence; Cached is usable but no longer fresh; Bad covers invalid, expired or missing required evidence. |
-| **Roads Agree** | Comparable state/OSM fix agreement in the current road session. Not a PID health measurement. |
+| **PID response status / Avg Torque IPC** | Responding PIDs out of active PIDs, with average Torque request response time. |
+| **Polling Effectiveness** | Capture rate relative to the best measured rate for the same advancing PID, after comparing manually selected polling settings. Shows Learning, Optimal, Too fast or Too slow. |
+| **Set / Actual avg / Recommended / Fastest source avg** | Configured interval, observed average request interval, measured recommended setting when enough evidence exists, and observed source update interval. |
+| **PID Health** | Count and share of active PIDs in each status: Responding, Awaiting data, Source stopped, Invalid, Missing and Unresponsive. |
+| **Road Data** | Full stacked bar of fresh limits supplied during the road session: green = agreement, ice blue = OSM, lavender = state database, gray = assumed. Right-hand value is the green share of those observations. |
 
 A dash and empty track indicate unavailable statistics or a reference still being learned, not zero. Conditional probes are evaluated when requested; their intentional idle time is not a communication fault. Repeated usable readings are not necessarily bad. The normalized health view prevents a fast or frequently requested PID from dominating the health of slower sources.
 
-The interval efficiency status uses green at the upper end (98–100%), ice blue from 95%, yellow from 90%, and red below 90%; sustained PID faults can override the aggregate status. Engine Run Time uses a dedicated diagnostic probe when the live panel is open on the vehicle display, rather than adding it to every dashboard polling cycle. The displayed efficiency is not a recommendation to set every PID to the fastest source interval. Adjust the configured polling target separately in **Quick Controls → Polling & Refresh → PID Polling**. Screen refresh controls animation only.
+Polling Effectiveness is advisory: it compares the capture rate for the same advancing PID at manually selected intervals, and does not change settings or trigger recovery. Allow a measurement window after changing the target in **Quick Controls → Polling & Refresh → PID Polling**. Screen refresh controls animation only. Engine Run Time uses a dedicated diagnostic probe when the live panel is open on the vehicle display.
 
-**Roads Agree** excludes pending disagreements, state-only, OSM-only, unknown and non-comparable geometry. For example, 95% is a proportion of eligible comparable observations, not 95% of all roads or driving time. See [Posted speed limit and Limit Delta](#guide-posted-speed-limit-and-limit-delta) for the disagreement buffer and [Persistent diagnostic logs](#guide-persistent-diagnostic-logs) for the cumulative lookup summaries.
+**Road Data** counts each completed qualified GPS fix that supplies a fresh confirmed or eligible assumed limit once. Unknown, retained and not-yet-confirmed readings are excluded. The four segments make up the entire counted population; the percentage at right is the share that both comparable providers agreed on. It is not a measure of all roads or driving time. See [Posted speed limit and Limit Delta](#guide-posted-speed-limit-and-limit-delta) for source selection.
 
 The app version appears in the Quick Controls footer rather than on this diagnostic screen.
 

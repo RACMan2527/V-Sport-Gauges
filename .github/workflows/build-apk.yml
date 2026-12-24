@@ -80,10 +80,14 @@ jobs:
         if: ${{ github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.publish_release == true) }}
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            git fetch --no-tags --depth=2 origin master
-            if ! git diff --name-only HEAD^ HEAD -- version.properties | grep -q 'version.properties'; then
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "push" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            # Compare the complete push, including a fast-forward of multiple commits.
+            git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BEFORE_SHA"
+            changed="$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- version.properties)"
+            if [[ -z "$changed" ]]; then
               echo "Non-version push; skip release publishing."
               exit 0
             fi

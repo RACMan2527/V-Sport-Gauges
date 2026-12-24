@@ -25,7 +25,6 @@ class App : Application() {
         super.onCreate()
         Timber.plant(logTree)
         DiagnosticLog.initialize(this)
-        com.aatorque.prefs.DashboardUpgradeExport.start(this, applicationScope)
         QueenInstaller.initialize(this)
         StartupReleaseMonitor.start(this, applicationScope)
         AppStateStore.initialize(this)

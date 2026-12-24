@@ -1,11 +1,10 @@
 package com.aatorque.prefs
 
-import androidx.datastore.core.DataMigration
 import com.aatorque.datastore.Display
 import com.aatorque.datastore.UserPreference
 
-/** Wire identifier 3 was Smooth; never assign it to a new modifier. */
-internal object DashboardModifierMigration : DataMigration<UserPreference> {
+/** Legacy dashboard import only. Wire identifier 3 was Smooth; never reuse it. */
+internal object DashboardImportCompatibility {
     fun normalize(display: Display): Display = if (display.modifierType != 3) display else
         display.toBuilder().setModifierType(2)
             .setModifierWindowSeconds(display.modifierWindowSeconds.takeIf { it in 1..3600 } ?: 2)
@@ -24,7 +23,4 @@ internal object DashboardModifierMigration : DataMigration<UserPreference> {
         return builder.build()
     }
 
-    override suspend fun shouldMigrate(currentData: UserPreference): Boolean = normalize(currentData) != currentData
-    override suspend fun migrate(currentData: UserPreference): UserPreference = normalize(currentData)
-    override suspend fun cleanUp() = Unit
 }

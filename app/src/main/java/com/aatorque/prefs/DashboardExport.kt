@@ -7,7 +7,7 @@ import com.aatorque.stats.TorqueRefresher
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
-/** Shared snapshot for manual and one-time upgrade export. */
+/** Snapshot for manual dashboard export. */
 internal object DashboardExport {
     suspend fun bytes(context: Context): ByteArray {
         val data = context.dataStore.updateData { current ->

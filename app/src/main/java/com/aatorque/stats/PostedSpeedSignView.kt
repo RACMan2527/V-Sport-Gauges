@@ -19,6 +19,8 @@ class PostedSpeedSignView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
     companion object {
+        internal fun borderWidth(width: Float) = width * .06f
+        internal fun borderInset(width: Float) = width * .0575f + borderWidth(width) / 2f
         internal fun assumedDashIntervals(width: Float) = floatArrayOf(width * .25f, width * .075f)
     }
 
@@ -28,6 +30,7 @@ class PostedSpeedSignView @JvmOverloads constructor(
     private var dataUnavailable = false
     private var fallback = false
     private var disagreement = false
+    private var agreement = false
     private var assumed = false
     private var dashWidth = 0f
     private var dashedBorder: DashPathEffect? = null
@@ -40,29 +43,31 @@ class PostedSpeedSignView @JvmOverloads constructor(
 
     init { contentDescription = "Posted speed limit unavailable" }
 
-    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false, sourcesDisagree: Boolean = false, currentSpeed: Int? = null, animateTransition: Boolean = true, assumedLimit: Boolean = false) {
+    fun setLimit(mph: Int?, unavailable: Boolean = false, osmFallback: Boolean = false, sourcesDisagree: Boolean = false, currentSpeed: Int? = null, animateTransition: Boolean = true, assumedLimit: Boolean = false, sourcesAgree: Boolean = false) {
         val warning = mph == null && unavailable
         val gray = mph != null && assumedLimit
-        val amber = mph != null && sourcesDisagree && !gray
-        val blue = mph != null && osmFallback && !amber && !gray
+        val conflict = mph != null && sourcesDisagree && !gray
+        val match = mph != null && sourcesAgree && !gray && !conflict
+        val blue = mph != null && osmFallback && !match && !gray
         val speed = currentSpeed.takeIf { mph != null }
         val canAnimate = animateTransition && mph != null && isAttachedToWindow
         if (!canAnimate && speed == null && (revealFraction != 0f || revealAnimator != null || renderedMph != null)) {
             settleReveal(null)
         }
-        if (limit == mph && dataUnavailable == warning && fallback == blue && disagreement == amber && assumed == gray && currentMph == speed) return
+        if (limit == mph && dataUnavailable == warning && fallback == blue && disagreement == conflict && agreement == match && assumed == gray && currentMph == speed) return
         val wasShowing = currentMph != null
         currentMph = speed
         limit = mph
         dataUnavailable = warning
         fallback = blue
-        disagreement = amber
+        disagreement = conflict
+        agreement = match
         assumed = gray
         contentDescription = when {
             warning -> "Road speed limit data unavailable"
             mph == null -> "Posted speed limit unknown"
             assumed -> "Assumed speed limit $mph miles per hour, not a confirmed posted limit"
-            else -> "Posted speed limit $mph miles per hour, " + if (disagreement) "sources disagree, lower limit selected" else if (fallback) "OSM only" else "official state data"
+            else -> "Posted speed limit $mph miles per hour, " + if (agreement) "official state and OSM agree" else if (disagreement) "sources disagree, lower limit selected from " + (if (fallback) "OSM" else "official state data") else if (fallback) "OSM only" else "official state data"
         }
         if (speed != null) contentDescription = "$contentDescription; current speed $speed miles per hour"
         if (speed != null) {
@@ -160,18 +165,19 @@ class PostedSpeedSignView @JvmOverloads constructor(
         val left = extra * (1f - revealFraction)
         val h = height.toFloat()
         if (w <= 0 || h <= 0) return
-        val edge = w * 0.075f
+        val edge = borderInset(w)
         paint.style = Paint.Style.FILL
         paint.color = if (dataUnavailable) Color.rgb(255, 204, 80) else Color.WHITE
         rect.set(left, 0f, width.toFloat(), h)
         canvas.drawRoundRect(rect, w * .10f, w * .10f, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = w * .035f
+        paint.strokeWidth = borderWidth(w)
         paint.color = when {
-            assumed -> Color.rgb(128, 128, 128)
-            disagreement -> Color.rgb(229, 163, 40)
-            fallback -> Color.rgb(141, 188, 232)
-            else -> Color.BLACK
+            limit == null -> Color.BLACK
+            assumed -> RoadSourcePalette.ASSUMED
+            agreement -> RoadSourcePalette.AGREED
+            fallback -> RoadSourcePalette.OSM
+            else -> RoadSourcePalette.STATE
         }
         rect.set(extra + edge, edge, extra + w - edge, h - edge)
         if (assumed) {

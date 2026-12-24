@@ -1,73 +1,74 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="740" viewBox="0 0 1400 740" font-family="DejaVu Sans, Arial, sans-serif" role="img" aria-label="Live Diagnostics">
-<title>Live Diagnostics</title>
 <rect x="0" y="0" width="1400" height="740" rx="0" fill="#101820"/>
 <text x="48" y="40" font-size="18" fill="#8DBCE8" text-anchor="start">V-SPORT GAUGES / USER GUIDE</text>
 <text x="48" y="80" font-size="30" fill="#F6F8FA" text-anchor="start">Live Diagnostics</text>
 <text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE C.03</text>
-<rect x="236.0" y="114" width="928.0" height="555" rx="8" fill="#090D12"/>
-<text x="700.0" y="144" font-size="25" fill="#8DBCE8" text-anchor="middle" font-weight="bold">LIVE DIAGNOSTICS</text>
-<rect x="250.5" y="151" width="899.0" height="1.5" rx="0" fill="#8DBCE8"/>
-<rect x="250.5" y="159" width="899.0" height="45" rx="7" fill="#202F3F"/>
-<circle cx="265.0" cy="181" r="6" fill="#54D879"/>
-<text x="275.875" y="189" font-size="19" fill="#F6F8FA" text-anchor="start">ECU Connected</text>
-<text x="700.0" y="189" font-size="21" fill="#F6F8FA" text-anchor="middle">Engine Run Time: 00:12:35</text>
-<text x="1135.0" y="189" font-size="19" fill="#F6F8FA" text-anchor="end">Adapter Errors: 0</text>
-<rect x="250.5" y="215" width="899.0" height="136" rx="8" fill="#202F3F"/>
-<text x="263.55" y="243" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">DATA STREAM</text>
-<text x="337.5" y="276" font-size="16" fill="#B9C8D5" text-anchor="middle">Active PIDs</text>
-<text x="337.5" y="312" font-size="32" fill="#F6F8FA" text-anchor="middle" font-weight="bold">14</text>
-<text x="337.5" y="334" font-size="17" fill="#B9C8D5" text-anchor="middle"></text>
-<text x="486.125" y="276" font-size="16" fill="#B9C8D5" text-anchor="middle">V-Sport Reads</text>
-<text x="486.125" y="312" font-size="32" fill="#F6F8FA" text-anchor="middle" font-weight="bold">67.4</text>
-<text x="486.125" y="334" font-size="17" fill="#B9C8D5" text-anchor="middle">PID/s</text>
-<text x="634.75" y="276" font-size="16" fill="#B9C8D5" text-anchor="middle">Torque Peak Rate</text>
-<text x="634.75" y="312" font-size="32" fill="#F6F8FA" text-anchor="middle" font-weight="bold">43.5</text>
-<text x="634.75" y="334" font-size="17" fill="#B9C8D5" text-anchor="middle">PID/s</text>
-<rect x="714.5" y="254" width="0.725" height="79" rx="0" fill="#40566C"/>
-<text x="732.625" y="269" font-size="19" fill="#F6F8FA" text-anchor="start">Global Interval Efficiency</text>
-<text x="1133.55" y="269" font-size="25" fill="#54D879" text-anchor="end" font-weight="bold">98.0%</text>
-<rect x="732.625" y="285" width="200.4625" height="25" rx="0" fill="#EF6666"/>
-<rect x="933.0875" y="285" width="100.23125" height="25" rx="0" fill="#FFCC50"/>
-<rect x="1033.31875" y="285" width="60.13875" height="25" rx="0" fill="#5794D0"/>
-<rect x="1093.4575" y="285" width="40.0925" height="25" rx="0" fill="#54D879"/>
-<rect x="1092.0075000000002" y="277" width="2.9" height="40" rx="0" fill="#F6F8FA"/>
-<text x="732.625" y="336" font-size="14" fill="#B9C8D5" text-anchor="start">≤80%</text>
-<text x="933.0875" y="336" font-size="14" fill="#B9C8D5" text-anchor="middle">90%</text>
-<text x="1033.31875" y="336" font-size="14" fill="#B9C8D5" text-anchor="middle">95%</text>
-<text x="1093.4575" y="326" font-size="14" fill="#B9C8D5" text-anchor="middle">98%</text>
-<text x="1133.55" y="343" font-size="14" fill="#B9C8D5" text-anchor="end">100%</text>
-<rect x="250.5" y="362" width="899.0" height="205" rx="8" fill="#202F3F"/>
-<text x="263.55" y="391" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">PID HEALTH</text>
-<text x="263.55" y="426" font-size="21" fill="#F6F8FA" text-anchor="start">Fastest PID: RPM</text>
-<text x="696.375" y="426" font-size="24" fill="#8DBCE8" text-anchor="end" font-weight="bold">100.0 ms</text>
-<text x="263.55" y="464" font-size="21" fill="#F6F8FA" text-anchor="start">Actual polling interval</text>
-<text x="696.375" y="464" font-size="24" fill="#F6F8FA" text-anchor="end" font-weight="bold">97.0 ms</text>
-<rect x="263.55" y="478" width="432.825" height="26" rx="4" fill="#40566C"/>
-<rect x="263.55" y="478" width="346.26" height="26" rx="4" fill="#5794D0"/>
-<rect x="609.81" y="478" width="73.58025" height="26" rx="0" fill="#FFCC50"/>
-<text x="263.55" y="525" font-size="17" fill="#B9C8D5" text-anchor="start">0 ms</text>
-<text x="696.375" y="525" font-size="17" fill="#B9C8D5" text-anchor="end">100.0 ms</text>
-<text x="263.55" y="553" font-size="20" fill="#F6F8FA" text-anchor="start">Timing headroom</text>
-<text x="696.375" y="553" font-size="24" fill="#FFCC50" text-anchor="end" font-weight="bold">3.0 ms</text>
-<rect x="714.5" y="401" width="0.725" height="151" rx="0" fill="#40566C"/>
-<text x="732.625" y="409" font-size="21" fill="#F6F8FA" text-anchor="start">Fresh</text>
-<text x="1133.55" y="409" font-size="23" fill="#54D879" text-anchor="end">91.0%</text>
-<rect x="732.625" y="421" width="400.925" height="19" rx="4" fill="#40566C"/>
-<rect x="732.625" y="421" width="364.84175" height="19" rx="4" fill="#54D879"/>
-<text x="732.625" y="467" font-size="21" fill="#F6F8FA" text-anchor="start">Cached</text>
-<text x="1133.55" y="467" font-size="23" fill="#8DBCE8" text-anchor="end">9.0%</text>
-<rect x="732.625" y="479" width="400.925" height="19" rx="4" fill="#40566C"/>
-<rect x="732.625" y="479" width="36.08325" height="19" rx="4" fill="#8DBCE8"/>
-<text x="732.625" y="525" font-size="21" fill="#F6F8FA" text-anchor="start">Bad</text>
-<text x="1133.55" y="525" font-size="23" fill="#EF6666" text-anchor="end">0.0%</text>
-<rect x="732.625" y="537" width="400.925" height="19" rx="4" fill="#40566C"/>
-<rect x="250.5" y="578" width="899.0" height="39" rx="6" fill="#202F3F"/>
-<text x="263.55" y="604" font-size="18" fill="#8DBCE8" text-anchor="start" font-weight="bold">ROAD DATA</text>
-<text x="399.125" y="604" font-size="17" fill="#F6F8FA" text-anchor="start">Roads Agree</text>
-<rect x="526.0" y="590" width="540.125" height="15" rx="4" fill="#40566C"/>
-<rect x="526.0" y="590" width="529.3225" height="15" rx="4" fill="#8DBCE8"/>
-<text x="1133.55" y="605" font-size="21" fill="#F6F8FA" text-anchor="end">98.0%</text>
-<rect x="250.5" y="628" width="899.0" height="32" rx="5" fill="#151F2A" stroke="#8DBCE8"/>
-<text x="700.0" y="651" font-size="21" fill="#8DBCE8" text-anchor="middle" font-weight="bold">BACK</text>
-<text x="48" y="720" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
+<rect x="236" y="82" width="928" height="637" rx="8" fill="#090D12"/>
+<text x="700" y="112" font-size="25" fill="#8DBCE8" text-anchor="middle" font-weight="bold">LIVE DIAGNOSTICS</text>
+<rect x="250.5" y="119" width="899" height="1.5" rx="0" fill="#8DBCE8"/>
+<rect x="250.5" y="127" width="899" height="45" rx="7" fill="#202F3F"/>
+<circle cx="265" cy="149" r="6" fill="#53DC8F"/>
+<text x="275.875" y="157" font-size="19" fill="#F6F8FA" text-anchor="start">ECU Connected</text>
+<text x="700" y="157" font-size="20" fill="#F6F8FA" text-anchor="middle">Engine Run Time: 00:12:35</text>
+<text x="1135" y="157" font-size="19" fill="#F6F8FA" text-anchor="end">Adapter Errors: 0</text>
+<rect x="250.5" y="183" width="899" height="136" rx="8" fill="#202F3F"/>
+<text x="263.55" y="211" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">DATA STREAM</text>
+<text x="337.5" y="244" font-size="16" fill="#B8CADD" text-anchor="middle">Active PIDs</text>
+<text x="337.5" y="280" font-size="32" fill="#F6F8FA" text-anchor="middle" font-weight="bold">16</text>
+<text x="337.5" y="302" font-size="17" fill="#B8CADD" text-anchor="middle"></text>
+<text x="486.125" y="244" font-size="16" fill="#B8CADD" text-anchor="middle">V-Sport Reads</text>
+<text x="486.125" y="280" font-size="32" fill="#F6F8FA" text-anchor="middle" font-weight="bold">67.4</text>
+<text x="486.125" y="302" font-size="17" fill="#B8CADD" text-anchor="middle">PID/s</text>
+<text x="634.75" y="244" font-size="16" fill="#B8CADD" text-anchor="middle">Torque Peak Rate</text>
+<text x="634.75" y="280" font-size="32" fill="#F6F8FA" text-anchor="middle" font-weight="bold">43.5</text>
+<text x="634.75" y="302" font-size="17" fill="#B8CADD" text-anchor="middle">PID/s</text>
+<rect x="714.5" y="222" width="0.725" height="79" rx="0" fill="#40566C"/>
+<text x="732.625" y="237" font-size="17" fill="#8DBCE8" text-anchor="start" font-weight="bold">PID RESPONSE STATUS</text>
+<text x="1133.55" y="237" font-size="28" fill="#53DC8F" text-anchor="end" font-weight="bold">16 / 16</text>
+<text x="732.625" y="272" font-size="20" fill="#F6F8FA" text-anchor="start">Avg Torque IPC</text>
+<text x="1133.55" y="272" font-size="24" fill="#F6F8FA" text-anchor="end" font-weight="bold">0.5 ms</text>
+<text x="732.625" y="302" font-size="20" fill="#F6F8FA" text-anchor="start">Configured polling</text>
+<text x="1133.55" y="302" font-size="24" fill="#F6F8FA" text-anchor="end" font-weight="bold">100 ms</text>
+<rect x="250.5" y="330" width="899" height="86" rx="6" fill="#202F3F"/>
+<text x="263.55" y="355" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">POLLING EFFECTIVENESS</text>
+<text x="1019" y="355" font-size="23" fill="#53DC8F" text-anchor="end">Optimal</text>
+<text x="1133.55" y="355" font-size="25" fill="#53DC8F" text-anchor="end" font-weight="bold">100.0%</text>
+<rect x="263.55" y="363" width="870" height="11" rx="4" fill="#53DC8F"/>
+<text x="263.55" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Set: 100 ms</text>
+<text x="483.225" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Actual avg: 100.2 ms</text>
+<text x="702.9" y="401" font-size="15" fill="#53DC8F" text-anchor="start">Recommended: 100 ms</text>
+<text x="922.5749999999999" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Fastest source avg: 106.0 ms</text>
+<rect x="250.5" y="427" width="899" height="191" rx="8" fill="#202F3F"/>
+<text x="263.55" y="453" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">PID HEALTH</text>
+<rect x="714.5" y="463" width="0.725" height="140" rx="0" fill="#40566C"/>
+<text x="263.55" y="477" font-size="22" fill="#F6F8FA" text-anchor="start">Responding</text>
+<text x="696.375" y="477" font-size="24" fill="#53DC8F" text-anchor="end" font-weight="bold">16 · 100.0%</text>
+<rect x="263.55" y="485" width="432.825" height="9" rx="4" fill="#53DC8F"/>
+<text x="263.55" y="526" font-size="22" fill="#F6F8FA" text-anchor="start">Awaiting data</text>
+<text x="696.375" y="526" font-size="24" fill="#B8CADD" text-anchor="end" font-weight="bold">0 · 0.0%</text>
+<rect x="263.55" y="534" width="432.825" height="9" rx="4" fill="#40566C"/>
+<text x="263.55" y="575" font-size="22" fill="#F6F8FA" text-anchor="start">Source stopped</text>
+<text x="696.375" y="575" font-size="24" fill="#B8CADD" text-anchor="end" font-weight="bold">0 · 0.0%</text>
+<rect x="263.55" y="583" width="432.825" height="9" rx="4" fill="#40566C"/>
+<text x="732.625" y="477" font-size="22" fill="#F6F8FA" text-anchor="start">Invalid</text>
+<text x="1133.55" y="477" font-size="24" fill="#B8CADD" text-anchor="end" font-weight="bold">0 · 0.0%</text>
+<rect x="732.625" y="485" width="400.925" height="9" rx="4" fill="#40566C"/>
+<text x="732.625" y="526" font-size="22" fill="#F6F8FA" text-anchor="start">Missing</text>
+<text x="1133.55" y="526" font-size="24" fill="#B8CADD" text-anchor="end" font-weight="bold">0 · 0.0%</text>
+<rect x="732.625" y="534" width="400.925" height="9" rx="4" fill="#40566C"/>
+<text x="732.625" y="575" font-size="22" fill="#F6F8FA" text-anchor="start">Unresponsive</text>
+<text x="1133.55" y="575" font-size="24" fill="#B8CADD" text-anchor="end" font-weight="bold">0 · 0.0%</text>
+<rect x="732.625" y="583" width="400.925" height="9" rx="4" fill="#40566C"/>
+<rect x="250.5" y="628" width="899" height="39" rx="6" fill="#202F3F"/>
+<text x="263.55" y="654" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">ROAD DATA</text>
+<clipPath id="road-track"><rect x="399.125" y="640" width="652.5" height="15" rx="4"/></clipPath><g clip-path="url(#road-track)">
+<rect x="399.125" y="640" width="489.375" height="15" rx="0" fill="#53DC8F"/>
+<rect x="888.5" y="640" width="97.875" height="15" rx="0" fill="#8DBCE8"/>
+<rect x="986.375" y="640" width="52.199999999999996" height="15" rx="0" fill="#B39DDB"/>
+<rect x="1038.5749999999998" y="640" width="13.049999999999999" height="15" rx="0" fill="#808080"/>
+</g>
+<text x="1133.55" y="655" font-size="24" fill="#53DC8F" text-anchor="end">75.0%</text>
+<rect x="250.5" y="678" width="899" height="32" rx="5" fill="#151F2A"/>
+<text x="700" y="701" font-size="21" fill="#8DBCE8" text-anchor="middle" font-weight="bold">Back</text>
+<text x="48" y="720" font-size="15" fill="#B8CADD" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
 </svg>

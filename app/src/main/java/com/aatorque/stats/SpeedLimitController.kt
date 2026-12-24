@@ -21,6 +21,7 @@ object SpeedLimitController {
     private val overspeed = OverspeedPolicy()
     private var official: OfficialRoadMatcher? = null
     private val roadPerformance = RoadLookupPerformance()
+    private val roadSourceUsage = RoadSourceUsage()
     private val disagreementBuffer = RoadDisagreementBuffer()
     private var loading = false
     private var connectivity: android.net.ConnectivityManager? = null
@@ -95,7 +96,7 @@ object SpeedLimitController {
     }
 
     data class Reading(val postedMph: Int, val deltaMph: Double?, val fixMs: Long, val retained: Boolean = false, val pulseStartedMs: Long = -1L, val source: Source = Source.OSM, val disagreement: Boolean = false,
-        val disagreementPending: Boolean = false, val assumed: Boolean = false)
+        val disagreementPending: Boolean = false, val assumed: Boolean = false, val sourcesAgree: Boolean = false)
     @Volatile private var reading: Reading? = null
     private var lastPublishedLimit: Int? = null
     private var pulseStartedMs = -1L
@@ -106,6 +107,7 @@ object SpeedLimitController {
 
     @Synchronized fun sourceAgreement(): String = roadPerformance.agreementText()
     @Synchronized fun sourceAgreementSnapshot(): Pair<String, Double?> = roadPerformance.agreementSnapshot()
+    @Synchronized internal fun roadSourceSnapshot(): RoadSourceUsage.Snapshot = roadSourceUsage.snapshot()
 
     data class SignState(val reading: Reading?, val dataUnavailable: Boolean, val currentMph: Double? = null,
         val assumedLimitMph: Int? = null, val assumedFixMs: Long = -1L) {
@@ -134,6 +136,11 @@ object SpeedLimitController {
         // Only a completed lookup for this fix may generate a sound.
         if ((sign.reading?.fixMs ?: sign.assumedFixMs) != lastFixMs) return
         val limit = sign.effectiveLimitMph
+        val value = sign.reading
+        if (limit != null && value?.retained != true) {
+            roadSourceUsage.record(lastFixMs, RoadSourceUsage.classify(
+                sign.assumedLimitMph != null, value?.sourcesAgree == true, value?.source == Source.OSM))
+        }
         val mph = sign.currentMph
         if (overspeed.observe(limit, mph, settings.amount, settings.notification)) {
             DiagnosticLog.event("OVERSPEED_ALERT", "limit=$limit mph=$mph amount=${settings.amount} assumed=${sign.assumedLimitMph != null}")
@@ -177,6 +184,7 @@ object SpeedLimitController {
         generation++
         sessionStarted = SystemClock.elapsedRealtime()
         roadPerformance.reset(sessionStarted)
+        roadSourceUsage.reset()
         disagreementBuffer.reset()
         DiagnosticLog.event("SPEED_LIMIT_SESSION_START", "session=$generation")
     }
@@ -367,7 +375,7 @@ object SpeedLimitController {
                                 }
                                 lastPublishedLimit = limit
                                 reading = Reading(limit, speed?.let { v -> v * 2.2369362920544 - limit }, fix, pulseStartedMs = pulseStartedMs, source = match.source, disagreement = buffer.confirmed,
-                                    disagreementPending = pending)
+                                    disagreementPending = pending, sourcesAgree = decision.reason == "agree")
                                 evaluateOverspeed()
                                 matchedFixes++
                                 if (lastCacheAgeLogMs < 0L || now - lastCacheAgeLogMs >= 60_000L) {

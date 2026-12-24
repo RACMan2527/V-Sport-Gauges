@@ -11,6 +11,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PostedSpeedSignViewTest {
+    @Test fun thickerStrokePreservesOriginalWhiteEdge() {
+        val w = 100f
+        val stroke = PostedSpeedSignView.borderWidth(w)
+        assertEquals(6f, stroke, 0.01f)
+        assertEquals(5.75f, PostedSpeedSignView.borderInset(w) - stroke / 2f, 0.01f)
+    }
+
+    @Test fun sourceDescriptionChangesWithoutChangingSignSize() {
+        val view = PostedSpeedSignView(RuntimeEnvironment.getApplication())
+        view.layoutParams = FrameLayout.LayoutParams(40, 48)
+        view.setLimit(45, sourcesAgree = true, animateTransition = false)
+        assertTrue(view.contentDescription.toString().contains("official state and OSM agree"))
+        view.setLimit(45, osmFallback = true, sourcesDisagree = true, animateTransition = false)
+        assertTrue(view.contentDescription.toString().contains("lower limit selected from OSM"))
+        view.setLimit(45, sourcesDisagree = true, animateTransition = false)
+        assertTrue(view.contentDescription.toString().contains("lower limit selected from official state data"))
+        assertEquals(40, view.layoutParams.width)
+        assertEquals(48, view.layoutParams.height)
+    }
+
     @Test fun assumedSignRevealsCurrentSpeedWithoutChangingBaseDimensions() {
         val view = PostedSpeedSignView(RuntimeEnvironment.getApplication())
         view.layoutParams = FrameLayout.LayoutParams(40, 48)

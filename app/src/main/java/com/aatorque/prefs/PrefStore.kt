@@ -112,7 +112,6 @@ object UserPreferenceSerializer : Serializer<UserPreference> {
 
 val Context.dataStore: DataStore<UserPreference> by dataStore(
     fileName = "user_prefs.pb",
-    serializer = UserPreferenceSerializer,
-    produceMigrations = { listOf(DashboardModifierMigration) }
+    serializer = UserPreferenceSerializer
 )
 

@@ -107,9 +107,9 @@ open class DashboardFragment : CarFragment() {
             val animateOverspeed = settings.displayLimit && OverspeedPolicy.valid(sign.effectiveLimitMph, sign.currentMph) &&
                 settings.displayMode != OverspeedDisplayMode.OFF &&
                 (settings.displayMode != OverspeedDisplayMode.WITHOUT_DELTA || !deltaVisible)
-            binding.postedSpeedSign.setLimit(sign.effectiveLimitMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM && limit?.disagreementPending != true,
+            binding.postedSpeedSign.setLimit(sign.effectiveLimitMph, sign.dataUnavailable, limit?.source == SpeedLimitController.Source.OSM,
                 limit?.disagreement == true, currentMph, animateTransition = animateOverspeed,
-                assumedLimit = sign.assumedLimitMph != null)
+                assumedLimit = sign.assumedLimitMph != null, sourcesAgree = limit?.sourcesAgree == true)
             val now = android.os.SystemClock.elapsedRealtime()
             val started = limit?.pulseStartedMs ?: -1L
             binding.postedSpeedSign.alpha = if (started >= 0L && now - started in 0L until 15000L)
@@ -642,7 +642,7 @@ open class DashboardFragment : CarFragment() {
             val health = if (connected) PidDataManager.process.health.latest() else PidHealthMonitor.Snapshot()
             val transport = if (connected) torqueRefresher.combinedRequestDiagnostics(now) else null
             val reads = transport?.rate
-            val roads = SpeedLimitController.sourceAgreementSnapshot()
+            val roads = SpeedLimitController.roadSourceSnapshot()
             if (isResumed && previewHost() == null) DiagnosticEngineRuntime.open(diagnosticRuntimeOwner)
             else DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
             val runtime = if (connected)
@@ -656,7 +656,7 @@ open class DashboardFragment : CarFragment() {
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
                 health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
-                torquePeak = peak, roads = roads.second, polling = if (connected)
+                torquePeak = peak, roads = roads, polling = if (connected)
                     PidDataManager.process.pollingEffectiveness.latest() else PollingEffectivenessMonitor.Snapshot()))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
