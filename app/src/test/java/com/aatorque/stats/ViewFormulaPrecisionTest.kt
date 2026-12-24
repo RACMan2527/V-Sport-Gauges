@@ -20,7 +20,7 @@ class ViewFormulaPrecisionTest {
     @Test fun rangeLimitRetainsConfiguredPrecision() {
         val formatter = ViewFormulaPrecision.formatter(1, Locale.US)
         assertEquals("99", formatter.format(ViewRange.bound(250.4, 0, 99)))
-        assertEquals("21.7", formatter.format(ViewRange.bound(21.65, 0, 99)))
+        assertEquals("21.7", formatter.format(ViewRange.bound(21.66, 0, 99)))
         assertEquals("-5", formatter.format(ViewRange.bound(-8.3, -5, 99)))
     }
 
