@@ -692,7 +692,8 @@ class BackgroundFuelService : Service() {
                 DiagnosticLog.event("PID_POLLING_EFFECTIVENESS",
                     "settingMs=${TorqueRefresher.SAMPLE_INTERVAL} mode=${polling.mode} capture=${polling.capturePercent} " +
                         "actualMs=${polling.actualMs} recommendedMs=${polling.recommendedMs} " +
-                        "sourceMs=${polling.observedSourceMs} reference=${polling.referencePid} tested=${polling.testedSettings}")
+                        "sourceMs=${polling.observedSourceMs} reference=${polling.referencePid} tested=${polling.testedSettings} " +
+                        "timingReference=${polling.timingReferencePid} headroomMs=${polling.timing?.headroomMs}")
             }
             BatteryStats.sample(this@BackgroundFuelService, monitoring = true,
                 ecuDisconnected = state != "ECU_CONNECTED")

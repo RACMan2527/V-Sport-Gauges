@@ -31,13 +31,14 @@
 <text x="1133.55" y="302" font-size="24" fill="#F6F8FA" text-anchor="end" font-weight="bold">100 ms</text>
 <rect x="250.5" y="330" width="899" height="86" rx="6" fill="#202F3F"/>
 <text x="263.55" y="355" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">POLLING EFFECTIVENESS</text>
-<text x="1019" y="355" font-size="23" fill="#53DC8F" text-anchor="end">Optimal</text>
-<text x="1133.55" y="355" font-size="25" fill="#53DC8F" text-anchor="end" font-weight="bold">100.0%</text>
-<rect x="263.55" y="363" width="870" height="11" rx="4" fill="#53DC8F"/>
-<text x="263.55" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Set: 100 ms</text>
-<text x="483.225" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Actual avg: 100.2 ms</text>
-<text x="702.9" y="401" font-size="15" fill="#53DC8F" text-anchor="start">Recommended: 100 ms</text>
-<text x="922.5749999999999" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Fastest source avg: 106.0 ms</text>
+<text x="885" y="355" font-size="17" fill="#A9B5C2" text-anchor="end">Learning · 1 setting</text>
+<text x="1133.55" y="355" font-size="20" fill="#8DBCE8" text-anchor="end" font-weight="bold">21.2 ms headroom</text>
+<clipPath id="pollingTimingClip"><rect x="263.55" y="363" width="870" height="11" rx="4"/></clipPath>
+<g clip-path="url(#pollingTimingClip)"><rect x="263.55" y="363" width="870" height="11" fill="#53DC8F"/><rect x="263.55" y="363" width="686.1" height="11" fill="#8DBCE8"/></g>
+<text x="263.55" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Set: 75 ms</text>
+<text x="483.225" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Actual avg: 79.1 ms</text>
+<text x="702.9" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Recommended: —</text>
+<text x="922.5749999999999" y="401" font-size="15" fill="#F6F8FA" text-anchor="start">Source avg: 100.3 ms</text>
 <rect x="250.5" y="427" width="899" height="191" rx="8" fill="#202F3F"/>
 <text x="263.55" y="453" font-size="20" fill="#8DBCE8" text-anchor="start" font-weight="bold">PID HEALTH</text>
 <rect x="714.5" y="463" width="0.725" height="140" rx="0" fill="#40566C"/>

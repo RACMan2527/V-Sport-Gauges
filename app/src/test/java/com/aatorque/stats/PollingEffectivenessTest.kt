@@ -12,9 +12,9 @@ class PollingEffectivenessTest {
 
     /** 20-second qualified window, using only synthetic cumulative counters.
      * 3-second setting settle; no reads or changes to a real scheduler. */
-    private fun window(period: Long, fresh: Long, reads: Long, s: PollingEffectivenessMonitor.Scope = scope) {
+    private fun window(period: Long, fresh: Long, reads: Long, s: PollingEffectivenessMonitor.Scope = scope, samplePid: String = pid) {
         repeat(4) {
-            monitor.observe(now,s,period,true) { mapOf(pid to total) }
+            monitor.observe(now,s,period,true) { mapOf(samplePid to total) }
             now+=1000
         }
         repeat(20) { i ->
@@ -22,9 +22,50 @@ class PollingEffectivenessTest {
             val deltaReads = (i+1)*reads/20 - i*reads/20
             total = PollingEffectivenessMonitor.Counters(total.intervals+deltaFresh,
                 total.sourceMs+deltaFresh*105.0,total.attempts+deltaReads,total.responses+deltaReads)
-            monitor.observe(now,s,period,true) { mapOf(pid to total) }
+            monitor.observe(now,s,period,true) { mapOf(samplePid to total) }
             now+=1000
         }
+    }
+
+    @Test fun timingIsAvailableWithOneSettingWithoutClaimingCapture() {
+        window(75,190,253)
+        val snapshot = monitor.latest()
+        assertNull(snapshot.capturePercent)
+        assertNull(snapshot.recommendedMs)
+        assertEquals(pid,snapshot.timingReferencePid)
+        val timing = snapshot.timing!!
+        assertEquals(105.0 - 20000.0/253,timing.headroomMs,0.001)
+        assertEquals(100.0 * (20000.0/253) / 105.0,timing.overlapPercent,0.001)
+    }
+
+    @Test fun timingUsesCurrentPidWhenComparisonReferenceIsUnavailable() {
+        val other = "0d,0"
+        val both = scope.copy(ids = setOf(pid,other))
+        window(50,192,400,both)
+        window(100,100,194,both,other)
+        val snapshot = monitor.latest()
+        assertEquals(pid,snapshot.referencePid)
+        assertEquals(other,snapshot.timingReferencePid)
+        assertNotNull(snapshot.timing)
+        assertNull(snapshot.capturePercent)
+        assertNull(snapshot.recommendedMs)
+    }
+
+    @Test fun timingHandlesHeadroomOverrunEqualityAndInvalidInput() {
+        val logged = PollingTimingBalance.from(79.11583011583012,100.3219512195122)!!
+        assertEquals(21.20612110368208,logged.headroomMs,0.001)
+        assertEquals(78.862,logged.overlapPercent,0.01)
+        val over = PollingTimingBalance.from(125.0,100.0)!!
+        assertEquals(-25.0,over.headroomMs,0.001)
+        assertEquals(80.0,over.overlapPercent,0.001)
+        val equal = PollingTimingBalance.from(100.0,100.0)!!
+        assertEquals(0.0,equal.headroomMs,0.001)
+        assertEquals(100.0,equal.overlapPercent,0.001)
+        assertNull(PollingTimingBalance.from(null,100.0))
+        assertNull(PollingTimingBalance.from(100.0,null))
+        assertNull(PollingTimingBalance.from(0.0,100.0))
+        assertNull(PollingTimingBalance.from(100.0,Double.NaN))
+        assertNull(PollingTimingBalance.from(Double.POSITIVE_INFINITY,100.0))
     }
 
     @Test fun barsRepresentCountsAndUnavailableIsNotZeroPercent() {
@@ -58,6 +99,7 @@ class PollingEffectivenessTest {
         window(100,190,194)
         monitor.observe(now,null,100,false) { error("must not sample") }
         assertNull(monitor.latest().recommendedMs)
+        assertNull(monitor.latest().timing)
         window(100,190,194,scope.copy(session=2))
         assertEquals(PollingEffectivenessMonitor.Mode.LEARNING,monitor.latest().mode)
         assertNull(monitor.latest().capturePercent)

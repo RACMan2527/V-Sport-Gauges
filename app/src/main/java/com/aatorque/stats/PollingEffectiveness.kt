@@ -13,7 +13,9 @@ internal class PollingEffectivenessMonitor {
     data class Snapshot(val mode: Mode = Mode.LEARNING, val capturePercent: Double? = null,
         val actualMs: Double? = null, val recommendedMs: Long? = null,
         val observedSourceMs: Double? = null, val referencePid: String? = null,
-        val testedSettings: Int = 0)
+        val testedSettings: Int = 0, val timingReferencePid: String? = referencePid) {
+        val timing: PollingTimingBalance? get() = PollingTimingBalance.from(actualMs, observedSourceMs)
+    }
     private data class Rate(val freshPerSec: Double, val actualMs: Double, val sourceMs: Double)
     private data class Measurement(val at: Long, val rates: Map<String, Rate>)
     private data class Window(val at: Long, val counters: Map<String, Counters>)
@@ -96,7 +98,14 @@ internal class PollingEffectivenessMonitor {
             sample.rates[ref]?.let { setting to it }
         }.toMap()
         val actual = measured?.rates?.get(ref)
-        if (actual == null) return Snapshot(referencePid = ref, testedSettings = rates.size)
+        if (actual == null) {
+            // A current qualified PID still provides timing, even if the historical
+            // comparison reference was not observed in this setting's window.
+            val timing = measured?.rates?.entries
+                ?.maxWithOrNull(compareBy<Map.Entry<String, Rate>> { it.value.freshPerSec }.thenBy { it.key })
+            return Snapshot(actualMs = timing?.value?.actualMs, observedSourceMs = timing?.value?.sourceMs,
+                referencePid = ref, testedSettings = rates.size, timingReferencePid = timing?.key)
+        }
         val percent = (100.0 * actual.freshPerSec / best).coerceIn(0.0, 100.0)
         val qualified = rates.filterValues { it.freshPerSec >= best * MIN_CAPTURE }.keys
         // Avoid declaring a maximum from one setting. A plateau across two
@@ -124,6 +133,18 @@ internal class PollingEffectivenessMonitor {
         private const val MIN_FRESH = 15L
         private const val MAX_SETTINGS = 16
         private const val MIN_CAPTURE = 0.95
+    }
+}
+
+/** Timing balance, not an estimate of capture or ECU utilization. */
+internal data class PollingTimingBalance(val headroomMs: Double, val overlapPercent: Double) {
+    companion object {
+        fun from(actualMs: Double?, sourceMs: Double?): PollingTimingBalance? {
+            if (actualMs == null || sourceMs == null || !actualMs.isFinite() || !sourceMs.isFinite() ||
+                actualMs <= 0.0 || sourceMs <= 0.0) return null
+            return PollingTimingBalance(sourceMs - actualMs,
+                100.0 * (minOf(actualMs, sourceMs) / maxOf(actualMs, sourceMs)))
+        }
     }
 }
 

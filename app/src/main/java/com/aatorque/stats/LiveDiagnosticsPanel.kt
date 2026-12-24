@@ -71,9 +71,9 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             "Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. Average value IPC: ${ms(value.ipcMs)}. " +
-            "Polling effectiveness ${pollingLabel(value.polling)}: ${percent(value.polling.capturePercent)}. " +
+            "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
             "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${value.polling.recommendedMs?.let { "$it ms" } ?: "—"}. " +
-            "Fastest observed source interval: ${ms(value.polling.observedSourceMs)}. Road data: sources agree ${value.roads.agreed}, OSM used ${value.roads.osm}, state database used ${value.roads.state}, assumed ${value.roads.assumed}. Agreement share ${percent(value.roads.agreementPercent)}."
+            "Observed timing reference source interval: ${ms(value.polling.observedSourceMs)}. Road data: sources agree ${value.roads.agreed}, OSM used ${value.roads.osm}, state database used ${value.roads.state}, assumed ${value.roads.assumed}. Agreement share ${percent(value.roads.agreementPercent)}."
         content.invalidate()
     }
     private fun number(x: Double?) = x?.takeIf { it.isFinite() }?.let { String.format(Locale.US,"%.1f",it) } ?: "—"
@@ -83,11 +83,18 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         x > 0 && x < 0.1 -> "<0.1%"
         else -> number(x)+"%"
     }
-    private fun pollingLabel(s: PollingEffectivenessMonitor.Snapshot) = when (s.mode) {
-        PollingEffectivenessMonitor.Mode.LEARNING -> if (s.testedSettings == 1) "Learning — try another setting" else "Learning"
+    private fun pollingModeLabel(s: PollingEffectivenessMonitor.Snapshot) = when (s.mode) {
+        PollingEffectivenessMonitor.Mode.LEARNING -> if (s.testedSettings == 1) "Learning · 1 setting" else "Learning"
         PollingEffectivenessMonitor.Mode.OPTIMAL -> "Optimal"
         PollingEffectivenessMonitor.Mode.TOO_FAST -> "Too fast"
         PollingEffectivenessMonitor.Mode.TOO_SLOW -> "Too slow"
+    }
+    private fun pollingLabel(s: PollingEffectivenessMonitor.Snapshot): String =
+        pollingModeLabel(s) + (s.capturePercent?.let { " · ${percent(it)} capture" } ?: "")
+    private fun timingLabel(t: PollingTimingBalance?): String = when {
+        t == null -> "Awaiting timing"
+        t.headroomMs < -0.05 -> "${ms(-t.headroomMs)} over source"
+        else -> "${ms(t.headroomMs.coerceAtLeast(0.0))} headroom"
     }
     private fun pollingColor(mode: PollingEffectivenessMonitor.Mode) = when (mode) {
         PollingEffectivenessMonitor.Mode.LEARNING -> MUTED
@@ -124,6 +131,19 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             rect(c,x,y,w,h,TRACK,4f)
             val fraction=(value?.takeIf { it.isFinite() } ?: 0.0).coerceIn(0.0,100.0)/100.0
             rect(c,x,y,(w*fraction).toFloat(),h,color,4f)
+        }
+        private fun timingBar(c: Canvas,x: Float,y: Float,w: Float,h: Float,t: PollingTimingBalance?) {
+            rect(c,x,y,w,h,TRACK,4f)
+            if (t == null) return
+            val path = android.graphics.Path().apply {
+                addRoundRect(RectF(x,y,x+w,y+h),4f/WIDTH_FRACTION,4f,android.graphics.Path.Direction.CW)
+            }
+            val saved = c.save()
+            c.clipPath(path)
+            val overlap = (w * t.overlapPercent / 100.0).toFloat()
+            rect(c,x,y,w,h,if(t.headroomMs < 0.0) YELLOW else GREEN)
+            rect(c,x,y,overlap,h,ICE)
+            c.restoreToCount(saved)
         }
         private fun roadBar(c: Canvas,x: Float,y: Float,w: Float,h: Float,usage: RoadSourceUsage.Snapshot) {
             rect(c,x,y,w,h,TRACK,4f)
@@ -190,12 +210,13 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,"POLLING EFFECTIVENESS",38f,273f,20f,ICE,bold=true,max=410f)
             val polling = d.polling
             val pc = pollingColor(polling.mode)
-            text(c,pollingLabel(polling),1080f,273f,23f,pc,right,max=605f)
-            text(c,percent(polling.capturePercent),1238f,273f,25f,pc,right,true,max=135f)
-            bar(c,38f,281f,1200f,11f,polling.capturePercent,pc)
+            text(c,pollingLabel(polling),895f,273f,23f,pc,right,max=430f)
+            val timing = polling.timing
+            text(c,timingLabel(timing),1238f,273f,25f,if(timing==null) MUTED else ICE,right,true,max=332f)
+            timingBar(c,38f,281f,1200f,11f,timing)
             val timings = listOf("Set: ${d.pollingMs} ms", "Actual avg: ${ms(polling.actualMs)}",
                 "Recommended: ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",
-                "Fastest source avg: ${ms(polling.observedSourceMs)}")
+                "Source avg: ${ms(polling.observedSourceMs)}")
             timings.forEachIndexed { i, label ->
                 text(c,label,38f+i*303f,319f,23f,if(i==2 && polling.recommendedMs!=null) pc else Color.WHITE,max=291f)
             }
