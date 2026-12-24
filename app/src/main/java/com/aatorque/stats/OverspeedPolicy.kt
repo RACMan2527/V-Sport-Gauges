@@ -2,76 +2,70 @@ package com.aatorque.stats
 
 import kotlin.math.roundToInt
 
+/** An excursion is independent of changes to the posted limit or allowance.
+ * Only a valid speed below the effective limit clears an active excursion. */
+private class OverspeedExcursion {
+    var active = false
+        private set
+
+    fun reset() { active = false }
+
+    /** Returns true only on entry. The caller has already qualified both inputs. */
+    fun observe(posted: Int, speed: Double, amount: Int): Boolean {
+        val wasActive = active
+        if (speed < posted) active = false
+        else if (speed >= posted.toDouble() + amount.coerceIn(1, 20)) active = true
+        return active && !wasActive
+    }
+}
+
 /** One audible event per excursion; invalid samples cannot arm or trigger it. */
 internal class OverspeedPolicy {
-    private var lastLimit: Int? = null
-    private var lastAmount: Int? = null
-    private var armed = true
+    private val excursion = OverspeedExcursion()
 
-    fun reset() {
-        lastLimit = null
-        lastAmount = null
-        armed = true
-    }
+    fun reset() = excursion.reset()
 
     fun observe(limit: Int?, mph: Double?, amount: Int, enabled: Boolean): Boolean {
         if (!valid(limit, mph)) return false
-        val posted = requireNotNull(limit)
-        val excess = amount.coerceIn(1, 20)
-        val speed = requireNotNull(mph)
-        if (lastLimit != posted || lastAmount != excess) {
-            armed = true
-            lastLimit = posted
-            lastAmount = excess
-        }
-        if (belowPostedLimit(posted, speed)) armed = true
-        if (!reachedThreshold(posted, speed, excess) || !armed) return false
-        armed = false
-        return enabled
+        val entered = excursion.observe(requireNotNull(limit), requireNotNull(mph), amount)
+        return entered && enabled
     }
 
     companion object {
         fun valid(limit: Int?, mph: Double?): Boolean =
             limit != null && limit > 0 && mph != null && mph.isFinite() && mph >= 0
-
-        // Shared entry/exit comparisons for the audible and visual excursion.
-        fun belowPostedLimit(posted: Int, speed: Double): Boolean = speed < posted
-        fun reachedThreshold(posted: Int, speed: Double, excess: Int): Boolean =
-            speed >= posted + excess
     }
 }
 
-/** Independent visual state, using the same entry and exit thresholds as the tone. */
+/** Independent display preference with the identical excursion state machine. */
 internal class OverspeedDisplayPolicy {
-    private var lastLimit: Int? = null
-    private var lastAmount: Int? = null
-    private var showing = false
+    private val excursion = OverspeedExcursion()
+    private var lastSession: Long? = null
 
     fun reset() {
-        lastLimit = null
-        lastAmount = null
-        showing = false
+        excursion.reset()
+        lastSession = null
     }
 
     fun currentMph(limit: Int?, mph: Double?, amount: Int,
-                   mode: OverspeedDisplayMode, deltaVisible: Boolean): Int? {
-        if (!OverspeedPolicy.valid(limit, mph) || mode == OverspeedDisplayMode.OFF) {
+                   mode: OverspeedDisplayMode, deltaVisible: Boolean,
+                   session: Long = 0L): Int? {
+        if (lastSession != session) {
+            excursion.reset()
+            lastSession = session
+        }
+        if (mode == OverspeedDisplayMode.OFF) {
             reset()
             return null
         }
-        val posted = requireNotNull(limit)
+        // A retained/unknown fix may occur during limit confirmation. Hide an
+        // unavailable speed, but do not treat missing evidence as deceleration.
+        if (!OverspeedPolicy.valid(limit, mph)) return null
         val speed = requireNotNull(mph)
-        val excess = amount.coerceIn(1, 20)
-        if (lastLimit != posted || lastAmount != excess) {
-            showing = false
-            lastLimit = posted
-            lastAmount = excess
-        }
-        if (OverspeedPolicy.belowPostedLimit(posted, speed)) showing = false
-        else if (OverspeedPolicy.reachedThreshold(posted, speed, excess)) showing = true
+        excursion.observe(requireNotNull(limit), speed, amount)
         // Suppressing the overlay for a visible Delta gauge does not end the excursion.
         if (mode == OverspeedDisplayMode.WITHOUT_DELTA && deltaVisible) return null
-        return speed.takeIf { showing }?.roundToInt()
+        return speed.takeIf { excursion.active }?.roundToInt()
     }
 }
 

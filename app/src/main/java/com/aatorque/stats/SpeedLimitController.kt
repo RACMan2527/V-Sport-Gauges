@@ -110,7 +110,7 @@ object SpeedLimitController {
     @Synchronized internal fun roadSourceSnapshot(): RoadSourceUsage.Snapshot = roadSourceUsage.snapshot()
 
     data class SignState(val reading: Reading?, val dataUnavailable: Boolean, val currentMph: Double? = null,
-        val assumedLimitMph: Int? = null, val assumedFixMs: Long = -1L) {
+        val assumedLimitMph: Int? = null, val assumedFixMs: Long = -1L, val session: Long = 0L) {
         val effectiveLimitMph: Int? get() = reading?.postedMph ?: assumedLimitMph
         /** Assumed data is never written into the confirmed road cache. */
         fun deltaReading(): Reading? = reading ?: assumedLimitMph?.let { limit ->
@@ -155,7 +155,7 @@ object SpeedLimitController {
             now - previousPointMs in 0L..3500L
         // No GPS means "--" even if a previously confirmed reading is still retained
         // for the existing PID path. Assumed readings remain separate from confirmed roads.
-        if (!qualifiedPosition || point == null) return SignState(null, false)
+        if (!qualifiedPosition || point == null) return SignState(null, false, session = generation)
         val value = current()
         val uncovered = areas.none { it.contains(point) }
         val assumed = PostedSpeedSignState.assumedLimit(assumedLimitEnabled, value != null,
@@ -163,7 +163,7 @@ object SpeedLimitController {
         val mph = if (assumed != null) latestFixMph else qualifiedSpeed(value, now)
         return SignState(value, PostedSpeedSignState.showWarning(
             value != null, uncovered, loading, lastFetchFailed), mph, assumed,
-            if (assumed != null) missingLimitFixMs else -1L)
+            if (assumed != null) missingLimitFixMs else -1L, session = generation)
     }
 
     @Synchronized fun setEligible(allowed: Boolean) {

@@ -343,7 +343,7 @@ Interchanges, parallel roads, poor GPS accuracy, missing tags and coverage gaps 
 
 When a confirmed limit changes from one valid value to another, the sign pulses for **15 seconds** using the shared header animation (1.6-second period, 30–100% opacity). A subsequent confirmed change restarts the period. Initial acquisition, unchanged MPH and border-only changes do not initiate a pulse.
 
-The overspeed tone and current-speed display use the same speed thresholds. For a 55 MPH limit and a 5 MPH allowance, the display appears and the tone sounds at 60 MPH. The tone does not repeat and the display remains active through decreases to 55 MPH; a speed below 55 MPH clears the excursion and rearms the tone. Sound and current-speed display preferences remain independent.
+The overspeed tone and current-speed display use the same speed thresholds. For a 55 MPH limit and a 5 MPH allowance, the display appears and the tone sounds at 60 MPH. The tone does not repeat and the display remains active through decreases to 55 MPH; a speed below 55 MPH clears the excursion and rearms the tone. A confirmed limit change updates the thresholds without starting a new excursion while vehicle speed remains at or above the new limit. If a higher limit is above vehicle speed, the excursion ends; if a lower limit makes a previously unalerted speed reach the allowance, a new excursion starts. Temporary unavailable speeds hide the overlay without rearming the tone. Sound and current-speed display preferences remain independent.
 
 <a name="guide-limit-delta"></a>
 

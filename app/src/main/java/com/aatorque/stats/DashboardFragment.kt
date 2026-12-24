@@ -102,7 +102,8 @@ open class DashboardFragment : CarFragment() {
             val deltaVisible = limitDeltaVisible()
             val currentMph = overspeedDisplayPolicy.currentMph(
                 sign.effectiveLimitMph, sign.currentMph, settings.amount,
-                if (settings.displayLimit) settings.displayMode else OverspeedDisplayMode.OFF, deltaVisible
+                if (settings.displayLimit) settings.displayMode else OverspeedDisplayMode.OFF, deltaVisible,
+                session = sign.session
             )
             val animateOverspeed = settings.displayLimit && OverspeedPolicy.valid(sign.effectiveLimitMph, sign.currentMph) &&
                 settings.displayMode != OverspeedDisplayMode.OFF &&
