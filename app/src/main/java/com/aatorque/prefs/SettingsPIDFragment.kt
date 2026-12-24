@@ -129,21 +129,11 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             modifierWindowPref.isEnabled = active
             true
         }
-        fun modifierChoices(pid: String) {
-            val smooth = com.aatorque.stats.VirtualPidSmoother.eligible(pid)
-            modifierTypePref.entries = if (smooth) arrayOf("Trend", "Rolling Average", "Smooth Transition") else arrayOf("Trend", "Rolling Average")
-            modifierTypePref.entryValues = if (smooth) arrayOf("1", "2", "3") else arrayOf("1", "2")
-            if (!smooth && modifierTypePref.value == "3") {
-                modifierEnabledPref.isChecked = false
-                modifierTypePref.value = "1"
-                modifierWindowPref.text = "30"
-            }
-        }
-        modifierChoices("")
+        modifierTypePref.entries = arrayOf("Trend", "Rolling Average")
+        modifierTypePref.entryValues = arrayOf("1", "2")
         modifierTypePref.setOnPreferenceChangeListener { _, value ->
             if (value != modifierTypePref.value) {
-                val type = (value as? String)?.toIntOrNull() ?: 1
-                modifierWindowPref.text = com.aatorque.stats.VirtualPidSmoother.defaultWindow(type).toString()
+                modifierWindowPref.text = "30"
             }
             true
         }
@@ -199,6 +189,12 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         allTimePeakValuePref = findPreference("allTimePeakValue")!!
         highVisActivePref = findPreference("highVisActive")!!
         colorPref = findPreference("chartColor")!!
+        if (!isClock) {
+            // Numeric Views share the existing range fields, not gauge geometry or markers.
+            listOf(colorPref, highVisActivePref, ticksActivePref, maxValuesActivePref,
+                maxMarksActivePref, allTimePeakActivePref, allTimePeakValuePref).forEach { it.isVisible = false }
+            gaugeSettings.title = "Display range"
+        }
         findPreference<Preference>("indicatorColor")!!.extras.putCharSequence("prefix", prefix)
         if (isHorizontal) {
             findPreference<Preference>("indicatorColor")!!.isVisible = false
@@ -257,12 +253,12 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 modifierWindowPref.text = "30"
             }
             if (newValue == "") {
-                modifierChoices("")
+
                 enableItems(false)
                 refreshAllTimePeakPreference("")
             } else {
                 val selected = newValue as String
-                modifierChoices(selected)
+
                 VirtualPid.find(selected)?.let { native ->
                     labelPref.text = native.name
                     minValuePref.text = native.minimum.toString()
@@ -317,10 +313,10 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 minValuePref.text = display.minValue.toString()
                 maxValuePref.text = display.maxValue.toString()
                 unitPref.text = display.unit
-                modifierChoices(display.pid)
-                modifierEnabledPref.isChecked = com.aatorque.stats.VirtualPidSmoother.enabled(display)
-                modifierTypePref.value = com.aatorque.stats.VirtualPidSmoother.type(display).toString()
-                modifierWindowPref.text = com.aatorque.stats.VirtualPidSmoother.window(display).toString()
+
+                modifierEnabledPref.isChecked = display.modifierEnabled && display.modifierType in 1..2
+                modifierTypePref.value = (display.modifierType.takeIf { it in 1..2 } ?: 1).toString()
+                modifierWindowPref.text = (display.modifierWindowSeconds.takeIf { it in 1..3600 } ?: 30).toString()
                 runcustomScriptPref.isChecked = display.enableScript
                 wholeNumberPref.isChecked = display.wholeNumbers
                 ticksActivePref.isChecked = display.ticksActive
@@ -410,8 +406,8 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         modifierWindowPref.isEnabled = enabled && modifierEnabledPref.isChecked
         runcustomScriptPref.isEnabled = enabled
         showLabelPref.isEnabled = enabled
+        gaugeSettings.isEnabled = enabled
         if (isClock) {
-            gaugeSettings.isEnabled = enabled
             imagePref.isEnabled = enabled
             labelPref.isEnabled = enabled
         } else {
@@ -458,7 +454,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         ).setModifierEnabled(
             modifierEnabledPref.isChecked
         ).setModifierType(
-            modifierTypePref.value?.toIntOrNull()?.takeIf { it in 1..3 } ?: 1
+            modifierTypePref.value?.toIntOrNull()?.takeIf { it in 1..2 } ?: 1
         ).setModifierWindowSeconds(
             (modifierWindowPref.text?.toIntOrNull() ?: 30).coerceIn(1, 3600)
         ).setEnableScript(

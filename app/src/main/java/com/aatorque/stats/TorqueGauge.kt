@@ -494,13 +494,8 @@ class TorqueGauge : DashboardRenderFragment() {
         }
         val positionValue = mClock.scalePosition(fVal)
         if (!parked || !wasParked) {
-            if (data.smoothingEnabled && !parked) {
-                mClock.setSpeedAt(positionValue)
-                mRayClock.setSpeedAt(positionValue)
-            } else {
-                mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
-                mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
-            }
+            mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+            mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
         }
         updateDailyMarkers(data.display)
         // A null prior record is the day's initial baseline, not a notification.

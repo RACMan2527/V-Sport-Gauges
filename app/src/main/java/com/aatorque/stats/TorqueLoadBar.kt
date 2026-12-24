@@ -116,8 +116,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
             val unavailable = !parked && speedLimitUnavailable(it)
             if (unavailable) gauge.clearProgress()
             else if (!parked || !wasParked) {
-                if (it.smoothingEnabled && !parked) gauge.setProgress(value.toFloat())
-                else gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
+                gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
             }
             gauge.setDailyPeak(DailyPeakStore.get(requireContext(), it.display)?.toFloat())
             gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), it.display, true)?.toFloat())

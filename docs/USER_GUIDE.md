@@ -192,6 +192,8 @@ A round gauge displays its configured Torque Pro PID, label, units, scale, live 
 5. Set **High/low values** (`maxValuesActive`) independently if you want the separate numeric high/low readout. This is **not** the `PEAK:` all-time label.
 6. Enable **Show all-time peak marker** to display the **white triangle** when a saved peak exists.
 
+For Views 1–4, **Minimum** and **Maximum** limit the displayed numeric value without changing the PID reading, statistics or records. The initial range comes from the selected PID.
+
 The **High/low markers** selector is also available for the horizontal gauge. Its daily MIN and MAX markers use the same saved PID records as round gauges.
 
 <a name="guide-saved-all-time-peak-and-the-peak-label"></a>
@@ -243,21 +245,11 @@ Each gauge can optionally apply a time-based modifier to its selected PID. **Tre
 
 1. On the Android phone, open **Settings → Dashboards**, select the dashboard, then open the desired gauge or numeric display.
 2. Configure the PID and **Units** first. In **Modifier**, enable **Enable Modifier**.
-3. Open **Modifier Type** and choose **Trend**, **Rolling Average**, or **Smooth Transition** (for eligible fuel/trip virtual PIDs).
-4. Set **Time Window (seconds)** to a whole number from **1 to 3600**. The default window is **30 seconds** for statistical modifiers and **2 seconds** for Smooth Transition.
+3. Open **Modifier Type** and choose **Trend** or **Rolling Average**.
+4. Set **Time Window (seconds)** to a whole number from **1 to 3600**. The default window is **30 seconds**.
 5. Return to the dashboard. Modifier settings are stored with each display and retained by dashboard export/import. Disable **Enable Modifier** to show the normal reading again.
 
 While a statistical modifier's observation window is still filling, the displayed numeric value is **cyan**; it becomes white after the window is established (unless an alarm changes its color). A new observation window can be needed when monitoring starts or resumes. Trend measures deviation from the rolling average, not the original PID's absolute value; Rolling Average reports the mean of readings within its window. The modified display should not be interpreted as an instantaneous ECU measurement.
-
-<a name="guide-presentation-smoothing"></a>
-
-### Presentation smoothing
-
-<img src="images/presentation-smoothing.svg" alt="G.05 — Presentation-only smoothing" width="1400" height="740" style="max-width:100%;height:auto;">
-
-In the individual gauge or View configuration, enable **Modifier**, select **Smooth Transition** as the **Modifier Type**, and set the existing **Time Window (seconds)** to 1–3600 seconds. Disable **Enable Modifier** to turn it off. Modifiers are off by default for all PIDs. Recommended manual Smooth Transition settings are 2 seconds for Rolling MPG (60s), Trip 3 Efficiency Delta, Daily MPG, Trip 3 MPG, Daily Average Speed, Trip 3 Average Speed and Tank Average Speed. Increase the duration if more damping is desired. Previously saved modifier selections are retained when opening the same PID; choosing a different PID resets the modifier to off. Speed Limit Delta and physical Torque PIDs retain their normal rendering.
-
-Smooth Transition is an alternative to Trend and Rolling Average, not an additional modifier, and travels with the display in dashboard export/import. It applies after conversion. The actual calculated value remains unchanged for validation, alarms and records. Repeated identical readings do not restart the transition. The first valid value is displayed immediately, and unavailable data clears interpolation history. Round needles, horizontal bars and numeric displays read the same interpolation algorithm at the existing dashboard update cadence. No extra Torque requests are made.
 
 <a name="guide-horizontal-gauge-one-per-dashboard"></a>
 

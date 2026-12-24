@@ -61,7 +61,7 @@ class TorqueDisplay : DashboardRenderFragment() {
         val precision = ViewFormulaPrecision.digits(data.display.customScript)
         // Apply explicit final ROUND precision at the last display boundary,
         // including intermediate presentation values. Do not change the
-        // conversion, modifier calculations, smoothing or recorded values.
+        // conversion, modifier calculations or recorded values.
         formulaFormatter = if (data.display.enableScript &&
             !data.display.wholeNumbers && precision != null)
             ViewFormulaPrecision.formatter(precision) else null
@@ -116,9 +116,18 @@ class TorqueDisplay : DashboardRenderFragment() {
     fun onUpdate(data: TorqueData) {
         currentDisplayData = data
         val presentation = data.presentationValue
-        val number = if (data.hasReceivedReading && presentation.isFinite())
-            formulaFormatter?.format(presentation) ?: data.presentationString
-            else data.presentationString
+        val bounded = ViewRange.bound(presentation, data.display.minValue, data.display.maxValue)
+        val number = if (data.hasReceivedReading && presentation.isFinite()) {
+            val existing = data.presentationString
+            val numeric = if (bounded != presentation) {
+                val parse = java.text.ParsePosition(0)
+                TorqueData.twoPlaces.parse(existing, parse) != null && parse.index == existing.length
+            } else false
+            if (numeric) {
+                formulaFormatter?.format(bounded) ?:
+                    (if (data.display.wholeNumbers) TorqueData.intPlaces else TorqueData.twoPlaces).format(bounded)
+            } else formulaFormatter?.format(presentation) ?: existing
+        } else data.presentationString
         binding.value = if (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading)) "--" else number + unit
         binding.valueElement.setTextColor(
             if (data.currentAlarm.value != null) data.currentAlarm.value!!.color else

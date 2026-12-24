@@ -50,7 +50,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -512,42 +511,7 @@ class SettingsActivity : AppCompatActivity(),
         lifecycleScope.launch(Dispatchers.IO) {
             val result = try {
                 run {
-                    val data = applicationContext.dataStore.updateData { current ->
-                        if (current.horizontalBarDisplay.pid.isNotBlank()) current
-                        else {
-                            val legacyBarSettings = getSharedPreferences(HORIZONTAL_BAR_SETTINGS, Context.MODE_PRIVATE)
-                            val pid = current.horizontalBarPid.ifBlank {
-                                legacyBarSettings.getString("pid", "0104") ?: "0104"
-                            }.removePrefix("torque_").uppercase()
-                            val title = current.horizontalBarTitle.ifBlank {
-                                legacyBarSettings.getString("title", "PID $pid") ?: "PID $pid"
-                            }
-                            val min = current.horizontalBarMin.toDoubleOrNull()
-                                ?: legacyBarSettings.getString("min", "0")?.toDoubleOrNull() ?: 0.0
-                            val max = current.horizontalBarMax.toDoubleOrNull()
-                                ?: legacyBarSettings.getString("max", "100")?.toDoubleOrNull() ?: 100.0
-                            current.toBuilder().setHorizontalBarDisplay(
-                                Display.newBuilder().setPid("torque_$pid").setLabel(title)
-                                    .setShowLabel(false).setHorizontalMinValue(min)
-                                    .setHorizontalMaxValue(if (max > min) max else min + 100.0)
-                                    .setMinValue(min.toInt()).setMaxValue(max.toInt()).build()
-                            ).build()
-                        }
-                    }
-                    if (data.horizontalBarDisplay.pid.isBlank()) {
-                        throw IOException("Horizontal gauge PID is not saved. Select a PID before exporting.")
-                    }
-                    val pollingPrefs = getSharedPreferences(TorqueRefresher.PREFS_NAME, Context.MODE_PRIVATE)
-                    val pollingInterval = pollingPrefs.getLong(
-                        TorqueRefresher.KEY_INTERVAL_MS, TorqueRefresher.DEFAULT_SAMPLE_INTERVAL
-                    ).coerceIn(50L, 500L)
-                    val exportedData = data.toBuilder()
-                        .setPidPollingIntervalMs(pollingInterval.toInt())
-                        .setRoadDatabaseOptions(RoadDataSettings.exportOptions(applicationContext)).build()
-                    val protobufBytes = ByteArrayOutputStream().use { buffer ->
-                        UserPreferenceSerializer.writeTo(exportedData, buffer)
-                        buffer.toByteArray()
-                    }
+                    val protobufBytes = DashboardExport.bytes(applicationContext)
                     if (uri == null) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             PublicDocuments.write(applicationContext, PublicDocuments.EXPORTS,
@@ -602,7 +566,7 @@ class SettingsActivity : AppCompatActivity(),
                         protobufBytes = inputBytes
                         importedBarSettings = null
                     }
-                    val importedPrefs = UserPreference.parseFrom(ByteArrayInputStream(protobufBytes))
+                    val importedPrefs = DashboardModifierMigration.normalize(UserPreference.parseFrom(ByteArrayInputStream(protobufBytes)))
                     this@SettingsActivity.applicationContext.dataStore.updateData {
                         val imported = importedPrefs
                         if (importedBarSettings == null) {
@@ -889,7 +853,6 @@ class SettingsActivity : AppCompatActivity(),
         private const val PERMISSION_CAR_VENDOR_EXTENSION =
             "com.google.android.gms.permission.CAR_VENDOR_EXTENSION"
         private val EXPORT_MAGIC = "AATORQUE_SETTINGS_V2\\n".toByteArray(Charsets.UTF_8)
-        private const val HORIZONTAL_BAR_SETTINGS = "horizontal_bar_settings"
         const val EXPORT_MIME = "application/octet-stream"
     }
 }

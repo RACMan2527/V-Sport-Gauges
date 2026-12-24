@@ -342,7 +342,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 else -> FuelMonitor.dailyValue(virtual.id)
             }
             if (value == null) {
-                if ((VirtualPid.isRollingFuel(virtual.id) || torqueData.smoothingEnabled) && torqueData.invalidateGpsReading())
+                if ((VirtualPid.isRollingFuel(virtual.id) || torqueData.virtualRollingUnavailable) && torqueData.invalidateGpsReading())
                     handler.post { torqueData.sendNotifyUpdate() }
                 return
             }
