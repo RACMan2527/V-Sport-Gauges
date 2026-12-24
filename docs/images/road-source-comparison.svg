@@ -5,7 +5,7 @@
 <text x="1350" y="80" font-size="18" fill="#8DBCE8" text-anchor="end">FIGURE G.05</text>
 <rect x="50" y="115" width="1300" height="325" rx="10" fill="#20252C"/>
 <rect x="85" y="155" width="104" height="120" rx="10" fill="#FFFFFF"/>
-<rect x="94.1" y="164.1" width="85.8" height="101.8" rx="6.24" fill="none" stroke="#53DC8F" stroke-width="6.24"/>
+<rect x="94.1" y="164.1" width="85.8" height="101.8" rx="6.24" fill="none" stroke="#000000" stroke-width="6.24"/>
 <text x="137" y="237" font-size="68" fill="#000000" text-anchor="middle" font-weight="bold">45</text>
 <text x="137" y="315" font-size="20" fill="#F6F8FA" text-anchor="middle">Both agree</text>
 <rect x="300" y="155" width="104" height="120" rx="10" fill="#FFFFFF"/>

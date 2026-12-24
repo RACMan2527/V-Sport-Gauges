@@ -158,6 +158,14 @@ class PostedSpeedSignView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    internal fun insetBorderColor(): Int = when {
+        limit == null -> Color.BLACK
+        assumed -> RoadSourcePalette.ASSUMED
+        agreement -> Color.BLACK
+        fallback -> RoadSourcePalette.OSM
+        else -> RoadSourcePalette.STATE
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = (if (originalWidth > 0) originalWidth else width).toFloat()
@@ -172,13 +180,7 @@ class PostedSpeedSignView @JvmOverloads constructor(
         canvas.drawRoundRect(rect, w * .10f, w * .10f, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = borderWidth(w)
-        paint.color = when {
-            limit == null -> Color.BLACK
-            assumed -> RoadSourcePalette.ASSUMED
-            agreement -> RoadSourcePalette.AGREED
-            fallback -> RoadSourcePalette.OSM
-            else -> RoadSourcePalette.STATE
-        }
+        paint.color = insetBorderColor()
         rect.set(extra + edge, edge, extra + w - edge, h - edge)
         if (assumed) {
             if (dashedBorder == null || dashWidth != w) {

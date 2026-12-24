@@ -1,5 +1,6 @@
 package com.aatorque.stats
 
+import android.graphics.Color
 import android.widget.FrameLayout
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,10 +24,14 @@ class PostedSpeedSignViewTest {
         view.layoutParams = FrameLayout.LayoutParams(40, 48)
         view.setLimit(45, sourcesAgree = true, animateTransition = false)
         assertTrue(view.contentDescription.toString().contains("official state and OSM agree"))
+        assertEquals(Color.BLACK, view.insetBorderColor())
+        assertEquals(Color.rgb(83, 220, 143), RoadSourcePalette.AGREED)
         view.setLimit(45, osmFallback = true, sourcesDisagree = true, animateTransition = false)
         assertTrue(view.contentDescription.toString().contains("lower limit selected from OSM"))
+        assertEquals(RoadSourcePalette.OSM, view.insetBorderColor())
         view.setLimit(45, sourcesDisagree = true, animateTransition = false)
         assertTrue(view.contentDescription.toString().contains("lower limit selected from official state data"))
+        assertEquals(RoadSourcePalette.STATE, view.insetBorderColor())
         assertEquals(40, view.layoutParams.width)
         assertEquals(48, view.layoutParams.height)
     }
@@ -35,6 +40,7 @@ class PostedSpeedSignViewTest {
         val view = PostedSpeedSignView(RuntimeEnvironment.getApplication())
         view.layoutParams = FrameLayout.LayoutParams(40, 48)
         view.setLimit(25, assumedLimit = true, animateTransition = false)
+        assertEquals(RoadSourcePalette.ASSUMED, view.insetBorderColor())
         assertEquals(40, view.layoutParams.width)
         assertEquals(0f, view.revealFraction, 0f)
         view.setLimit(25, currentSpeed = 30, assumedLimit = true, animateTransition = false)

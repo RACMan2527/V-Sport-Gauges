@@ -4,16 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverspeedPolicyTest {
-    @Test fun thresholdAndHysteresisAreIndependentOfVisualThreshold() {
+    @Test fun audibleAndVisualExcursionsUseTheSameHysteresis() {
         val policy = OverspeedPolicy()
-        assertFalse(policy.observe(55, 59.99, 5, true))
-        assertTrue(policy.observe(55, 60.0, 5, true))
-        assertFalse(policy.observe(55, 67.0, 5, true))
-        assertFalse(policy.observe(55, 59.0, 5, true))
-        assertNull(OverspeedDisplayPolicy().currentMph(55, 59.0, 5, OverspeedDisplayMode.ON, false))
-        assertFalse(policy.observe(55, 60.0, 5, true))
-        assertFalse(policy.observe(55, 58.0, 5, true))
-        assertTrue(policy.observe(55, 60.0, 5, true))
+        val display = OverspeedDisplayPolicy()
+        fun sample(mph: Double, beep: Boolean, visible: Boolean) {
+            assertEquals("beep at $mph", beep, policy.observe(55, mph, 5, true))
+            assertEquals("display at $mph", visible,
+                display.currentMph(55, mph, 5, OverspeedDisplayMode.ON, false) != null)
+        }
+        sample(59.99, false, false)
+        sample(60.0, true, true)
+        sample(67.0, false, true)
+        sample(58.0, false, true)
+        sample(60.0, false, true)
+        sample(55.0, false, true)
+        sample(60.0, false, true)
+        sample(54.99, false, false)
+        sample(55.0, false, false)
+        sample(59.99, false, false)
+        sample(60.0, true, true)
     }
 
     @Test fun invalidDataCannotNotifyOrRearm() {
@@ -46,6 +55,8 @@ class OverspeedPolicyTest {
         assertFalse(policy.observe(55, 60.0, 5, false))
         assertFalse(policy.observe(55, 60.0, 5, true))
         assertFalse(policy.observe(55, 58.0, 5, true))
+        assertFalse(policy.observe(55, 60.0, 5, true))
+        assertFalse(policy.observe(55, 54.99, 5, true))
         assertTrue(policy.observe(55, 60.0, 5, true))
     }
 
@@ -106,6 +117,10 @@ class OverspeedPolicyTest {
         val policy = OverspeedPolicy()
         assertTrue(policy.observe(assumed, 30.0, 5, true))
         assertFalse(policy.observe(assumed, 31.0, 5, true))
+        assertFalse(policy.observe(assumed, 25.0, 5, true))
+        assertFalse(policy.observe(assumed, 30.0, 5, true))
+        assertFalse(policy.observe(assumed, 24.99, 5, true))
+        assertTrue(policy.observe(assumed, 30.0, 5, true))
         assertFalse(policy.observe(35, 31.0, 5, true))
         assertTrue(policy.observe(35, 40.0, 5, true))
     }

@@ -16,15 +16,16 @@ internal class OverspeedPolicy {
 
     fun observe(limit: Int?, mph: Double?, amount: Int, enabled: Boolean): Boolean {
         if (!valid(limit, mph)) return false
-        val threshold = requireNotNull(limit) + amount.coerceIn(1, 20)
+        val posted = requireNotNull(limit)
+        val excess = amount.coerceIn(1, 20)
         val speed = requireNotNull(mph)
-        if (lastLimit != limit || lastAmount != amount) {
+        if (lastLimit != posted || lastAmount != excess) {
             armed = true
-            lastLimit = limit
-            lastAmount = amount
+            lastLimit = posted
+            lastAmount = excess
         }
-        if (speed <= threshold - 2) armed = true
-        if (speed < threshold || !armed) return false
+        if (belowPostedLimit(posted, speed)) armed = true
+        if (!reachedThreshold(posted, speed, excess) || !armed) return false
         armed = false
         return enabled
     }
@@ -32,10 +33,15 @@ internal class OverspeedPolicy {
     companion object {
         fun valid(limit: Int?, mph: Double?): Boolean =
             limit != null && limit > 0 && mph != null && mph.isFinite() && mph >= 0
+
+        // Shared entry/exit comparisons for the audible and visual excursion.
+        fun belowPostedLimit(posted: Int, speed: Double): Boolean = speed < posted
+        fun reachedThreshold(posted: Int, speed: Double, excess: Int): Boolean =
+            speed >= posted + excess
     }
 }
 
-/** Independent visual hysteresis: enter at the configured excess, leave only below the posted limit. */
+/** Independent visual state, using the same entry and exit thresholds as the tone. */
 internal class OverspeedDisplayPolicy {
     private var lastLimit: Int? = null
     private var lastAmount: Int? = null
@@ -61,8 +67,8 @@ internal class OverspeedDisplayPolicy {
             lastLimit = posted
             lastAmount = excess
         }
-        if (speed < posted) showing = false
-        else if (speed >= posted + excess) showing = true
+        if (OverspeedPolicy.belowPostedLimit(posted, speed)) showing = false
+        else if (OverspeedPolicy.reachedThreshold(posted, speed, excess)) showing = true
         // Suppressing the overlay for a visible Delta gauge does not end the excursion.
         if (mode == OverspeedDisplayMode.WITHOUT_DELTA && deltaVisible) return null
         return speed.takeIf { showing }?.roundToInt()

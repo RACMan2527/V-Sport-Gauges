@@ -328,7 +328,7 @@ The posted-speed sign uses phone GPS independently of OBD speed. It matches enab
 
 | Appearance | Meaning |
 | --- | --- |
-| White, green inset | Comparable official state and OSM limits agree |
+| White, black inset | Comparable official state and OSM limits agree |
 | White, ice-blue inset | OSM supplied the selected limit |
 | White, lavender inset | Official state database supplied the selected limit without confirmed agreement |
 | White, dashed gray inset | Assumed limit (when enabled and eligible) |
@@ -342,6 +342,8 @@ The **disagreement buffer** delays classification of a persistent disagreement i
 Interchanges, parallel roads, poor GPS accuracy, missing tags and coverage gaps may prevent a unique match. A previously confirmed numerical limit can be retained briefly (up to five seconds) during uncertainty.
 
 When a confirmed limit changes from one valid value to another, the sign pulses for **15 seconds** using the shared header animation (1.6-second period, 30–100% opacity). A subsequent confirmed change restarts the period. Initial acquisition, unchanged MPH and border-only changes do not initiate a pulse.
+
+The overspeed tone and current-speed display use the same speed thresholds. For a 55 MPH limit and a 5 MPH allowance, the display appears and the tone sounds at 60 MPH. The tone does not repeat and the display remains active through decreases to 55 MPH; a speed below 55 MPH clears the excursion and rearms the tone. Sound and current-speed display preferences remain independent.
 
 <a name="guide-limit-delta"></a>
 
