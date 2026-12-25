@@ -32,6 +32,7 @@ class IgnitionPowerProbePolicyTest {
         assertTrue(policy.begin(10, 20300))
         policy.finish(21500, 1200, true)
         assertFalse(policy.begin(10, 81499))
+        assertFalse(policy.begin(11, 81499))
         assertTrue(policy.begin(10, 81500))
         policy.finish(81600, 100, true)
         assertTrue(policy.begin(11, 81601))

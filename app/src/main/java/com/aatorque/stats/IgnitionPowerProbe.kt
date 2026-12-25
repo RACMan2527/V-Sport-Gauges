@@ -65,8 +65,7 @@ internal object IgnitionPowerProbe {
                 DiagnosticLog.event("IGNITION_OBD_REQUEST",
                     "epoch=$epoch header=7E0 command=22207E engine=$engine acc=$acc")
                 val start = SystemClock.elapsedRealtime()
-                val response = runCatching { api.sendCommandGetResponse(
-                    IgnitionPowerProbePolicy.HEADER, IgnitionPowerProbePolicy.COMMAND) }
+                val response = runCatching { TorquePidSource.readIgnitionPowerMode(api) }
                 val finished = SystemClock.elapsedRealtime()
                 elapsed = (finished - start).coerceAtLeast(0L)
                 val lines = response.getOrNull()

@@ -15,11 +15,12 @@ final class IgnitionPowerProbePolicy {
 
     private long epoch;
     private long nextDue;
+    private long slowUntil;
     private boolean pending;
 
     synchronized boolean begin(long connectionEpoch, long now) {
         // An old Binder call must finish before even a new connection may send another.
-        if (connectionEpoch <= 0L || pending) return false;
+        if (connectionEpoch <= 0L || pending || now < slowUntil) return false;
         if (epoch != connectionEpoch) {
             epoch = connectionEpoch;
             nextDue = now;
@@ -34,6 +35,7 @@ final class IgnitionPowerProbePolicy {
     }
 
     synchronized void finish(long now, long elapsedMs, boolean recognized) {
+        if (elapsedMs >= SLOW_MS) slowUntil = now + SLOW_DELAY_MS;
         nextDue = now + (elapsedMs >= SLOW_MS ? SLOW_DELAY_MS :
                 recognized ? NORMAL_DELAY_MS : UNDECODED_DELAY_MS);
         pending = false;

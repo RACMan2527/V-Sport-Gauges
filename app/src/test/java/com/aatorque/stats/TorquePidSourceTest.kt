@@ -69,6 +69,17 @@ class TorquePidSourceTest {
         assertEquals(listOf("getValueForPid"), calls)
     }
 
+    @Test fun ignitionProbeForwardsOnlyTheFixedReadRequest() {
+        val raw = arrayOf("7E8 04 62 20 7E 00")
+        val api = proxy { name, args ->
+            assertEquals("sendCommandGetResponse", name)
+            assertEquals(listOf("7E0", "22207E"), args.toList())
+            raw
+        }
+        assertSame(raw, TorquePidSource.readIgnitionPowerMode(api))
+        assertEquals(listOf("sendCommandGetResponse"), calls)
+    }
+
     @Test fun failuresPropagateWithoutRetry() {
         val failure = IllegalStateException("source unavailable")
         val api = proxy { _, _ -> throw failure }
