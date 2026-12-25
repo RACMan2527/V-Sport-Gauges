@@ -20,7 +20,7 @@ class QuickMenuNavigationTest {
     @Test fun mainOrderAndFooterAreStable() {
         val items = QuickMenuNavigation.MainItem.values().toList()
         assertEquals(listOf("Reset Records", "Fuel Summary Preview", "APL", "Speed Limit",
-            "Gauge Sizes", "Polling & Refresh", "Battery Stats", "Live Diagnostics", "Close Menu", "Version"),
+            "Gauge Sizes", "Polling & Refresh", "Battery Stats", "Direct OBD Test", "Live Diagnostics", "Close Menu", "Version"),
             items.map { it.label })
         val close = QuickMenuNavigation.initialIndex("main", true, items.size)
         assertEquals(QuickMenuNavigation.MainItem.CLOSE, items[close])
@@ -30,6 +30,11 @@ class QuickMenuNavigationTest {
             items[QuickMenuNavigation.rotate(close, -1, items.size)])
         assertEquals(QuickMenuNavigation.MainItem.RESET,
             items[QuickMenuNavigation.rotate(items.lastIndex, -1, items.size)])
+    }
+    @Test fun directObdDefaultsToBack() {
+        val count = ManualObdProbePolicy.Target.values().size
+        assertEquals(count, QuickMenuNavigation.initialIndex("obdTest", false, 11))
+        assertEquals(0, QuickMenuNavigation.rotate(count, -1, count + 1))
     }
     @Test fun onlyReturningToMainSelectsClose() {
         assertEquals(0, QuickMenuNavigation.initialIndex("main", false, 9))

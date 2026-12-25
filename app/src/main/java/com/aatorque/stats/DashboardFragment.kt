@@ -417,7 +417,7 @@ open class DashboardFragment : CarFragment() {
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
+        if (quickPage != "diagnostics" && quickPage != "obdTest" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
     }
     private val quickMain = QuickMenuNavigation.MainItem.values().toList()
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
@@ -431,6 +431,7 @@ open class DashboardFragment : CarFragment() {
     private var quickResetSelection = 0
     private val diagnosticsHandler = Handler(Looper.getMainLooper())
     private var aplLiveText: TextView? = null
+    private var manualObdText: TextView? = null
     private var aplSummaryValues = emptyList<Pair<TextView, TextView>>()
     private var aplBufferBar: DiagnosticBar? = null
     private var aplBufferHeading: TextView? = null
@@ -626,6 +627,11 @@ open class DashboardFragment : CarFragment() {
     private val diagnosticsRefresh = object : Runnable {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
+            if (quickPage == "obdTest") {
+                manualObdText?.text = ManualObdProbe.display(EngineState.connectionStartedAt())
+                diagnosticsHandler.postDelayed(this, 500L)
+                return
+            }
             if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
                 if (quickPage == "aplLive") aplLiveText?.text = styledAplLive() else refreshAplSummaryRows()
                 if (quickPage == "apl") updateAplBar()
@@ -1350,7 +1356,7 @@ open class DashboardFragment : CarFragment() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "diagnostics" && quickPage != "obdTest" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
@@ -1360,6 +1366,7 @@ open class DashboardFragment : CarFragment() {
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
         aplLiveText = null
+        manualObdText = null
         aplSummaryValues = emptyList()
         aplBufferBar = null
         aplBufferHeading = null
@@ -1378,6 +1385,7 @@ open class DashboardFragment : CarFragment() {
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
         aplLiveText = null
+        manualObdText = null
         aplSummaryValues = emptyList()
         aplBufferBar = null
         aplBufferHeading = null
@@ -1413,6 +1421,7 @@ open class DashboardFragment : CarFragment() {
         quickSlider?.let { it.rotate(direction); return }
         val count = when (quickPage) {
             "main" -> quickMain.size
+            "obdTest" -> ManualObdProbePolicy.Target.values().size + 1
             "apl" -> 5
             "queen" -> 2
             "aplFiles" -> aplFiles.size + 1
@@ -1449,6 +1458,7 @@ open class DashboardFragment : CarFragment() {
                 QuickMenuNavigation.MainItem.SIZES -> openQuickControls("sizes")
                 QuickMenuNavigation.MainItem.TIMING -> openQuickControls("timing")
                 QuickMenuNavigation.MainItem.BATTERY -> openQuickControls("battery")
+                QuickMenuNavigation.MainItem.OBD_TEST -> openQuickControls("obdTest")
                 QuickMenuNavigation.MainItem.DIAGNOSTICS -> openQuickControls("diagnostics")
                 QuickMenuNavigation.MainItem.CLOSE -> closeQuickControls()
                 QuickMenuNavigation.MainItem.VERSION -> {
@@ -1526,6 +1536,16 @@ open class DashboardFragment : CarFragment() {
             "queen" -> when (quickIndex) {
                 0 -> queenPrimaryAction()
                 else -> if (queenCancellable) cancelQueenUpdate() else openQuickControls()
+            }
+            "obdTest" -> {
+                val target = ManualObdProbePolicy.Target.values().getOrNull(quickIndex)
+                if (target == null) openQuickControls()
+                else {
+                    val api = if (isResumed && previewHost() == null &&
+                        currentConnectionStatus == ConnectStatus.CONNECTED) torqueService.torqueService else null
+                    ManualObdProbe.request(api, EngineState.connectionStartedAt(), target)
+                    manualObdText?.text = ManualObdProbe.display(EngineState.connectionStartedAt())
+                }
             }
             "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
@@ -1827,6 +1847,7 @@ open class DashboardFragment : CarFragment() {
             "speedLimit" -> "SPEED LIMIT"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
+            "obdTest" -> "DIRECT OBD TEST"
             "battery" -> "BATTERY STATS"
             "apl" -> "APL STATUS"
             "aplStats" -> "RECORDING STATS"
@@ -1859,6 +1880,23 @@ open class DashboardFragment : CarFragment() {
                 row(versionText, quickIndex == versionIndex, footer, 0.6f,
                     if (available != null) QuickControlsTheme.GREEN else QuickControlsTheme.ICE) { quickIndex = versionIndex; quickSelect() }
                 panel.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            }
+            "obdTest" -> {
+                val targets = ManualObdProbePolicy.Target.values()
+                targets.forEachIndexed { i, target ->
+                    row(target.label, quickIndex == i, value = target.command) {
+                        quickIndex = i; quickSelect()
+                    }
+                }
+                val status = TextView(context).apply {
+                    text = ManualObdProbe.display(EngineState.connectionStartedAt())
+                    textSize = 14f
+                    setTextColor(QuickControlsTheme.ICE)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                }
+                manualObdText = status
+                panel.addView(status, LinearLayout.LayoutParams(-1, -2))
+                row("Back", quickIndex == targets.size) { quickIndex = targets.size; quickSelect() }
             }
             "speedLimit" -> {
                 val settings = OverspeedSettings.read(context)
@@ -2082,7 +2120,7 @@ open class DashboardFragment : CarFragment() {
         }
         val availableHeightAtBuild = mLayoutDashboard.height
         attachHeightAwarePanel(overlay, panel,
-            minOf(dp(if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats" || quickPage == "aplFiles") 700 else 490), overlayWidthPx() - dp(32)),
+            minOf(dp(if (quickPage == "obdTest" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats" || quickPage == "aplFiles") 700 else 490), overlayWidthPx() - dp(32)),
             selectedView)
         overlay.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val height = bottom - top
@@ -2098,7 +2136,7 @@ open class DashboardFragment : CarFragment() {
         })
         overlay.bringToFront()
         quickOverlay = overlay
-        if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
+        if (quickPage == "diagnostics" || quickPage == "obdTest" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
             diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
             diagnosticsHandler.post(diagnosticsRefresh)
         }

@@ -11,6 +11,7 @@ internal object QuickMenuNavigation {
         SIZES("Gauge Sizes"),
         TIMING("Polling & Refresh"),
         BATTERY("Battery Stats"),
+        OBD_TEST("Direct OBD Test"),
         DIAGNOSTICS("Live Diagnostics"),
         CLOSE("Close Menu"),
         VERSION("Version")
@@ -19,6 +20,7 @@ internal object QuickMenuNavigation {
     fun initialIndex(page: String, returning: Boolean, mainSize: Int): Int =
         when {
             page == "confirm" -> 1 // Destructive actions default to Cancel.
+            page == "obdTest" -> ManualObdProbePolicy.Target.values().size // Default to Back, never transmit on entry.
             page == "main" && returning -> mainSize - 2
             else -> 0
         }
