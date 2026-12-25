@@ -20,10 +20,18 @@ import kotlinx.coroutines.cancel
 
 /** Phone foreground service: independent of Android Auto dashboard lifecycle. */
 class BackgroundFuelService : Service() {
+    companion object {
+        private var activeService: java.lang.ref.WeakReference<BackgroundFuelService>? = null
+
+        /** Called on the main thread by the confirmed Quick Controls action. */
+        internal fun requestManualReset(restartTorque: Boolean): String =
+            activeService?.get()?.manualReset(restartTorque) ?: "Background monitor unavailable"
+    }
+
     private val transportGuard get() = TorqueTransportCircuit.guard
     @Volatile private var confirmedRunningThisSession = false
-    private val recoveryQualification = RecoverySessionQualification()
-    private var loggedRecoveryQualification = RecoverySessionQualification.Source.NONE
+    private val recoveryQualification = RecoveryMotionGate()
+    private var loggedRecoveryQualification = RecoveryMotionGate.Source.NONE
     private val torque = TorqueService(quietReconnectLogs = true, unexpectedDisconnect = {
         // Explicit local unbinds do not generate this callback. Ignore intentional
         // transitions during the recovery gate or a verified package replacement.
@@ -88,6 +96,7 @@ class BackgroundFuelService : Service() {
                         if (!externalPower) {
                             recoveryFailedLinkUntil = 0L
                             confirmedRunningThisSession = false
+                            recoveryGeneration++
                             recoveryQualification.reset()
                             logRecoveryQualification("external_power_lost")
                         }
@@ -102,7 +111,9 @@ class BackgroundFuelService : Service() {
                 }
                 "org.prowl.torque.OBD_DISCONNECTED" -> DiagnosticLog.event("BACKGROUND_WAKE", "source=torque_disconnect_broadcast")
                 "org.prowl.torque.APP_QUITTING", "org.prowl.torque.APP_LAUNCHED" -> {
-                    val recovery = recoveryWaitingUntil > 0L
+                    if (manualTorqueResumeAt > 0L && intent.action == "org.prowl.torque.APP_QUITTING")
+                        manualTorqueQuitObserved = true
+                    val recovery = recoveryWaitingUntil > 0L || manualTorqueResumeAt > 0L
                     DiagnosticLog.event(if (recovery) "PID_RECOVERY_TORQUE_LIFECYCLE" else "TORQUE_LIFECYCLE",
                         "action=${intent.action} recovery=$recovery " +
                             "queen=${QueenPostInstallRestart.suppressesConnectionFault(SystemClock.elapsedRealtime())}")
@@ -155,6 +166,9 @@ class BackgroundFuelService : Service() {
     private val contactJournal by lazy { EcuContactJournal(this) }
     @Volatile private var destroyed = false
     private var recoveryWaitingUntil = 0L
+    private var manualTorqueResumeAt = 0L
+    private var manualTorqueQuitObserved = false
+    private var lastRecoveryWasManual = false
     private var recoveryEarliestCheck = 0L
     private var recoveryFailedLinkUntil = 0L
     private var recoveryStarted = 0L
@@ -189,27 +203,44 @@ class BackgroundFuelService : Service() {
         return recoveryPrefs.edit().putLong(key, wall).commit()
     }
 
-    private fun recoveryBlockReason(): String? = when {
+    private fun recoveryBlockReason(manual: Boolean = false): String? = when {
         !externalPower -> "no_external_power"
         destroyed -> "service_destroyed"
         QueenUpdateShutdown.isPreparing() -> "queen_update"
-        transportGuard.tripped -> "transport_disconnect_loop"
         QueenPostInstallRestart.suppressesConnectionFault(SystemClock.elapsedRealtime()) -> "queen_restart"
-        EngineState.accConfirmed() -> "confirmed_acc"
-        EngineState.shutdownOriginInferred() -> "inferred_shutdown"
-        EngineState.state() == EngineState.State.OFF && EngineState.stopReason() == "OFF_CONFIRMED" -> "confirmed_off"
         AplStatus.state() == AplRecorder.State.RECORDING -> "apl_recording"
-        !recoveryQualification.qualified -> "awaiting_normal_pid_delivery_or_movement"
+        !manual && transportGuard.tripped -> "transport_disconnect_loop"
+        !manual && EngineState.accConfirmed() -> "confirmed_acc"
+        !manual && EngineState.shutdownOriginInferred() -> "inferred_shutdown"
+        !manual && EngineState.state() == EngineState.State.OFF && EngineState.stopReason() == "OFF_CONFIRMED" -> "confirmed_off"
+        !manual && (!recoveryQualification.qualified ||
+            SharedRoadGps.recoveryMotionFix(SystemClock.elapsedRealtime()) == null) -> "awaiting_stable_gps_movement"
         else -> null
     }
-    private fun recoveryAllowedNow(): Boolean = recoveryBlockReason() == null
+    private fun recoveryAllowedNow(manual: Boolean = false): Boolean = recoveryBlockReason(manual) == null
+
+    private fun manualReset(restartTorque: Boolean): String {
+        val block = recoveryBlockReason(manual = true)
+        if (block != null) return "Reset unavailable: " + block.replace('_', ' ')
+        if (recoveryBusy.get() || TorqueRecoveryGate.paused) return "Recovery already in progress"
+        if (!restartTorque && !runCatching { torque.torqueService?.isConnectedToECU == true }.getOrDefault(false))
+            return "ECU not connected"
+        val targets = (CorePidInventory.ids + pidManager.demandSnapshot().activePidIds)
+            .filterNotTo(linkedSetOf()) { TorqueRecoveryPolicy.isDerivedTorquePid(it) }
+        recoveryPolicy.updateTargets(SystemClock.elapsedRealtime(), externalPower, false, false,
+            emptySet(), emptySet(), emptySet(), false)
+        if (restartTorque) recoveryPolicy.abandon() // no automatic repeat of an explicit Torque quit
+        val step = if (restartTorque) TorqueRecoveryPolicy.Step.RESTART_TORQUE else TorqueRecoveryPolicy.Step.REFRESH
+        recoverPids(step, targets, manual = true)
+        return if (restartTorque) "Torque reset requested; verifying delivery" else "PID reset requested"
+    }
 
     private fun logRecoveryQualification(reason: String) {
         val source = recoveryQualification.source
         if (source != loggedRecoveryQualification) {
             // A previously queued action must not survive loss and rapid
             // re-establishment of qualification, even within one connection.
-            if (source == RecoverySessionQualification.Source.NONE) recoveryGeneration++
+            if (source == RecoveryMotionGate.Source.NONE && !lastRecoveryWasManual) recoveryGeneration++
             DiagnosticLog.event("PID_RECOVERY_QUALIFICATION", "old=$loggedRecoveryQualification new=$source reason=$reason")
             loggedRecoveryQualification = source
         }
@@ -277,6 +308,22 @@ class BackgroundFuelService : Service() {
         if (!TorqueRecoveryGate.paused) return false
         RecoveryLinkStatus.indicator.interrupted()
         RecoveryLinkStatus.indicator.observeStream(false)
+        if (manualTorqueResumeAt > 0L) {
+            if (now < manualTorqueResumeAt && externalPower && !QueenUpdateShutdown.isPreparing()) return true
+            manualTorqueResumeAt = 0L
+            TorqueService.resumeAfterRecovery()
+            DiagnosticLog.event("PID_MANUAL_TORQUE_RESET",
+                "state=bindings_restored quitObserved=$manualTorqueQuitObserved")
+            if (manualTorqueQuitObserved) RecoveryLinkStatus.indicator.restartRequested()
+            if (!externalPower || QueenUpdateShutdown.isPreparing()) {
+                finishRecovery("manual_reset_interrupted")
+                return false
+            }
+            recoveryEarliestCheck = now + 5000L
+            recoveryWaitingUntil = now + 25_000L
+            recoveryBusy.set(false)
+            return true
+        }
         if (recoveryBusy.get()) {
             if (!recoveryTimeoutLogged && now - recoveryStarted >= 20_000L) {
                 recoveryTimeoutLogged = true
@@ -302,7 +349,9 @@ class BackgroundFuelService : Service() {
                     recoveryFailedLinkUntil = now + 60_000L
                 else {
                     DiagnosticLog.event("PID_RECOVERY_MANUAL_REQUIRED", "reason=ecu_link_not_restored")
-                    RecoveryLinkStatus.indicator.exhausted("ecu_link_not_restored")
+                    if (lastRecoveryWasManual && !manualTorqueQuitObserved)
+                        RecoveryLinkStatus.indicator.manualRequired("torque_quit_unverified")
+                    else RecoveryLinkStatus.indicator.exhausted("ecu_link_not_restored")
                 }
                 finishRecovery("reconnect_timeout")
                 return false
@@ -327,8 +376,8 @@ class BackgroundFuelService : Service() {
                 "protocol=${runCatching { TorquePidSource.protocolNumber(api) }.getOrNull()}")
     }
 
-    private fun recoverPids(step: TorqueRecoveryPolicy.Step, missing: Set<String>) {
-        val block = recoveryBlockReason()
+    private fun recoverPids(step: TorqueRecoveryPolicy.Step, missing: Set<String>, manual: Boolean = false) {
+        val block = recoveryBlockReason(manual)
         if (block != null || !recoveryBusy.compareAndSet(false, true)) {
             DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=${block ?: "busy"}")
             return
@@ -343,7 +392,7 @@ class BackgroundFuelService : Service() {
             DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=hard_reset_budget")
             recoveryBusy.set(false); return
         }
-        val manualOnly = step == TorqueRecoveryPolicy.Step.RESTART_TORQUE
+        val manualOnly = step == TorqueRecoveryPolicy.Step.RESTART_TORQUE && !manual
         val disruptive = step != TorqueRecoveryPolicy.Step.REFRESH && !manualOnly
         if (disruptive && !TorqueRecoveryGate.begin()) {
             DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=gate_busy")
@@ -358,11 +407,12 @@ class BackgroundFuelService : Service() {
         recoveryBaseline = recoveryEvidence(targets, recoveryStarted).baseline(targets)
         recoveryAttemptId++
         lastRecoveryStep = step
+        lastRecoveryWasManual = manual
         lastRecoveryAttemptAt = recoveryStarted
         recoveryOutcomeLogged = false
         RecoveryLinkStatus.indicator.begin(RecoveryLinkState.Attempt(recoveryAttemptId, step, recoveryStarted, recoveryBaseline))
         recoveryTimeoutLogged = false
-        DiagnosticLog.event("PID_RECOVERY_ATTEMPT", "attempt=$recoveryAttemptId step=$step engine=${EngineState.state()} " +
+        DiagnosticLog.event("PID_RECOVERY_ATTEMPT", "attempt=$recoveryAttemptId step=$step manual=$manual engine=${EngineState.state()} " +
             "missing=${targets.sorted().joinToString(";")} baseline=${recoveryEvidence(targets, recoveryStarted).describe(targets)}")
         if (manualOnly) {
             // REQUEST_TORQUE_QUIT did not produce confirmed shutdown in the
@@ -378,7 +428,7 @@ class BackgroundFuelService : Service() {
         }
         recoveryWorker.execute {
             try {
-                if (!recoveryAllowedNow() || generation != recoveryGeneration) {
+                if (!recoveryAllowedNow(manual) || generation != recoveryGeneration) {
                     handler.post { if (disruptive) finishRecovery("cancelled") else recoveryBusy.set(false) }
                     return@execute
                 }
@@ -389,8 +439,8 @@ class BackgroundFuelService : Service() {
                         // Read each exact Torque ID, including its custom/header suffix.
                         // Never construct raw ECU commands for extended sensors.
                         logRecoveryTransport(api, "before_refresh", missing)
-                        missing.take(12).forEach { pid ->
-                            if (generation != recoveryGeneration || !recoveryAllowedNow()) return@forEach
+                        (if (manual) missing.toList() else missing.take(12)).forEach { pid ->
+                            if (generation != recoveryGeneration || !recoveryAllowedNow(manual)) return@forEach
                             val result = runCatching {
                                 if (pid.matches(Regex("[0-9a-fA-F]{2},0")))
                                     TorquePidSource.requestStandardPidRefresh(api, ("01" + pid.substringBefore(',')).toLong(16))
@@ -399,7 +449,7 @@ class BackgroundFuelService : Service() {
                             DiagnosticLog.event("PID_RECOVERY_REFRESH", "attempt=$recoveryAttemptId pid=$pid " +
                                 "apiReturned=${result.isSuccess} error=${result.exceptionOrNull()?.javaClass?.simpleName ?: "none"}")
                         }
-                        if (generation == recoveryGeneration && recoveryAllowedNow())
+                        if (generation == recoveryGeneration && recoveryAllowedNow(manual))
                             logRecoveryTransport(api, "after_refresh", missing)
                     } finally { TorqueRecoveryGate.leave(); recoveryBusy.set(false) }
                     return@execute
@@ -409,15 +459,39 @@ class BackgroundFuelService : Service() {
                 val deadline = SystemClock.elapsedRealtime() + 3_000L
                 while (!TorqueRecoveryGate.idle() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50L)
                 DiagnosticLog.event("PID_RECOVERY_DRAIN", "attempt=$recoveryAttemptId idle=${TorqueRecoveryGate.idle()} " +
-                    "eligible=${recoveryAllowedNow()} generationMatches=${generation == recoveryGeneration}")
-                if (!TorqueRecoveryGate.idle() || !recoveryAllowedNow() || generation != recoveryGeneration) {
+                    "eligible=${recoveryAllowedNow(manual)} generationMatches=${generation == recoveryGeneration}")
+                if (!TorqueRecoveryGate.idle() || !recoveryAllowedNow(manual) || generation != recoveryGeneration) {
                     handler.post {
                         recoveryPolicy.abandon()
                         finishRecovery("reader_drain_or_eligibility_failed")
                     }
                     return@execute
                 }
-                if (step == TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER) {
+                if (manual && step == TorqueRecoveryPolicy.Step.RESTART_TORQUE) {
+                    handler.post {
+                        if (!recoveryAllowedNow(true) || generation != recoveryGeneration) {
+                            finishRecovery("manual_reset_cancelled")
+                            return@post
+                        }
+                        try {
+                            // User-confirmed only. Release every existing client so Torque
+                            // can quit; never send a second quit or claim a process restart
+                            // solely on the broadcast request.
+                            manualTorqueQuitObserved = false
+                            manualTorqueResumeAt = SystemClock.elapsedRealtime() + 5000L
+                            TorqueService.suspendForRecovery()
+                            torque.requestQuit(this)
+                            DiagnosticLog.event("PID_MANUAL_TORQUE_RESET", "state=quit_requested")
+                            recoveryBusy.set(false)
+                            requestCheck("manual_torque_reset")
+                        } catch (e: Exception) {
+                            manualTorqueResumeAt = 0L
+                            TorqueService.resumeAfterRecovery()
+                            DiagnosticLog.event("PID_MANUAL_TORQUE_RESET", "state=error type=${e.javaClass.simpleName}")
+                            finishRecovery("manual_reset_failed")
+                        }
+                    }
+                } else if (step == TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER) {
                     if (api == null || !api.isConnectedToECU) {
                         handler.post { waitForReconnect(SystemClock.elapsedRealtime()) }
                         return@execute
@@ -426,7 +500,7 @@ class BackgroundFuelService : Service() {
                     val outcome = TorqueAdapterReset.perform(
                         request = { api.requestExclusiveLock(owner) },
                         release = { reinitialize -> api.releaseExclusiveLock(owner, reinitialize) },
-                        stillEligible = { recoveryAllowedNow() && generation == recoveryGeneration }
+                        stillEligible = { recoveryAllowedNow(manual) && generation == recoveryGeneration }
                     )
                     DiagnosticLog.event("PID_RECOVERY_ADAPTER_LOCK", "result=${outcome.lock}")
                     DiagnosticLog.event("PID_RECOVERY_ADAPTER_RELEASE",
@@ -438,7 +512,7 @@ class BackgroundFuelService : Service() {
                         } else waitForReconnect(SystemClock.elapsedRealtime())
                     }
                 } else handler.post {
-                    if (!recoveryAllowedNow() || generation != recoveryGeneration) {
+                    if (!recoveryAllowedNow(manual) || generation != recoveryGeneration) {
                         finishRecovery("cancelled_before_binding_change")
                         return@post
                     }
@@ -500,15 +574,8 @@ class BackgroundFuelService : Service() {
         val connectionEpoch = EngineState.connectionStartedAt()
         val missing = pidManager.evidence(CorePidInventory.ids, now, wall, connectionEpoch).readinessMissing()
         val coreReady = missing.isEmpty()
-        if (connected) {
-            val motionFix = if (recoveryQualification.qualified) null else
-                EngineState.connectionAgeMs(now)?.let { SharedRoadGps.recoveryMotionFix(now, now - it) }
-            recoveryQualification.observe(now, externalPower, engine,
-                EngineState.accConfirmed() || EngineState.shutdownOriginInferred(),
-                coreReady, EngineState.hasFreshRpm(now), motionFix)
-            logRecoveryQualification("connected_evidence")
-            if (recoveryQualification.qualified) confirmedRunningThisSession = true
-        }
+        if (connected && engine == EngineState.State.RUNNING && coreReady && EngineState.hasFreshRpm(now))
+            confirmedRunningThisSession = true
         val state = operating.update(connected, engine, coreReady)
         val readiness = if (!connected || state == BackgroundOperatingStateController.State.FULL) null
             else "engine=$engine missing=${missing.joinToString(";")}"
@@ -540,14 +607,15 @@ class BackgroundFuelService : Service() {
         val previousHealth = pidManager.health.latest()
         val health = pidManager.health.update(pidManager.data.activeSession()?.generation, evidence,
             if (connected) demand.ownersByPid else emptyMap(), gaugePids,
-            connected && (!externalPower || recoveryQualification.qualified) && engine == EngineState.State.RUNNING)
+            connected && (full || recoveryQualification.qualified || EngineState.hasFreshRpm(now)) &&
+                engine == EngineState.State.RUNNING)
         if (previousHealth.mode != health.mode) {
             val responsible = health.rows.filter { it.alertTracked && it.faultForMs >= 2000L }
                 .joinToString(";") { "${it.id}:${it.status}:${it.reason}:${it.faultForMs}ms" }
             DiagnosticLog.event("PID_ALERT_TRANSITION", "indicator=delivery old=${previousHealth.mode} new=${health.mode} responsible=$responsible")
         }
         val deliveryFault = health.rows.any { it.alertTracked && it.faultForMs >= 2000L }
-        val streamHealthy = connected && (!externalPower || recoveryQualification.qualified) &&
+        val streamHealthy = connected && (full || recoveryQualification.qualified || EngineState.hasFreshRpm(now)) &&
             engine == EngineState.State.RUNNING && evidence.coreFaults().isEmpty() && !deliveryFault
         RecoveryLinkStatus.indicator.observeStream(streamHealthy)
         // Advisory measurement only. Compare the same manually scheduled cohort
@@ -579,12 +647,12 @@ class BackgroundFuelService : Service() {
         if (connected) {
             val coreMissing = evidence.coreFaults()
             val otherMissing = evidence.missing(required - CorePidInventory.ids)
-            // Runtime-only RUNNING is not proof of normal PID operation. Once
-            // qualified, unexpected loss of core delivery remains recoverable.
+            // Only continuous current GPS movement permits automatic actions.
+            // Stationary health diagnostics are independent of recovery admission.
             val recoveryAllowed = RecoveryEngineEligibility.permits(engine, EngineState.accConfirmed(),
                 EngineState.shutdownOriginInferred(), recoveryQualification.qualified)
             watchdog.update(now, true, engine == EngineState.State.OFF || EngineState.accConfirmed() ||
-                (externalPower && !recoveryQualification.qualified), required, { _, _ -> },
+                (!full && !recoveryQualification.qualified && !EngineState.hasFreshRpm(now)), required, { _, _ -> },
                 observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed, retryEnabled = false)
             saveCustomHistory()
             val customStalled = evidence.stalledCustom(gaugePids)
@@ -598,11 +666,11 @@ class BackgroundFuelService : Service() {
             val attempt = indicator.attempt
             if (attempt != null) {
                 val idle = !recoveryBusy.get() && !TorqueRecoveryGate.paused
-                val eligibleForVerification = recoveryQualification.qualified &&
+                val eligibleForVerification = (full || coreReady) && EngineState.hasFreshRpm(now) &&
                     engine == EngineState.State.RUNNING && !EngineState.accConfirmed() && idle
                 // A failed restart can leave RPM unavailable and engine UNKNOWN.
                 // Requiring RUNNING to declare failure would hide that very fault.
-                val eligibleForFailure = idle && recoveryAllowedNow()
+                val eligibleForFailure = idle && recoveryAllowedNow(lastRecoveryWasManual)
                 val pending = evidence.pending(attempt.baseline, attempt.started)
                 // An unrelated auxiliary PID must not make a recovered core link
                 // appear broken. Verify the original targets and current shared delivery.
@@ -654,6 +722,8 @@ class BackgroundFuelService : Service() {
     private val check = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
+            recoveryQualification.observe(now, externalPower, SharedRoadGps.recoveryMotionFix(now))
+            logRecoveryQualification("gps_movement")
             if (recoveryHold(now)) {
                 handler.postDelayed(this, 1_000L)
                 return
@@ -685,7 +755,7 @@ class BackgroundFuelService : Service() {
             if (!connected) {
                 // Ordinary disconnects require fresh qualification next time.
                 // Preserve admission only for our own bounded failed-reconnect fallback.
-                recoveryQualification.disconnected(externalPower && now < recoveryFailedLinkUntil)
+                if (!externalPower || now >= recoveryFailedLinkUntil) recoveryQualification.reset()
                 logRecoveryQualification("ecu_disconnected")
                 recoveryPolicy.updateTargets(now, externalPower, false, false,
                     emptySet(), emptySet(), emptySet(), recoveryBusy.get())
@@ -767,6 +837,7 @@ class BackgroundFuelService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
+        activeService = java.lang.ref.WeakReference(this)
         EngineSessionHistory.initialize(this)
         contactJournal
         savedCustom = recoveryPrefs.getStringSet("learned_custom", emptySet()).orEmpty().toSet()
@@ -839,6 +910,13 @@ class BackgroundFuelService : Service() {
         recoveryGeneration++
         destroyed = true
         recoveryWorker.shutdown()
+        if (activeService?.get() === this) activeService = null
+        if (manualTorqueResumeAt > 0L) {
+            manualTorqueResumeAt = 0L
+            torque.onDestroy(this)
+            TorqueService.resumeAfterRecovery()
+            finishRecovery("service_destroyed_manual_reset")
+        }
         // Do not interrupt a held or pending exclusive lock. Its worker releases it
         // in finally; no automatic Torque process shutdown is scheduled.
         if (!recoveryBusy.get() && recoveryWaitingUntil > 0L) finishRecovery("service_destroyed")

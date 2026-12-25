@@ -421,7 +421,8 @@ open class DashboardFragment : CarFragment() {
     }
     private val quickMain = QuickMenuNavigation.MainItem.values().toList()
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
-    private val quickReset = listOf("Reset TRIP 3", "Reset MIN/MAX", "Back")
+    private val quickReset = QuickMenuNavigation.ResetItem.values().toList()
+    private var quickResetMessage: String? = null
     private val quickDailyReset = listOf("Reset Daily MAX", "Reset Daily MIN", "Reset Both", "Back")
     private val quickSizes = listOf("All Round Gauges", "Center Gauge", "Gauge Fonts", "Back")
     private val quickFonts = listOf("Round Font", "Round Tick Offset", "Horizontal Font", "View 1–4 Font", "Back")
@@ -1399,7 +1400,7 @@ open class DashboardFragment : CarFragment() {
         } else if (quickPage == "main") closeQuickControls()
         else if (quickPage == "queen" && queenCancellable) cancelQueenUpdate()
         else openQuickControls(when (quickPage) {
-            "confirm" -> if (quickResetSelection == 3) "reset" else "dailyReset"
+            "confirm" -> if (quickResetSelection >= 3) "reset" else "dailyReset"
             "dailyReset" -> "reset"
             "fontLevels" -> "fonts"
             "fonts" -> "sizes"
@@ -1435,7 +1436,7 @@ open class DashboardFragment : CarFragment() {
         quickTouch()
         when (quickPage) {
             "main" -> when (quickMain.getOrNull(quickIndex)) {
-                QuickMenuNavigation.MainItem.RESET -> openQuickControls("reset")
+                QuickMenuNavigation.MainItem.RESET -> { quickResetMessage = null; openQuickControls("reset") }
                 QuickMenuNavigation.MainItem.FUEL_SUMMARY -> {
                     closeQuickControls()
                     showTankSummary(fuelTracker.previewSummary(), preview = true)
@@ -1481,20 +1482,28 @@ open class DashboardFragment : CarFragment() {
                 1 -> openQuickSlider(QuickSliderSpec.REFRESH)
                 else -> openQuickControls()
             }
-            "reset" -> when (quickIndex) {
-                0 -> { quickResetSelection = 3; openQuickControls("confirm") }
-                1 -> openQuickControls("dailyReset")
-                else -> openQuickControls()
+            "reset" -> when (quickReset.getOrNull(quickIndex)) {
+                QuickMenuNavigation.ResetItem.TRIP -> { quickResetSelection = 3; openQuickControls("confirm") }
+                QuickMenuNavigation.ResetItem.RECORDS -> openQuickControls("dailyReset")
+                QuickMenuNavigation.ResetItem.PIDS -> { quickResetSelection = 4; openQuickControls("confirm") }
+                QuickMenuNavigation.ResetItem.TORQUE -> { quickResetSelection = 5; openQuickControls("confirm") }
+                QuickMenuNavigation.ResetItem.BACK, null -> openQuickControls()
             }
             "dailyReset" -> if (quickIndex == 3) openQuickControls("reset")
                 else { quickResetSelection = quickIndex; openQuickControls("confirm") }
             "confirm" -> {
                 if (quickIndex == 0) {
-                    if (quickResetSelection == 3) FuelMonitor.resetTrip3()
-                    else DailyPeakStore.resetToday(requireContext(),
-                        resetMin = quickResetSelection != 0, resetMax = quickResetSelection != 1)
+                    when (quickResetSelection) {
+                        3 -> FuelMonitor.resetTrip3()
+                        4, 5 -> {
+                            quickResetMessage = if (previewHost() != null) "Reset unavailable in preview"
+                            else BackgroundFuelService.requestManualReset(quickResetSelection == 5)
+                        }
+                        else -> DailyPeakStore.resetToday(requireContext(),
+                            resetMin = quickResetSelection != 0, resetMax = quickResetSelection != 1)
+                    }
                 }
-                openQuickControls(if (quickResetSelection == 3) "reset" else "dailyReset")
+                openQuickControls(if (quickResetSelection >= 3) "reset" else "dailyReset")
             }
             "sizes" -> when (quickIndex) {
                 0 -> changeQuickSize(true)
@@ -1815,7 +1824,7 @@ open class DashboardFragment : CarFragment() {
         }
         val heading = when (quickPage) {
             "main" -> "QUICK CONTROLS"
-            "reset" -> "RESET RECORDS"
+            "reset" -> "RESETS"
             "dailyReset" -> "RESET MIN/MAX"
             "sizes" -> "GAUGE SIZES"
             "fonts" -> "GAUGE FONTS"
@@ -1953,8 +1962,20 @@ open class DashboardFragment : CarFragment() {
                 panel.addView(android.widget.HorizontalScrollView(context).apply { addView(stats) })
                 row("Back", true) { quickSelect() }
             }
-            "reset" -> quickReset.forEachIndexed { i, label ->
-                row(label, i == quickIndex, submenu = i < 2) { quickIndex = i; quickSelect() }
+            "reset" -> {
+                quickResetMessage?.let { message ->
+                    panel.addView(TextView(context).apply {
+                        text = message
+                        textSize = 17f
+                        setTextColor(QuickControlsTheme.ICE)
+                        setPadding(dp(10), dp(4), dp(10), dp(4))
+                    })
+                }
+                quickReset.forEachIndexed { i, item ->
+                    row(item.label, i == quickIndex, submenu = item != QuickMenuNavigation.ResetItem.BACK) {
+                        quickIndex = i; quickSelect()
+                    }
+                }
             }
             "dailyReset" -> quickDailyReset.forEachIndexed { i, label ->
                 row(label, i == quickIndex, submenu = i < 3) { quickIndex = i; quickSelect() }
@@ -1991,8 +2012,12 @@ open class DashboardFragment : CarFragment() {
             }
             "confirm" -> {
                 panel.addView(TextView(context).apply {
-                    text = if (quickResetSelection == 3) "Clear Trip 3 distance, time, MPG and fuel used?"
-                        else "Clear today's " + listOf("MAX", "MIN", "MIN and MAX")[quickResetSelection] + "?"
+                    text = when (quickResetSelection) {
+                        3 -> "Clear Trip 3 distance, time, MPG and fuel used?"
+                        4 -> "Refresh active ECU PIDs?"
+                        5 -> "Request Torque quit and reconnect? Gauges may pause briefly."
+                        else -> "Clear today's " + listOf("MAX", "MIN", "MIN and MAX")[quickResetSelection] + "?"
+                    }
                     textSize = 17f
                     setTextColor(Color.WHITE)
                     setPadding(dp(10), dp(6), dp(10), dp(6))

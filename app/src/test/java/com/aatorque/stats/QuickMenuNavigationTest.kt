@@ -19,7 +19,7 @@ class QuickMenuNavigationTest {
     }
     @Test fun mainOrderAndFooterAreStable() {
         val items = QuickMenuNavigation.MainItem.values().toList()
-        assertEquals(listOf("Reset Records", "Fuel Summary Preview", "APL", "Speed Limit",
+        assertEquals(listOf("Resets", "Fuel Summary Preview", "APL", "Speed Limit",
             "Gauge Sizes", "Polling & Refresh", "Battery Stats", "Live Diagnostics", "Close Menu", "Version"),
             items.map { it.label })
         val close = QuickMenuNavigation.initialIndex("main", true, items.size)
@@ -31,6 +31,12 @@ class QuickMenuNavigationTest {
         assertEquals(QuickMenuNavigation.MainItem.RESET,
             items[QuickMenuNavigation.rotate(items.lastIndex, -1, items.size)])
     }
+    @Test fun resetsKeepExistingRecordsAndAddManualActions() {
+        assertEquals(listOf("Reset TRIP 3", "Reset MIN/MAX", "Reset PIDs", "Reset Torque", "Back"),
+            QuickMenuNavigation.ResetItem.values().map { it.label })
+        assertEquals(1, QuickMenuNavigation.initialIndex("confirm", false, 5))
+    }
+
     @Test fun onlyReturningToMainSelectsClose() {
         assertEquals(0, QuickMenuNavigation.initialIndex("main", false, 9))
         assertEquals(7, QuickMenuNavigation.initialIndex("main", true, 9))

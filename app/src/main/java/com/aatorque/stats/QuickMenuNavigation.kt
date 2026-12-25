@@ -4,7 +4,7 @@ package com.aatorque.stats
 internal object QuickMenuNavigation {
     /** The displayed order and selection dispatch share this single identity list. */
     enum class MainItem(val label: String) {
-        RESET("Reset Records"),
+        RESET("Resets"),
         FUEL_SUMMARY("Fuel Summary Preview"),
         APL("APL"),
         SPEED_LIMIT("Speed Limit"),
@@ -22,6 +22,11 @@ internal object QuickMenuNavigation {
             page == "main" && returning -> mainSize - 2
             else -> 0
         }
+
+    enum class ResetItem(val label: String) {
+        TRIP("Reset TRIP 3"), RECORDS("Reset MIN/MAX"),
+        PIDS("Reset PIDs"), TORQUE("Reset Torque"), BACK("Back")
+    }
 
     enum class SpeedItem(val label: String) {
         DISPLAY("Display Speed Limit"), FALLBACK("25 MPH Fallback"),

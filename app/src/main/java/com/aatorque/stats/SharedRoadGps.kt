@@ -38,12 +38,12 @@ object SharedRoadGps : LocationListener {
             !fix.hasSpeedAccuracy() || fix.speedAccuracyMetersPerSecond !in 0f..0.5f) return null
         return fix.speed == 0f
     }
-    /** Read the existing GPS fix only. A stationary/noisy/stale fix cannot arm
-     * startup recovery, and fixes acquired before this ECU connection are excluded. */
-    internal fun recoveryMotionFix(now: Long, connectionStartedElapsed: Long): Long? {
+    /** Existing GPS feed only. Reject stationary, noisy or stale fixes.
+     * Use a conservative lower speed bound of 3 m/s (about 7 mph). */
+    internal fun recoveryMotionFix(now: Long): Long? {
         val fix = location ?: return null
         val timestamp = fix.elapsedRealtimeNanos / 1_000_000L
-        if (timestamp < connectionStartedElapsed || now - timestamp !in 0L..2500L ||
+        if (now - timestamp !in 0L..2500L ||
             !fix.hasAccuracy() || fix.accuracy !in 0f..20f ||
             !fix.hasSpeed() || !fix.speed.isFinite() ||
             !fix.hasSpeedAccuracy() || fix.speedAccuracyMetersPerSecond !in 0f..0.5f ||
