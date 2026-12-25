@@ -229,7 +229,9 @@ class BackgroundFuelService : Service() {
             .filterNotTo(linkedSetOf()) { TorqueRecoveryPolicy.isDerivedTorquePid(it) }
         recoveryPolicy.updateTargets(SystemClock.elapsedRealtime(), externalPower, false, false,
             emptySet(), emptySet(), emptySet(), false)
-        if (restartTorque) recoveryPolicy.abandon() // no automatic repeat of an explicit Torque quit
+        // An explicit Torque reset supersedes the old incident. The persisted
+        // adapter cooldown and automatic quit prohibition remain in force.
+        if (restartTorque) recoveryPolicy.vehicleSessionEnded()
         val step = if (restartTorque) TorqueRecoveryPolicy.Step.RESTART_TORQUE else TorqueRecoveryPolicy.Step.REFRESH
         recoverPids(step, targets, manual = true)
         return if (restartTorque) "Torque reset requested; verifying delivery" else "PID reset requested"
