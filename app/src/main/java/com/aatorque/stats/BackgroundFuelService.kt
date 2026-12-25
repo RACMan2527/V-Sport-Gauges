@@ -87,6 +87,7 @@ class BackgroundFuelService : Service() {
                     if (before != externalPower) {
                         if (!externalPower) {
                             recoveryFailedLinkUntil = 0L
+                            confirmedRunningThisSession = false
                             recoveryQualification.reset()
                             logRecoveryQualification("external_power_lost")
                         }
@@ -206,6 +207,9 @@ class BackgroundFuelService : Service() {
     private fun logRecoveryQualification(reason: String) {
         val source = recoveryQualification.source
         if (source != loggedRecoveryQualification) {
+            // A previously queued action must not survive loss and rapid
+            // re-establishment of qualification, even within one connection.
+            if (source == RecoverySessionQualification.Source.NONE) recoveryGeneration++
             DiagnosticLog.event("PID_RECOVERY_QUALIFICATION", "old=$loggedRecoveryQualification new=$source reason=$reason")
             loggedRecoveryQualification = source
         }
