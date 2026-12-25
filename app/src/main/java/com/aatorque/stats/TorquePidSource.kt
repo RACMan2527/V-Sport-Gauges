@@ -21,10 +21,6 @@ internal object TorquePidSource {
     fun adapterErrorCount(api: ITorqueService) = api.getDataErrorCount()
     fun protocolNumber(api: ITorqueService) = api.getProtocolNumber()
 
-    /** Fixed read-only ignition experiment. No PID registration, retries or adapter lock. */
-    fun readIgnitionPowerMode(api: ITorqueService) =
-        api.sendCommandGetResponse(IgnitionPowerProbePolicy.HEADER, IgnitionPowerProbePolicy.COMMAND)
-
     /** Existing recovery-only legacy refresh for a standard PID. No extended IDs. */
     fun requestStandardPidRefresh(api: ITorqueService, encodedPid: Long) =
         api.getValueForPid(encodedPid, true)
