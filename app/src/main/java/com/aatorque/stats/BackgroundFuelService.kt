@@ -651,6 +651,19 @@ class BackgroundFuelService : Service() {
             if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
                 emptySet(), emptySet(), emptySet(), recoveryBusy.get())
             if (connected || changed) monitorEngine(connected, now)
+            // Isolated ignition experiment: only offer a single request after
+            // the existing connection check; never block this service callback.
+            if (connected && api != null && !BuildConfig.SIMULATE_METRICS &&
+                !getSharedPreferences("runtime_settings", MODE_PRIVATE).getBoolean("simulateEcuData", false)) {
+                val epoch = EngineState.connectionStartedAt()
+                val recovery = TorqueRecoveryGate.generation
+                IgnitionPowerProbe.offer(api, epoch) {
+                    !destroyed && !recoveryBusy.get() && !TorqueRecoveryGate.paused &&
+                        !QueenUpdateShutdown.isPreparing() && torque.torqueService === api &&
+                        EngineState.connectionStartedAt() == epoch &&
+                        TorqueRecoveryGate.generation == recovery && !transportGuard.tripped
+                }
+            }
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) {
                 indicator.interrupted()
@@ -728,6 +741,7 @@ class BackgroundFuelService : Service() {
     override fun onCreate() {
         super.onCreate()
         EngineSessionHistory.initialize(this)
+        IgnitionPowerProbe.initialize(this)
         contactJournal
         savedCustom = recoveryPrefs.getStringSet("learned_custom", emptySet()).orEmpty().toSet()
         pidManager.data.restoreLearnedCustom(savedCustom)
