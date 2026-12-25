@@ -38,6 +38,19 @@ object SharedRoadGps : LocationListener {
             !fix.hasSpeedAccuracy() || fix.speedAccuracyMetersPerSecond !in 0f..0.5f) return null
         return fix.speed == 0f
     }
+    /** Read the existing GPS fix only. A stationary/noisy/stale fix cannot arm
+     * startup recovery, and fixes acquired before this ECU connection are excluded. */
+    internal fun recoveryMotionFix(now: Long, connectionStartedElapsed: Long): Long? {
+        val fix = location ?: return null
+        val timestamp = fix.elapsedRealtimeNanos / 1_000_000L
+        if (timestamp < connectionStartedElapsed || now - timestamp !in 0L..2500L ||
+            !fix.hasAccuracy() || fix.accuracy !in 0f..20f ||
+            !fix.hasSpeed() || !fix.speed.isFinite() ||
+            !fix.hasSpeedAccuracy() || fix.speedAccuracyMetersPerSecond !in 0f..0.5f ||
+            fix.speed - fix.speedAccuracyMetersPerSecond < 3f) return null
+        return timestamp
+    }
+
     private var nmea: NmeaElevation.Fix? = null
     private var nmeaTime = 0L
     private var nmeaReceived = 0L

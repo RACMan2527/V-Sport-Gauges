@@ -21,7 +21,9 @@ import kotlinx.coroutines.cancel
 /** Phone foreground service: independent of Android Auto dashboard lifecycle. */
 class BackgroundFuelService : Service() {
     private val transportGuard get() = TorqueTransportCircuit.guard
-    private var confirmedRunningThisSession = false
+    @Volatile private var confirmedRunningThisSession = false
+    private val recoveryQualification = RecoverySessionQualification()
+    private var loggedRecoveryQualification = RecoverySessionQualification.Source.NONE
     private val torque = TorqueService(quietReconnectLogs = true, unexpectedDisconnect = {
         // Explicit local unbinds do not generate this callback. Ignore intentional
         // transitions during the recovery gate or a verified package replacement.
@@ -83,7 +85,11 @@ class BackgroundFuelService : Service() {
                     externalPower = readExternalPower()
                     BatteryStats.sample(this@BackgroundFuelService, true, lastState != "ECU_CONNECTED")
                     if (before != externalPower) {
-                        if (!externalPower) recoveryFailedLinkUntil = 0L
+                        if (!externalPower) {
+                            recoveryFailedLinkUntil = 0L
+                            recoveryQualification.reset()
+                            logRecoveryQualification("external_power_lost")
+                        }
                         recoveryPolicy.updateTargets(SystemClock.elapsedRealtime(), before && externalPower,
                             false, false, emptySet(), emptySet(), emptySet(), recoveryBusy.get())
                         requestCheck("power_changed")
@@ -192,16 +198,27 @@ class BackgroundFuelService : Service() {
         EngineState.shutdownOriginInferred() -> "inferred_shutdown"
         EngineState.state() == EngineState.State.OFF && EngineState.stopReason() == "OFF_CONFIRMED" -> "confirmed_off"
         AplStatus.state() == AplRecorder.State.RECORDING -> "apl_recording"
+        !recoveryQualification.qualified -> "awaiting_normal_pid_delivery_or_movement"
         else -> null
     }
     private fun recoveryAllowedNow(): Boolean = recoveryBlockReason() == null
+
+    private fun logRecoveryQualification(reason: String) {
+        val source = recoveryQualification.source
+        if (source != loggedRecoveryQualification) {
+            DiagnosticLog.event("PID_RECOVERY_QUALIFICATION", "old=$loggedRecoveryQualification new=$source reason=$reason")
+            loggedRecoveryQualification = source
+        }
+    }
 
     private fun reconcileRecoverySession(ended: Boolean, running: Boolean, now: Long) {
         if (ended) {
             if (transportGuard.tripped) DiagnosticLog.event("TORQUE_TRANSPORT_LOOP", "state=cleared reason=vehicle_session_ended")
             transportGuard.reset()
             confirmedRunningThisSession = false
-        } else if (running) confirmedRunningThisSession = true
+            recoveryQualification.reset()
+            logRecoveryQualification("vehicle_session_ended")
+        }
         val indicator = RecoveryLinkStatus.indicator
         if (!indicator.session(ended, running)) return
         recoveryPolicy.vehicleSessionEnded()
@@ -479,6 +496,15 @@ class BackgroundFuelService : Service() {
         val connectionEpoch = EngineState.connectionStartedAt()
         val missing = pidManager.evidence(CorePidInventory.ids, now, wall, connectionEpoch).readinessMissing()
         val coreReady = missing.isEmpty()
+        if (connected) {
+            val motionFix = if (recoveryQualification.qualified) null else
+                EngineState.connectionAgeMs(now)?.let { SharedRoadGps.recoveryMotionFix(now, now - it) }
+            recoveryQualification.observe(now, externalPower, engine,
+                EngineState.accConfirmed() || EngineState.shutdownOriginInferred(),
+                coreReady, EngineState.hasFreshRpm(now), motionFix)
+            logRecoveryQualification("connected_evidence")
+            if (recoveryQualification.qualified) confirmedRunningThisSession = true
+        }
         val state = operating.update(connected, engine, coreReady)
         val readiness = if (!connected || state == BackgroundOperatingStateController.State.FULL) null
             else "engine=$engine missing=${missing.joinToString(";")}"
@@ -509,14 +535,16 @@ class BackgroundFuelService : Service() {
             missing, gaugePids, evidence)
         val previousHealth = pidManager.health.latest()
         val health = pidManager.health.update(pidManager.data.activeSession()?.generation, evidence,
-            if (connected) demand.ownersByPid else emptyMap(), gaugePids, connected && engine == EngineState.State.RUNNING)
+            if (connected) demand.ownersByPid else emptyMap(), gaugePids,
+            connected && (!externalPower || recoveryQualification.qualified) && engine == EngineState.State.RUNNING)
         if (previousHealth.mode != health.mode) {
             val responsible = health.rows.filter { it.alertTracked && it.faultForMs >= 2000L }
                 .joinToString(";") { "${it.id}:${it.status}:${it.reason}:${it.faultForMs}ms" }
             DiagnosticLog.event("PID_ALERT_TRANSITION", "indicator=delivery old=${previousHealth.mode} new=${health.mode} responsible=$responsible")
         }
         val deliveryFault = health.rows.any { it.alertTracked && it.faultForMs >= 2000L }
-        val streamHealthy = connected && engine == EngineState.State.RUNNING && evidence.coreFaults().isEmpty() && !deliveryFault
+        val streamHealthy = connected && (!externalPower || recoveryQualification.qualified) &&
+            engine == EngineState.State.RUNNING && evidence.coreFaults().isEmpty() && !deliveryFault
         RecoveryLinkStatus.indicator.observeStream(streamHealthy)
         // Advisory measurement only. Compare the same manually scheduled cohort
         // during healthy moving operation; do not learn from restricted startup,
@@ -547,10 +575,12 @@ class BackgroundFuelService : Service() {
         if (connected) {
             val coreMissing = evidence.coreFaults()
             val otherMissing = evidence.missing(required - CorePidInventory.ids)
-            // Bootstrap recovery cannot require the very fresh RPM/core data it is recovering.
-            // Do not request refreshes when two fresh zero RPM samples confirmed engine off.
-            val recoveryAllowed = RecoveryEngineEligibility.permits(engine, EngineState.accConfirmed(), EngineState.shutdownOriginInferred())
-            watchdog.update(now, true, engine == EngineState.State.OFF || EngineState.accConfirmed(), required, { _, _ -> },
+            // Runtime-only RUNNING is not proof of normal PID operation. Once
+            // qualified, unexpected loss of core delivery remains recoverable.
+            val recoveryAllowed = RecoveryEngineEligibility.permits(engine, EngineState.accConfirmed(),
+                EngineState.shutdownOriginInferred(), recoveryQualification.qualified)
+            watchdog.update(now, true, engine == EngineState.State.OFF || EngineState.accConfirmed() ||
+                (externalPower && !recoveryQualification.qualified), required, { _, _ -> },
                 observedMissing = coreMissing + otherMissing, recoveryAllowed = recoveryAllowed, retryEnabled = false)
             saveCustomHistory()
             val customStalled = evidence.stalledCustom(gaugePids)
@@ -564,8 +594,8 @@ class BackgroundFuelService : Service() {
             val attempt = indicator.attempt
             if (attempt != null) {
                 val idle = !recoveryBusy.get() && !TorqueRecoveryGate.paused
-                val eligibleForVerification = engine == EngineState.State.RUNNING &&
-                    !EngineState.accConfirmed() && idle
+                val eligibleForVerification = recoveryQualification.qualified &&
+                    engine == EngineState.State.RUNNING && !EngineState.accConfirmed() && idle
                 // A failed restart can leave RPM unavailable and engine UNKNOWN.
                 // Requiring RUNNING to declare failure would hide that very fault.
                 val eligibleForFailure = idle && recoveryAllowedNow()
@@ -592,7 +622,7 @@ class BackgroundFuelService : Service() {
             }
             val block = recoveryBlockReason()
             val eligible = block == null && recoveryAllowed
-            val decision = "engine=$engine eligible=$eligible block=${block ?: "none"} correlated=$correlated " +
+            val decision = "engine=$engine eligible=$eligible qualification=${recoveryQualification.source} block=${block ?: "none"} correlated=$correlated " +
                 "core=${coreMissing.sorted().joinToString(";")} custom=${customStalled.sorted().joinToString(";")} activeGauge=${activeGaugeMissing.sorted().joinToString(";")} auxiliary=${(otherMissing - activeGaugeMissing).sorted().joinToString(";")}"
             if (faults.isNotEmpty() && (decision != lastRecoveryDecision || now-lastRecoveryDecisionAt >= 60_000L)) {
                 DiagnosticLog.event("PID_RECOVERY_DECISION", "$decision ${recoveryPolicy.diagnostic(now)}")
@@ -648,8 +678,14 @@ class BackgroundFuelService : Service() {
                 contactJournal.connected(System.currentTimeMillis())
             }
             else if (changed) contactJournal.disconnected(System.currentTimeMillis(), state)
-            if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
-                emptySet(), emptySet(), emptySet(), recoveryBusy.get())
+            if (!connected) {
+                // Ordinary disconnects require fresh qualification next time.
+                // Preserve admission only for our own bounded failed-reconnect fallback.
+                recoveryQualification.disconnected(externalPower && now < recoveryFailedLinkUntil)
+                logRecoveryQualification("ecu_disconnected")
+                recoveryPolicy.updateTargets(now, externalPower, false, false,
+                    emptySet(), emptySet(), emptySet(), recoveryBusy.get())
+            }
             if (connected || changed) monitorEngine(connected, now)
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) {

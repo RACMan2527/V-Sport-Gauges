@@ -181,13 +181,15 @@ class TorqueRecoveryPolicyTest {
         assertEquals(TorqueRecoveryPolicy.Step.REFRESH, tick(185_000))
     }
 
-    @Test fun inferredShutdownBlocksRecoveryWithoutBlockingUnknownStartup() {
-        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.OFF, false, true))
-        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.OFF, false, false))
-        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.UNKNOWN, true, false))
-        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.DISCONNECTED, false, false))
-        assertTrue(RecoveryEngineEligibility.permits(EngineState.State.UNKNOWN, false, false))
-        assertTrue(RecoveryEngineEligibility.permits(EngineState.State.RUNNING, false, false))
+    @Test fun shutdownAndUnqualifiedStartupBlockRecoveryButEstablishedLossDoesNot() {
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.OFF, false, true, true))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.OFF, false, false, true))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.UNKNOWN, true, false, true))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.DISCONNECTED, false, false, true))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.UNKNOWN, false, false, false))
+        assertFalse(RecoveryEngineEligibility.permits(EngineState.State.RUNNING, false, false, false))
+        assertTrue(RecoveryEngineEligibility.permits(EngineState.State.UNKNOWN, false, false, true))
+        assertTrue(RecoveryEngineEligibility.permits(EngineState.State.RUNNING, false, false, true))
     }
 
 }

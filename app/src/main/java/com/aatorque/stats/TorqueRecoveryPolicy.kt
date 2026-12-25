@@ -212,10 +212,58 @@ internal object TorqueAdapterReset {
     }
 }
 
-/** Shutdown inference already requires previously running, stationary speed and
- * recently valid low RPM. Unknown startup is not a shutdown. */
+/** Admission is distinct from engine classification: the runtime PID can advance
+ * during remote start while all standard core PIDs still have old source tokens.
+ * Latch only proven normal telemetry or independently corroborated movement.
+ * Main-thread writer; recovery worker reads the volatile qualification. */
+internal class RecoverySessionQualification {
+    enum class Source { NONE, STANDARD_CORE, GPS_MOVEMENT }
+    @Volatile var source = Source.NONE
+        private set
+    val qualified: Boolean get() = source != Source.NONE
+    private var firstMotionFix = -1L
+
+    fun reset() {
+        source = Source.NONE
+        firstMotionFix = -1L
+    }
+
+    fun disconnected(preserveForOwnRecovery: Boolean) {
+        firstMotionFix = -1L
+        if (!preserveForOwnRecovery) reset()
+    }
+
+    fun observe(now: Long, powered: Boolean, engine: EngineState.State,
+                stopped: Boolean, coreReady: Boolean, freshRpm: Boolean,
+                motionFix: Long?): Source {
+        if (!powered || stopped || engine == EngineState.State.OFF ||
+            engine == EngineState.State.DISCONNECTED) {
+            reset()
+            return source
+        }
+        if (qualified) return source
+        if (engine == EngineState.State.RUNNING && coreReady && freshRpm) {
+            source = Source.STANDARD_CORE
+            firstMotionFix = -1L
+            return source
+        }
+        // A timeout alone cannot distinguish a stationary remote start from an
+        // initial Torque failure. Two independent precise moving GPS fixes can.
+        val fix = motionFix?.takeIf { now - it in 0L..2500L }
+        if (fix == null) firstMotionFix = -1L
+        else if (firstMotionFix < 0L || fix < firstMotionFix || fix - firstMotionFix > 5000L)
+            firstMotionFix = fix
+        else if (fix - firstMotionFix >= 500L) {
+            source = Source.GPS_MOVEMENT
+            firstMotionFix = -1L
+        }
+        return source
+    }
+}
+
 internal object RecoveryEngineEligibility {
-    fun permits(engine: EngineState.State, accConfirmed: Boolean, inferredShutdown: Boolean): Boolean =
-        !accConfirmed && !inferredShutdown &&
+    fun permits(engine: EngineState.State, accConfirmed: Boolean, inferredShutdown: Boolean,
+                qualified: Boolean): Boolean =
+        qualified && !accConfirmed && !inferredShutdown &&
             (engine == EngineState.State.RUNNING || engine == EngineState.State.UNKNOWN)
 }
