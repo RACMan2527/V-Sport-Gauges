@@ -25,7 +25,7 @@ internal object QuickMenuNavigation {
 
     enum class ResetItem(val label: String) {
         TRIP("Reset TRIP 3"), RECORDS("Reset MIN/MAX"),
-        PIDS("Reset PIDs"), TORQUE("Reset Torque"), BACK("Back")
+        PIDS("Recover PID Communication"), TORQUE("Restart Torque"), BACK("Back")
     }
 
     enum class SpeedItem(val label: String) {

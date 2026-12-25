@@ -32,7 +32,7 @@ class QuickMenuNavigationTest {
             items[QuickMenuNavigation.rotate(items.lastIndex, -1, items.size)])
     }
     @Test fun resetsKeepExistingRecordsAndAddManualActions() {
-        assertEquals(listOf("Reset TRIP 3", "Reset MIN/MAX", "Reset PIDs", "Reset Torque", "Back"),
+        assertEquals(listOf("Reset TRIP 3", "Reset MIN/MAX", "Recover PID Communication", "Restart Torque", "Back"),
             QuickMenuNavigation.ResetItem.values().map { it.label })
         assertEquals(1, QuickMenuNavigation.initialIndex("confirm", false, 5))
     }

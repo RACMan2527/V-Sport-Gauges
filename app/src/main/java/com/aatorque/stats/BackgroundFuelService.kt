@@ -221,7 +221,7 @@ class BackgroundFuelService : Service() {
 
     private fun manualReset(restartTorque: Boolean): String {
         val block = recoveryBlockReason(manual = true)
-        if (block != null) return "Reset unavailable: " + block.replace('_', ' ')
+        if (block != null) return "Action unavailable: " + block.replace('_', ' ')
         if (recoveryBusy.get() || TorqueRecoveryGate.paused) return "Recovery already in progress"
         if (!restartTorque && !runCatching { torque.torqueService?.isConnectedToECU == true }.getOrDefault(false))
             return "ECU not connected"
@@ -234,7 +234,7 @@ class BackgroundFuelService : Service() {
         if (restartTorque) recoveryPolicy.vehicleSessionEnded()
         val step = if (restartTorque) TorqueRecoveryPolicy.Step.RESTART_TORQUE else TorqueRecoveryPolicy.Step.REFRESH
         recoverPids(step, targets, manual = true)
-        return if (restartTorque) "Torque reset requested; verifying delivery" else "PID reset requested"
+        return if (restartTorque) "Torque restart requested; verifying delivery" else "PID communication recovery requested"
     }
 
     private fun logRecoveryQualification(reason: String) {

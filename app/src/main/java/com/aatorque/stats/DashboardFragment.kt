@@ -1496,7 +1496,7 @@ open class DashboardFragment : CarFragment() {
                     when (quickResetSelection) {
                         3 -> FuelMonitor.resetTrip3()
                         4, 5 -> {
-                            quickResetMessage = if (previewHost() != null) "Reset unavailable in preview"
+                            quickResetMessage = if (previewHost() != null) "Action unavailable in preview"
                             else BackgroundFuelService.requestManualReset(quickResetSelection == 5)
                         }
                         else -> DailyPeakStore.resetToday(requireContext(),
@@ -2014,8 +2014,8 @@ open class DashboardFragment : CarFragment() {
                 panel.addView(TextView(context).apply {
                     text = when (quickResetSelection) {
                         3 -> "Clear Trip 3 distance, time, MPG and fuel used?"
-                        4 -> "Refresh active ECU PIDs?"
-                        5 -> "Request Torque quit and reconnect? Gauges may pause briefly."
+                        4 -> "Recover communication with active ECU PIDs?"
+                        5 -> "Request Torque restart and reconnect? Gauges may pause briefly."
                         else -> "Clear today's " + listOf("MAX", "MIN", "MIN and MAX")[quickResetSelection] + "?"
                     }
                     textSize = 17f
