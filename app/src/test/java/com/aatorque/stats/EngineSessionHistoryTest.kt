@@ -68,4 +68,23 @@ class EngineSessionHistoryTest {
         val p = EngineSessionHistory.Checkpoint(upgradeReconnect + 50_000, stop)
         assertTrue(p.canCompensate(stop + 100_000, started - 60_000, stop + 30_000, started))
     }
+
+    @Test fun unconfirmedShutdownRequiresNewPhysicalStartBeyondPreviousRunning() {
+        val prior = EngineSessionHistory.Checkpoint(started, started - 100_000, started - 200_000)
+        assertFalse(prior.fallbackEligible(firstReconnect))
+        assertTrue(prior.canCompensate(firstReconnect, 0, started + 60_000, 0))
+        assertFalse(prior.canCompensate(firstReconnect, 0, started + 4_000, 0))
+        assertFalse(prior.canCompensate(firstReconnect, 0, 0, 0))
+        assertFalse(prior.canCompensate(firstReconnect, 0, firstReconnect + 3_000, 0))
+    }
+
+    @Test fun runtimeIdentityCannotBeAccountedTwiceAfterProcessRestart() {
+        val prior = EngineSessionHistory.Checkpoint(started, started - 1_000)
+        val newStart = started + 60_000
+        assertTrue(prior.canCompensate(firstReconnect, 0, newStart, 0))
+        assertFalse(prior.canCompensate(upgradeReconnect, 0, newStart + 2_000, newStart))
+        // Another new physical start can still be recognized without a confirmed stop.
+        val nextPrior = EngineSessionHistory.Checkpoint(newStart + 20_000, started - 1_000, newStart)
+        assertTrue(nextPrior.canCompensate(upgradeReconnect, 0, newStart + 100_000, newStart))
+    }
 }

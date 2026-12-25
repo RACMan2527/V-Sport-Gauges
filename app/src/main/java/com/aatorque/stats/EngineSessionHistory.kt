@@ -12,20 +12,29 @@ internal object EngineSessionHistory {
         fun runtimeReason(startWall: Long): String = when {
             startWall <= 0L -> "invalid_runtime"
             runtimeStartAt > 0L && kotlin.math.abs(startWall - runtimeStartAt) <= 5_000L -> "existing_engine_session"
-            // A runtime counter can restart at zero after a real shutdown; the prior
-            // running checkpoint must not be treated as a new remote-start session.
+            // Advancing runtime can establish a different physical session even
+            // when the last shutdown was inferred and never recorded as confirmed.
+            // A reconnect into the previous running period is NOT a new start.
             runningAt > 0L && stoppedAt < runningAt && startWall <= runningAt + 5_000L -> "existing_engine_session"
             runningAt > 0L && startWall <= runningAt + 2_000L -> "existing_engine_session"
-            qualifiedStop == null -> "no_confirmed_prior_shutdown"
-            startWall <= stoppedAt + 2_000L -> "runtime_predates_shutdown"
-            else -> "new_engine_session"
+            qualifiedStop != null && startWall <= stoppedAt + 2_000L -> "runtime_predates_shutdown"
+            qualifiedStop != null -> "new_engine_session"
+            runningAt > 0L && startWall > runningAt + 5_000L -> "new_engine_session"
+            else -> "no_confirmed_prior_shutdown"
         }
         fun fallbackEligible(epoch: Long): Boolean =
             qualifiedStop?.let { it < epoch } == true
-        fun canCompensate(epoch: Long, lastAppliedStop: Long, runtimeStart: Long, lastAppliedStart: Long): Boolean =
-            fallbackEligible(epoch) && (qualifiedStop ?: 0L) > lastAppliedStop &&
-                (runtimeStart == 0L || (runtimeReason(runtimeStart) == "new_engine_session" &&
-                    runtimeStart > lastAppliedStart + 2_000L))
+        // Runtime compensation must be called only after independently advancing
+        // fresh samples. Keep the no-runtime fallback tied to a unique confirmed stop.
+        fun canCompensate(epoch: Long, lastAppliedStop: Long, runtimeStart: Long, lastAppliedStart: Long): Boolean {
+            if (runtimeStart == 0L)
+                return fallbackEligible(epoch) && (qualifiedStop ?: 0L) > lastAppliedStop
+            return epoch > 0L && runtimeStart <= epoch + 2_000L &&
+                runtimeReason(runtimeStart) == "new_engine_session" &&
+                runtimeStart > lastAppliedStart + 5_000L &&
+                runtimeStart > lastAppliedStop + 2_000L &&
+                (qualifiedStop == null || (fallbackEligible(epoch) && stoppedAt > lastAppliedStop))
+        }
     }
 
     private var prefs: SharedPreferences? = null

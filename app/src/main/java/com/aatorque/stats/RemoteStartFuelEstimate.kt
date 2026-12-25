@@ -1,10 +1,10 @@
 package com.aatorque.stats
 
 /**
- * Startup-only shadow accounting. Requires a witnessed disconnected interval,
- * never assumes charging means running, and never changes actual tank totals.
- * A recovered cumulative counter is reported, not blindly subtracted: its
- * coverage of the missing interval is not established by the Torque API.
+ * Startup-only estimate; FuelTracker owns qualification and reconciliation.
+ * Never assumes charging means running. A recovered cumulative counter is
+ * reported, not blindly subtracted: its coverage of the missing interval
+ * is not established by the Torque API.
  */
 internal class RemoteStartFuelEstimate {
     companion object {
@@ -17,7 +17,7 @@ internal class RemoteStartFuelEstimate {
                         unknownSeen: Boolean, running: Boolean, increasing: Boolean,
                         stationary: Boolean, recovered: Double?): Result? {
             if (epoch <= 0L || startWall <= 0L || fuelToken < epoch || !stationary ||
-                !(running || (unknownSeen && increasing))) return null
+                !increasing || !(running || unknownSeen)) return null
             val gap = fuelToken - startWall
             val lead = epoch - startWall
             val rpmLead = if (unknownSeen && firstRunningWall > 0L) firstRunningWall - startWall else 0L
@@ -100,5 +100,29 @@ internal class RemoteStartFuelEstimate {
         val duration = ((firstFuelAt ?: last) - start).coerceIn(0L, MAX_DURATION_MS)
         return Result(reason, duration, duration / 60_000.0 * GALLONS_PER_MINUTE,
             running, recoveredGallons, session)
+    }
+}
+
+/** Freeze the motion evidence at the first usable fuel token. Later driving
+ * must not invalidate a stationary startup; earlier observed movement must. */
+internal class RemoteStartStartupMotion {
+    private var moved = false
+    private var captured = false
+    var stationaryAtFuel = false
+        private set
+
+    fun reset() {
+        moved = false
+        captured = false
+        stationaryAtFuel = false
+    }
+
+    fun observe(stationary: Boolean, moving: Boolean, firstFuel: Boolean) {
+        if (captured) return
+        moved = moved || moving
+        if (firstFuel) {
+            stationaryAtFuel = stationary && !moved
+            captured = true
+        }
     }
 }

@@ -744,6 +744,7 @@ class FuelTracker(context: Context, service: TorqueService) {
     private var remoteTripCutoff = 0L
     private var remoteStationary = true
     private var remoteStationarySeen = false
+    private val runtimeStartupMotion = RemoteStartStartupMotion()
     private var runtimeFuelToken = 0L
     private var runtimeFuelReportedToken = 0L
     private var runtimeUnknownSeen = false
@@ -774,9 +775,10 @@ class FuelTracker(context: Context, service: TorqueService) {
         remoteSawOff = false
         remoteRuntimeRejected = false
         remoteCandidate = null
-        DiagnosticLog.event("REMOTE_START_SESSION", "epoch=$epoch priorRunningAt=${remotePrior.runningAt} priorStoppedAt=${remotePrior.stoppedAt} eligible=${remotePrior.fallbackEligible(epoch)}")
+        DiagnosticLog.event("REMOTE_START_SESSION", "epoch=$epoch priorRunningAt=${remotePrior.runningAt} priorStoppedAt=${remotePrior.stoppedAt} priorRuntimeStart=${remotePrior.runtimeStartAt} fallbackEligible=${remotePrior.fallbackEligible(epoch)}")
         remoteStationary = true
         remoteStationarySeen = false
+        runtimeStartupMotion.reset()
         runtimeFuelToken = 0L
         runtimeFuelReportedToken = 0L
         runtimeUnknownSeen = false
@@ -796,13 +798,15 @@ class FuelTracker(context: Context, service: TorqueService) {
         remoteCandidate = null
         if (result == null) return
         val priorStop = remotePrior.qualifiedStop
-        if (priorStop == null || remoteSawOff || remoteRuntimeRejected || !remoteStationarySeen ||
+        if (remoteSawOff || remoteRuntimeRejected || !remoteStationarySeen ||
+            (!runtimeConfirmed && (priorStop == null || remoteRuntimeStart != 0L || runtimeFuelReportedToken != 0L)) ||
             !remotePrior.canCompensate(epoch, state.optLong("remoteStartLastAppliedStopWall"),
                 remoteRuntimeStart, state.optLong("remoteStartLastAppliedStartWall"))) {
             DiagnosticLog.event("REMOTE_START_REJECTED", "epoch=$epoch reason=unqualified_or_already_accounted priorRunningAt=${remotePrior.runningAt} priorStoppedAt=${remotePrior.stoppedAt} sawOff=$remoteSawOff runtimeRejected=$remoteRuntimeRejected stationarySeen=$remoteStationarySeen")
             return
         }
-        if (!result.runningConfirmed || !remoteStationary ||
+        if (!result.runningConfirmed ||
+            !(if (runtimeConfirmed) runtimeStartupMotion.stationaryAtFuel else remoteStationary) ||
             result.durationMs < EngineRuntimeEvidence.SIGNIFICANT_MS || epoch <= state.optLong("remoteStartLastAppliedEpoch") ||
             remoteTankCutoff != state.optLong("fuelCutoffEpochMs") ||
             remoteDay != LocalDate.now().toString() ||
@@ -826,7 +830,9 @@ class FuelTracker(context: Context, service: TorqueService) {
         add(next.getJSONObject("trip3"), trip)
         if (tank > 0.0) next.put("fuelRateSeen", true)
         next.put("remoteStartLastAppliedEpoch", epoch)
-        next.put("remoteStartLastAppliedStopWall", priorStop)
+        // A runtime-established session may have no confirmed prior stop.
+        // Never invent a stop or erase an already-consumed stop checkpoint.
+        if (priorStop != null) next.put("remoteStartLastAppliedStopWall", priorStop)
         if (remoteRuntimeStart > 0L) next.put("remoteStartLastAppliedStartWall", remoteRuntimeStart)
         next.put("remoteStartCount", next.optInt("remoteStartCount") + 1)
         next.put("remoteStartDurationMs", next.optLong("remoteStartDurationMs") + result.durationMs)
@@ -1151,13 +1157,18 @@ class FuelTracker(context: Context, service: TorqueService) {
             runtimeUnknownSeen = false
             remoteSawOff = true
         }
-        if (runtimeFuelToken == 0L) {
+        val acquiringFirstFuel = runtimeFuelToken == 0L
+        if (acquiringFirstFuel) {
             val fuelToken = if (currentFuel != null) directReading?.token else null
             val flowToken = if (currentFlow) readings["ff125d,0"]?.token else null
             runtimeFuelToken = listOfNotNull(fuelToken, flowToken).minOrNull() ?: 0L
         }
+        runtimeStartupMotion.observe(stationary, !remoteStationary,
+            acquiringFirstFuel && runtimeFuelToken > 0L)
         val runtime = EngineRuntimeEvidence.current(connectionEpoch)
         if (runtime != null && runtime.seconds > 0L && !runtime.saturated &&
+            SystemClock.elapsedRealtime() - runtime.observedElapsed + runtime.sourceAgeMs in
+                0L..(EngineRuntimeEvidence.MAX_SOURCE_AGE_MS + 2_000L) &&
             (engine == EngineState.State.RUNNING ||
                 (engine == EngineState.State.UNKNOWN && runtime.increasing)) &&
             runtimeFuelToken > 0L && runtime.token != runtimeFuelReportedToken) {
@@ -1169,18 +1180,23 @@ class FuelTracker(context: Context, service: TorqueService) {
                 beforeConnection <= RemoteStartFuelEstimate.MAX_DURATION_MS
             val proposed = if (eligibleWindow) gap / 60_000.0 * RemoteStartFuelEstimate.GALLONS_PER_MINUTE else null
             val qualification = remotePrior.runtimeReason(runtime.startWall)
-            if (qualification != "new_engine_session" || runtime.startWall > connectionEpoch + 2_000L)
+            // The first fresh sample is diagnostic only. A second advancing
+            // sample corroborates the start wall; never permanently reject on a
+            // single provisional runtime observation.
+            if (runtime.increasing &&
+                (qualification != "new_engine_session" || runtime.startWall > connectionEpoch + 2_000L))
                 remoteRuntimeRejected = true
-            val confirmed = if (qualification == "new_engine_session" && !remoteSawOff && !remoteRuntimeRejected &&
+            val confirmed = if (runtime.increasing && qualification == "new_engine_session" &&
+                !remoteSawOff && !remoteRuntimeRejected &&
                 remotePrior.canCompensate(connectionEpoch, state.optLong("remoteStartLastAppliedStopWall"),
                     runtime.startWall, state.optLong("remoteStartLastAppliedStartWall"))) RemoteStartFuelEstimate.fromRuntime(runtime.startWall, connectionEpoch,
                 runtimeFuelToken, runtimeFirstRunningWall, runtimeUnknownSeen,
-                engine == EngineState.State.RUNNING, runtime.increasing, stationary && remoteStationary,
+                engine == EngineState.State.RUNNING, runtime.increasing, runtimeStartupMotion.stationaryAtFuel,
                 currentFuel) else null
             DiagnosticLog.event("REMOTE_START_RUNTIME_COMPARISON",
                 "epoch=$connectionEpoch runtimeSeconds=${runtime.seconds} startWall=${runtime.startWall} " +
                     "firstFuelToken=$runtimeFuelToken beforeConnectionMs=$beforeConnection gapMs=$gap " +
-                    "stationary=$stationary eligibleWindow=$eligibleWindow provisionalGallons=$proposed qualification=$qualification priorRunningAt=${remotePrior.runningAt} priorStoppedAt=${remotePrior.stoppedAt} sawOff=$remoteSawOff confirmed=${confirmed != null}")
+                    "stationary=$stationary stationaryAtFuel=${runtimeStartupMotion.stationaryAtFuel} corroborated=${runtime.increasing} eligibleWindow=$eligibleWindow provisionalGallons=$proposed qualification=$qualification priorRunningAt=${remotePrior.runningAt} priorStoppedAt=${remotePrior.stoppedAt} sawOff=$remoteSawOff confirmed=${confirmed != null}")
             if (confirmed != null && connectionEpoch == remoteEpoch &&
                 connectionEpoch > state.optLong("remoteStartLastAppliedEpoch")) {
                 remoteCandidate = confirmed
