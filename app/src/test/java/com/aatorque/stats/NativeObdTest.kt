@@ -76,15 +76,44 @@ class NativeObdTest {
                     else -> null
                 }
             }
-            val reader = NativeObd(link,true,{0L}) { _,_,_ -> }
+            val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
             reader.initialize()
             if (second.endsWith(" 00")) assertNotNull(reader.read().rpm)
             else {
                 try { reader.read(); fail() } catch (_: IOException) {}
-                assertEquals(listOf("010D","010D"),link.calls.filter { it.startsWith("01") })
+                assertEquals(List(if (second == "NO DATA") 6 else 2) { "010D" },link.calls.filter { it.startsWith("01") })
             }
             assertEquals(listOf("ATSH7DF","010D","ATSH7E0","010D"),link.calls.drop(5).take(4))
         }
+    }
+
+    @Test fun parkedAccWaitsAndOnlyRequestsCoolant() {
+        val link = Script()
+        var now = 0L
+        val times = mutableListOf<Long>()
+        link.overrideReply = { cmd ->
+            if (cmd.startsWith("AT")) "OK" else {
+                assertEquals("0105",cmd)
+                times.add(now)
+                if (times.size < 3) "NO DATA" else "7E8 03 41 05 5A"
+            }
+        }
+        val reader = NativeObd(link,true,{now},pause={ now+=it }) { _,_,_ -> }
+        reader.initialize()
+        assertEquals(50.0,reader.parkedCoolantC(),0.0)
+        assertEquals(listOf(3000L,5000L,7000L),times)
+        assertEquals(-40.0,NativeObd.decode(Pid.COOLANT,"7E803410500")!!,0.0)
+        assertNull(NativeObd.decode(Pid.COOLANT,"7E803410D00"))
+    }
+
+    @Test fun sleepingEcuEndsAfterSixCoolantRequests() {
+        val link = Script()
+        link.overrideReply = { if (it.startsWith("AT")) "OK" else "NO DATA" }
+        val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
+        reader.initialize()
+        try { reader.parkedCoolantC(); fail() }
+        catch (e: IOException) { assertEquals("No coolant reply",e.message) }
+        assertEquals(List(6) { "0105" },link.calls.filter { it.startsWith("01") })
     }
 
     @Test fun noStalePowerAcrossRounds() {

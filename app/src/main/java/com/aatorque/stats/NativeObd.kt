@@ -28,9 +28,10 @@ internal object TorqueFrameSource : ObdSource {
 internal class NativeObd(private val link: ObdTransport, private val live: Boolean,
     private val clock: () -> Long,
     private val rejected: (String,String) -> Unit = { _,_ -> },
+    private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
     enum class Pid(val command: String, val bytes: Int) {
-        SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
+        COOLANT("0105",1), SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
         ACTUAL("0162",1), REFERENCE("0163",2), FRICTION("018E",1)
     }
 
@@ -46,6 +47,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     s.any { it !in "0123456789ABCDEF" }) return@mapNotNull null
                 val raw = s.substring(prefix.length,end).toInt(16)
                 when (pid) {
+                    Pid.COOLANT -> raw - 40.0
                     Pid.RPM -> raw / 4.0
                     Pid.LOAD -> raw * 100.0 / 255
                     Pid.ACTUAL, Pid.FRICTION -> (raw - 125).toDouble().takeIf { raw <= 250 }
@@ -62,12 +64,14 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var initialized = false
     private var noData = false
     fun initialize() {
+        if (live) pause(2000L)
         val setup = listOf("ATE0","ATL0","ATH1","ATTP6")
         // Clear inherited filters and explicitly select the standard functional CAN address.
         for (cmd in if (live) listOf("ATD") + setup + "ATSH7DF" else setup) {
             val response = link.exchange(cmd,2000)
             if (response.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: $cmd")
         }
+        if (live) pause(1000L)
         initialized = true
     }
     private fun value(pid: Pid): Double? {
@@ -80,15 +84,27 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         report(pid.command,clock()-start,result)
         return result
     }
-    override fun read(): ObdFrame {
-        var speed = value(Pid.SPEED)
-        if (live && initialized && rounds == 0 && speed == null && noData) {
-            // Retry ONLY speed on the engine address. Never assume zero on silence.
-            val ack = link.exchange("ATSH7E0",2000)
-            if (ack.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: ATSH7E0")
-            speed = value(Pid.SPEED)
-            if (speed == null && noData) throw IOException("No ECU speed reply")
+    private fun first(pid: Pid): Double? {
+        val start = clock()
+        var answer = value(pid)
+        if (!live || !initialized || rounds != 0) return answer
+        for (attempt in 1..5) {
+            if (answer != null || !noData || clock()-start >= 12000L) break
+            pause(2000L)
+            if (clock()-start > 12000L) break
+            val header = if (attempt % 2 == 1) "ATSH7E0" else "ATSH7DF"
+            val ack = link.exchange(header,2000)
+            if (ack.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: $header")
+            answer = value(pid)
         }
+        return answer
+    }
+
+    fun parkedCoolantC(): Double = first(Pid.COOLANT) ?: throw IOException("No coolant reply")
+
+    override fun read(): ObdFrame {
+        val speed = first(Pid.SPEED)
+        if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
         if (live && speed != 0.0) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         if (rounds++ % 10 == 0 && reference == null) reference = value(Pid.REFERENCE)
         val start = clock()
@@ -113,6 +129,7 @@ internal class OfflineElm : ObdTransport {
     override fun exchange(command: String, timeoutMs: Long): String {
         val bytes = when(command) {
             "ATE0","ATL0","ATH1","ATTP6" -> return "OK\r"
+            "0105" -> "5A"
             "010D" -> { cycle++; "00" }
             "010C" -> ((650 + (cycle % 12)*125)*4).toString(16).padStart(4,'0')
             "011F" -> (120+cycle).toString(16).padStart(4,'0')

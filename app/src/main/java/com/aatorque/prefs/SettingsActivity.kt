@@ -193,6 +193,7 @@ class SettingsActivity : AppCompatActivity(),
         }
         val choose = button("Choose paired adapter") { chooseAdapter() }
         val demo = button("Offline test · 20 seconds") { ObdTrial.start(this,false) }
+        val coolant = button("ACC test · Engine coolant") { ObdTrial.start(this,true,coolant=true) }
         val live = button("Native OBD") { ObdTrial.start(this,true) }
         button("Stop and return to Torque") { ObdTrial.stop() }
         panel.addView(android.widget.TextView(this).apply {
@@ -207,6 +208,7 @@ class SettingsActivity : AppCompatActivity(),
                     ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
                 choose.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
                 live.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
+                coolant.isEnabled = live.isEnabled
                 demo.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
                 live.text = if (ObdTrial.reserved) "Native OBD in progress" else "Native OBD · 30 second test"
                 status.postDelayed(this,500L)

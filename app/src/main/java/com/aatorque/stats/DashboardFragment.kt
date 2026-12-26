@@ -1437,7 +1437,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.size
             "speedLimit" -> QuickMenuNavigation.speedItems(
                 OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
-            "obd" -> 4
+            "obd" -> 5
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1496,7 +1496,7 @@ open class DashboardFragment : CarFragment() {
                 when (quickIndex) {
                     0 -> ObdTrial.stop()
                     1 -> ObdTrial.start(requireContext(), false)
-                    2 -> if (previewHost() == null) ObdTrial.start(requireContext(), true)
+                    2, 3 -> if (previewHost() == null) ObdTrial.start(requireContext(), true, coolant = quickIndex == 3)
                     else -> { ObdTrial.stop(); openQuickControls(); return }
                 }
                 renderQuickControls()
@@ -1994,13 +1994,14 @@ open class DashboardFragment : CarFragment() {
                     ObdTrial.reserved -> "Releasing Torque"
                     else -> ObdTrial.adapter(context)
                 }) { quickIndex=2; quickSelect() }
+                row("ACC coolant test",quickIndex == 3, value="0105") { quickIndex=3; quickSelect() }
                 panel.addView(TextView(context).apply {
                     gravity = Gravity.CENTER
                     setTextColor(QuickControlsTheme.ICE)
                     textSize = 16f
                     text = listOf(ObdTrial.status,ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
                 })
-                row("Back",quickIndex == 3) { quickIndex=3; quickSelect() }
+                row("Back",quickIndex == 4) { quickIndex=4; quickSelect() }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
                 val value = when (i) {
