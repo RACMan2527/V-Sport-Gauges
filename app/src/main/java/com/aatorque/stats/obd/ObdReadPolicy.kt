@@ -5,7 +5,7 @@ package com.aatorque.stats.obd
 internal object ReadOnlyGuard {
     private val setup = setOf("ATZ","ATD","ATE0","ATL0","ATS0","ATH0","ATH1","ATAT1",
         "ATI","ATRV","ATPC","ATDP","ATDPN","ATCP14","ATCP18","ATSHDA11F1","ATSHDA18F1",
-        "ATSHDB33F1","ATCRA142AF111","ATCRA142AF118","ATCRA","ATFCSM0","ATFCSM1",
+        "ATSHDA1AF1","ATCRA142AF11A","ATFCSH14DA1AF1","ATSHDB33F1","ATCRA142AF111","ATCRA142AF118","ATCRA","ATFCSM0","ATFCSM1",
         "ATFCSH14DA11F1","ATFCSH14DA18F1","ATFCSD300000")
     private val protocol = Regex("AT(SP[0-9]|TP[1-9])")
     private val standard = Regex("01([0-9A-F]{2}){1,6}1?")
@@ -51,7 +51,8 @@ internal data class SupportedPages(val pages: Map<Int,Long>) {
 
 /** Dedicated protocol 7 address changes for a single-frame GM read. Never switch CAN protocols. */
 internal enum class GmRoute(val header: String, val reply: String) {
-    ENGINE("14DA11F1","142AF111"), TRANSMISSION("14DA18F1","142AF118");
+    ENGINE("14DA11F1","142AF111"), TRANSMISSION("14DA18F1","142AF118"),
+    CLUSTER("14DA1AF1","142AF11A");
 
     fun read(protocol: Int, request: String, exchange: (String) -> String): String {
         require(protocol == 7 && request.startsWith("22"))

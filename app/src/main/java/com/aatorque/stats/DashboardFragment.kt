@@ -2036,7 +2036,7 @@ open class DashboardFragment : CarFragment() {
                 } else {
                     row("Torque Pro",quickIndex == 0,value=if (ObdTrial.nativeDefault(context)) "Select" else "Default") { quickIndex=0; quickSelect() }
                     row("Offline test",quickIndex == 1,value="Simulator") { quickIndex=1; quickSelect() }
-                    row("Parked test",quickIndex == 2,value=ObdTrial.adapter(context)) { quickIndex=2; quickSelect() }
+                    row("Parked GM test",quickIndex == 2,value=ObdTrial.adapter(context)) { quickIndex=2; quickSelect() }
                     row("ACC coolant test",quickIndex == 3,value="RPM + 0105") { quickIndex=3; quickSelect() }
                     row("Native OBD",quickIndex == 4,value="Live gauges") { quickIndex=4; quickSelect() }
                     row("Back",quickIndex == 5) { quickIndex=5; quickSelect() }

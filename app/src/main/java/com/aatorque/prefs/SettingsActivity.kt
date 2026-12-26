@@ -198,7 +198,7 @@ class SettingsActivity : AppCompatActivity(),
         val drive = button("Native OBD · Live gauges") { ObdTrial.start(this,true,drive=true) }
         button("Use Torque Pro") { ObdTrial.torque(this) }
         panel.addView(android.widget.TextView(this).apply {
-            text="Live gauges remember Native OBD after a successful read. Clock dot — green for live, blue for connecting, amber for offline. Park for the short tests."
+            text="Live gauges remember Native OBD after a successful read. Clock dot — green for live, blue for connecting, amber for offline. Park for the short tests.\n\nAdapted signal data by OBDb contributors (https://github.com/OBDb), CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
             setTextColor(0xffcad5df.toInt()); textSize=15f
         })
         val dialog = AlertDialog.Builder(this).setTitle("OBD Interface")
@@ -212,7 +212,7 @@ class SettingsActivity : AppCompatActivity(),
                 drive.isEnabled = live.isEnabled
                 coolant.isEnabled = live.isEnabled
                 demo.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
-                live.text = if (ObdTrial.reserved) "Native OBD in progress" else "Parked test · 30 seconds"
+                live.text = if (ObdTrial.reserved) "Native OBD in progress" else "Parked GM test · 30 seconds"
                 status.postDelayed(this,500L)
             }
         }

@@ -38,6 +38,16 @@ class App : Application() {
                 DiagnosticLog.event("PID_DEFINITIONS","loadFailed=${e.javaClass.simpleName} mode=inventory")
             }
         }
+        applicationScope.launch {
+            try {
+                fun asset(path: String) = assets.open(path).bufferedReader().use { it.readText() }
+                val manager = PidDataManager.process
+                manager.qualifyDefinitions(asset(EscaladeCandidates.DATA),asset(EscaladeCandidates.CASES))
+                DiagnosticLog.event("GM_CATALOG","parkedCandidates=${manager.gmCandidates?.entries?.size}")
+            } catch (e: Exception) {
+                DiagnosticLog.event("GM_CATALOG","disabled=${e.javaClass.simpleName}")
+            }
+        }
         StartupReleaseMonitor.start(this, applicationScope)
         AppStateStore.initialize(this)
         AplRecordingStatsStore.initialize(this)

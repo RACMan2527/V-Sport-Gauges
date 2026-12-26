@@ -20,6 +20,13 @@ internal class PidDataManager {
     @Volatile var definitions: UniversalPidCatalog? = null
         private set
 
+    @Volatile var gmCandidates: EscaladeCandidates? = null
+        private set
+
+    fun qualifyDefinitions(source: String, vectors: String) {
+        gmCandidates = EscaladeCandidates.load(source,vectors)
+    }
+
     fun loadDefinitions(source: String) {
         val candidate = UniversalPidCatalog.parse(source)
         definitions = candidate

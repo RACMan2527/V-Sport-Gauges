@@ -315,6 +315,11 @@ internal object ObdTrial {
                 } }
                 return
             }
+            val probes = if (reader.canProbeGm())
+                PidDataManager.process.gmCandidates?.entries.orEmpty() else emptyList()
+            var checked = 0
+            var answered = 0
+            val readings = linkedMapOf<String,String>()
             val source: ObdSource = reader
             val deadline = if (task.drive) Long.MAX_VALUE else SystemClock.elapsedRealtime() + if (task.live) 30000L else 20000L
             var frames = 0
@@ -325,6 +330,33 @@ internal object ObdTrial {
                 val began = SystemClock.elapsedRealtime()
                 val frame = PidDataManager.process.readTrialFrame(source)
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
+                if (checked < probes.size && !task.cancelled) {
+                    if (SharedRoadGps.rollingStationary() == false) throw java.io.IOException("Vehicle moving")
+                    val candidate = probes[checked++]
+                    val at = SystemClock.elapsedRealtime()
+                    val raw = reader.parkedProbe(candidate)
+                    val sample = candidate.sample(raw)
+                    val path = candidate.route?.name ?: "AUTO"
+                    DiagnosticLog.event("GM_PROBE","id=${candidate.signal} cmd=${candidate.request} route=$path " +
+                        "value=$sample unit=${candidate.unit} ms=${SystemClock.elapsedRealtime()-at} " +
+                        "raw=${raw.take(160).replace('\r',' ').replace('\n',' ')}")
+                    if (sample != null) {
+                        answered++
+                        if (candidate.signal !in readings) {
+                            val label = when(candidate.signal) {
+                                "engine.oil_pressure" -> n(if (candidate.unit == "kPa") sample/6.894757 else sample)+" psi"
+                                "engine.oil_temp", "transmission.temperature" -> n(sample*1.8+32)+"°F"
+                                "transmission.gear" -> n(sample)
+                                else -> null
+                            }
+                            if (label != null) readings[candidate.signal] = label
+                        }
+                    }
+                }
+                val gmLine = if (probes.isEmpty()) null else
+                    "Oil ${readings["engine.oil_pressure"] ?: "—"} · Oil T ${readings["engine.oil_temp"] ?: "—"} · " +
+                    "Trans ${readings["transmission.temperature"] ?: "—"} · Gear ${readings["transmission.gear"] ?: "—"}"
+                val progress = "GM $checked/${probes.size} · $answered replies"
                 val now = SystemClock.elapsedRealtime()
                 if (task.drive && !task.cancelled) {
                     invalid = if (frame.rpm == null || now - began > 2000L) invalid+1 else 0
@@ -356,12 +388,17 @@ internal object ObdTrial {
                                 prefs.edit().putString("obdSource","native").apply()
                         }
                         status = if (task.drive && NativeFeed.frame == null) "Native · Waiting" else "$mode · Reading"
-                        detail = line
-                        metrics = if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${reader.speedMode}"
+                        detail = gmLine ?: line
+                        metrics = if (gmLine != null) "$progress · ${n(frame.rpm)} RPM"
+                            else if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${reader.speedMode}"
                             else if (task.live) "${reader.route} · ${reader.speedMode} · $stats" else stats
                     }
                 }
                 Thread.sleep(if (task.drive) (100L - (now-began)).coerceAtLeast(5L) else if (task.live) 100L else 950L)
+            }
+            if (probes.isNotEmpty()) {
+                result = "GM $answered/$checked replies"
+                DiagnosticLog.event("GM_PROBE_END","checked=$checked total=${probes.size} answered=$answered")
             }
         } catch (e: Exception) {
             result = when (e.message) {

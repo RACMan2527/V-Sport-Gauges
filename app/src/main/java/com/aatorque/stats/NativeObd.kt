@@ -263,10 +263,30 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return answer
     }
 
+    private var parkedAt: Long? = null
+    fun canProbeGm() = live && !drive && ready && protocol == 7 && !responder.isNullOrBlank()
+
+    /** Consume one recently verified zero-speed sample per request on the same worker. */
+    fun parkedProbe(candidate: EscaladeCandidates.Candidate): String {
+        val at = parkedAt
+        parkedAt = null
+        check(canProbeGm() && at != null && clock()-at in 0L..2000L)
+        fun exchange(cmd: String): String {
+            return try { send(cmd,900L) }
+            catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
+                if (cmd.startsWith("AT")) throw e
+                "TIMEOUT"
+            }
+        }
+        return candidate.route?.read(protocol,candidate.request,::exchange) ?: exchange(candidate.request)
+    }
+
     fun parkedCoolantC(): Double = first(Pid.COOLANT) ?: throw IOException("No coolant reply")
 
     override fun read(): ObdFrame {
+        parkedAt = null
         val speed = first(Pid.SPEED)
+        if (speed == 0.0 && canProbeGm()) parkedAt = clock()
         if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
         if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         if (rounds++ % 10 == 0 && reference == null) reference = value(Pid.REFERENCE)
