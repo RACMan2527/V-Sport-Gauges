@@ -27,7 +27,9 @@ internal object ObdTrial {
     private var run: Run? = null
     @Volatile var reserved = false
         private set
-    val busy get() = run != null
+    private var pending: Any? = null
+    private var preferred: Int? = null
+    val busy get() = run != null || pending != null
     private var stageAt = 0L
     fun progress(): String {
         if (!busy && !reserved) return status
@@ -63,6 +65,7 @@ internal object ObdTrial {
         }
     }
     fun stop(reason: String = "Stopped") {
+        if (pending != null) { pending = null; status = reason; detail = "Torque retained"; return }
         val task = run
         if (task == null) {
             if (reserved) { status = reason; detail = "Returning to Torque"; release() }
@@ -88,7 +91,35 @@ internal object ObdTrial {
             if (SharedRoadGps.rollingStationary() == false || (PidDataManager.process.readTrialFrame().kph ?: 0.0) > 0.0) { status = "Park to test"; return }
             BluetoothTransport(device,bt)
         } catch (_: SecurityException) { status = "Allow Nearby devices"; return }
-        if (live) handoff(c.applicationContext,link,coolant) else launch(link,false,false)
+        preferred = null
+        if (!live) { launch(link,false,false); return }
+        val app = c.applicationContext
+        val binder = TorqueService.boundProcesses().firstOrNull { it.isBinderAlive }
+        if (binder == null) { handoff(app,link,coolant); return }
+        val token = Any()
+        pending = token
+        stageAt = SystemClock.elapsedRealtime()
+        status = "Checking Torque"
+        detail = "Reading ECU protocol"
+        metrics = ""
+        handler.postDelayed({ if (pending === token) stop("Torque check timed out") },2500L)
+        worker.execute {
+            val protocol = runCatching {
+                TorquePidSource.capture(org.prowl.torque.remote.ITorqueService.Stub.asInterface(binder))
+            }.getOrNull()
+            handler.post {
+                if (pending === token) {
+                    if (TorqueRecoveryGate.paused || TorqueService.recovering() || QueenUpdateShutdown.isPreparing() ||
+                        SharedRoadGps.rollingStationary() == false || (PidDataManager.process.readTrialFrame().kph ?: 0.0) > 0.0)
+                        stop("Handoff cancelled")
+                    else {
+                        pending = null
+                        preferred = protocol
+                        handoff(app,link,coolant)
+                    }
+                }
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -204,7 +235,9 @@ internal object ObdTrial {
                     Thread.sleep(delay)
                     if (task.cancelled || SharedRoadGps.rollingStationary() == false)
                         throw java.io.IOException("Vehicle moving")
-                }) { cmd,elapsed,value ->
+                }, preferred = preferred,
+                trace = { cmd,reply -> DiagnosticLog.event("OBD_TRIAL_ROUTE","cmd=$cmd response=$reply") }
+            ) { cmd,elapsed,value ->
                 samples.getOrPut(cmd) { mutableListOf() }.add(elapsed)
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
@@ -223,7 +256,7 @@ internal object ObdTrial {
                     handler.post { if (run === task && !task.cancelled) {
                         stageAt = waitAt
                         status = "Waiting for ECU"
-                        detail = "Bluetooth OK · Adapter ready"
+                        detail = "Bluetooth OK · ${reader.identity} ${reader.voltage}"
                         metrics = "$header · 0100 / RPM · 90 s limit"
                     } }
                 }
@@ -232,7 +265,7 @@ internal object ObdTrial {
                 handler.post { if (run === task && !task.cancelled) {
                     stageAt = SystemClock.elapsedRealtime()
                     status = "ECU connected"
-                    detail = rpmNote
+                    detail = "$rpmNote · ${reader.route}"
                     metrics = if (task.coolant) "Reading coolant" else "Checking vehicle speed"
                 } }
             }
@@ -256,7 +289,7 @@ internal object ObdTrial {
                     if (run === task && !task.cancelled) {
                         status = "$mode · Reading"
                         detail = line
-                        metrics = stats
+                        metrics = if (task.live) "${reader.route} · ${reader.speedMode} · $stats" else stats
                     }
                 }
                 Thread.sleep(if (task.live) 100L else 950L)

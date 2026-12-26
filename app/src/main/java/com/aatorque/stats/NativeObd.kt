@@ -29,6 +29,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val clock: () -> Long,
     private val rejected: (String,String) -> Unit = { _,_ -> },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
+    private val preferred: Int? = null,
+    private val trace: (String,String) -> Unit = { _,_ -> },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
     enum class Pid(val command: String, val bytes: Int) {
         SUPPORTED("0100",4), COOLANT("0105",1), SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
@@ -36,16 +38,30 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     }
 
     companion object {
-        // 11-bit CAN engine responses only. Require the positive service, matching PID
-        // and exact single-frame payload length. Ignore other ECUs, echoes and padding.
-        fun decode(pid: Pid, reply: String): Double? {
-            val prefix = "7E80" + (2 + pid.bytes) + "41" + pid.command.takeLast(2)
+        fun order(preferred: Int?) = (listOfNotNull(preferred?.takeIf { it in 1..9 }) +
+            listOf(7,0,6,8,9,5,4,3,2,1)).distinct()
+
+        // Strip a single-frame CAN envelope only after checking the responder and PCI.
+        fun payload(line: String, size: Int, expected: String? = null): String? {
+            val s = line.trim().replace(" ","").uppercase()
+            if (s.any { it !in "0123456789ABCDEF" }) return null
+            if (expected == "" && s.length == size*2) return s
+            val id = when {
+                expected != null -> expected.takeIf { it.isNotEmpty() } ?: return null
+                s.startsWith("7E8") -> "7E8"
+                else -> "18DAF110"
+            }
+            val prefix = id+"0"+size
+            val end = prefix.length + size*2
+            if (!s.startsWith(prefix) || s.length !in end..(id.length+16) || (s.length-end)%2 != 0) return null
+            return s.substring(prefix.length,end)
+        }
+
+        fun decode(pid: Pid, reply: String, expected: String? = null): Double? {
             val values = reply.replace("SEARCHING...", "").lineSequence().mapNotNull { line ->
-                val s = line.trim().replace(" ","").uppercase()
-                val end = prefix.length + 2*pid.bytes
-                if (!s.startsWith(prefix) || s.length !in end..19 || (s.length-end)%2 != 0 ||
-                    s.any { it !in "0123456789ABCDEF" }) return@mapNotNull null
-                val raw = s.substring(prefix.length,end).toLong(16)
+                val bytes = payload(line,2+pid.bytes,expected) ?: return@mapNotNull null
+                if (!bytes.startsWith("41"+pid.command.takeLast(2))) return@mapNotNull null
+                val raw = bytes.substring(4).toLong(16)
                 when (pid) {
                     Pid.COOLANT -> raw - 40.0
                     Pid.RPM -> raw / 4.0
@@ -63,64 +79,154 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var rounds = 0
     private var initialized = false
     private var noData = false
-    fun initialize() {
-        if (live) pause(3000L)
-        val setup = listOf("ATE0","ATL0","ATH1","ATTP6")
-        // Clear inherited filters and explicitly select the standard functional CAN address.
-        for (cmd in if (live) listOf("ATD") + setup + "ATSH7DF" else setup) {
-            val response = link.exchange(cmd,2000)
-            if (response.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: $cmd")
-        }
-        if (live) pause(1000L)
-        initialized = true
-    }
-    var route = "7DF"
+    var route = "Default"
         private set
-    private fun changeRoute() {
-        val next = if (route == "7DF") "7E0" else "7DF"
-        val ack = link.exchange("ATSH$next",2000)
-        if (ack.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: ATSH$next")
-        route = next
+    var identity = ""
+        private set
+    var voltage = ""
+        private set
+    var protocol = 0
+        private set
+    private var responder: String? = null
+    private var ready = false
+    private val learned = mutableSetOf<String>()
+    private val disabled = mutableSetOf<String>()
+    private var batch = false
+    private var batchFailed = false
+    val speedMode get() = when {
+        batch -> "Batch"
+        learned.isNotEmpty() -> "Counted"
+        else -> "Standard"
     }
 
-    // 0100 is a bitmap, not a signed Int. An RPM reply of zero is valid in ACC.
+    private fun send(cmd: String, wait: Long = 2000L): String {
+        val reply = try { link.exchange(cmd,wait) }
+        catch (e: IOException) { trace(cmd,e.javaClass.simpleName); throw e }
+        if (cmd.startsWith("AT") || !ready || rounds <= 2)
+            trace(cmd,reply.take(192).replace('\r',' ').replace('\n',' '))
+        return reply
+    }
+    private fun ok(cmd: String) = send(cmd).lineSequence().any { it.trim() == "OK" }
+    private fun info(cmd: String): String = try {
+        send(cmd).lineSequence().map { it.trim() }.firstOrNull {
+            it.isNotEmpty() && it != cmd && it != "?" && it != "OK"
+        }?.take(48).orEmpty()
+    } catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
+
+    fun initialize() {
+        if (!live) {
+            for (cmd in listOf("ATE0","ATL0","ATH1","ATTP6")) check(ok(cmd))
+        } else {
+            pause(3000L)
+            send("ATZ",6000)
+            for (cmd in listOf("ATE0","ATL0","ATS0","ATH0","ATAT1"))
+                if (!ok(cmd)) throw IOException("Setup failed: $cmd")
+            identity = info("ATI")
+            voltage = info("ATRV")
+            pause(1000L)
+        }
+        initialized = true
+    }
+
+    private fun probe(pid: Pid, wait: Long, id: String?, command: String = pid.command): Pair<String,Double?> {
+        if (wait <= 0) return "" to null
+        val started = clock()
+        val reply = try { send(command,wait) }
+        catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
+        val decoded = decode(pid,reply,id) ?: if (id == "") decode(pid,reply) else null
+        report(command,clock()-started,decoded)
+        return reply to decoded
+    }
+
+    // Follow the reader's search order, preserving automatic addressing on every attempt.
     fun awaitEngine(progress: (String, Long, Double?) -> Unit): Double? {
         check(initialized)
         val start = clock()
-        var attempts = 0
-        while (clock()-start < 90000L && attempts < 45) {
-            if (attempts++ > 0) changeRoute()
-            progress(route, clock()-start, null)
-            fun probe(pid: Pid): Double? {
-                val left = 90000L - (clock()-start)
-                if (left <= 0) return null
-                return try { value(pid,minOf(left,2500L)) }
-                catch (_: com.aatorque.stats.obd.AdapterTimeoutException) {
-                    rejected(pid.command,"Adapter timeout")
-                    null
+        val options = order(preferred)
+        fun remaining() = 90000L-(clock()-start)
+        for (attempt in 0 until 45) {
+            if (remaining() <= 0L) break
+            val p = options[attempt % options.size]
+            route = if (p == 0) "Auto" else "Protocol $p"
+            progress(route,clock()-start,null)
+            try {
+                if (attempt > 0) { info("ATPC"); ok("ATH0") }
+                // Try Protocol avoids making the forced CAN choice the adapter's default.
+                val selected = if (p == 0) ok("ATSP0") else ok("ATTP$p") || ok("ATSP$p")
+                if (selected) {
+                    val wait = if (p == 0) 15000L else if (attempt == 0) 10000L else 4500L
+                    val bitmap = probe(Pid.SUPPORTED,minOf(remaining(),wait),"").second
+                    val rpm = probe(Pid.RPM,minOf(remaining(),2500L),"").second
+                    if (bitmap != null || rpm != null) {
+                        val code = info("ATDPN").uppercase().removePrefix("A").toIntOrNull(16)
+                        val description = info("ATDP")
+                        protocol = code?.takeIf { it in 1..9 } ?: p
+                        responder = ""
+                        var verifiedRpm = rpm
+                        if (protocol in 6..9 && ok("ATH1")) {
+                            val raw = probe(Pid.RPM,minOf(remaining(),2500L),null).first
+                            val ids = raw.lineSequence().map { it.replace(" ","").trim().uppercase() }
+                                .filter { it.startsWith("18DAF1") && it.length >= 8 }
+                                .map { it.take(8) }.filter { decode(Pid.RPM,raw,it) != null }.distinct().toList()
+                            val id = when {
+                                protocol == 6 || protocol == 8 -> "7E8"
+                                "18DAF110" in ids -> "18DAF110"
+                                else -> ids.singleOrNull() ?: "18DAF110"
+                            }
+                            responder = id
+                            verifiedRpm = decode(Pid.RPM,raw,id) ?: rpm
+                        }
+                        route = "P$protocol · "+responder.orEmpty().ifEmpty { "Auto" }
+                        trace("VERIFIED","$route $description rpm=$verifiedRpm")
+                        ready = true
+                        return verifiedRpm
+                    }
                 }
+            } catch (_: com.aatorque.stats.obd.AdapterTimeoutException) {
+                trace("SEARCH","$route timed out")
             }
-            val bitmap = probe(Pid.SUPPORTED)
-            val rpm = probe(Pid.RPM)
-            if (bitmap != null || rpm != null) {
-                progress(route, clock()-start, rpm)
-                return rpm
-            }
-            val left = 90000L - (clock()-start)
-            if (left > 0L) pause(minOf(2000L,left))
+            if (remaining() > 0L) pause(minOf(2000L,remaining()))
         }
         throw IOException("ECU not responding")
     }
 
     private fun value(pid: Pid, wait: Long = if (rounds == 0 && pid == Pid.SPEED) 9000L else 1800L): Double? {
+        val cmd = pid.command
+        if (cmd in learned) {
+            val quick = probe(pid,wait,responder,cmd+"1").second
+            if (quick != null) return quick
+            disabled.add(cmd)
+            learned.remove(cmd)
+            trace(cmd,"Count disabled")
+        }
         val start = clock()
-        val reply = link.exchange(pid.command,wait)
+        val reply = send(cmd,wait)
         noData = reply.trim().equals("NO DATA",true)
-        val result = decode(pid,reply)
+        val result = decode(pid,reply,responder)
+        if (ready && !responder.isNullOrEmpty() && result != null && pid != Pid.SPEED &&
+            cmd !in disabled && reply.trim().lines().size == 1) learned.add(cmd)
         if (live && rounds <= 1 && result == null)
             rejected(pid.command,reply.take(96).replace('\r',' ').replace('\n',' '))
         report(pid.command,clock()-start,result)
         return result
+    }
+    private var qualified = false
+    private fun torquePair(): Pair<Double,Double>? {
+        if (!qualified || batchFailed) return null
+        val start = clock()
+        val reply = try { send("01628E",1800L) }
+            catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
+        val pair = reply.lineSequence().mapNotNull { line ->
+            val s = payload(line,5,responder) ?: return@mapNotNull null
+            if (!s.startsWith("4162") || s.substring(6,8) != "8E") return@mapNotNull null
+            val a = s.substring(4,6).toInt(16)
+            val b = s.substring(8).toInt(16)
+            if (a > 250 || b > 250) null else (a-125.0) to (b-125.0)
+        }.distinct().toList().singleOrNull()
+        report("01628E",clock()-start,pair?.first)
+        batch = pair != null
+        if (!batch) { batchFailed = true; trace("01628E","Returning to individual PIDs") }
+        return pair
     }
     private fun first(pid: Pid): Double? {
         val start = clock()
@@ -130,7 +236,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (answer != null || !noData || clock()-start >= 12000L) break
             pause(2000L)
             if (clock()-start > 12000L) break
-            changeRoute()
             answer = value(pid)
         }
         return answer
@@ -145,8 +250,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (rounds++ % 10 == 0 && reference == null) reference = value(Pid.REFERENCE)
         val start = clock()
         val rpm = value(Pid.RPM)
-        val actual = value(Pid.ACTUAL)
-        val friction = value(Pid.FRICTION)
+        val pair = torquePair()
+        val actual = pair?.first ?: value(Pid.ACTUAL)
+        val friction = pair?.second ?: value(Pid.FRICTION)
+        qualified = ready && !responder.isNullOrEmpty() && actual != null && friction != null && rpm != null
         val ref = reference
         val torque = if (rpm != null && rpm in 301.0..7000.0 && actual != null &&
             friction != null && ref != null && clock()-start <= 500L)

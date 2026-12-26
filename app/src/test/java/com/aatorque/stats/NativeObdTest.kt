@@ -17,6 +17,42 @@ class NativeObdTest {
         }
     }
 
+    @Test fun extendedDiscoveryAndPollingFallback() {
+        assertEquals(listOf(6,7,0),NativeObd.order(6).take(3))
+        assertEquals(7,NativeObd.order(null).first())
+        assertNull(NativeObd.decode(Pid.RPM,"18DAF11104410C0908"))
+        assertNull(NativeObd.decode(Pid.RPM,"18DAF11004410C09"))
+        val link = Script()
+        var headers = false
+        var auto = false
+        var batches = 0
+        link.overrideReply = { cmd ->
+            when {
+                cmd == "ATSP0" -> { auto = true; "OK" }
+                cmd == "ATH1" -> { headers = true; "OK" }
+                cmd == "ATDPN" -> "A7"
+                cmd.startsWith("AT") -> "OK"
+                !auto -> "NO DATA"
+                cmd == "010C" -> if (headers) "18 DA F1 10 04 41 0C 09 08" else "410C0908"
+                cmd == "01628E" -> if (++batches == 1) "18DAF110054162A58E87" else "NO DATA"
+                cmd.length == 5 -> "NO DATA"
+                else -> OfflineElm().exchange(cmd,1000L).replace("7E8","18DAF110")
+            }
+        }
+        val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
+        reader.initialize()
+        assertEquals(578.0,reader.awaitEngine { _,_,_ -> }!!,0.0)
+        assertEquals("P7 · 18DAF110",reader.route)
+        assertTrue("ATPC" in link.calls)
+        val torque = reader.read().torque
+        assertNotNull(torque)
+        assertEquals(0,batches)
+        repeat(3) { assertEquals(torque,reader.read().torque) }
+        assertEquals(2,batches)
+        assertEquals(1,link.calls.count { it == "010C1" })
+        assertFalse("010D1" in link.calls)
+    }
+
     @Test fun offlineSoakAndReferenceCaching() {
         val link = Script()
         val reader = NativeObd(link,false,{0L}) { _,_,_ -> }
@@ -83,7 +119,7 @@ class NativeObdTest {
                 try { reader.read(); fail() } catch (_: IOException) {}
                 assertEquals(List(if (second == "NO DATA") 6 else 2) { "010D" },link.calls.filter { it.startsWith("01") })
             }
-            assertEquals(listOf("ATSH7DF","010D","ATSH7E0","010D"),link.calls.drop(5).take(4))
+            assertFalse(link.calls.any { it.startsWith("ATSH") })
         }
     }
 
