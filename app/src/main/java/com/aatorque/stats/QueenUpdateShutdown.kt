@@ -9,11 +9,15 @@ import kotlinx.coroutines.delay
 object QueenUpdateShutdown {
     @Volatile private var preparing = false
     @Volatile private var backgroundGone = false
-    // Temporary compatibility mode for the Torque Pro licensing outage. Keep Torque's
-    // process alive across Queen installs; only pause V-Sport polling while Android replaces us.
-    private const val SUPPRESS_TORQUE_FORCE_RESTART = true
     private var previousBindings: List<TorqueService> = emptyList()
-    internal fun torqueForceRestartSuppressedForTest(): Boolean = SUPPRESS_TORQUE_FORCE_RESTART
+    internal fun torqueSelected(context: Context): Boolean {
+        val settings = context.getSharedPreferences("runtime_settings", Context.MODE_PRIVATE)
+        // Legacy installations only have Torque as a persistent provider.
+        return QueenPostInstallPolicy.restartAllowed(
+            settings.getString("obdSource", "torque").equals("torque", ignoreCase = true),
+            ObdTrial.busy || ObdTrial.reserved,
+            settings.getBoolean("simulateEcuData", false) || BuildConfig.SIMULATE_METRICS)
+    }
 
     fun isPreparing(): Boolean = preparing
     fun backgroundDestroyed() { backgroundGone = true }
@@ -28,13 +32,10 @@ object QueenUpdateShutdown {
         backgroundGone = false
         DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=stop_polling")
         val owners = TorqueRefresher.pauseAllForQueenUpdate()
-        if (SUPPRESS_TORQUE_FORCE_RESTART) {
-            // Do not stop BackgroundFuelService or release Torque bindings. On this device,
-            // that sequence causes Torque's service/process to restart and immediately hit
-            // its broken online license check. Android will replace this app process itself.
+        if (!torqueSelected(context)) {
             backgroundGone = true
             DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",
-                "stage=skipped_torque_force_restart owners=$owners reason=temporary_torque_license_outage")
+                "stage=skipped_torque_force_restart owners=$owners reason=source_not_torque")
             return true
         }
         val stopped = context.stopService(Intent(context, BackgroundFuelService::class.java))

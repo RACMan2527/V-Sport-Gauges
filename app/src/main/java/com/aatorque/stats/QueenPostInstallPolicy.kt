@@ -4,6 +4,12 @@ package com.aatorque.stats
  * by Android's installed package timestamp, not merely by an app launch. */
 internal object QueenPostInstallPolicy {
     const val INSTALL_WINDOW_MS = 15 * 60_000L
+    const val QUIT_DELAY_MS = 5_000L
+    const val BIND_TIMEOUT_MS = 3_000L
+
+    fun restartAllowed(torqueDefault: Boolean, trialActive: Boolean, simulated: Boolean) =
+        torqueDefault && !trialActive && !simulated
+
     const val STARTUP_GRACE_MS = 5_000L
 
     fun verified(target: String?, previous: Long, installed: String?, updated: Long,
