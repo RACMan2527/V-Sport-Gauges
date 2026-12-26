@@ -248,6 +248,7 @@ object EngineState {
         zeroCount = 0
     }
 
+    @Synchronized fun diagnosticRpm(now: Long): Int? = if (hasFreshRpm(now)) rpm.toInt() else null
     @Synchronized fun hasFreshRpm(now: Long): Boolean =
         connected && token != 0L && now - observedAt + sourceAge <= 2500L
     // Preserve startup direct validation; suppress retries on known expired RPM.

@@ -440,7 +440,11 @@ open class DashboardFragment : CarFragment() {
     private val torqueReadSpeed = TorqueReadSpeedMonitor()
     private var torqueReadSpeedJob: Job? = null
     private var torqueReadSpeedApi: org.prowl.torque.remote.ITorqueService? = null
+    private var ignitionReader = IgnitionDiagnostics()
+    private var ignitionReading = IgnitionDiagnostics.Reading()
     private fun resetTorqueReadSpeed() {
+        ignitionReader = IgnitionDiagnostics()
+        ignitionReading = IgnitionDiagnostics.Reading()
         torqueReadSpeedJob?.cancel()
         torqueReadSpeedJob = null
         torqueReadSpeedApi = null
@@ -455,16 +459,23 @@ open class DashboardFragment : CarFragment() {
         }
         if (api == null || torqueReadSpeedJob?.isActive == true) return
         torqueReadSpeedJob = lifecycleScope.launch {
+            val reader = ignitionReader
+            var reading = IgnitionDiagnostics.Reading()
             val (speed, errors) = withContext(Dispatchers.IO) {
                 if (!TorqueRecoveryGate.enter()) return@withContext Pair(null, null)
                 try {
                 val rate = runCatching { if (api.isConnectedToECU) TorquePidSource.adapterReadRate(api) else null }.getOrNull()
                 val count = runCatching { TorquePidSource.adapterErrorCount(api).takeIf { it >= 0 } }.getOrNull()
+                reading = runCatching { reader.sample(api) }.getOrElse {
+                    DiagnosticLog.event("GM_IGNITION_ERROR", it.javaClass.simpleName)
+                    IgnitionDiagnostics.Reading()
+                }
                 rate to count
                 } finally { TorqueRecoveryGate.leave() }
             }
             if (quickPage == "diagnostics" && quickOverlay != null && api === torqueReadSpeedApi) {
                 torqueReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
+                if (reader === ignitionReader) ignitionReading = reading
                 adapterErrors = errors
             }
         }
@@ -656,6 +667,16 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
+                ignition = ignitionReading.takeIf { connected && it.epoch == EngineState.connectionStartedAt() &&
+                    now - it.at in 0L..2000L } ?: IgnitionDiagnostics.Reading(),
+                rpm = if (connected) EngineState.diagnosticRpm(now) else null,
+                engine = if (!connected) "—" else when (EngineState.state(now)) {
+                    EngineState.State.RUNNING -> "Running"
+                    EngineState.State.OFF -> if (EngineState.accConfirmed()) "ACC" else "Off"
+                    else -> "Unknown"
+                },
+                remote = if (!connected) "—" else if (IgnitionDiagnostics.appliedEpoch > 0L &&
+                    IgnitionDiagnostics.appliedEpoch == EngineState.connectionStartedAt()) "Detected" else "Unknown",
                 health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
                 torquePeak = peak, roads = roads, polling = if (connected)
                     PidDataManager.process.pollingEffectiveness.latest() else PollingEffectivenessMonitor.Snapshot()))

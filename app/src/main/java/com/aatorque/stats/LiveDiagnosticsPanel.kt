@@ -20,6 +20,8 @@ import kotlin.math.roundToInt
  * the same bounds. No additional PID reads. */
 internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameLayout(context) {
     data class Data(val ecu: String = "ECU Waiting", val connected: Boolean = false,
+        val ignition: IgnitionDiagnostics.Reading = IgnitionDiagnostics.Reading(),
+        val rpm: Int? = null, val engine: String = "—", val remote: String = "—",
         val runtime: String = "", val errors: Int? = null,
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
         val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null,
@@ -68,7 +70,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         data = value
         val h = value.health
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
-            "Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
+            "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. Power mode ${value.ignition.mode}. " +
+            "Ignition input ${value.ignition.input}. Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. Average value IPC: ${ms(value.ipcMs)}. " +
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
@@ -178,15 +181,19 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             rect(c,0f,0f,1280f,637f,BG,8f)
             text(c,"LIVE DIAGNOSTICS",640f,30f,25f,ICE,center,true)
             rect(c,20f,37f,1240f,1.5f,ICE)
-            rect(c,20f,45f,1240f,45f,BOX,7f)
+            rect(c,20f,42f,1240f,54f,BOX,7f)
             p.color=if(d.connected) GREEN else YELLOW
-            // Keep the ECU indicator round despite the narrower layout.
             val dotRadiusX=6f/WIDTH_FRACTION
-            c.drawOval(40f-dotRadiusX,61f,40f+dotRadiusX,73f,p)
-            text(c,d.ecu,55f,75f,23f,max=360f)
-            text(c,"Engine Run Time: "+d.runtime,640f,75f,23f,align=center,max=400f)
-            text(c,"Adapter Errors: "+(d.errors?.toString() ?: "—"),1240f,75f,23f,
-                if ((d.errors ?: 0)>0) YELLOW else Color.WHITE,right,max=350f)
+            c.drawOval(40f-dotRadiusX,50f,40f+dotRadiusX,62f,p)
+            text(c,d.ecu,57f,63f,21f,max=298f)
+            text(c,d.engine,481f,63f,21f,align=center,max=218f)
+            text(c,(d.rpm?.toString() ?: "—")+" RPM",792f,63f,21f,align=center,max=245f)
+            text(c,"Runtime "+d.runtime.ifBlank { "—" },1240f,63f,21f,align=right,max=308f)
+            text(c,"Power mode "+d.ignition.mode,38f,88f,20f,ICE,max=300f)
+            text(c,"Ignition input "+d.ignition.input,481f,88f,20f,ICE,center,max=265f)
+            text(c,"Remote start "+d.remote,822f,88f,20f,ICE,center,max=390f)
+            text(c,"Errors "+(d.errors?.toString() ?: "—"),1240f,88f,20f,
+                if ((d.errors ?: 0)>0) YELLOW else MUTED,right,max=208f)
             rect(c,20f,101f,1240f,136f,BOX,8f)
             text(c,"DATA STREAM",38f,129f,20f,ICE,bold=true)
             val metrics=listOf(Triple("Active PIDs",if(d.connected) h.active.toString() else "—",""),

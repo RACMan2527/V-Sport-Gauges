@@ -846,6 +846,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         val previous = state
         state = next
         try { save() } catch (e: Exception) { state = previous; throw e }
+        IgnitionDiagnostics.appliedEpoch = epoch
         DiagnosticLog.event("REMOTE_START_FUEL_APPLIED",
             "epoch=$epoch reason=${result.reason} durationMs=${result.durationMs} estimate=$estimate tank=$tank daily=$day trip3=$trip")
     }
