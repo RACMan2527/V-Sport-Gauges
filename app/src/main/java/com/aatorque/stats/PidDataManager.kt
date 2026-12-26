@@ -16,6 +16,15 @@ internal class PidDataManager {
         val process: PidDataManager by lazy { PidDataManager() }
     }
 
+    // Read-only during catalog qualification. Keep the existing providers authoritative.
+    @Volatile var definitions: UniversalPidCatalog? = null
+        private set
+
+    fun loadDefinitions(source: String) {
+        val candidate = UniversalPidCatalog.parse(source)
+        definitions = candidate
+    }
+
     data class DemandSnapshot internal constructor(
         val revision: Long,
         val activePidIds: List<String>,

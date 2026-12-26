@@ -1,0 +1,28 @@
+vs-pid-catalog|1
+id|label|unit|kind|alias|request|bytes|formula|min|max|priority|dependencies
+engine.rpm|Engine RPM|rpm|STANDARD|0c,0|010C|2|(256*A+B)/4|0|7000|FAST|
+vehicle.speed|Vehicle Speed|km/h|STANDARD|0d,0|010D|1|A|0|255|FAST|
+engine.load|Engine Load|%|STANDARD|04,0|0104|1|A*100/255|0|100|FAST|
+engine.runtime|Engine Runtime|s|STANDARD|1f,0|011F|2|256*A+B|0|65535|NORMAL|
+engine.timing|Timing Advance|deg|STANDARD|0e,0|010E|1|A/2-64|-64|63.5|NORMAL|
+engine.pedal_d|Accelerator Pedal D|%|STANDARD|49,0|0149|1|A*100/255|0|100|FAST|
+engine.throttle|Throttle Position|%|STANDARD|11,0|0111|1|A*100/255|0|100|FAST|
+fuel.level|Fuel Level|%|STANDARD|2f,0|012F|1|A*100/255|0|100|SLOW|
+engine.coolant|Coolant Temperature|C|STANDARD|05,0|0105|1|A-40|-40|215|SLOW|
+engine.intake_temp|Intake Air Temperature|C|STANDARD|0f,0|010F|1|A-40|-40|215|SLOW|
+vehicle.ambient_temp|Ambient Temperature|C|STANDARD|46,0|0146|1|A-40|-40|215|SLOW|
+engine.oil_temp|Oil Temperature|C|STANDARD|5c,0|015C|1|A-40|-40|215|SLOW|
+engine.actual_torque_percent|Actual Engine Torque|%|STANDARD|62,0|0162|1|A-125|-125|125|FAST|
+engine.friction_torque_percent|Friction Torque|%|STANDARD|8e,0|018E|1|A-125|-125|125|FAST|
+engine.reference_torque|Reference Torque|Nm|STANDARD|63,0|0163|2|256*A+B|1|65534|SESSION|
+engine.crank_torque|Crank Torque|lb-ft|CALCULATED|e1a236,1880094478|||((actual-friction)/100)*reference*0.737562|||FAST|actual=engine.actual_torque_percent,friction=engine.friction_torque_percent,reference=engine.reference_torque,rpm=engine.rpm
+engine.crank_horsepower|Crank Horsepower|hp|CALCULATED|e15b07,-2138499810|||torque*rpm/5252|||FAST|torque=engine.crank_torque,rpm=engine.rpm
+engine.oil_pressure|L87 Oil Pressure|psi|UNVERIFIED|221c1b,-318725782||||||NORMAL|
+transmission.gear|Current Gear|gear|UNVERIFIED|22199a,65||||||NORMAL|
+transmission.temperature|Transmission Fluid Temperature|C|UNVERIFIED|||||||SLOW|
+trip.distance|Trip Distance|provider|TORQUE|ff1204,0||||||NORMAL|
+trip.mpg|Trip MPG|mpg|TORQUE|ff1205,0||||||NORMAL|
+trip.time|Trip Time|s|TORQUE|ff1266,0||||||NORMAL|
+trip.fuel|Trip Fuel Used|provider|TORQUE|ff1271,0||||||NORMAL|
+fuel.flow|Fuel Flow|provider|TORQUE|ff125d,0||||||NORMAL|
+fuel.instant_mpg|Instant MPG|mpg|TORQUE|ff1201,0||||||NORMAL|

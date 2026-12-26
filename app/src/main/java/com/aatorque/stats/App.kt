@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.aatorque.prefs.QueenInstaller
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.acra.config.mailSender
@@ -26,6 +27,17 @@ class App : Application() {
         Timber.plant(logTree)
         DiagnosticLog.initialize(this)
         QueenInstaller.initialize(this)
+        applicationScope.launch {
+            try {
+                val manager = PidDataManager.process
+                assets.open(UniversalPidCatalog.ASSET).bufferedReader().use {
+                    manager.loadDefinitions(it.readText())
+                }
+                DiagnosticLog.event("PID_DEFINITIONS","loaded=${manager.definitions?.signals?.size} mode=inventory")
+            } catch (e: Exception) {
+                DiagnosticLog.event("PID_DEFINITIONS","loadFailed=${e.javaClass.simpleName} mode=inventory")
+            }
+        }
         StartupReleaseMonitor.start(this, applicationScope)
         AppStateStore.initialize(this)
         AplRecordingStatsStore.initialize(this)
