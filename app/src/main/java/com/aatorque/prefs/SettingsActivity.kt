@@ -204,7 +204,7 @@ class SettingsActivity : AppCompatActivity(),
             .setView(android.widget.ScrollView(this).apply { addView(panel) }).setNegativeButton("Close",null).create()
         val refresh = object : Runnable {
             override fun run() {
-                status.text = listOf(ObdTrial.adapter(this@SettingsActivity),ObdTrial.status,
+                status.text = listOf(ObdTrial.adapter(this@SettingsActivity),ObdTrial.progress(),
                     ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
                 choose.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
                 live.isEnabled = !ObdTrial.busy && !ObdTrial.reserved

@@ -28,10 +28,16 @@ internal object ObdTrial {
     @Volatile var reserved = false
         private set
     val busy get() = run != null
+    private var stageAt = 0L
+    fun progress(): String {
+        if (!busy && !reserved) return status
+        val elapsed = (SystemClock.elapsedRealtime()-stageAt).coerceAtLeast(0L)/1000L
+        return "$status · $elapsed s"
+    }
     var status = "Ready"
         private set
     fun comparison(): String {
-        if (reserved || busy) return detail
+        if (reserved || busy || status.startsWith("ACC coolant") || status.startsWith("Native")) return detail
         val f = PidDataManager.process.readTrialFrame()
         return if (f.rpm == null) detail else "Torque ${f.rpm.toInt()} RPM · Last: $detail"
     }
@@ -145,6 +151,7 @@ internal object ObdTrial {
                 Unit
             }
             reserved = true
+            stageAt = SystemClock.elapsedRealtime()
             status = "Disconnecting Torque"
             detail = "Waiting for adapter"
             metrics = ""
@@ -163,8 +170,9 @@ internal object ObdTrial {
         val task = Run(link,live,coolant)
         run = task
         handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout,if (live) 60000L else 35000L)
-        status = if (live) "Connecting" else "Simulator"
+        handler.postDelayed(timeout,if (live) 180000L else 35000L)
+        stageAt = SystemClock.elapsedRealtime()
+        status = if (live) "Connecting Bluetooth" else "Simulator"
         metrics = ""; detail = "Starting"
         worker.execute { execute(task) }
     }
@@ -178,13 +186,17 @@ internal object ObdTrial {
         var peak = 0L
         val mode = if (task.coolant) "ACC coolant" else if (task.live) "Native" else "Simulator"
         var initialized = false
+        var rpmNote = "RPM —"
         val start = SystemClock.elapsedRealtime()
         try {
             if (task.cancelled) return
             task.link.open()
             if (task.live) {
                 DiagnosticLog.event("OBD_HANDOFF","step=socket_connected mode=$mode elapsedMs=${SystemClock.elapsedRealtime()-start}")
-                handler.post { if (run === task && !task.cancelled) status = "Bluetooth OK · Waiting for ECU" }
+                handler.post { if (run === task && !task.cancelled) {
+                    status = "Bluetooth OK"
+                    detail = "Initializing adapter"
+                } }
             }
             val reader = NativeObd(task.link,task.live,{ SystemClock.elapsedRealtime() },
                 { command, reply -> DiagnosticLog.event("OBD_TRIAL_REPLY","cmd=$command response=$reply") },
@@ -195,8 +207,6 @@ internal object ObdTrial {
                 }) { cmd,elapsed,value ->
                 samples.getOrPut(cmd) { mutableListOf() }.add(elapsed)
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
-                if (task.live && (task.coolant || (cmd == "010D" && samples.size == 1)))
-                    DiagnosticLog.event("OBD_TRIAL_ROUTE","cmd=$cmd attempt=${count+1} header=${if (count % 2 == 0) "7DF" else "7E0"} value=$value elapsedMs=${SystemClock.elapsedRealtime()-start}")
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
                 if (value != null) valid++
                 if (count <= 14 || count % 50 == 0)
@@ -205,12 +215,33 @@ internal object ObdTrial {
             if (task.cancelled) return
             reader.initialize()
             initialized = true
+            if (task.live) {
+                val waitAt = SystemClock.elapsedRealtime()
+                val rpm = reader.awaitEngine { header,elapsed,_ ->
+                    if (task.cancelled) throw java.io.IOException("Cancelled")
+                    DiagnosticLog.event("OBD_ECU_PROBE","route=$header elapsedMs=$elapsed")
+                    handler.post { if (run === task && !task.cancelled) {
+                        stageAt = waitAt
+                        status = "Waiting for ECU"
+                        detail = "Bluetooth OK · Adapter ready"
+                        metrics = "$header · 0100 / RPM · 90 s limit"
+                    } }
+                }
+                rpmNote = rpm?.let { "Native RPM ${it.toInt()}" } ?: "RPM unavailable"
+                DiagnosticLog.event("OBD_ECU_READY","route=${reader.route} rpm=$rpm waitMs=${SystemClock.elapsedRealtime()-waitAt}")
+                handler.post { if (run === task && !task.cancelled) {
+                    stageAt = SystemClock.elapsedRealtime()
+                    status = "ECU connected"
+                    detail = rpmNote
+                    metrics = if (task.coolant) "Reading coolant" else "Checking vehicle speed"
+                } }
+            }
             if (task.coolant) {
                 val c = reader.parkedCoolantC()
                 result = String.format(Locale.US,"%.1f °F", c*1.8+32)
                 handler.post { if (run === task && !task.cancelled) {
                     detail = "Engine coolant · ${c.toInt()} °C"
-                    metrics = "0105 · $valid/$count replies"
+                    metrics = "$rpmNote · 0105 · ${reader.route}"
                 } }
                 return
             }
@@ -232,7 +263,7 @@ internal object ObdTrial {
             }
         } catch (e: Exception) {
             result = when (e.message) {
-                "Vehicle moving", "Speed unavailable", "No ECU speed reply", "No coolant reply" -> e.message.orEmpty()
+                "ECU not responding", "Vehicle moving", "Speed unavailable", "No ECU speed reply", "No coolant reply" -> e.message.orEmpty()
                 else -> if (count == 0) "Check adapter / Torque" else "Read interrupted"
             }
             DiagnosticLog.event("OBD_TRIAL_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
@@ -245,9 +276,13 @@ internal object ObdTrial {
                     run = null
                     release()
                     status = "$mode · "+if (task.cancelled) task.reason else result
+                    if (result == "ECU not responding" && !task.cancelled) {
+                        detail = "Bluetooth OK · Adapter ready"
+                        metrics = "No valid 0100 or RPM response"
+                    }
                     if ((result == "No ECU speed reply" || result == "No coolant reply") && !task.cancelled) {
-                        detail = "Bluetooth OK · Check ignition"
-                        metrics = if (task.coolant) "0105 · ECU may be asleep" else "010D · No valid speed"
+                        detail = "ECU replied · $rpmNote"
+                        metrics = if (task.coolant) "0105 · No valid coolant" else "010D · No valid speed"
                     }
                     samples.forEach { (cmd, times) ->
                         val sorted = times.sorted()

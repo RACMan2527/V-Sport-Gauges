@@ -31,7 +31,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
     enum class Pid(val command: String, val bytes: Int) {
-        COOLANT("0105",1), SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
+        SUPPORTED("0100",4), COOLANT("0105",1), SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
         ACTUAL("0162",1), REFERENCE("0163",2), FRICTION("018E",1)
     }
 
@@ -45,13 +45,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val end = prefix.length + 2*pid.bytes
                 if (!s.startsWith(prefix) || s.length !in end..19 || (s.length-end)%2 != 0 ||
                     s.any { it !in "0123456789ABCDEF" }) return@mapNotNull null
-                val raw = s.substring(prefix.length,end).toInt(16)
+                val raw = s.substring(prefix.length,end).toLong(16)
                 when (pid) {
                     Pid.COOLANT -> raw - 40.0
                     Pid.RPM -> raw / 4.0
                     Pid.LOAD -> raw * 100.0 / 255
-                    Pid.ACTUAL, Pid.FRICTION -> (raw - 125).toDouble().takeIf { raw <= 250 }
-                    Pid.REFERENCE -> raw.toDouble().takeIf { raw in 1..65534 }
+                    Pid.ACTUAL, Pid.FRICTION -> (raw - 125).toDouble().takeIf { raw <= 250L }
+                    Pid.REFERENCE -> raw.toDouble().takeIf { raw in 1L..65534L }
                     else -> raw.toDouble()
                 }
             }.distinct().toList()
@@ -64,7 +64,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var initialized = false
     private var noData = false
     fun initialize() {
-        if (live) pause(2000L)
+        if (live) pause(3000L)
         val setup = listOf("ATE0","ATL0","ATH1","ATTP6")
         // Clear inherited filters and explicitly select the standard functional CAN address.
         for (cmd in if (live) listOf("ATD") + setup + "ATSH7DF" else setup) {
@@ -74,9 +74,47 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (live) pause(1000L)
         initialized = true
     }
-    private fun value(pid: Pid): Double? {
+    var route = "7DF"
+        private set
+    private fun changeRoute() {
+        val next = if (route == "7DF") "7E0" else "7DF"
+        val ack = link.exchange("ATSH$next",2000)
+        if (ack.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: ATSH$next")
+        route = next
+    }
+
+    // 0100 is a bitmap, not a signed Int. An RPM reply of zero is valid in ACC.
+    fun awaitEngine(progress: (String, Long, Double?) -> Unit): Double? {
+        check(initialized)
         val start = clock()
-        val reply = link.exchange(pid.command,if (rounds == 0 && pid == Pid.SPEED) 9000 else 1800)
+        var attempts = 0
+        while (clock()-start < 90000L && attempts < 45) {
+            if (attempts++ > 0) changeRoute()
+            progress(route, clock()-start, null)
+            fun probe(pid: Pid): Double? {
+                val left = 90000L - (clock()-start)
+                if (left <= 0) return null
+                return try { value(pid,minOf(left,2500L)) }
+                catch (_: com.aatorque.stats.obd.AdapterTimeoutException) {
+                    rejected(pid.command,"Adapter timeout")
+                    null
+                }
+            }
+            val bitmap = probe(Pid.SUPPORTED)
+            val rpm = probe(Pid.RPM)
+            if (bitmap != null || rpm != null) {
+                progress(route, clock()-start, rpm)
+                return rpm
+            }
+            val left = 90000L - (clock()-start)
+            if (left > 0L) pause(minOf(2000L,left))
+        }
+        throw IOException("ECU not responding")
+    }
+
+    private fun value(pid: Pid, wait: Long = if (rounds == 0 && pid == Pid.SPEED) 9000L else 1800L): Double? {
+        val start = clock()
+        val reply = link.exchange(pid.command,wait)
         noData = reply.trim().equals("NO DATA",true)
         val result = decode(pid,reply)
         if (live && rounds <= 1 && result == null)
@@ -92,9 +130,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (answer != null || !noData || clock()-start >= 12000L) break
             pause(2000L)
             if (clock()-start > 12000L) break
-            val header = if (attempt % 2 == 1) "ATSH7E0" else "ATSH7DF"
-            val ack = link.exchange(header,2000)
-            if (ack.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: $header")
+            changeRoute()
             answer = value(pid)
         }
         return answer
@@ -129,6 +165,7 @@ internal class OfflineElm : ObdTransport {
     override fun exchange(command: String, timeoutMs: Long): String {
         val bytes = when(command) {
             "ATE0","ATL0","ATH1","ATTP6" -> return "OK\r"
+            "0100" -> "BE3FA813"
             "0105" -> "5A"
             "010D" -> { cycle++; "00" }
             "010C" -> ((650 + (cycle % 12)*125)*4).toString(16).padStart(4,'0')

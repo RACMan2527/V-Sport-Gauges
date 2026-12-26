@@ -101,7 +101,7 @@ class NativeObdTest {
         val reader = NativeObd(link,true,{now},pause={ now+=it }) { _,_,_ -> }
         reader.initialize()
         assertEquals(50.0,reader.parkedCoolantC(),0.0)
-        assertEquals(listOf(3000L,5000L,7000L),times)
+        assertEquals(listOf(4000L,6000L,8000L),times)
         assertEquals(-40.0,NativeObd.decode(Pid.COOLANT,"7E803410500")!!,0.0)
         assertNull(NativeObd.decode(Pid.COOLANT,"7E803410D00"))
     }
@@ -114,6 +114,50 @@ class NativeObdTest {
         try { reader.parkedCoolantC(); fail() }
         catch (e: IOException) { assertEquals("No coolant reply",e.message) }
         assertEquals(List(6) { "0105" },link.calls.filter { it.startsWith("01") })
+    }
+
+    @Test fun lateEcuAndZeroRpmAreValid() {
+        val link = Script()
+        var now = 0L
+        link.overrideReply = { cmd -> when {
+            cmd.startsWith("AT") -> "OK"
+            cmd == "010C" && now >= 44000L -> "7E804410C0000"
+            else -> "NO DATA"
+        } }
+        val reader = NativeObd(link,true,{now},pause={ now+=it }) { _,_,_ -> }
+        reader.initialize()
+        assertEquals(0.0,reader.awaitEngine { _,_,_ -> }!!,0.0)
+        assertEquals(44000L,now)
+        assertFalse(link.calls.contains("010D"))
+    }
+
+    @Test fun unsignedBitmapAndRpmCanQualifySeparately() {
+        for (rpmOnly in listOf(true,false)) {
+            val link = Script()
+            link.overrideReply = { cmd -> when {
+                cmd.startsWith("AT") -> "OK"
+                cmd=="0100" && !rpmOnly -> "7E8 06 41 00 BE 3F A8 13"
+                cmd=="010C" && rpmOnly -> "7E8 04 41 0C 09 08"
+                else -> "NO DATA"
+            } }
+            val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
+            reader.initialize()
+            val rpm = reader.awaitEngine { _,_,_ -> }
+            if (rpmOnly) assertEquals(578.0,rpm!!,0.0) else assertNull(rpm)
+        }
+    }
+
+    @Test fun fullWaitRejectsUnrelatedEcu() {
+        val link = Script()
+        var now = 0L
+        link.overrideReply = { if (it.startsWith("AT")) "OK" else "7E9 04 41 0C 09 08" }
+        val reader = NativeObd(link,true,{now},pause={ now+=it }) { _,_,_ -> }
+        reader.initialize()
+        try { reader.awaitEngine { _,_,_ -> }; fail() }
+        catch (e: IOException) { assertEquals("ECU not responding",e.message) }
+        assertEquals(94000L,now)
+        assertEquals(45,link.calls.count { it=="0100" })
+        assertFalse(link.calls.contains("0105"))
     }
 
     @Test fun noStalePowerAcrossRounds() {

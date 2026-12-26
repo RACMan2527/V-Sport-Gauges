@@ -624,10 +624,24 @@ open class DashboardFragment : CarFragment() {
             String.format(java.util.Locale.US, "%-14s %10s %-19s %8s", pid.key, value, quality, age?.let { "${it}ms" } ?: "—")
         }
     }
+    private var obdProgress: TextView? = null
+    private var obdActiveAtRender = false
+    private fun obdProgressText() = listOf(ObdTrial.progress(),ObdTrial.comparison(),ObdTrial.metrics)
+        .joinToString("\n")
+
     private val diagnosticsRefresh = object : Runnable {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
-            if (quickPage == "obd") { renderQuickControls(); return }
+            if (quickPage == "obd") {
+                if (obdActiveAtRender != (ObdTrial.busy || ObdTrial.reserved)) {
+                    quickIndex = 0
+                    renderQuickControls()
+                } else {
+                    obdProgress?.text = obdProgressText()
+                    diagnosticsHandler.postDelayed(this,500L)
+                }
+                return
+            }
             if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
                 if (quickPage == "aplLive") aplLiveText?.text = styledAplLive() else refreshAplSummaryRows()
                 if (quickPage == "apl") updateAplBar()
@@ -1372,6 +1386,7 @@ open class DashboardFragment : CarFragment() {
         resetTorqueReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
+        obdProgress = null
         aplLiveText = null
         aplSummaryValues = emptyList()
         aplBufferBar = null
@@ -1391,6 +1406,7 @@ open class DashboardFragment : CarFragment() {
         dismissQuickSlider(save = false, returnToParent = false)
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
+        obdProgress = null
         aplLiveText = null
         aplSummaryValues = emptyList()
         aplBufferBar = null
@@ -1437,7 +1453,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.size
             "speedLimit" -> QuickMenuNavigation.speedItems(
                 OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
-            "obd" -> 5
+            "obd" -> if (obdActiveAtRender) 1 else 5
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1496,7 +1512,7 @@ open class DashboardFragment : CarFragment() {
                 when (quickIndex) {
                     0 -> ObdTrial.stop()
                     1 -> ObdTrial.start(requireContext(), false)
-                    2, 3 -> if (previewHost() == null) ObdTrial.start(requireContext(), true, coolant = quickIndex == 3)
+                    2, 3 -> ObdTrial.start(requireContext(), true, coolant = quickIndex == 3)
                     else -> { ObdTrial.stop(); openQuickControls(); return }
                 }
                 renderQuickControls()
@@ -1986,22 +2002,27 @@ open class DashboardFragment : CarFragment() {
                 row(label, i == quickIndex, submenu = i < 3) { quickIndex = i; quickSelect() }
             }
             "obd" -> {
-                row("Torque Pro",quickIndex == 0,value = if (ObdTrial.busy || ObdTrial.reserved) "Stop test" else "Default") { quickIndex=0; quickSelect() }
-                row("Offline test",quickIndex == 1,value="Simulator") { quickIndex=1; quickSelect() }
-                row("Native OBD",quickIndex == 2,value = when {
-                    previewHost() != null -> "Use phone Settings"
-                    ObdTrial.busy -> "Testing"
-                    ObdTrial.reserved -> "Releasing Torque"
-                    else -> ObdTrial.adapter(context)
-                }) { quickIndex=2; quickSelect() }
-                row("ACC coolant test",quickIndex == 3, value="0105") { quickIndex=3; quickSelect() }
-                panel.addView(TextView(context).apply {
+                obdActiveAtRender = ObdTrial.busy || ObdTrial.reserved
+                if (obdActiveAtRender) quickIndex = 0
+                val progress = TextView(context).apply {
                     gravity = Gravity.CENTER
                     setTextColor(QuickControlsTheme.ICE)
                     textSize = 16f
-                    text = listOf(ObdTrial.status,ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
-                })
-                row("Back",quickIndex == 4) { quickIndex=4; quickSelect() }
+                    minLines = 3
+                    text = obdProgressText()
+                }
+                obdProgress = progress
+                panel.addView(progress)
+                if (obdActiveAtRender) {
+                    row("Stop and return to Torque",true) { quickIndex=0; quickSelect() }
+                } else {
+                    row("Torque Pro",quickIndex == 0,value="Default") { quickIndex=0; quickSelect() }
+                    row("Offline test",quickIndex == 1,value="Simulator") { quickIndex=1; quickSelect() }
+                    row("Native OBD",quickIndex == 2,value=ObdTrial.adapter(context)) { quickIndex=2; quickSelect() }
+                    row("ACC coolant test",quickIndex == 3,value="RPM + 0105") { quickIndex=3; quickSelect() }
+                    row("Back",quickIndex == 4) { quickIndex=4; quickSelect() }
+                    if (ObdTrial.status != "Ready" && quickIndex in 2..3) selectedView = progress
+                }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
                 val value = when (i) {
@@ -2144,7 +2165,7 @@ open class DashboardFragment : CarFragment() {
         quickOverlay = overlay
         if (quickPage == "obd") {
             diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
-            diagnosticsHandler.postDelayed(diagnosticsRefresh, 1000L)
+            diagnosticsHandler.postDelayed(diagnosticsRefresh, 500L)
         } else if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
             diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
             diagnosticsHandler.post(diagnosticsRefresh)
