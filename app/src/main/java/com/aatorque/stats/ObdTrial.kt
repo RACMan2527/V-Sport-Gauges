@@ -187,6 +187,7 @@ internal object ObdTrial {
                 { command, reply -> DiagnosticLog.event("OBD_TRIAL_REPLY","cmd=$command response=$reply") }) { cmd,elapsed,value ->
                 samples.getOrPut(cmd) { mutableListOf() }.add(elapsed)
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
+                if (task.live && count == 1 && cmd == "010D") DiagnosticLog.event("OBD_TRIAL_ROUTE","header=7E0 speed=$value")
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
                 if (value != null) valid++
                 if (count <= 14 || count % 50 == 0)
@@ -213,7 +214,7 @@ internal object ObdTrial {
             }
         } catch (e: Exception) {
             result = when (e.message) {
-                "Vehicle moving", "Speed unavailable" -> e.message.orEmpty()
+                "Vehicle moving", "Speed unavailable", "No ECU speed reply" -> e.message.orEmpty()
                 else -> if (count == 0) "Check adapter / Torque" else "Read interrupted"
             }
             DiagnosticLog.event("OBD_TRIAL_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
@@ -226,6 +227,10 @@ internal object ObdTrial {
                     run = null
                     release()
                     status = "$mode · "+if (task.cancelled) task.reason else result
+                    if (result == "No ECU speed reply" && !task.cancelled) {
+                        detail = "Bluetooth OK · Check ignition"
+                        metrics = "010D · No data on 7DF or 7E0"
+                    }
                     samples.forEach { (cmd, times) ->
                         val sorted = times.sorted()
                         DiagnosticLog.event("OBD_TRIAL_SUMMARY","mode=$mode cmd=$cmd valid=${accepted[cmd] ?: 0} requests=${times.size} p50Ms=${sorted[(times.size-1)/2]} p95Ms=${sorted[(times.size*95-1)/100]} maxMs=${sorted.last()}")

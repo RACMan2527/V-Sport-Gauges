@@ -65,6 +65,28 @@ class NativeObdTest {
         assertEquals(listOf("010D NO DATA"),failures)
     }
 
+    @Test fun firstSpeedFallbackRequiresConfirmedZero() {
+        for (second in listOf("NO DATA", "7E8 03 41 0D 01", "7E8 03 41 0D 00")) {
+            val link = Script()
+            var tries = 0
+            link.overrideReply = { cmd ->
+                when {
+                    cmd.startsWith("AT") -> "OK"
+                    cmd == "010D" -> if (tries++ == 0) "NO DATA" else second
+                    else -> null
+                }
+            }
+            val reader = NativeObd(link,true,{0L}) { _,_,_ -> }
+            reader.initialize()
+            if (second.endsWith(" 00")) assertNotNull(reader.read().rpm)
+            else {
+                try { reader.read(); fail() } catch (_: IOException) {}
+                assertEquals(listOf("010D","010D"),link.calls.filter { it.startsWith("01") })
+            }
+            assertEquals(listOf("ATSH7DF","010D","ATSH7E0","010D"),link.calls.drop(5).take(4))
+        }
+    }
+
     @Test fun noStalePowerAcrossRounds() {
         val link = Script()
         var now = 0L

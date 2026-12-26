@@ -59,15 +59,21 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
 
     private var reference: Double? = null
     private var rounds = 0
+    private var initialized = false
+    private var noData = false
     fun initialize() {
-        for (cmd in listOf("ATE0","ATL0","ATH1","ATTP6")) {
+        val setup = listOf("ATE0","ATL0","ATH1","ATTP6")
+        // Clear inherited filters and explicitly select the standard functional CAN address.
+        for (cmd in if (live) listOf("ATD") + setup + "ATSH7DF" else setup) {
             val response = link.exchange(cmd,2000)
             if (response.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: $cmd")
         }
+        initialized = true
     }
     private fun value(pid: Pid): Double? {
         val start = clock()
         val reply = link.exchange(pid.command,if (rounds == 0 && pid == Pid.SPEED) 9000 else 1800)
+        noData = reply.trim().equals("NO DATA",true)
         val result = decode(pid,reply)
         if (live && rounds <= 1 && result == null)
             rejected(pid.command,reply.take(96).replace('\r',' ').replace('\n',' '))
@@ -75,7 +81,14 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return result
     }
     override fun read(): ObdFrame {
-        val speed = value(Pid.SPEED)
+        var speed = value(Pid.SPEED)
+        if (live && initialized && rounds == 0 && speed == null && noData) {
+            // Retry ONLY speed on the engine address. Never assume zero on silence.
+            val ack = link.exchange("ATSH7E0",2000)
+            if (ack.lineSequence().none { it.trim() == "OK" }) throw IOException("Setup failed: ATSH7E0")
+            speed = value(Pid.SPEED)
+            if (speed == null && noData) throw IOException("No ECU speed reply")
+        }
         if (live && speed != 0.0) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         if (rounds++ % 10 == 0 && reference == null) reference = value(Pid.REFERENCE)
         val start = clock()
