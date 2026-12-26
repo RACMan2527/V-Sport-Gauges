@@ -73,6 +73,7 @@ abstract class StreamTransport : ObdTransport {
     }
 
     override fun exchange(command: String, timeoutMs: Long): String {
+        ReadOnlyGuard.checkCommand(command)
         val inp = input ?: throw IOException("Not connected")
         val out = output ?: throw IOException("Not connected")
         val r = readerFor(inp)

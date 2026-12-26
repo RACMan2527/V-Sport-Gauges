@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 /** Static signal definitions, separate from PidDataCatalog's observed session history.
- * Equations are metadata only. Import never evaluates expressions or contacts an adapter.
+ * Standard equations are compiled at load time. Import never evaluates expressions or contacts an adapter.
  */
 internal class UniversalPidCatalog private constructor(private val records: List<Signal>) {
     enum class Kind { STANDARD, CALCULATED, UNVERIFIED, TORQUE, LOCAL }
@@ -11,7 +11,14 @@ internal class UniversalPidCatalog private constructor(private val records: List
         val alias: String, val request: String, val bytes: Int?, val formula: String,
         val min: Double?, val max: Double?, val priority: Priority,
         val dependencies: Map<String,String>
-    )
+    ) {
+        private val decoder = if (kind == Kind.STANDARD)
+            PidFormula.compile(formula,requireNotNull(bytes)) else null
+
+        fun decode(data: IntArray): Double? = decoder?.evaluate(data)?.takeIf {
+            it >= requireNotNull(min) && it <= requireNotNull(max)
+        }
+    }
 
     private val locals = VirtualPid.definitions.map {
         Signal("local."+it.id.removePrefix("VS_").lowercase(),it.name,it.unit,Kind.LOCAL,

@@ -300,6 +300,12 @@ internal object ObdTrial {
                     metrics = if (task.coolant) "Reading coolant" else "Checking vehicle speed"
                 } }
             }
+            if (task.live && !task.coolant && !task.cancelled) {
+                val pages = reader.discover { task.cancelled }
+                val ids = (1..255).filter { pages.advertised(it) == true && it % 32 != 0 }
+                    .joinToString(",") { it.toString(16).uppercase().padStart(2,'0') }
+                DiagnosticLog.event("OBD_SUPPORTED","route=${reader.route} pages=${pages.pages.keys} advertised=$ids")
+            }
             if (task.coolant) {
                 val c = reader.parkedCoolantC()
                 result = String.format(Locale.US,"%.1f °F", c*1.8+32)

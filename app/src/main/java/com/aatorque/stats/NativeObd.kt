@@ -2,6 +2,7 @@ package com.aatorque.stats
 
 import com.aatorque.stats.obd.ObdTransport
 import java.io.IOException
+import com.aatorque.stats.obd.SupportedPages
 
 /** Physical values in native units. A failed command never reuses another round's value. */
 internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Double? = null,
@@ -95,6 +96,19 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         private set
     private var responder: String? = null
     private var ready = false
+    private var firstPage: Long? = null
+
+    /** One bounded capability inventory per connection. Never gate polling on partial evidence. */
+    fun discover(cancelled: () -> Boolean): SupportedPages {
+        check(live && ready)
+        val deadline = clock()+3000L
+        return SupportedPages.discover(firstPage) { cmd ->
+            val left = deadline-clock()
+            if (cancelled() || left <= 0L) null else try {
+                send(cmd,minOf(left,900L))
+            } catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
+        }
+    }
     private val learned = mutableSetOf<String>()
     private val disabled = mutableSetOf<String>()
     private var batch = false
@@ -161,7 +175,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val selected = if (p == 0) ok("ATSP0") else ok("ATTP$p") || ok("ATSP$p")
                 if (selected) {
                     val wait = if (p == 0) 15000L else if (attempt == 0) 10000L else 4500L
-                    val bitmap = probe(Pid.SUPPORTED,minOf(remaining(),wait),"").second
+                    val initial = probe(Pid.SUPPORTED,minOf(remaining(),wait),"")
+                    val bitmap = initial.second
                     val rpm = probe(Pid.RPM,minOf(remaining(),2500L),"").second
                     if (bitmap != null || rpm != null) {
                         val code = info("ATDPN").uppercase().removePrefix("A").toIntOrNull(16)
@@ -184,6 +199,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                         }
                         route = "P$protocol · "+responder.orEmpty().ifEmpty { "Auto" }
                         trace("VERIFIED","$route $description rpm=$verifiedRpm")
+                        firstPage = SupportedPages.bitmap(0,initial.first)
                         ready = true
                         return verifiedRpm
                     }
