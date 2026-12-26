@@ -100,11 +100,13 @@ internal object ObdTrial {
         var total = 0L
         var peak = 0L
         val mode = if (task.live) "Native" else "Simulator"
+        var initialized = false
         val start = SystemClock.elapsedRealtime()
         try {
             if (task.cancelled) return
             task.link.open()
-            val reader = NativeObd(task.link,task.live,{ SystemClock.elapsedRealtime() }) { cmd,elapsed,value ->
+            val reader = NativeObd(task.link,task.live,{ SystemClock.elapsedRealtime() },
+                { command, reply -> DiagnosticLog.event("OBD_TRIAL_REPLY","cmd=$command response=$reply") }) { cmd,elapsed,value ->
                 samples.getOrPut(cmd) { mutableListOf() }.add(elapsed)
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
@@ -114,6 +116,7 @@ internal object ObdTrial {
             }
             if (task.cancelled) return
             reader.initialize()
+            initialized = true
             val source: ObdSource = reader
             val deadline = SystemClock.elapsedRealtime() + if (task.live) 30000L else 20000L
             while (!task.cancelled && SystemClock.elapsedRealtime() < deadline) {
@@ -137,7 +140,7 @@ internal object ObdTrial {
             }
             DiagnosticLog.event("OBD_TRIAL_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
         } finally {
-            if (task.live && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }
+            if (initialized && task.live && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }
             runCatching { task.link.close() }
             val elapsedMs = SystemClock.elapsedRealtime()-start
             handler.post {

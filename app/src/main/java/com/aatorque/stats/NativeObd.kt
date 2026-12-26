@@ -26,7 +26,9 @@ internal object TorqueFrameSource : ObdSource {
 }
 
 internal class NativeObd(private val link: ObdTransport, private val live: Boolean,
-    private val clock: () -> Long, private val report: (String, Long, Double?) -> Unit) : ObdSource {
+    private val clock: () -> Long,
+    private val rejected: (String,String) -> Unit = { _,_ -> },
+    private val report: (String, Long, Double?) -> Unit) : ObdSource {
     enum class Pid(val command: String, val bytes: Int) {
         SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
         ACTUAL("0162",1), REFERENCE("0163",2), FRICTION("018E",1)
@@ -68,7 +70,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val reply = link.exchange(pid.command,if (rounds == 0 && pid == Pid.SPEED) 9000 else 1800)
         val result = decode(pid,reply)
         if (live && rounds <= 1 && result == null)
-            DiagnosticLog.event("OBD_TRIAL_REPLY","cmd=${pid.command} response=${reply.take(96).replace('\r',' ').replace('\n',' ')}")
+            rejected(pid.command,reply.take(96).replace('\r',' ').replace('\n',' '))
         report(pid.command,clock()-start,result)
         return result
     }

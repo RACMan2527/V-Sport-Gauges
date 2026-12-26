@@ -56,6 +56,15 @@ class NativeObdTest {
         }
     }
 
+    @Test fun missingSpeedReportsReasonBeforeStop() {
+        val link = Script()
+        link.overrideReply = { "NO DATA" }
+        val failures = mutableListOf<String>()
+        val reader = NativeObd(link,true,{0L},{ cmd, raw -> failures.add("$cmd $raw") }) { _,_,_ -> }
+        try { reader.read(); fail() } catch (e: IOException) { assertEquals("Speed unavailable",e.message) }
+        assertEquals(listOf("010D NO DATA"),failures)
+    }
+
     @Test fun noStalePowerAcrossRounds() {
         val link = Script()
         var now = 0L
