@@ -12,7 +12,7 @@ class OverspeedPolicyTest {
             assertEquals("display at $mph", visible,
                 display.currentMph(55, mph, 5, OverspeedDisplayMode.ON, false) != null)
         }
-        sample(59.99, false, false)
+        sample(59.49, false, false)
         sample(60.0, true, true)
         sample(67.0, false, true)
         sample(58.0, false, true)
@@ -21,7 +21,7 @@ class OverspeedPolicyTest {
         sample(60.0, false, true)
         sample(54.99, false, false)
         sample(55.0, false, false)
-        sample(59.99, false, false)
+        sample(59.49, false, false)
         sample(60.0, true, true)
     }
 
@@ -94,13 +94,13 @@ class OverspeedPolicyTest {
     @Test fun visualRemainsOpenAtAndAbovePostedLimitUntilActuallyBelow() {
         val display = OverspeedDisplayPolicy()
         fun speed(mph: Double) = display.currentMph(55, mph, 5, OverspeedDisplayMode.ON, false)
-        assertNull(speed(59.99))
+        assertNull(speed(59.49))
         assertEquals(60, speed(60.0))
         assertEquals(58, speed(58.0))
         assertEquals(55, speed(55.0))
         assertNull(speed(54.99))
         assertNull(speed(55.0))
-        assertNull(speed(59.99))
+        assertNull(speed(59.49))
         assertEquals(60, speed(60.0))
     }
 
@@ -157,4 +157,31 @@ class OverspeedPolicyTest {
         assertTrue(policy.observe(35, 40.0, 5, true))
     }
 
+    @Test fun entryMatchesDisplayedWholeMphForSoundAndOverlay() {
+        // Both the float conversion from GPS and ordinary fractional speeds
+        // can display 40 while the underlying value is slightly below 40.
+        for (mph in listOf(39.5, 39.99, 39.999999, 40.0, 40.49, 41.0)) {
+            val audio = OverspeedPolicy()
+            val overlay = OverspeedDisplayPolicy()
+            assertFalse(audio.observe(35, 39.49, 5, true))
+            assertNull(overlay.currentMph(35, 39.49, 5, OverspeedDisplayMode.ON, false))
+            assertTrue("entry at $mph", audio.observe(35, mph, 5, true))
+            assertEquals(if (mph >= 40.5) 41 else 40, overlay.currentMph(35, mph, 5, OverspeedDisplayMode.ON, false))
+            assertFalse(audio.observe(35, 40.0, 5, true))
+            assertEquals(35, overlay.currentMph(35, 35.0, 5, OverspeedDisplayMode.ON, false))
+            assertFalse(audio.observe(35, 34.99, 5, true))
+            assertNull(overlay.currentMph(35, 34.99, 5, OverspeedDisplayMode.ON, false))
+            assertTrue(audio.observe(35, 39.5, 5, true))
+            assertEquals(40, overlay.currentMph(35, 39.5, 5, OverspeedDisplayMode.ON, false))
+        }
+    }
+
+    @Test fun roundedEntryWorksForAssumedLimitAndNondefaultAllowance() {
+        assertFalse(OverspeedPolicy().observe(25, 29.49, 5, true))
+        assertTrue(OverspeedPolicy().observe(25, 29.5, 5, true))
+        assertEquals(30, OverspeedDisplayPolicy().currentMph(25, 29.5, 5, OverspeedDisplayMode.ON, false))
+        assertFalse(OverspeedPolicy().observe(35, 36.49, 2, true))
+        assertTrue(OverspeedPolicy().observe(35, 36.5, 2, true))
+        assertEquals(37, OverspeedDisplayPolicy().currentMph(35, 36.5, 2, OverspeedDisplayMode.ON, false))
+    }
 }

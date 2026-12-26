@@ -14,7 +14,9 @@ private class OverspeedExcursion {
     fun observe(posted: Int, speed: Double, amount: Int): Boolean {
         val wasActive = active
         if (speed < posted) active = false
-        else if (speed >= posted.toDouble() + amount.coerceIn(1, 20)) active = true
+        // Enter when the same whole-MPH value shown on the sign reaches the
+        // allowance. Keep exit based on actual speed below the posted limit.
+        else if (speed.roundToInt().toLong() >= posted.toLong() + amount.coerceIn(1, 20)) active = true
         return active && !wasActive
     }
 }
