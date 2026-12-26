@@ -195,9 +195,10 @@ class SettingsActivity : AppCompatActivity(),
         val demo = button("Offline test · 20 seconds") { ObdTrial.start(this,false) }
         val coolant = button("ACC test · Engine coolant") { ObdTrial.start(this,true,coolant=true) }
         val live = button("Native OBD") { ObdTrial.start(this,true) }
+        val drive = button("Native Drive · 60 min") { ObdTrial.start(this,true,drive=true) }
         button("Stop and return to Torque") { ObdTrial.stop() }
         panel.addView(android.widget.TextView(this).apply {
-            text="Park first. Native OBD asks Torque to quit, tests the adapter, then restores Torque bindings. Offline testing leaves Torque running."
+            text="Start parked. Wait for Native Drive · Reading before moving. This screen shows live data. Logging continues when closed. Stop to restore Torque."
             setTextColor(0xffcad5df.toInt()); textSize=15f
         })
         val dialog = AlertDialog.Builder(this).setTitle("OBD Interface")
@@ -208,13 +209,14 @@ class SettingsActivity : AppCompatActivity(),
                     ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
                 choose.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
                 live.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
+                drive.isEnabled = live.isEnabled
                 coolant.isEnabled = live.isEnabled
                 demo.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
                 live.text = if (ObdTrial.reserved) "Native OBD in progress" else "Native OBD · 30 second test"
                 status.postDelayed(this,500L)
             }
         }
-        dialog.setOnDismissListener { status.removeCallbacks(refresh); ObdTrial.stop() }
+        dialog.setOnDismissListener { status.removeCallbacks(refresh); if (!ObdTrial.driving) ObdTrial.stop() }
         dialog.show()
         refresh.run()
     }

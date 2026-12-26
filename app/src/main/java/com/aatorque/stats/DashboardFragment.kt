@@ -1380,7 +1380,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun closeQuickControls() {
-        if (quickPage == "obd") ObdTrial.stop()
+        if (quickPage == "obd" && !ObdTrial.driving) ObdTrial.stop()
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         cancelAplFileRequest()
         resetTorqueReadSpeed()
@@ -1398,7 +1398,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun openQuickControls(page: String = "main") {
-        if (quickPage == "obd" && page != "obd") ObdTrial.stop()
+        if (quickPage == "obd" && page != "obd" && !ObdTrial.driving) ObdTrial.stop()
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         if (page != "aplFiles") cancelAplFileRequest()
         resetTorqueReadSpeed()
@@ -1453,7 +1453,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.size
             "speedLimit" -> QuickMenuNavigation.speedItems(
                 OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
-            "obd" -> if (obdActiveAtRender) 1 else 5
+            "obd" -> if (obdActiveAtRender) 1 else 6
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1512,6 +1512,7 @@ open class DashboardFragment : CarFragment() {
                 when (quickIndex) {
                     0 -> ObdTrial.stop()
                     1 -> ObdTrial.start(requireContext(), false)
+                    4 -> ObdTrial.start(requireContext(), true, drive = true)
                     2, 3 -> ObdTrial.start(requireContext(), true, coolant = quickIndex == 3)
                     else -> { ObdTrial.stop(); openQuickControls(); return }
                 }
@@ -1866,7 +1867,7 @@ open class DashboardFragment : CarFragment() {
                 else -> "HORIZONTAL FONT"
             }
             "speedLimit" -> "SPEED LIMIT"
-            "obd" -> "OBD INTERFACE  ·  PARKED TEST"
+            "obd" -> "OBD INTERFACE  ·  START PARKED"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
             "battery" -> "BATTERY STATS"
@@ -2020,8 +2021,9 @@ open class DashboardFragment : CarFragment() {
                     row("Offline test",quickIndex == 1,value="Simulator") { quickIndex=1; quickSelect() }
                     row("Native OBD",quickIndex == 2,value=ObdTrial.adapter(context)) { quickIndex=2; quickSelect() }
                     row("ACC coolant test",quickIndex == 3,value="RPM + 0105") { quickIndex=3; quickSelect() }
-                    row("Back",quickIndex == 4) { quickIndex=4; quickSelect() }
-                    if (ObdTrial.status != "Ready" && quickIndex in 2..3) selectedView = progress
+                    row("Native Drive",quickIndex == 4,value="60 min") { quickIndex=4; quickSelect() }
+                    row("Back",quickIndex == 5) { quickIndex=5; quickSelect() }
+                    if (ObdTrial.status != "Ready" && quickIndex in 2..4) selectedView = progress
                 }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->

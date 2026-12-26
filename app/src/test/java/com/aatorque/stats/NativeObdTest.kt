@@ -53,6 +53,31 @@ class NativeObdTest {
         assertFalse("010D1" in link.calls)
     }
 
+    @Test fun driveRequiresParkedFirstFrameAndStillRejectsMissingSpeed() {
+        for (drive in listOf(false,true)) {
+            val link = Script()
+            var speed = "7E803410D20"
+            link.overrideReply = { cmd -> when {
+                cmd == "ATDPN" -> "6"
+                cmd.startsWith("AT") -> "OK"
+                cmd == "010D" -> speed
+                cmd.length > 4 -> "NO DATA"
+                else -> null
+            } }
+            val reader = NativeObd(link,true,{0L},pause={},drive=drive,preferred=6) { _,_,_ -> }
+            reader.initialize()
+            reader.awaitEngine { _,_,_ -> }
+            try { reader.read(); fail() } catch (e: IOException) { assertEquals("Vehicle moving",e.message) }
+            speed = "7E803410D00"
+            assertEquals(0.0,reader.read().kph!!,0.0)
+            speed = "7E803410D20"
+            if (drive) assertEquals(32.0,reader.read().kph!!,0.0)
+            else try { reader.read(); fail() } catch (e: IOException) { assertEquals("Vehicle moving",e.message) }
+            speed = "NO DATA"
+            try { reader.read(); fail() } catch (e: IOException) { assertEquals("No ECU speed reply",e.message) }
+        }
+    }
+
     @Test fun offlineSoakAndReferenceCaching() {
         val link = Script()
         val reader = NativeObd(link,false,{0L}) { _,_,_ -> }

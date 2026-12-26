@@ -20,7 +20,7 @@ internal object ObdTrial {
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private val worker = Executors.newSingleThreadExecutor()
     private val closer = Executors.newSingleThreadExecutor()
-    private class Run(val link: ObdTransport, val live: Boolean, val coolant: Boolean) {
+    private class Run(val link: ObdTransport, val live: Boolean, val coolant: Boolean, val drive: Boolean) {
         @Volatile var cancelled = false
         var reason = "Stopped"
     }
@@ -29,6 +29,7 @@ internal object ObdTrial {
         private set
     private var pending: Any? = null
     private var preferred: Int? = null
+    val driving get() = run?.drive == true && run?.cancelled == false
     val busy get() = run != null || pending != null
     private var stageAt = 0L
     fun progress(): String {
@@ -78,7 +79,8 @@ internal object ObdTrial {
         closer.execute { runCatching { task.link.close() } }
     }
     @android.annotation.SuppressLint("MissingPermission")
-    fun start(c: Context, live: Boolean, coolant: Boolean = false) {
+    fun start(c: Context, live: Boolean, coolant: Boolean = false, drive: Boolean = false) {
+        require(!drive || live && !coolant)
         if (busy || reserved) return
         if (live && (TorqueRecoveryGate.paused || TorqueService.recovering() && !reserved ||
                 QueenUpdateShutdown.isPreparing())) { status = "Update or recovery active"; return }
@@ -95,7 +97,7 @@ internal object ObdTrial {
         if (!live) { launch(link,false,false); return }
         val app = c.applicationContext
         val binder = TorqueService.boundProcesses().firstOrNull { it.isBinderAlive }
-        if (binder == null) { handoff(app,link,coolant); return }
+        if (binder == null) { handoff(app,link,coolant,drive); return }
         val token = Any()
         pending = token
         stageAt = SystemClock.elapsedRealtime()
@@ -115,7 +117,7 @@ internal object ObdTrial {
                     else {
                         pending = null
                         preferred = protocol
-                        handoff(app,link,coolant)
+                        handoff(app,link,coolant,drive)
                     }
                 }
             }
@@ -123,7 +125,7 @@ internal object ObdTrial {
     }
 
     @Suppress("DEPRECATION")
-    private fun handoff(app: Context, link: ObdTransport, coolant: Boolean) {
+    private fun handoff(app: Context, link: ObdTransport, coolant: Boolean, drive: Boolean) {
         val address = prefs(app).getString("address",null)
         val binders = TorqueService.boundProcesses()
         val gate = TorqueHandoff(SystemClock.elapsedRealtime(),binders.isNotEmpty())
@@ -157,7 +159,7 @@ internal object ObdTrial {
                     TorqueHandoff.Action.WAIT -> handler.postDelayed(this,250L)
                     TorqueHandoff.Action.OPEN -> {
                         DiagnosticLog.event("OBD_HANDOFF","step=connect disconnected=$disconnected processDead=$dead")
-                        launch(link,true,coolant)
+                        launch(link,true,coolant,drive)
                     }
                     TorqueHandoff.Action.ABORT -> {
                         val reason = if (blocked) "Handoff cancelled" else "Torque release unconfirmed"
@@ -197,11 +199,11 @@ internal object ObdTrial {
         }
     }
 
-    private fun launch(link: ObdTransport, live: Boolean, coolant: Boolean) {
-        val task = Run(link,live,coolant)
+    private fun launch(link: ObdTransport, live: Boolean, coolant: Boolean, drive: Boolean = false) {
+        val task = Run(link,live,coolant,drive)
         run = task
         handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout,if (live) 180000L else 35000L)
+        handler.postDelayed(timeout,if (drive) 3780000L else if (live) 180000L else 35000L)
         stageAt = SystemClock.elapsedRealtime()
         status = if (live) "Connecting Bluetooth" else "Simulator"
         metrics = ""; detail = "Starting"
@@ -215,7 +217,7 @@ internal object ObdTrial {
         var valid = 0
         var total = 0L
         var peak = 0L
-        val mode = if (task.coolant) "ACC coolant" else if (task.live) "Native" else "Simulator"
+        val mode = if (task.drive) "Native Drive" else if (task.coolant) "ACC coolant" else if (task.live) "Native" else "Simulator"
         var initialized = false
         var rpmNote = "RPM —"
         val start = SystemClock.elapsedRealtime()
@@ -235,7 +237,7 @@ internal object ObdTrial {
                     Thread.sleep(delay)
                     if (task.cancelled || SharedRoadGps.rollingStationary() == false)
                         throw java.io.IOException("Vehicle moving")
-                }, preferred = preferred,
+                }, drive = task.drive, preferred = preferred,
                 trace = { cmd,reply -> DiagnosticLog.event("OBD_TRIAL_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
                 samples.getOrPut(cmd) { mutableListOf() }.add(elapsed)
@@ -279,17 +281,24 @@ internal object ObdTrial {
                 return
             }
             val source: ObdSource = reader
-            val deadline = SystemClock.elapsedRealtime() + if (task.live) 30000L else 20000L
+            val deadline = SystemClock.elapsedRealtime() + if (task.drive) 3600000L else if (task.live) 30000L else 20000L
+            var nextLog = 0L
             while (!task.cancelled && SystemClock.elapsedRealtime() < deadline) {
                 val frame = PidDataManager.process.readTrialFrame(source)
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
-                val line = "${n(frame.rpm)} RPM · ${n(frame.kph)} km/h · ${n(frame.seconds)} s · ${n(frame.load)}%"
+                val now = SystemClock.elapsedRealtime()
+                if (task.drive && now >= nextLog) {
+                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} frame=$frame valid=$valid requests=$count")
+                    nextLog = now + 5000L
+                }
+                val line = if (task.drive) "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load" else "${n(frame.rpm)} RPM · ${n(frame.kph)} km/h · ${n(frame.seconds)} s · ${n(frame.load)}%"
                 val stats = "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · $valid/$count · ${total/count} ms"
                 handler.post {
                     if (run === task && !task.cancelled) {
                         status = "$mode · Reading"
                         detail = line
-                        metrics = if (task.live) "${reader.route} · ${reader.speedMode} · $stats" else stats
+                        metrics = if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${reader.speedMode}"
+                            else if (task.live) "${reader.route} · ${reader.speedMode} · $stats" else stats
                     }
                 }
                 Thread.sleep(if (task.live) 100L else 950L)

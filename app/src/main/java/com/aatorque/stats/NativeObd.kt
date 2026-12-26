@@ -29,6 +29,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val clock: () -> Long,
     private val rejected: (String,String) -> Unit = { _,_ -> },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
+    private val drive: Boolean = false,
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
@@ -246,7 +247,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     override fun read(): ObdFrame {
         val speed = first(Pid.SPEED)
         if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
-        if (live && speed != 0.0) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
+        if (live && (speed == null || (speed != 0.0 && !(drive && ready && rounds > 0)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         if (rounds++ % 10 == 0 && reference == null) reference = value(Pid.REFERENCE)
         val start = clock()
         val rpm = value(Pid.RPM)
