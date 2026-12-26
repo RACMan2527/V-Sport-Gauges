@@ -99,7 +99,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
         gauge.showDailyMin = mode == MaxControl.MIN || mode == MaxControl.BOTH
         gauge.setRange(minimum.toFloat(), maximum.toFloat())
         currentGaugeData = data
-        lastRenderedParked = InstrumentLifecycle.isParked
+        lastRenderedParked = data.parkDisplay
         gauge.setProgress(if (lastRenderedParked) 0f else if (data.hasReceivedReading) data.presentationValue.toFloat() else minimum.toFloat())
         val gpsUnavailable = !lastRenderedParked && speedLimitUnavailable(data)
         if (gpsUnavailable) gauge.clearProgress()
@@ -109,7 +109,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
         valueText.text = if (gpsUnavailable) unavailableReading() else if (lastRenderedParked) formatReading(0.0) else if (data.hasReceivedReading) formatReading(data.presentationValue) else "--"
         updateModifierValueColor(data)
         data.notifyUpdate = {
-            val parked = InstrumentLifecycle.isParked
+            val parked = it.parkDisplay
             val wasParked = lastRenderedParked
             lastRenderedParked = parked
             val value = if (parked) 0.0 else it.presentationValue
@@ -140,6 +140,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
     }
 
     private fun recordAllTimePeak(data: TorqueData) {
+        if (data.nativeSlot) return
         val value = data.lastData
         val display = allTimeDisplay ?: return
         if (VirtualPid.isSpeedLimitDelta(display.pid)) {

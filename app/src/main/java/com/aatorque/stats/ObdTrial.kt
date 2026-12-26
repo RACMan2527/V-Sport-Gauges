@@ -265,7 +265,7 @@ internal object ObdTrial {
                     Thread.sleep(delay)
                     if (task.cancelled || (!task.drive && SharedRoadGps.rollingStationary() == false))
                         throw java.io.IOException("Vehicle moving")
-                }, drive = task.drive, demand = { PidDataManager.process.activeGaugePids() }, preferred = preferred,
+                }, drive = task.drive, plan = { PidDataManager.process.associations }, demand = { PidDataManager.process.activeGaugePids() }, preferred = preferred,
                 trace = { cmd,reply -> DiagnosticLog.event("OBD_TRIAL_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
                 totals[cmd] = (totals[cmd] ?: 0)+1
@@ -326,6 +326,7 @@ internal object ObdTrial {
             var invalid = 0
             var lastRunning = SystemClock.elapsedRealtime()
             var nextLog = 0L
+            var previousPlan: DashboardAssociations? = null
             while (!task.cancelled && SystemClock.elapsedRealtime() < deadline) {
                 val began = SystemClock.elapsedRealtime()
                 val frame = PidDataManager.process.readTrialFrame(source)
@@ -369,6 +370,11 @@ internal object ObdTrial {
                     }
                     frames++
                 }
+                val plan = if (task.drive) PidDataManager.process.associations else null
+                if (plan != null && plan !== previousPlan) {
+                    previousPlan = plan
+                    DiagnosticLog.event("NATIVE_ASSOCIATIONS",plan.summary+" "+plan.report)
+                }
                 if (task.drive && now >= nextLog) {
                     handler.post { if (run === task && !task.cancelled) {
                         handler.removeCallbacks(timeout)
@@ -390,7 +396,7 @@ internal object ObdTrial {
                         status = if (task.drive && NativeFeed.frame == null) "Native · Waiting" else "$mode · Reading"
                         detail = gmLine ?: line
                         metrics = if (gmLine != null) "$progress · ${n(frame.rpm)} RPM"
-                            else if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${reader.speedMode}"
+                            else if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${plan?.summary ?: reader.speedMode}"
                             else if (task.live) "${reader.route} · ${reader.speedMode} · $stats" else stats
                     }
                 }

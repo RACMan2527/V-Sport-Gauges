@@ -54,7 +54,23 @@ class TorqueData(var display: Display) {
     var hasReceivedNonZero = false
     var hasReceivedReading = false
     var lastGpsFixMs = -1L
-    private val gaugeCursor = GaugePidCursor()
+    private var gaugeCursor = GaugePidCursor()
+    private var sourceEpoch = NativeFeed.epoch
+    internal val nativeSlot: Boolean get() = NativeFeed.active && pid != null && display.pid.startsWith(PREFIX)
+    internal val parkDisplay: Boolean get() = !nativeSlot && InstrumentLifecycle.isParked
+
+    /** A cached slot can miss both provider transitions while another dashboard is visible. */
+    internal fun refreshProvider(): Boolean {
+        val epoch = NativeFeed.epoch
+        if (sourceEpoch == epoch || !display.pid.startsWith(PREFIX)) return false
+        sourceEpoch = epoch
+        gaugeCursor = GaugePidCursor()
+        hasReceivedNonZero = false
+        resetStatisticalHistory()
+        lastDataStr = "--"
+        currentAlarm.postValue(null)
+        return true
+    }
     internal fun consumeGaugeQuality(quality: PidValidator.Result, generation: Long?): PidValidator.Result =
         gaugeCursor.consume(quality, generation)
 
@@ -84,7 +100,7 @@ class TorqueData(var display: Display) {
     val presentationString: String get() = lastDataStr
     val virtualRollingUnavailable: Boolean get() = display.modifierEnabled && display.modifierType == 2 && VirtualPid.find(display.pid) != null
     val presentationUnavailable: Boolean get() = !hasReceivedReading &&
-        (virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) } == true)
+        (nativeSlot || virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) } == true)
 
     var lastData: Double = 0.0
         private set

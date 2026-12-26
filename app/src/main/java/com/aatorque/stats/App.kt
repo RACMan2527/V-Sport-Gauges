@@ -30,12 +30,13 @@ class App : Application() {
         applicationScope.launch {
             try {
                 val manager = PidDataManager.process
+                val rules = assets.open("pids/torque-associations.psv").bufferedReader().use { it.readText() }
                 assets.open(UniversalPidCatalog.ASSET).bufferedReader().use {
-                    manager.loadDefinitions(it.readText())
+                    manager.loadDefinitions(it.readText(),rules,getSharedPreferences("dashboard_pid_aliases",MODE_PRIVATE))
                 }
-                DiagnosticLog.event("PID_DEFINITIONS","loaded=${manager.definitions?.signals?.size} mode=inventory")
+                DiagnosticLog.event("PID_DEFINITIONS","loaded=${manager.definitions?.signals?.size} mode=associations")
             } catch (e: Exception) {
-                DiagnosticLog.event("PID_DEFINITIONS","loadFailed=${e.javaClass.simpleName} mode=inventory")
+                DiagnosticLog.event("PID_DEFINITIONS","loadFailed=${e.javaClass.simpleName} mode=associations")
             }
         }
         applicationScope.launch {

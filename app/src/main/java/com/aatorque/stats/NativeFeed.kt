@@ -25,6 +25,14 @@ internal object NativeFeed {
         }?.takeIf { it.isFinite() }
     }
     @Volatile var frame: Frame? = null
+    @Volatile var epoch = 0L
+        private set
     @Volatile var active = false
+        set(value) {
+            if (field != value) {
+                field = value
+                epoch++
+            }
+        }
     fun fresh(now: Long) = frame?.takeIf { active && it.fresh(now) }
 }

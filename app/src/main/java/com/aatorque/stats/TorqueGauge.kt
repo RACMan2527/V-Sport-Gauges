@@ -310,7 +310,7 @@ class TorqueGauge : DashboardRenderFragment() {
         setMinMax(data.display.minValue, data.display.maxValue)
         // Apply the new gauge range before restoring saved values, or setSpeedAt() may clamp them to the previous range.
         binding.executePendingBindings()
-        lastRenderedParked = InstrumentLifecycle.isParked
+        lastRenderedParked = data.parkDisplay
         val initialPosition = if (lastRenderedParked) mClock.scalePosition(0f) else mClock.minSpeed
         mClock.setSpeedAt(initialPosition)
         mMax.setSpeedAt(mMax.minSpeed)
@@ -468,7 +468,7 @@ class TorqueGauge : DashboardRenderFragment() {
 
     private fun onUpdate(data: TorqueData) {
         currentGaugeData = data
-        val parked = InstrumentLifecycle.isParked
+        val parked = data.parkDisplay
         val wasParked = lastRenderedParked
         lastRenderedParked = parked
         val unavailable = !parked && (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading))

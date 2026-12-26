@@ -257,6 +257,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         } else {
             TorqueData(query)
         }
+        torqueData.refreshProvider()
         cache.getOrPut(screen) {
             HashMap()
         }[pos] = torqueData
@@ -359,6 +360,11 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private fun consumePhysicalGauge(service: TorqueService, slot: Int, torqueData: TorqueData,
                                      target: GaugePidTarget, delivery: GaugePidDelivery) {
         if (!target.active || !pollingEnabled || activeService !== service || data[slot] !== torqueData) return
+        if (torqueData.refreshProvider()) {
+            clearPeak(torqueData,"provider_change")
+            synchronized(pendingMinimums) { pendingMinimums.remove(torqueData)?.task?.cancel(false) }
+            handler.post { if (target.active) torqueData.sendNotifyUpdate() }
+        }
         if (NativeFeed.active) {
             val observation = delivery.observation
             if (observation != null && (observation.nativeFrame == null || observation.nativeFrame !== NativeFeed.frame)) return

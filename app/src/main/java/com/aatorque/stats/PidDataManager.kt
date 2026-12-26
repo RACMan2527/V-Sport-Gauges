@@ -27,9 +27,47 @@ internal class PidDataManager {
         gmCandidates = EscaladeCandidates.load(source,vectors)
     }
 
-    fun loadDefinitions(source: String) {
+    @Volatile var associations: DashboardAssociations? = null
+        private set
+    private var aliasRules = ""
+    private var metadataNames: Map<String,String>? = null
+    private var aliasStore: android.content.SharedPreferences? = null
+    private var learned = emptyMap<String,String>()
+
+    fun loadDefinitions(source: String, rules: String = "",
+                        prefs: android.content.SharedPreferences? = null) {
         val candidate = UniversalPidCatalog.parse(source)
-        definitions = candidate
+        synchronized(lock) {
+            val restored = prefs?.getStringSet("confirmed", emptySet()).orEmpty()
+                .mapNotNull { row ->
+                    val target = row.substringAfter('|',"")
+                    if (candidate.resolve(target) == null) null else row.substringBefore('|') to target
+                }.toMap()
+            aliasRules = rules
+            aliasStore = prefs
+            learned = restored
+            definitions = candidate
+            rebuildAssociations()
+        }
+    }
+
+    // Reuse Torque's existing metadata fetch, including when it finishes before asset loading.
+    fun associateMetadata(names: Map<String,String>) = synchronized(lock) {
+        metadataNames = names.filterKeys { it.substringBefore(',').length == 6 }
+        rebuildAssociations()
+    }
+
+    private fun rebuildAssociations() {
+        val catalog = definitions ?: return
+        metadataNames?.let { names ->
+            val matches = DashboardAssociations.confirmedAliases(names,aliasRules)
+            if (matches != learned) {
+                learned = matches
+                aliasStore?.edit()?.putStringSet("confirmed", matches.map { "${it.key}|${it.value}" }.toSet())?.apply()
+            }
+            metadataNames = null
+        }
+        associations = DashboardAssociations(catalog,gaugeDemand,learned)
     }
 
     data class DemandSnapshot internal constructor(
@@ -136,7 +174,9 @@ internal class PidDataManager {
             if (NativeFeed.active) {
                 val frame = NativeFeed.fresh(started)
                 val observation = frame?.let {
-                    GaugePidObservation(it.value(pid), PidValidator.Result(PidValidator.Quality.VALID, it.token),
+                    val plan = associations
+                    val reading = if (plan == null) it.value(pid) else plan.bindings[pid]?.read(it.sample)
+                    GaugePidObservation(reading, PidValidator.Result(PidValidator.Quality.VALID, it.token),
                         null, PidSampleCache.generation(), TorqueRecoveryGate.generation, it)
                 }
                 val delivery = GaugePidDelivery(frame != null, observation, periodMs, started, false)
@@ -367,6 +407,7 @@ internal class PidDataManager {
         if (gaugeChanged) {
             val ids = Collections.unmodifiableSet(owners.filterValues { names -> names.any { it.startsWith("gauge:") } }.keys)
             gaugeDemand = ids
+            rebuildAssociations()
             gaugeReads.retain(ids + AplPidInventory.ids + FuelPidAcquisition.LEVEL)
         }
         demand = DemandSnapshot(

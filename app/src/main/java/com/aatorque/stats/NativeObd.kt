@@ -33,6 +33,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val drive: Boolean = false,
     private val demand: () -> Set<String> = { emptySet() },
+    private val plan: () -> DashboardAssociations? = { null },
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
@@ -303,9 +304,17 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val runtime = value(Pid.RUNTIME)
         val load = value(Pid.LOAD)
         val extra = mutableMapOf<String,Double>()
-        if (drive) for (key in demand().map(NativeFeed::key).distinct()) {
-            val request = NativeFeed.additional[key] ?: continue
-            value(request)?.let { extra[key] = it }
+        if (drive) {
+            val mapped = plan()
+            if (mapped != null) {
+                actual?.let { extra[Pid.ACTUAL.command] = it }
+                friction?.let { extra[Pid.FRICTION.command] = it }
+                ref?.let { extra[Pid.REFERENCE.command] = it }
+                for (request in mapped.additional) value(request)?.let { extra[request.command] = it }
+            } else for (key in demand().map(NativeFeed::key).distinct()) {
+                val request = NativeFeed.additional[key] ?: continue
+                value(request)?.let { extra[key] = it }
+            }
         }
         return ObdFrame(rpm,speed,runtime,load,torque,
             if (torque != null && rpm != null) torque*rpm/5252 else null, extra)
