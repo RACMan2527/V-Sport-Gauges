@@ -196,7 +196,7 @@ class SettingsActivity : AppCompatActivity(),
         val live = button("Native OBD") { ObdTrial.start(this,true) }
         button("Stop and return to Torque") { ObdTrial.stop() }
         panel.addView(android.widget.TextView(this).apply {
-            text="Park first. Prepare pauses V-Sport’s Torque bindings. Exit Torque on the phone before connecting. Test data stays separate from gauges, APL and trips."
+            text="Park first. Native OBD asks Torque to quit, tests the adapter, then restores Torque bindings. Offline testing leaves Torque running."
             setTextColor(0xffcad5df.toInt()); textSize=15f
         })
         val dialog = AlertDialog.Builder(this).setTitle("OBD Interface")
@@ -206,9 +206,9 @@ class SettingsActivity : AppCompatActivity(),
                 status.text = listOf(ObdTrial.adapter(this@SettingsActivity),ObdTrial.status,
                     ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
                 choose.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
-                live.isEnabled = !ObdTrial.busy
+                live.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
                 demo.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
-                live.text = if (ObdTrial.reserved) "Connect · 30 second test" else "Prepare Native OBD"
+                live.text = if (ObdTrial.reserved) "Native OBD in progress" else "Native OBD · 30 second test"
                 status.postDelayed(this,500L)
             }
         }

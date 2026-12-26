@@ -1,6 +1,11 @@
 package com.aatorque.stats
 
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -40,17 +45,21 @@ internal object ObdTrial {
     fun select(c: Context, address: String, label: String) {
         prefs(c).edit().putString("address",address).putString("label",label).apply()
     }
+    private var detach: (() -> Unit)? = null
     private fun release() {
+        detach?.invoke()
+        detach = null
         handler.removeCallbacks(timeout)
         if (reserved) {
             reserved = false
             TorqueService.resumeAfterRecovery()
+            DiagnosticLog.event("OBD_HANDOFF","step=bindings_resumed")
         }
     }
     fun stop(reason: String = "Stopped") {
         val task = run
         if (task == null) {
-            if (reserved) { status = reason; release() }
+            if (reserved) { status = reason; detail = "Returning to Torque"; release() }
             return
         }
         if (task.cancelled) return
@@ -61,8 +70,7 @@ internal object ObdTrial {
     }
     @android.annotation.SuppressLint("MissingPermission")
     fun start(c: Context, live: Boolean) {
-        if (busy) return
-        if (!live && reserved) release()
+        if (busy || reserved) return
         if (live && (TorqueRecoveryGate.paused || TorqueService.recovering() && !reserved ||
                 QueenUpdateShutdown.isPreparing())) { status = "Update or recovery active"; return }
         val link: ObdTransport = if (!live) OfflineElm() else try {
@@ -72,17 +80,86 @@ internal object ObdTrial {
             val device = bt.bondedDevices.singleOrNull { it.address == addr }
             if (device == null) { status = "Pair adapter on phone"; return }
             if (SharedRoadGps.rollingStationary() == false || (PidDataManager.process.readTrialFrame().kph ?: 0.0) > 0.0) { status = "Park to test"; return }
-            if (!reserved) {
-                reserved = true
-                TorqueService.suspendForRecovery()
-                status = "Exit Torque, then Connect"
-                detail = "Bindings paused for 90 s"
-                metrics = ""
-                handler.postDelayed(timeout,90000L)
-                return
-            }
             BluetoothTransport(device,bt)
         } catch (_: SecurityException) { status = "Allow Nearby devices"; return }
+        if (live) handoff(c.applicationContext,link) else launch(link,false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handoff(app: Context, link: ObdTransport) {
+        val address = prefs(app).getString("address",null)
+        val binders = TorqueService.boundProcesses()
+        val gate = TorqueHandoff(SystemClock.elapsedRealtime(),binders.isNotEmpty())
+        var active = true
+        var disconnected = false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (!active || !reserved) return
+                val signal = intent.action ?: return
+                when (signal) {
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                        val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                        if (device == null || device.address != address || ObdTrial.run != null) return
+                        disconnected = true
+                    }
+                    "org.prowl.torque.OBD_DISCONNECTED" -> disconnected = true
+                    "org.prowl.torque.OBD_CONNECTED" -> stop("Torque reconnected")
+                    "org.prowl.torque.APP_QUITTING" -> Unit
+                    else -> return
+                }
+                DiagnosticLog.event("OBD_HANDOFF","signal=$signal")
+            }
+        }
+        val check = object : Runnable {
+            override fun run() {
+                if (!active || !reserved || ObdTrial.run != null) return
+                val blocked = SharedRoadGps.rollingStationary() == false ||
+                    QueenUpdateShutdown.isPreparing() || TorqueRecoveryGate.paused
+                val dead = binders.isNotEmpty() && binders.none { it.isBinderAlive }
+                when (gate.poll(SystemClock.elapsedRealtime(),dead || disconnected,blocked)) {
+                    TorqueHandoff.Action.WAIT -> handler.postDelayed(this,250L)
+                    TorqueHandoff.Action.OPEN -> {
+                        DiagnosticLog.event("OBD_HANDOFF","step=connect disconnected=$disconnected processDead=$dead")
+                        launch(link,true)
+                    }
+                    TorqueHandoff.Action.ABORT -> {
+                        val reason = if (blocked) "Handoff cancelled" else "Torque release unconfirmed"
+                        DiagnosticLog.event("OBD_HANDOFF","step=abort reason=$reason")
+                        stop(reason)
+                    }
+                    TorqueHandoff.Action.DONE -> Unit
+                }
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(app,receiver,IntentFilter().apply {
+                addAction("org.prowl.torque.OBD_DISCONNECTED")
+                addAction("org.prowl.torque.OBD_CONNECTED")
+                addAction("org.prowl.torque.APP_QUITTING")
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            },ContextCompat.RECEIVER_EXPORTED)
+            detach = {
+                active = false
+                handler.removeCallbacks(check)
+                runCatching { app.unregisterReceiver(receiver) }
+                Unit
+            }
+            reserved = true
+            status = "Disconnecting Torque"
+            detail = "Waiting for adapter"
+            metrics = ""
+            TorqueService().requestQuit(app)
+            TorqueService.suspendForRecovery()
+            DiagnosticLog.event("OBD_HANDOFF","step=quit_requested hadBinder=${binders.isNotEmpty()}")
+            handler.postDelayed(check,250L)
+        } catch (e: Exception) {
+            release()
+            status = "Torque disconnect failed"
+            DiagnosticLog.event("OBD_HANDOFF","error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun launch(link: ObdTransport, live: Boolean) {
         val task = Run(link,live)
         run = task
         handler.removeCallbacks(timeout)
@@ -105,6 +182,7 @@ internal object ObdTrial {
         try {
             if (task.cancelled) return
             task.link.open()
+            if (task.live) DiagnosticLog.event("OBD_HANDOFF","step=socket_connected")
             val reader = NativeObd(task.link,task.live,{ SystemClock.elapsedRealtime() },
                 { command, reply -> DiagnosticLog.event("OBD_TRIAL_REPLY","cmd=$command response=$reply") }) { cmd,elapsed,value ->
                 samples.getOrPut(cmd) { mutableListOf() }.add(elapsed)

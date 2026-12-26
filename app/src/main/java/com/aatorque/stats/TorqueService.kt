@@ -31,6 +31,9 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         }
         @Volatile private var restarting = false
         internal fun recovering() = restarting
+        internal fun boundProcesses(): List<IBinder> = synchronized(clients) {
+            clients.toList().mapNotNull { it.torqueService?.asBinder() }.distinct()
+        }
         fun suspendForRecovery() {
             restarting = true
             synchronized(clients) { clients.toList() }.filter { it.hasBound }.forEach {

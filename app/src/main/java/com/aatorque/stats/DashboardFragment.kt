@@ -1991,7 +1991,7 @@ open class DashboardFragment : CarFragment() {
                 row("Native OBD",quickIndex == 2,value = when {
                     previewHost() != null -> "Use phone Settings"
                     ObdTrial.busy -> "Testing"
-                    ObdTrial.reserved -> "Connect"
+                    ObdTrial.reserved -> "Releasing Torque"
                     else -> ObdTrial.adapter(context)
                 }) { quickIndex=2; quickSelect() }
                 panel.addView(TextView(context).apply {
