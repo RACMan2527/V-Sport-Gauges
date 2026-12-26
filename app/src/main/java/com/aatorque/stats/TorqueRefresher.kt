@@ -359,6 +359,19 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private fun consumePhysicalGauge(service: TorqueService, slot: Int, torqueData: TorqueData,
                                      target: GaugePidTarget, delivery: GaugePidDelivery) {
         if (!target.active || !pollingEnabled || activeService !== service || data[slot] !== torqueData) return
+        if (NativeFeed.active) {
+            val observation = delivery.observation
+            if (observation != null && (observation.nativeFrame == null || observation.nativeFrame !== NativeFeed.frame)) return
+            conWatcher.value = if (delivery.connected) ConnectStatus.CONNECTED else ConnectStatus.CONNECTING_ECU
+            if (observation?.value == null) {
+                clearPeak(torqueData, "native_unavailable")
+                if (torqueData.invalidateGpsReading()) handler.post { torqueData.sendNotifyUpdate() }
+                return
+            }
+            applyPhysicalObservation(service, torqueData, target.pid, observation)
+            return
+        }
+        if (delivery.observation?.nativeFrame != null) return
         if (!delivery.connected) {
             suspendPhysicalPolling()
             return
@@ -380,6 +393,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
     private fun applyPhysicalObservation(service: TorqueService, torqueData: TorqueData,
                                          pid: String, observation: GaugePidObservation) {
         val quality = torqueData.consumeGaugeQuality(observation.quality, observation.generation)
+        if (observation.nativeFrame != null && quality.quality != PidValidator.Quality.VALID) return
         val modifierEnabled = torqueData.display.modifierEnabled && torqueData.display.modifierType in 1..2
         // A cached repeat remains a usable transport response. Each gauge keeps
         // its own source-token cursor for modifiers and corroborated peaks.
@@ -409,6 +423,11 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             return
         }
         torqueData.hasReceivedReading = true
+        if (observation.nativeFrame != null) {
+            // Road testing is display-only. Do not promote provisional data into permanent records.
+            handler.post { if (NativeFeed.active && pollingEnabled && activeService === service) torqueData.sendNotifyUpdate() }
+            return
+        }
         if (pollingOwner == "background" && quality.quality == PidValidator.Quality.VALID &&
             !PidValidator.sourceExpired(pid, quality.updateTime) &&
             backgroundStarted.compareAndSet(false, true)) {

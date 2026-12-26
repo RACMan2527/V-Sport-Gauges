@@ -53,7 +53,7 @@ class NativeObdTest {
         assertFalse("010D1" in link.calls)
     }
 
-    @Test fun driveRequiresParkedFirstFrameAndStillRejectsMissingSpeed() {
+    @Test fun onlyQualifiedDriveAcceptsMotionAndStillRejectsMissingSpeed() {
         for (drive in listOf(false,true)) {
             val link = Script()
             var speed = "7E803410D20"
@@ -67,7 +67,8 @@ class NativeObdTest {
             val reader = NativeObd(link,true,{0L},pause={},drive=drive,preferred=6) { _,_,_ -> }
             reader.initialize()
             reader.awaitEngine { _,_,_ -> }
-            try { reader.read(); fail() } catch (e: IOException) { assertEquals("Vehicle moving",e.message) }
+            if (drive) assertEquals(32.0,reader.read().kph!!,0.0)
+            else try { reader.read(); fail() } catch (e: IOException) { assertEquals("Vehicle moving",e.message) }
             speed = "7E803410D00"
             assertEquals(0.0,reader.read().kph!!,0.0)
             speed = "7E803410D20"
@@ -76,6 +77,23 @@ class NativeObdTest {
             speed = "NO DATA"
             try { reader.read(); fail() } catch (e: IOException) { assertEquals("No ECU speed reply",e.message) }
         }
+    }
+
+    @Test fun savedDashboardIdsResolveWithoutRewritingOrGuessingCustomEquations() {
+        val sample = ObdFrame(1200.0,80.0,50.0,30.0,180.0,41.0,mapOf("0e,0" to -12.0))
+        val f = NativeFeed.Frame(sample,100L,1000L)
+        assertEquals(1200.0,f.value("torque_0c,0")!!,0.0)
+        assertEquals(1200.0,f.value("010C,0")!!,0.0)
+        assertEquals(80.0,f.value("0d,0")!!,0.0)
+        assertEquals(41.0,f.value("torque_e15b07,-2138499810")!!,0.0)
+        assertEquals(180.0,f.value("e1a236,1880094478")!!,0.0)
+        assertEquals(-12.0,f.value("0E,0")!!,0.0)
+        assertNull(f.value("e1a236,0"))
+        assertNull(f.value("221c1b,-318725782"))
+        assertTrue(f.fresh(2100L))
+        assertFalse(f.fresh(2101L))
+        assertEquals(-12.0,NativeObd.decode(Pid.TIMING,"7E803410E68")!!,0.0)
+        assertEquals(100.0,NativeObd.decode(Pid.PEDAL,"18DAF111034149FF","18DAF111")!!,0.0)
     }
 
     @Test fun offlineSoakAndReferenceCaching() {

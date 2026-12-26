@@ -29,7 +29,20 @@ internal object ObdTrial {
         private set
     private var pending: Any? = null
     private var preferred: Int? = null
-    val driving get() = run?.drive == true && run?.cancelled == false
+    private var appContext: Context? = null
+    private var reopen: (() -> ObdTransport)? = null
+    private var failures = 0
+    val driving get() = NativeFeed.active
+    private fun settings(c: Context) = c.getSharedPreferences("runtime_settings",0)
+    fun nativeDefault(c: Context) = settings(c).getString("obdSource","torque") == "native"
+    fun restoreSource(c: Context) {
+        if (!busy && !reserved && settings(c).getString("obdSource","torque") == "native")
+            start(c,true,drive=true)
+    }
+    fun torque(c: Context) {
+        settings(c).edit().putString("obdSource","torque").apply()
+        stop()
+    }
     val busy get() = run != null || pending != null
     private var stageAt = 0L
     fun progress(): String {
@@ -56,17 +69,21 @@ internal object ObdTrial {
     }
     private var detach: (() -> Unit)? = null
     private fun release() {
+        NativeFeed.active = false
+        NativeFeed.frame = null
+        reopen = null
         detach?.invoke()
         detach = null
         handler.removeCallbacks(timeout)
         if (reserved) {
             reserved = false
             TorqueService.resumeAfterRecovery()
+            TorqueServiceWrapper.resumeAfterRecovery()
             DiagnosticLog.event("OBD_HANDOFF","step=bindings_resumed")
         }
     }
     fun stop(reason: String = "Stopped") {
-        if (pending != null) { pending = null; status = reason; detail = "Torque retained"; return }
+        if (pending != null) { pending = null; release(); status = reason; detail = "Torque retained"; return }
         val task = run
         if (task == null) {
             if (reserved) { status = reason; detail = "Returning to Torque"; release() }
@@ -90,12 +107,16 @@ internal object ObdTrial {
             if (addr == null || bt == null || !bt.isEnabled) { status = "Check phone Bluetooth setup"; return }
             val device = bt.bondedDevices.singleOrNull { it.address == addr }
             if (device == null) { status = "Pair adapter on phone"; return }
-            if (SharedRoadGps.rollingStationary() == false || (PidDataManager.process.readTrialFrame().kph ?: 0.0) > 0.0) { status = "Park to test"; return }
+            if (!drive && (SharedRoadGps.rollingStationary() == false || (PidDataManager.process.readTrialFrame().kph ?: 0.0) > 0.0)) { status = "Park to test"; return }
+            if (drive) reopen = { BluetoothTransport(device,bt) }
             BluetoothTransport(device,bt)
         } catch (_: SecurityException) { status = "Allow Nearby devices"; return }
         preferred = null
         if (!live) { launch(link,false,false); return }
         val app = c.applicationContext
+        appContext = app
+        failures = 0
+        NativeFeed.active = drive
         val binder = TorqueService.boundProcesses().firstOrNull { it.isBinderAlive }
         if (binder == null) { handoff(app,link,coolant,drive); return }
         val token = Any()
@@ -112,7 +133,7 @@ internal object ObdTrial {
             handler.post {
                 if (pending === token) {
                     if (TorqueRecoveryGate.paused || TorqueService.recovering() || QueenUpdateShutdown.isPreparing() ||
-                        SharedRoadGps.rollingStationary() == false || (PidDataManager.process.readTrialFrame().kph ?: 0.0) > 0.0)
+                        (!drive && (SharedRoadGps.rollingStationary() == false || (PidDataManager.process.readTrialFrame().kph ?: 0.0) > 0.0)))
                         stop("Handoff cancelled")
                     else {
                         pending = null
@@ -152,7 +173,7 @@ internal object ObdTrial {
         val check = object : Runnable {
             override fun run() {
                 if (!active || !reserved || ObdTrial.run != null) return
-                val blocked = SharedRoadGps.rollingStationary() == false ||
+                val blocked = (!drive && SharedRoadGps.rollingStationary() == false) ||
                     QueenUpdateShutdown.isPreparing() || TorqueRecoveryGate.paused
                 val dead = binders.isNotEmpty() && binders.none { it.isBinderAlive }
                 when (gate.poll(SystemClock.elapsedRealtime(),dead || disconnected,blocked)) {
@@ -189,6 +210,7 @@ internal object ObdTrial {
             detail = "Waiting for adapter"
             metrics = ""
             TorqueService().requestQuit(app)
+            TorqueServiceWrapper.suspendForRecovery()
             TorqueService.suspendForRecovery()
             DiagnosticLog.event("OBD_HANDOFF","step=quit_requested hadBinder=${binders.isNotEmpty()}")
             handler.postDelayed(check,250L)
@@ -203,16 +225,22 @@ internal object ObdTrial {
         val task = Run(link,live,coolant,drive)
         run = task
         handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout,if (drive) 3780000L else if (live) 180000L else 35000L)
+        handler.postDelayed(timeout,if (live) 180000L else 35000L)
         stageAt = SystemClock.elapsedRealtime()
         status = if (live) "Connecting Bluetooth" else "Simulator"
         metrics = ""; detail = "Starting"
-        worker.execute { execute(task) }
+        val retry = if (drive) failures else 0
+        if (retry > 0) status = "Native · Reconnecting $retry/3"
+        worker.execute {
+            if (retry > 0) Thread.sleep(2000L * retry)
+            execute(task)
+        }
     }
     private fun execute(task: Run) {
         var result = "Complete"
         val samples = mutableMapOf<String, MutableList<Long>>()
         val accepted = mutableMapOf<String,Int>()
+        val totals = mutableMapOf<String,Int>()
         var count = 0
         var valid = 0
         var total = 0L
@@ -235,12 +263,13 @@ internal object ObdTrial {
                 { command, reply -> DiagnosticLog.event("OBD_TRIAL_REPLY","cmd=$command response=$reply") },
                 pause = { delay ->
                     Thread.sleep(delay)
-                    if (task.cancelled || SharedRoadGps.rollingStationary() == false)
+                    if (task.cancelled || (!task.drive && SharedRoadGps.rollingStationary() == false))
                         throw java.io.IOException("Vehicle moving")
-                }, drive = task.drive, preferred = preferred,
+                }, drive = task.drive, demand = { PidDataManager.process.activeGaugePids() }, preferred = preferred,
                 trace = { cmd,reply -> DiagnosticLog.event("OBD_TRIAL_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
-                samples.getOrPut(cmd) { mutableListOf() }.add(elapsed)
+                totals[cmd] = (totals[cmd] ?: 0)+1
+                samples.getOrPut(cmd) { mutableListOf() }.apply { if (size < 4096) add(elapsed) }
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
                 if (value != null) valid++
@@ -281,27 +310,52 @@ internal object ObdTrial {
                 return
             }
             val source: ObdSource = reader
-            val deadline = SystemClock.elapsedRealtime() + if (task.drive) 3600000L else if (task.live) 30000L else 20000L
+            val deadline = if (task.drive) Long.MAX_VALUE else SystemClock.elapsedRealtime() + if (task.live) 30000L else 20000L
+            var frames = 0
+            var invalid = 0
+            var lastRunning = SystemClock.elapsedRealtime()
             var nextLog = 0L
             while (!task.cancelled && SystemClock.elapsedRealtime() < deadline) {
+                val began = SystemClock.elapsedRealtime()
                 val frame = PidDataManager.process.readTrialFrame(source)
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
                 val now = SystemClock.elapsedRealtime()
+                if (task.drive && !task.cancelled) {
+                    invalid = if (frame.rpm == null || now - began > 2000L) invalid+1 else 0
+                    if (invalid >= 3) throw java.io.IOException("ECU data lost")
+                    NativeFeed.frame = if (invalid == 0) NativeFeed.Frame(frame,began,System.currentTimeMillis()) else null
+                    if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
+                    if (now - lastRunning > 300000L) {
+                        result = "Engine idle timeout"
+                        break
+                    }
+                    frames++
+                }
                 if (task.drive && now >= nextLog) {
-                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} frame=$frame valid=$valid requests=$count")
+                    handler.post { if (run === task && !task.cancelled) {
+                        handler.removeCallbacks(timeout)
+                        handler.postDelayed(timeout, 180000L)
+                    } }
+                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} frames=$frames frame=$frame valid=$valid requests=$count")
                     nextLog = now + 5000L
                 }
                 val line = if (task.drive) "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load" else "${n(frame.rpm)} RPM · ${n(frame.kph)} km/h · ${n(frame.seconds)} s · ${n(frame.load)}%"
                 val stats = "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · $valid/$count · ${total/count} ms"
                 handler.post {
                     if (run === task && !task.cancelled) {
-                        status = "$mode · Reading"
+                        if (task.drive && NativeFeed.frame != null) {
+                            if (frames >= 20) failures = 0
+                            val prefs = settings(requireNotNull(appContext))
+                            if (prefs.getString("obdSource","torque") != "native")
+                                prefs.edit().putString("obdSource","native").apply()
+                        }
+                        status = if (task.drive && NativeFeed.frame == null) "Native · Waiting" else "$mode · Reading"
                         detail = line
                         metrics = if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${reader.speedMode}"
                             else if (task.live) "${reader.route} · ${reader.speedMode} · $stats" else stats
                     }
                 }
-                Thread.sleep(if (task.live) 100L else 950L)
+                Thread.sleep(if (task.drive) (100L - (now-began)).coerceAtLeast(5L) else if (task.live) 100L else 950L)
             }
         } catch (e: Exception) {
             result = when (e.message) {
@@ -316,6 +370,15 @@ internal object ObdTrial {
             handler.post {
                 if (run === task) {
                     run = null
+                    NativeFeed.frame = null
+                    val factory = reopen
+                    if (task.drive && result != "Engine idle timeout" && !task.cancelled && failures < 3 && factory != null &&
+                        !QueenUpdateShutdown.isPreparing()) {
+                        failures++
+                        DiagnosticLog.event("OBD_RETRY","attempt=$failures reason=$result")
+                        launch(factory(),true,false,true)
+                        return@post
+                    }
                     release()
                     status = "$mode · "+if (task.cancelled) task.reason else result
                     if (result == "ECU not responding" && !task.cancelled) {
@@ -328,7 +391,7 @@ internal object ObdTrial {
                     }
                     samples.forEach { (cmd, times) ->
                         val sorted = times.sorted()
-                        DiagnosticLog.event("OBD_TRIAL_SUMMARY","mode=$mode cmd=$cmd valid=${accepted[cmd] ?: 0} requests=${times.size} p50Ms=${sorted[(times.size-1)/2]} p95Ms=${sorted[(times.size*95-1)/100]} maxMs=${sorted.last()}")
+                        DiagnosticLog.event("OBD_TRIAL_SUMMARY","mode=$mode cmd=$cmd valid=${accepted[cmd] ?: 0} requests=${totals[cmd]} timedSamples=${times.size} p50Ms=${sorted[(times.size-1)/2]} p95Ms=${sorted[(times.size*95-1)/100]} maxMs=${sorted.last()}")
                     }
                     DiagnosticLog.event("OBD_TRIAL_END","status=$status valid=$valid requests=$count totalMs=$total peakMs=$peak elapsedMs=$elapsedMs")
                 }

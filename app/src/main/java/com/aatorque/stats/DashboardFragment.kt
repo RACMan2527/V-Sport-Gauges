@@ -124,6 +124,24 @@ open class DashboardFragment : CarFragment() {
     private var lastHeaderConnectionDiagnostic: String? = null
     private fun renderHeaderStatus() {
         val now = android.os.SystemClock.elapsedRealtime()
+        val clock = binding.dashboardClock
+        val badge = when {
+            NativeFeed.fresh(now) != null -> 0xff49dc90.toInt()
+            NativeFeed.active -> 0xff8acfff.toInt()
+            ObdTrial.nativeDefault(clock.context) -> 0xffffb340.toInt()
+            else -> 0
+        }
+        if ((clock.compoundDrawablesRelative[0]?.level ?: 0) != (badge and 0xffff)) {
+            val dot = if (badge == 0) null else android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(badge)
+                val size = (9 * clock.resources.displayMetrics.density).toInt()
+                setSize(size,size)
+                level = badge and 0xffff
+            }
+            clock.compoundDrawablePadding = (5 * clock.resources.displayMetrics.density).toInt()
+            clock.setCompoundDrawablesRelativeWithIntrinsicBounds(dot,null,null,null)
+        }
         val engine = EngineState.state(now)
         val accConfirmed = EngineState.accConfirmed()
         val stopped = EngineState.stoppedForDisplay() || accConfirmed
@@ -748,6 +766,7 @@ open class DashboardFragment : CarFragment() {
         torqueRefresher.initialize(context)
         // The virtual context is for drawing only; use the real phone host
         // for Android receiver and service lifecycle ownership.
+        ObdTrial.restoreSource(context)
         torqueService.startTorque(if (previewRenderContext() != null) requireActivity() else context)
         fuelTracker.start()
         val registerWithView = { call: suspend (Flow<UserPreference>) -> Unit ->
@@ -1510,7 +1529,7 @@ open class DashboardFragment : CarFragment() {
             }
             "obd" -> {
                 when (quickIndex) {
-                    0 -> ObdTrial.stop()
+                    0 -> ObdTrial.torque(requireContext())
                     1 -> ObdTrial.start(requireContext(), false)
                     4 -> ObdTrial.start(requireContext(), true, drive = true)
                     2, 3 -> ObdTrial.start(requireContext(), true, coolant = quickIndex == 3)
@@ -1867,7 +1886,7 @@ open class DashboardFragment : CarFragment() {
                 else -> "HORIZONTAL FONT"
             }
             "speedLimit" -> "SPEED LIMIT"
-            "obd" -> "OBD INTERFACE  ·  START PARKED"
+            "obd" -> "OBD INTERFACE  ·  DATA SOURCE"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
             "battery" -> "BATTERY STATS"
@@ -2017,11 +2036,11 @@ open class DashboardFragment : CarFragment() {
                 if (obdActiveAtRender) {
                     row("Stop and return to Torque",true) { quickIndex=0; quickSelect() }
                 } else {
-                    row("Torque Pro",quickIndex == 0,value="Default") { quickIndex=0; quickSelect() }
+                    row("Torque Pro",quickIndex == 0,value=if (ObdTrial.nativeDefault(context)) "Select" else "Default") { quickIndex=0; quickSelect() }
                     row("Offline test",quickIndex == 1,value="Simulator") { quickIndex=1; quickSelect() }
-                    row("Native OBD",quickIndex == 2,value=ObdTrial.adapter(context)) { quickIndex=2; quickSelect() }
+                    row("Parked test",quickIndex == 2,value=ObdTrial.adapter(context)) { quickIndex=2; quickSelect() }
                     row("ACC coolant test",quickIndex == 3,value="RPM + 0105") { quickIndex=3; quickSelect() }
-                    row("Native Drive",quickIndex == 4,value="60 min") { quickIndex=4; quickSelect() }
+                    row("Native OBD",quickIndex == 4,value="Live gauges") { quickIndex=4; quickSelect() }
                     row("Back",quickIndex == 5) { quickIndex=5; quickSelect() }
                     if (ObdTrial.status != "Ready" && quickIndex in 2..4) selectedView = progress
                 }

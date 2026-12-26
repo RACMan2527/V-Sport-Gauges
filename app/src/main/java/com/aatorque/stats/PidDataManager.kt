@@ -116,6 +116,18 @@ internal class PidDataManager {
         if (!TorqueRecoveryGate.enter()) return
         try {
             val started = android.os.SystemClock.elapsedRealtime()
+            if (NativeFeed.active) {
+                val frame = NativeFeed.fresh(started)
+                val observation = frame?.let {
+                    GaugePidObservation(it.value(pid), PidValidator.Result(PidValidator.Quality.VALID, it.token),
+                        null, PidSampleCache.generation(), TorqueRecoveryGate.generation, it)
+                }
+                val delivery = GaugePidDelivery(frame != null, observation, periodMs, started, false)
+                for (target in targets) if (target.active && NativeFeed.active)
+                    runCatching { target.deliver(delivery) }
+                        .onFailure { timber.log.Timber.w(it, "Native gauge delivery failed: %s", pid) }
+                return
+            }
             val first = targets.firstNotNullOfOrNull { target ->
                 if (target.active) target.service.torqueService else null
             }

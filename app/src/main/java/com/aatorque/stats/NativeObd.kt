@@ -5,7 +5,8 @@ import java.io.IOException
 
 /** Physical values in native units. A failed command never reuses another round's value. */
 internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Double? = null,
-    val load: Double? = null, val torque: Double? = null, val hp: Double? = null)
+    val load: Double? = null, val torque: Double? = null, val hp: Double? = null,
+    val extra: Map<String,Double> = emptyMap())
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -30,11 +31,14 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val rejected: (String,String) -> Unit = { _,_ -> },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val drive: Boolean = false,
+    private val demand: () -> Set<String> = { emptySet() },
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
     enum class Pid(val command: String, val bytes: Int) {
         SUPPORTED("0100",4), COOLANT("0105",1), SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
+        TIMING("010E",1), PEDAL("0149",1), THROTTLE("0111",1), FUEL("012F",1),
+        INTAKE("010F",1), AMBIENT("0146",1), OIL_TEMP("015C",1),
         ACTUAL("0162",1), REFERENCE("0163",2), FRICTION("018E",1)
     }
 
@@ -64,9 +68,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 if (!bytes.startsWith("41"+pid.command.takeLast(2))) return@mapNotNull null
                 val raw = bytes.substring(4).toLong(16)
                 when (pid) {
-                    Pid.COOLANT -> raw - 40.0
+                    Pid.COOLANT, Pid.AMBIENT, Pid.INTAKE, Pid.OIL_TEMP -> raw - 40.0
+                    Pid.TIMING -> raw / 2.0 - 64.0
                     Pid.RPM -> raw / 4.0
-                    Pid.LOAD -> raw * 100.0 / 255
+                    Pid.LOAD, Pid.THROTTLE, Pid.PEDAL, Pid.FUEL -> raw * 100.0 / 255
                     Pid.ACTUAL, Pid.FRICTION -> (raw - 125).toDouble().takeIf { raw <= 250L }
                     Pid.REFERENCE -> raw.toDouble().takeIf { raw in 1L..65534L }
                     else -> raw.toDouble()
@@ -247,7 +252,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     override fun read(): ObdFrame {
         val speed = first(Pid.SPEED)
         if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
-        if (live && (speed == null || (speed != 0.0 && !(drive && ready && rounds > 0)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
+        if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         if (rounds++ % 10 == 0 && reference == null) reference = value(Pid.REFERENCE)
         val start = clock()
         val rpm = value(Pid.RPM)
@@ -259,8 +264,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val torque = if (rpm != null && rpm in 301.0..7000.0 && actual != null &&
             friction != null && ref != null && clock()-start <= 500L)
                 (actual-friction) * ref * 0.737562 / 100 else null
-        return ObdFrame(rpm,speed,value(Pid.RUNTIME),value(Pid.LOAD),torque,
-            if (torque != null && rpm != null) torque*rpm/5252 else null)
+        val runtime = value(Pid.RUNTIME)
+        val load = value(Pid.LOAD)
+        val extra = mutableMapOf<String,Double>()
+        if (drive) for (key in demand().map(NativeFeed::key).distinct()) {
+            val request = NativeFeed.additional[key] ?: continue
+            value(request)?.let { extra[key] = it }
+        }
+        return ObdFrame(rpm,speed,runtime,load,torque,
+            if (torque != null && rpm != null) torque*rpm/5252 else null, extra)
     }
 }
 
