@@ -1,6 +1,7 @@
 package com.aatorque.prefs
 
 import android.app.Activity
+import com.aatorque.stats.ObdTrial
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
@@ -149,8 +150,76 @@ class SettingsActivity : AppCompatActivity(),
         super.onStop()
     }
 
+    private val adapterPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { allowed ->
+        if (allowed) chooseAdapter() else android.widget.Toast.makeText(this,
+            "Nearby devices permission is needed for Bluetooth testing",android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun chooseAdapter() {
+        if (android.os.Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            adapterPermission.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+            return
+        }
+        val devices = runCatching {
+            getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.bondedDevices
+                .orEmpty().filter { it.type != android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE }
+                .map { it.address to ((it.name ?: "Bluetooth")+" · "+it.address.takeLast(5)) }
+        }.getOrDefault(emptyList())
+        val dialog = AlertDialog.Builder(this).setTitle("Paired OBD adapter")
+        if (devices.isEmpty()) dialog.setMessage("Pair the Bluetooth Classic adapter in Android Settings first.")
+        else dialog.setItems(devices.map { it.second }.toTypedArray()) { _, i ->
+            ObdTrial.select(this,devices[i].first,devices[i].second)
+        }
+        dialog.setNegativeButton("Cancel",null).show()
+    }
+
+    private fun showObdTrial() {
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(36,24,36,24)
+            setBackgroundColor(0xff151c24.toInt())
+        }
+        val status = android.widget.TextView(this).apply {
+            setTextColor(0xffa3e0ff.toInt()); textSize=17f
+            setPadding(0,12,0,24)
+        }
+        panel.addView(status)
+        fun button(label:String, action:()->Unit) = android.widget.Button(this).apply {
+            text=label; isAllCaps=false; setOnClickListener { action() }; panel.addView(this)
+        }
+        val choose = button("Choose paired adapter") { chooseAdapter() }
+        val demo = button("Offline test · 20 seconds") { ObdTrial.start(this,false) }
+        val live = button("Native OBD") { ObdTrial.start(this,true) }
+        button("Stop and return to Torque") { ObdTrial.stop() }
+        panel.addView(android.widget.TextView(this).apply {
+            text="Park first. Prepare pauses V-Sport’s Torque bindings. Exit Torque on the phone before connecting. Test data stays separate from gauges, APL and trips."
+            setTextColor(0xffcad5df.toInt()); textSize=15f
+        })
+        val dialog = AlertDialog.Builder(this).setTitle("OBD Interface")
+            .setView(android.widget.ScrollView(this).apply { addView(panel) }).setNegativeButton("Close",null).create()
+        val refresh = object : Runnable {
+            override fun run() {
+                status.text = listOf(ObdTrial.adapter(this@SettingsActivity),ObdTrial.status,
+                    ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
+                choose.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
+                live.isEnabled = !ObdTrial.busy
+                demo.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
+                live.text = if (ObdTrial.reserved) "Connect · 30 second test" else "Prepare Native OBD"
+                status.postDelayed(this,500L)
+            }
+        }
+        dialog.setOnDismissListener { status.removeCallbacks(refresh); ObdTrial.stop() }
+        dialog.show()
+        refresh.run()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         menuInflater.inflate(R.menu.settings_menu, menu)
+        menu?.add("OBD Interface")?.setOnMenuItemClickListener { showObdTrial(); true }
         menu?.findItem(R.id.action_apl)?.isChecked = com.aatorque.stats.AplStatus.enabled(this)
         return true
     }

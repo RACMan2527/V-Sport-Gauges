@@ -417,7 +417,7 @@ open class DashboardFragment : CarFragment() {
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "gm" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
+        if (quickPage != "obd" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
     }
     private val quickMain = QuickMenuNavigation.MainItem.values().toList()
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
@@ -627,6 +627,7 @@ open class DashboardFragment : CarFragment() {
     private val diagnosticsRefresh = object : Runnable {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
+            if (quickPage == "obd") { renderQuickControls(); return }
             if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
                 if (quickPage == "aplLive") aplLiveText?.text = styledAplLive() else refreshAplSummaryRows()
                 if (quickPage == "apl") updateAplBar()
@@ -1361,10 +1362,11 @@ open class DashboardFragment : CarFragment() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "gm" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "obd" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
+        if (quickPage == "obd") ObdTrial.stop()
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         cancelAplFileRequest()
         resetTorqueReadSpeed()
@@ -1381,6 +1383,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun openQuickControls(page: String = "main") {
+        if (quickPage == "obd" && page != "obd") ObdTrial.stop()
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         if (page != "aplFiles") cancelAplFileRequest()
         resetTorqueReadSpeed()
@@ -1434,6 +1437,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.size
             "speedLimit" -> QuickMenuNavigation.speedItems(
                 OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
+            "obd" -> 4
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1460,7 +1464,7 @@ open class DashboardFragment : CarFragment() {
                 QuickMenuNavigation.MainItem.SIZES -> openQuickControls("sizes")
                 QuickMenuNavigation.MainItem.TIMING -> openQuickControls("timing")
                 QuickMenuNavigation.MainItem.BATTERY -> openQuickControls("battery")
-                QuickMenuNavigation.MainItem.GM -> { IgnitionDiagnostics.rescan.set(true); openQuickControls("gm") }
+                QuickMenuNavigation.MainItem.OBD -> openQuickControls("obd")
                 QuickMenuNavigation.MainItem.DIAGNOSTICS -> openQuickControls("diagnostics")
                 QuickMenuNavigation.MainItem.CLOSE -> closeQuickControls()
                 QuickMenuNavigation.MainItem.VERSION -> {
@@ -1487,6 +1491,15 @@ open class DashboardFragment : CarFragment() {
                     QuickMenuNavigation.SpeedItem.TEST -> OverspeedAudio.play(requireContext(), current, source = "quick_test")
                     QuickMenuNavigation.SpeedItem.BACK, null -> openQuickControls()
                 }
+            }
+            "obd" -> {
+                when (quickIndex) {
+                    0 -> ObdTrial.stop()
+                    1 -> ObdTrial.start(requireContext(), false)
+                    2 -> if (previewHost() == null) ObdTrial.start(requireContext(), true)
+                    else -> { ObdTrial.stop(); openQuickControls(); return }
+                }
+                renderQuickControls()
             }
             "timing" -> when (quickIndex) {
                 0 -> openQuickSlider(QuickSliderSpec.POLLING)
@@ -1837,6 +1850,7 @@ open class DashboardFragment : CarFragment() {
                 else -> "HORIZONTAL FONT"
             }
             "speedLimit" -> "SPEED LIMIT"
+            "obd" -> "OBD INTERFACE  ·  PARKED TEST"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
             "battery" -> "BATTERY STATS"
@@ -1970,6 +1984,23 @@ open class DashboardFragment : CarFragment() {
             }
             "dailyReset" -> quickDailyReset.forEachIndexed { i, label ->
                 row(label, i == quickIndex, submenu = i < 3) { quickIndex = i; quickSelect() }
+            }
+            "obd" -> {
+                row("Torque Pro",quickIndex == 0,value = if (ObdTrial.busy || ObdTrial.reserved) "Stop test" else "Default") { quickIndex=0; quickSelect() }
+                row("Offline test",quickIndex == 1,value="Simulator") { quickIndex=1; quickSelect() }
+                row("Native OBD",quickIndex == 2,value = when {
+                    previewHost() != null -> "Use phone Settings"
+                    ObdTrial.busy -> "Testing"
+                    ObdTrial.reserved -> "Connect"
+                    else -> ObdTrial.adapter(context)
+                }) { quickIndex=2; quickSelect() }
+                panel.addView(TextView(context).apply {
+                    gravity = Gravity.CENTER
+                    setTextColor(QuickControlsTheme.ICE)
+                    textSize = 16f
+                    text = listOf(ObdTrial.status,ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
+                })
+                row("Back",quickIndex == 3) { quickIndex=3; quickSelect() }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
                 val value = when (i) {
@@ -2110,7 +2141,10 @@ open class DashboardFragment : CarFragment() {
         })
         overlay.bringToFront()
         quickOverlay = overlay
-        if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
+        if (quickPage == "obd") {
+            diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
+            diagnosticsHandler.postDelayed(diagnosticsRefresh, 1000L)
+        } else if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
             diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
             diagnosticsHandler.post(diagnosticsRefresh)
         }

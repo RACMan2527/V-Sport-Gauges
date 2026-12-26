@@ -183,6 +183,7 @@ class BackgroundFuelService : Service() {
     }
 
     private fun recoveryBlockReason(): String? = when {
+        ObdTrial.reserved -> "native_obd_test"
         !externalPower -> "no_external_power"
         destroyed -> "service_destroyed"
         QueenUpdateShutdown.isPreparing() -> "queen_update"
@@ -651,7 +652,7 @@ class BackgroundFuelService : Service() {
             if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
                 emptySet(), emptySet(), emptySet(), recoveryBusy.get())
             if (connected || changed) monitorEngine(connected, now)
-            IgnitionDiagnostics.tick(if (connected) api else null)
+            // GM ignition investigation paused. No custom PID scans on the default path.
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) {
                 indicator.interrupted()

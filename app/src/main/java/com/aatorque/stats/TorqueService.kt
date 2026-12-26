@@ -29,7 +29,8 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         fun restoreAfterQueenCancel(bound: List<TorqueService>) {
             bound.forEach { it.appContext?.let { context -> it.startTorque(context) } }
         }
-        private var restarting = false
+        @Volatile private var restarting = false
+        internal fun recovering() = restarting
         fun suspendForRecovery() {
             restarting = true
             synchronized(clients) { clients.toList() }.filter { it.hasBound }.forEach {
@@ -99,6 +100,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
          */
         override fun onServiceConnected(arg0: ComponentName, service: IBinder) {
             try {
+                if (ObdTrial.reserved) return
                 val svc = ITorqueService.Stub.asInterface(service)
                 torqueService = svc
                 if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECTED", "elapsedMs=${elapsedMs()} component=$arg0")
@@ -188,7 +190,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         if (QueenUpdateShutdown.isPreparing()) return false
         appContext = context.applicationContext
         synchronized(clients) { clients.add(this) }
-        if (restarting) { recoveryDeferred = true; return false }
+        if (restarting || ObdTrial.reserved) { recoveryDeferred = true; return false }
         if (simulationReceiverContext == null) {
             val filter = android.content.IntentFilter(ACTION_SIMULATION_SETTING_CHANGED)
             ContextCompat.registerReceiver(

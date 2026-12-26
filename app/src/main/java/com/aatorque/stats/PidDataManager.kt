@@ -24,6 +24,9 @@ internal class PidDataManager {
         fun subscriberCount(pid: String): Int = ownersByPid[pid]?.size ?: 0
     }
 
+    // Trial frames use a separate projection, never the production extrema or fuel store.
+    fun readTrialFrame(source: ObdSource = TorqueFrameSource): ObdFrame = source.read()
+
     val data = PidDataStore()
     val health = PidHealthMonitor()
     val pollingEffectiveness = PollingEffectivenessMonitor()
