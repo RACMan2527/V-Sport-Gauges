@@ -651,6 +651,7 @@ class BackgroundFuelService : Service() {
             if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
                 emptySet(), emptySet(), emptySet(), recoveryBusy.get())
             if (connected || changed) monitorEngine(connected, now)
+            IgnitionDiagnostics.tick(if (connected) api else null)
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) {
                 indicator.interrupted()

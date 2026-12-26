@@ -1,61 +1,99 @@
 package com.aatorque.stats
 
 import org.prowl.torque.remote.ITorqueService
+import android.os.SystemClock
 
-/** Only the two explicitly imported Torque definitions. Never send a raw command. */
+/** Observe only named Torque imports. No direct OBD or adapter commands. */
 internal class IgnitionDiagnostics {
     data class Reading(val epoch: Long = 0, val mode: String = "—", val input: String = "—",
-                       val at: Long = 0)
+                       val at: Long = 0, val rows: List<String> = emptyList())
     private var epoch = 0L
-    private var ids = emptyList<String>()
-    private var last = Reading()
-    private var scanned = false
+    private var scanAt = 0L
+    private var matched = emptyMap<Int,String>()
+    private var reasons = emptyList<String>()
+    private var lastLog = 0L
+    private var lastValues = emptyList<String>()
 
-    // Called in the existing diagnostics IO job inside TorqueRecoveryGate.
-    @Synchronized fun sample(api: ITorqueService): Reading {
-        val session = EngineState.connectionStartedAt()
-        if (session <= 0 || !api.isConnectedToECU) return Reading()
-        if (epoch != session) {
-            epoch = session
-            scanned = false
-            ids = emptyList()
-            last = Reading()
-        }
-        if (!scanned) {
-            scanned = true
+    private fun sample(api: ITorqueService, session: Long): Reading {
+        val now = SystemClock.elapsedRealtime()
+        if (session != epoch || now >= scanAt || rescan.getAndSet(false)) {
             val candidates = TorquePidSource.availablePidIds(api).orEmpty().filter {
-                it.substringBefore(',').lowercase() in names
+                it.substringBefore(',').lowercase().removePrefix("0x") in codes
             }.distinct()
-            if (candidates.isNotEmpty()) {
-                val metadata = TorquePidSource.readMetadata(api, candidates.toTypedArray())
-                ids = candidates.filterIndexed { i, id ->
-                    metadata.getOrNull(i)?.substringBefore(',')?.trim()?.trim('"') ==
-                        names[id.substringBefore(',').lowercase()]
+            val metadata = if (candidates.isEmpty()) emptyArray<String>()
+                else TorquePidSource.readMetadata(api, candidates.toTypedArray())
+            val matches = mutableMapOf<Int,String>()
+            reasons = names.indices.map { slot ->
+                val possible = candidates.indices.filter { i ->
+                    candidates[i].substringBefore(',').lowercase().removePrefix("0x") == codes[slot % 2]
+                }
+                val ids = possible.filter { i -> matchesName(slot, metadata.getOrNull(i)) }
+                when {
+                    possible.isEmpty() -> "PID absent"
+                    ids.isEmpty() -> "Name missing"
+                    ids.size > 1 -> "Duplicate"
+                    else -> { matches[slot] = candidates[ids.single()]; "No fresh data" }
                 }
             }
-            DiagnosticLog.event("GM_IGNITION_CATALOG", "epoch=$epoch matched=$ids")
+            if (epoch != session) lastValues = emptyList()
+            epoch = session
+            matched = matches
+            scanAt = now + if (matches.isEmpty()) 60000L else 300000L
+            DiagnosticLog.event("GM_IGNITION_CATALOG", "epoch=$epoch candidates=$candidates names=${metadata.map { it?.substringBefore(',') }} matched=$matches status=$reasons")
         }
-        if (ids.isEmpty()) return Reading()
-        val r = PidDataManager.process.readAssociated(api, ids.toTypedArray(), "ignitionDiagnostics")
-        if (epoch != EngineState.connectionStartedAt() || TorqueRecoveryGate.paused) return Reading()
+        val slots = matched.keys.toList()
+        val r = if (slots.isEmpty()) null else PidDataManager.process.readAssociated(
+            api, matched.values.toTypedArray(), "ignitionDiagnostics")
         val wall = System.currentTimeMillis()
-        fun field(code: String): String {
-            val id = ids.singleOrNull { it.substringBefore(',').equals(code, true) } ?: return "—"
-            val i = ids.indexOf(id)
-            return decode(r.values.getOrNull(i), r.before.getOrNull(i), r.after.getOrNull(i), epoch, wall)
+        val values = names.indices.map { slot ->
+            val i = slots.indexOf(slot)
+            if (i < 0 || r == null) "—" else decode(r.values.getOrNull(i),
+                r.before.getOrNull(i), r.after.getOrNull(i), epoch, wall)
         }
-        val result = Reading(epoch, field("22207e"), field("2220d0"), android.os.SystemClock.elapsedRealtime())
-        if (last.epoch != epoch || result.mode != last.mode || result.input != last.input ||
-            result.at - last.at >= 15000L) {
-            DiagnosticLog.event("GM_IGNITION_SAMPLE", "epoch=$epoch mode=${result.mode} input=${result.input} ids=$ids timestamps=${r.after.contentToString()} engine=${EngineState.state()}")
-            last = result
+        val rows = names.indices.map { slot ->
+            val t = r?.after?.getOrNull(slots.indexOf(slot)) ?: 0L
+            val stamp = if (t >= epoch && t <= wall) android.text.format.DateFormat.format("HH:mm:ss", t).toString() else "—"
+            "${values[slot].takeUnless { it == "—" } ?: reasons[slot]}   ·   $stamp"
         }
-        return result
+        if (values != lastValues || (r != null && now - lastLog >= 15000L)) {
+            DiagnosticLog.event("GM_IGNITION_SAMPLE", "epoch=$epoch slots=$slots values=$values tokens=${r?.after?.contentToString()} engine=${EngineState.state()}")
+            lastValues = values
+            lastLog = now
+        }
+        fun preferred(i: Int) = values[i].takeUnless { it == "—" } ?: values[i+2]
+        return Reading(epoch, preferred(0), preferred(1), now, rows)
     }
 
     companion object {
-        private val names = mapOf("22207e" to "VS Ignition Power Mode", "2220d0" to "VS Ignition Input")
+        private val names = listOf("VS Ignition Power Mode", "VS Ignition Input",
+            "VS Auto Power Mode", "VS Auto Ignition Input")
+        private val codes = listOf("22207e", "2220d0")
+        fun matchesName(slot: Int, csv: String?) = csv?.substringBefore(',')?.trim()?.trim('"')
+            ?.equals(names[slot], ignoreCase = true) == true
+        private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        private val busy = java.util.concurrent.atomic.AtomicBoolean()
+        private val reader = IgnitionDiagnostics()
+        val rescan = java.util.concurrent.atomic.AtomicBoolean()
+        @Volatile var latest = Reading()
+            private set
         @Volatile var appliedEpoch = 0L
+        fun tick(api: ITorqueService?) {
+            val session = EngineState.connectionStartedAt()
+            if (api == null || session <= 0L) { latest = Reading(); return }
+            if (!busy.compareAndSet(false,true)) return
+            worker.execute {
+                try {
+                    if (!TorqueRecoveryGate.enter()) return@execute
+                    try {
+                        if (session != EngineState.connectionStartedAt() || TorqueRecoveryGate.paused) return@execute
+                        val result = reader.sample(api, session)
+                        if (session == EngineState.connectionStartedAt() && !TorqueRecoveryGate.paused) latest = result
+                    } finally { TorqueRecoveryGate.leave() }
+                } catch (e: Exception) {
+                    DiagnosticLog.event("GM_IGNITION_ERROR", e.javaClass.simpleName)
+                } finally { busy.set(false) }
+            }
+        }
         fun decode(value: Double?, before: Long?, after: Long?, epoch: Long, wall: Long): String {
             if (value == null || !value.isFinite() || value !in 0.0..255.0 || value % 1.0 != 0.0 ||
                 before == null || before != after || before <= 0 || before < epoch ||

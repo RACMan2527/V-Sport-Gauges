@@ -417,7 +417,7 @@ open class DashboardFragment : CarFragment() {
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
+        if (quickPage != "gm" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
     }
     private val quickMain = QuickMenuNavigation.MainItem.values().toList()
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
@@ -440,11 +440,7 @@ open class DashboardFragment : CarFragment() {
     private val torqueReadSpeed = TorqueReadSpeedMonitor()
     private var torqueReadSpeedJob: Job? = null
     private var torqueReadSpeedApi: org.prowl.torque.remote.ITorqueService? = null
-    private var ignitionReader = IgnitionDiagnostics()
-    private var ignitionReading = IgnitionDiagnostics.Reading()
     private fun resetTorqueReadSpeed() {
-        ignitionReader = IgnitionDiagnostics()
-        ignitionReading = IgnitionDiagnostics.Reading()
         torqueReadSpeedJob?.cancel()
         torqueReadSpeedJob = null
         torqueReadSpeedApi = null
@@ -459,23 +455,17 @@ open class DashboardFragment : CarFragment() {
         }
         if (api == null || torqueReadSpeedJob?.isActive == true) return
         torqueReadSpeedJob = lifecycleScope.launch {
-            val reader = ignitionReader
-            var reading = IgnitionDiagnostics.Reading()
             val (speed, errors) = withContext(Dispatchers.IO) {
                 if (!TorqueRecoveryGate.enter()) return@withContext Pair(null, null)
                 try {
                 val rate = runCatching { if (api.isConnectedToECU) TorquePidSource.adapterReadRate(api) else null }.getOrNull()
                 val count = runCatching { TorquePidSource.adapterErrorCount(api).takeIf { it >= 0 } }.getOrNull()
-                reading = runCatching { reader.sample(api) }.getOrElse {
-                    DiagnosticLog.event("GM_IGNITION_ERROR", it.javaClass.simpleName)
-                    IgnitionDiagnostics.Reading()
-                }
                 rate to count
                 } finally { TorqueRecoveryGate.leave() }
             }
-            if (quickPage == "diagnostics" && quickOverlay != null && api === torqueReadSpeedApi) {
+            if ((quickPage == "gm" || quickPage == "diagnostics") && quickOverlay != null && api === torqueReadSpeedApi) {
                 torqueReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
-                if (reader === ignitionReader) ignitionReading = reading
+
                 adapterErrors = errors
             }
         }
@@ -643,7 +633,7 @@ open class DashboardFragment : CarFragment() {
                 diagnosticsHandler.postDelayed(this, 1000L)
                 return
             }
-            if (quickPage != "diagnostics") return
+            if (quickPage != "gm" && quickPage != "diagnostics") return
             if (isResumed && previewHost() == null) RecoveryLinkStatus.indicator.acknowledge()
             val now = android.os.SystemClock.elapsedRealtime()
             val connected = currentConnectionStatus == ConnectStatus.CONNECTED &&
@@ -667,7 +657,7 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
-                ignition = ignitionReading.takeIf { connected && it.epoch == EngineState.connectionStartedAt() &&
+                investigation = quickPage == "gm", ignition = IgnitionDiagnostics.latest.takeIf { connected && it.epoch == EngineState.connectionStartedAt() &&
                     now - it.at in 0L..2000L } ?: IgnitionDiagnostics.Reading(),
                 rpm = if (connected) EngineState.diagnosticRpm(now) else null,
                 engine = if (!connected) "—" else when (EngineState.state(now)) {
@@ -1371,7 +1361,7 @@ open class DashboardFragment : CarFragment() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "gm" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
@@ -1470,6 +1460,7 @@ open class DashboardFragment : CarFragment() {
                 QuickMenuNavigation.MainItem.SIZES -> openQuickControls("sizes")
                 QuickMenuNavigation.MainItem.TIMING -> openQuickControls("timing")
                 QuickMenuNavigation.MainItem.BATTERY -> openQuickControls("battery")
+                QuickMenuNavigation.MainItem.GM -> { IgnitionDiagnostics.rescan.set(true); openQuickControls("gm") }
                 QuickMenuNavigation.MainItem.DIAGNOSTICS -> openQuickControls("diagnostics")
                 QuickMenuNavigation.MainItem.CLOSE -> closeQuickControls()
                 QuickMenuNavigation.MainItem.VERSION -> {
@@ -1548,7 +1539,7 @@ open class DashboardFragment : CarFragment() {
                 0 -> queenPrimaryAction()
                 else -> if (queenCancellable) cancelQueenUpdate() else openQuickControls()
             }
-            "diagnostics", "battery" -> openQuickControls()
+            "gm", "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
         }
     }
@@ -1791,7 +1782,7 @@ open class DashboardFragment : CarFragment() {
             isClickable = true
             setOnClickListener { quickBack() }
         }
-        if (quickPage == "diagnostics") {
+        if (quickPage == "gm" || quickPage == "diagnostics") {
             val screen = LiveDiagnosticsPanel(context) { quickSelect() }
             liveDiagnosticsPanel = screen
             overlay.addView(screen, FrameLayout.LayoutParams(-1, -1))

@@ -106,12 +106,29 @@ internal class RemoteStartFuelEstimate {
 /** Freeze the motion evidence at the first usable fuel token. Later driving
  * must not invalidate a stationary startup; earlier observed movement must. */
 internal class RemoteStartStartupMotion {
+    enum class Motion { UNKNOWN, STATIONARY, MOVING }
+    var motion = Motion.UNKNOWN
+        private set
+    fun permits(lead: Long, running: Boolean): Boolean = captured && when (motion) {
+        Motion.STATIONARY -> true
+        Motion.MOVING -> false
+        Motion.UNKNOWN -> running && lead in 60000L..RemoteStartFuelEstimate.MAX_DURATION_MS
+    }
+    companion object {
+        // Torque may report sub-meter trip drift while parked.
+        fun meaningfulDistance(miles: Double) = miles > 0.001
+        fun resume(savedStart: Long, currentStart: Long, fuel: Long, now: Long, lastApplied: Long) =
+            savedStart > 0L && currentStart > lastApplied + 5000L &&
+            kotlin.math.abs(savedStart - currentStart) <= 5000L && fuel >= savedStart &&
+            now - fuel in 0L..120000L
+    }
     private var moved = false
     private var captured = false
     var stationaryAtFuel = false
         private set
 
     fun reset() {
+        motion = Motion.UNKNOWN
         moved = false
         captured = false
         stationaryAtFuel = false
@@ -121,6 +138,11 @@ internal class RemoteStartStartupMotion {
         if (captured) return
         moved = moved || moving
         if (firstFuel) {
+            motion = when {
+                moved -> Motion.MOVING
+                stationary -> Motion.STATIONARY
+                else -> Motion.UNKNOWN
+            }
             stationaryAtFuel = stationary && !moved
             captured = true
         }

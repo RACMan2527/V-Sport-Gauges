@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
  * the same bounds. No additional PID reads. */
 internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameLayout(context) {
     data class Data(val ecu: String = "ECU Waiting", val connected: Boolean = false,
-        val ignition: IgnitionDiagnostics.Reading = IgnitionDiagnostics.Reading(),
+        val investigation: Boolean = false, val ignition: IgnitionDiagnostics.Reading = IgnitionDiagnostics.Reading(),
         val rpm: Int? = null, val engine: String = "—", val remote: String = "—",
         val runtime: String = "", val errors: Int? = null,
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
@@ -179,6 +179,20 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             c.scale(kx,k)
             val d=data; val h=d.health; val right=Paint.Align.RIGHT; val center=Paint.Align.CENTER
             rect(c,0f,0f,1280f,637f,BG,8f)
+            if (d.investigation) {
+                text(c,"GM PID INVESTIGATION",640f,45f,30f,ICE,center,true)
+                text(c,d.ecu+"   ·   "+d.engine+"   ·   Remote start "+d.remote,640f,103f,25f,align=center,max=1190f)
+                listOf("Power mode   22207E   7E0","Ignition input   2220D0   7E0",
+                    "Power mode   22207E   Auto","Ignition input   2220D0   Auto").forEachIndexed { i,label ->
+                    val y=140f+i*85f
+                    rect(c,30f,y,1220f,74f,BOX,7f)
+                    text(c,label,55f,y+46f,25f,max=640f)
+                    text(c,d.ignition.rows.getOrNull(i) ?: "—",1220f,y+46f,24f,ICE,right,max=510f)
+                }
+                text(c,"Torque imports   ·   Raw byte and sample time   ·   Auto = blank header",640f,528f,21f,MUTED,center,max=1180f)
+                c.restore()
+                return
+            }
             text(c,"LIVE DIAGNOSTICS",640f,30f,25f,ICE,center,true)
             rect(c,20f,37f,1240f,1.5f,ICE)
             rect(c,20f,42f,1240f,54f,BOX,7f)
