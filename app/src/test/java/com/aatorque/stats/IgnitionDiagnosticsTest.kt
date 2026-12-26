@@ -1,20 +1,19 @@
 package com.aatorque.stats
 
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Test
 
 class IgnitionDiagnosticsTest {
-    @Test fun rawBytesRequireFreshConsistentSessionEvidence() {
-        fun read(v: Double?, t: Long = 9000L, after: Long = t) =
-            IgnitionDiagnostics.decode(v, t, after, 8000L, 11000L)
-        assertEquals("0", read(0.0, 8000L))
-        assertEquals("255", read(255.0))
-        for (v in listOf(null, Double.NaN, Double.POSITIVE_INFINITY, 3.4028235E38, -1.0, 256.0, 1.5))
-            assertEquals("—", read(v))
-        assertEquals("—", read(1.0, 9000L, 9001L))
-        assertEquals("—", read(2.0, 11001L))
-        assertEquals("—", read(1.0, 7999L))
-        assertEquals("—", IgnitionDiagnostics.decode(1.0, 7999L, 7999L, 1L, 11000L))
-        assertEquals("—", IgnitionDiagnostics.decode(1.0, 9000L, 9000L, 9500L, 11000L))
+    @Test fun retiredImportsNeverJoinGaugeDemandOrHealthInventory() {
+        val manager = PidDataManager()
+        val ids = listOf("22207E,1", "2220d0,-2", "torque_22207e,0", "0x2220D0,65")
+        val keep = listOf("221c1b,-318725782","22199a,65","1f,0","0c,0")
+        val subscription = manager.subscribe("gauge:foreground", ids + keep)
+        assertEquals(keep, manager.demandSnapshot().activePidIds)
+        assertEquals(keep.toSet(), manager.activeGaugePids())
+        subscription.replacePids(ids)
+        assertTrue(manager.activeGaugePids().isEmpty())
+        assertTrue(manager.demandSnapshot().activePidIds.isEmpty())
+        subscription.close()
     }
 }

@@ -20,7 +20,6 @@ import kotlin.math.roundToInt
  * the same bounds. No additional PID reads. */
 internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameLayout(context) {
     data class Data(val ecu: String = "ECU Waiting", val connected: Boolean = false,
-        val investigation: Boolean = false, val ignition: IgnitionDiagnostics.Reading = IgnitionDiagnostics.Reading(),
         val rpm: Int? = null, val engine: String = "—", val remote: String = "—",
         val runtime: String = "", val errors: Int? = null,
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
@@ -70,8 +69,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         data = value
         val h = value.health
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
-            "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. Power mode ${value.ignition.mode}. " +
-            "Ignition input ${value.ignition.input}. Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
+            "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. " +
+            "Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. Average value IPC: ${ms(value.ipcMs)}. " +
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
@@ -179,20 +178,6 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             c.scale(kx,k)
             val d=data; val h=d.health; val right=Paint.Align.RIGHT; val center=Paint.Align.CENTER
             rect(c,0f,0f,1280f,637f,BG,8f)
-            if (d.investigation) {
-                text(c,"GM PID INVESTIGATION",640f,45f,30f,ICE,center,true)
-                text(c,d.ecu+"   ·   "+d.engine+"   ·   Remote start "+d.remote,640f,103f,25f,align=center,max=1190f)
-                listOf("Power mode   22207E   7E0","Ignition input   2220D0   7E0",
-                    "Power mode   22207E   Auto","Ignition input   2220D0   Auto").forEachIndexed { i,label ->
-                    val y=140f+i*85f
-                    rect(c,30f,y,1220f,74f,BOX,7f)
-                    text(c,label,55f,y+46f,25f,max=640f)
-                    text(c,d.ignition.rows.getOrNull(i) ?: "—",1220f,y+46f,24f,ICE,right,max=510f)
-                }
-                text(c,"Torque imports   ·   Raw byte and sample time   ·   Auto = blank header",640f,528f,21f,MUTED,center,max=1180f)
-                c.restore()
-                return
-            }
             text(c,"LIVE DIAGNOSTICS",640f,30f,25f,ICE,center,true)
             rect(c,20f,37f,1240f,1.5f,ICE)
             rect(c,20f,42f,1240f,54f,BOX,7f)
@@ -203,9 +188,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,d.engine,481f,63f,21f,align=center,max=218f)
             text(c,(d.rpm?.toString() ?: "—")+" RPM",792f,63f,21f,align=center,max=245f)
             text(c,"Runtime "+d.runtime.ifBlank { "—" },1240f,63f,21f,align=right,max=308f)
-            text(c,"Power mode "+d.ignition.mode,38f,88f,20f,ICE,max=300f)
-            text(c,"Ignition input "+d.ignition.input,481f,88f,20f,ICE,center,max=265f)
-            text(c,"Remote start "+d.remote,822f,88f,20f,ICE,center,max=390f)
+            text(c,"Remote start "+d.remote,38f,88f,20f,ICE,max=650f)
             text(c,"Errors "+(d.errors?.toString() ?: "—"),1240f,88f,20f,
                 if ((d.errors ?: 0)>0) YELLOW else MUTED,right,max=208f)
             rect(c,20f,101f,1240f,136f,BOX,8f)

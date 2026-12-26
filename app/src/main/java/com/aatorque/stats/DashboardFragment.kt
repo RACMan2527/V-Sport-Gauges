@@ -481,7 +481,7 @@ open class DashboardFragment : CarFragment() {
                 rate to count
                 } finally { TorqueRecoveryGate.leave() }
             }
-            if ((quickPage == "gm" || quickPage == "diagnostics") && quickOverlay != null && api === torqueReadSpeedApi) {
+            if (quickPage == "diagnostics" && quickOverlay != null && api === torqueReadSpeedApi) {
                 torqueReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
 
                 adapterErrors = errors
@@ -666,7 +666,7 @@ open class DashboardFragment : CarFragment() {
                 diagnosticsHandler.postDelayed(this, 1000L)
                 return
             }
-            if (quickPage != "gm" && quickPage != "diagnostics") return
+            if (quickPage != "diagnostics") return
             if (isResumed && previewHost() == null) RecoveryLinkStatus.indicator.acknowledge()
             val now = android.os.SystemClock.elapsedRealtime()
             val connected = currentConnectionStatus == ConnectStatus.CONNECTED &&
@@ -690,8 +690,6 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
-                investigation = quickPage == "gm", ignition = IgnitionDiagnostics.latest.takeIf { connected && it.epoch == EngineState.connectionStartedAt() &&
-                    now - it.at in 0L..2000L } ?: IgnitionDiagnostics.Reading(),
                 rpm = if (connected) EngineState.diagnosticRpm(now) else null,
                 engine = if (!connected) "—" else when (EngineState.state(now)) {
                     EngineState.State.RUNNING -> "Running"
@@ -1588,7 +1586,7 @@ open class DashboardFragment : CarFragment() {
                 0 -> queenPrimaryAction()
                 else -> if (queenCancellable) cancelQueenUpdate() else openQuickControls()
             }
-            "gm", "diagnostics", "battery" -> openQuickControls()
+            "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
         }
     }
@@ -1831,7 +1829,7 @@ open class DashboardFragment : CarFragment() {
             isClickable = true
             setOnClickListener { quickBack() }
         }
-        if (quickPage == "gm" || quickPage == "diagnostics") {
+        if (quickPage == "diagnostics") {
             val screen = LiveDiagnosticsPanel(context) { quickSelect() }
             liveDiagnosticsPanel = screen
             overlay.addView(screen, FrameLayout.LayoutParams(-1, -1))

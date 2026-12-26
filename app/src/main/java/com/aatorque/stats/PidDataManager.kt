@@ -92,7 +92,8 @@ internal class PidDataManager {
             targets.forEach { if (it !in next) it.retire() }
             targets = next.toList()
             demandSubscription.replacePids(targets.map { it.pid })
-            gaugeScheduler.replace(this, targets.map { GaugePidScheduler.Request(it.pid, it) })
+            gaugeScheduler.replace(this, targets.filterNot { IgnitionDiagnostics.retired(it.pid) }
+                .map { GaugePidScheduler.Request(it.pid, it) })
         }
 
         fun hasTerminated(): Boolean = gaugeScheduler.hasTerminated(this)
@@ -319,7 +320,7 @@ internal class PidDataManager {
     private fun distinctIds(ids: Collection<String>): Set<String> {
         // Preserve the exact Torque identifier, including custom/header suffix.
         require(ids.none { it.isBlank() }) { "PID identifiers must not be blank" }
-        return LinkedHashSet(ids)
+        return ids.filterNotTo(LinkedHashSet(), IgnitionDiagnostics::retired)
     }
 
     private fun replace(subscription: Subscription, ids: Collection<String>): Boolean =

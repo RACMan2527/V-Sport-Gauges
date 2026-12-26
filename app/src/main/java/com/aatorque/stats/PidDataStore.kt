@@ -140,7 +140,7 @@ internal class PidDataStore {
             }
             entry.usable = reading
             if (!sameToken && previous != null && previousOutcome == Outcome.VALID &&
-                sourceToken > previous.sourceToken && pid !in knownCustom && customId.matches(pid))
+                sourceToken > previous.sourceToken && pid !in knownCustom && customId.matches(pid) && !IgnitionDiagnostics.retired(pid))
                 knownCustom.add(pid)
             if (!sameToken && reading.currentSessionEvidence) {
                 val interval = if (previousOutcome == Outcome.VALID && previous != null &&
@@ -251,7 +251,7 @@ internal class PidDataStore {
     }
 
     fun learnedCustom(): Set<String> = synchronized(lock) { knownCustom.toSet() }
-    fun restoreLearnedCustom(ids: Set<String>) = synchronized(lock) { knownCustom.addAll(ids.filter { customId.matches(it) }) }
+    fun restoreLearnedCustom(ids: Set<String>) = synchronized(lock) { knownCustom.addAll(ids.filter { customId.matches(it) && !IgnitionDiagnostics.retired(it) }) }
 
     /** Returns the shared immutable object; no snapshot allocation for ordinary display reads. */
     fun currentReading(expected: Session, pid: String): Reading? = synchronized(lock) {
