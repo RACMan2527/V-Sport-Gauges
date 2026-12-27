@@ -27,6 +27,12 @@ internal object AcquisitionStatus {
     fun flow(now: Long) = NativeFeed.freshFuelRate(now)?.let {
         Flow(it.gallonsPerHour,it.litersPerHour,it.sourceLabel)
     }
+    // Display only. Never substitute inferred engine state for the BCM byte.
+    fun ignition(connected: Boolean, now: Long): String = when {
+        !direct -> "N/A"
+        !connected -> "Disconnected"
+        else -> NativeFeed.freshIgnition(now)?.display ?: "No data"
+    }
     fun readRate(serviceRate: Double?) = if (direct) NativeSource.reads else serviceRate
     fun responseTime(serviceMs: Double?) = if (direct) NativeSource.meanResponseMs else serviceMs
     fun summary() = NativeConnection.summary()

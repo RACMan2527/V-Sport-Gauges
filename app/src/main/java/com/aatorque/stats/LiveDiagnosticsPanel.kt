@@ -27,6 +27,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val roads: RoadSourceUsage.Snapshot = RoadSourceUsage.Snapshot(), val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot(),
         val fuelRate: AcquisitionStatus.Flow? = null)
     private var data = Data()
+    private var ignitionLabel = ""
     private val content = Content(context)
     private val backView = TextView(context).apply {
         text = "Back"
@@ -68,11 +69,13 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     }
     fun update(value: Data) {
         data = value
+        val ignition = AcquisitionStatus.ignition(value.connected, android.os.SystemClock.elapsedRealtime())
+        ignitionLabel = "Ignition 22F085  $ignition"
         val h = value.health
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. " +
             "Fuel flow: ${fuelNumber(value.fuelRate?.gallonsPerHour)} US gallons per hour, ${fuelNumber(value.fuelRate?.litersPerHour)} liters per hour. ${fuelSource(value)}. " +
-            "Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
+            "$ignitionLabel. Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. ${AcquisitionStatus.peakDescription}: ${number(value.torquePeak)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. ${AcquisitionStatus.responseDescription}: ${ms(value.ipcMs)}. " +
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
@@ -213,7 +216,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,d.engine,650f,105f,21f,align=center,max=180f)
             text(c,(d.rpm?.toString() ?: "—")+" RPM",860f,105f,21f,align=center,max=180f)
             text(c,"Runtime "+d.runtime.ifBlank { "—" },1240f,105f,21f,align=right,max=308f)
-            text(c,"Remote start "+d.remote,38f,130f,20f,ICE,max=650f)
+            text(c,"Remote start "+d.remote,38f,130f,20f,ICE,max=460f)
+            text(c,ignitionLabel,768f,130f,19f,ICE,center,max=500f)
             text(c,"Errors "+(d.errors?.toString() ?: "—"),1240f,130f,20f,
                 if ((d.errors ?: 0)>0) YELLOW else MUTED,right,max=208f)
             val metrics=listOf(Triple("Active PIDs",if(d.connected) h.active.toString() else "—",""),

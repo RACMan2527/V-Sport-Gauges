@@ -22,4 +22,29 @@ class SourceIgnitionTest {
             "142AF1400462F08500\r142AF1400462F08502"))
             assertNull(bad,SourceIgnition.decode(bad,100L))
     }
+
+    @Test fun diagnosticIgnitionRequiresCurrentSourceConnectionFrameAndByte() {
+        val active = NativeFeed.active
+        val frame = NativeFeed.frame
+        val sample = NativeFeed.ignition
+        try {
+            NativeFeed.active = true
+            NativeFeed.frame = NativeFeed.Frame(ObdFrame(0.0, 0.0), 10100L, 10100L)
+            NativeFeed.ignition = null
+            assertEquals("No data", AcquisitionStatus.ignition(true, 10100L))
+            NativeFeed.ignition = SourceIgnition.PowerSample(0, 100L)
+            assertEquals("0x00 · Off", AcquisitionStatus.ignition(true, 10100L))
+            assertEquals("No data", AcquisitionStatus.ignition(true, 10101L))
+            NativeFeed.ignition = SourceIgnition.PowerSample(3, 10100L)
+            assertEquals("0x03 · Unknown", AcquisitionStatus.ignition(true, 10100L))
+            assertEquals("Disconnected", AcquisitionStatus.ignition(false, 10100L))
+            assertEquals("No data", AcquisitionStatus.ignition(true, 12101L))
+            NativeFeed.active = false
+            assertEquals("N/A", AcquisitionStatus.ignition(true, 10100L))
+        } finally {
+            NativeFeed.ignition = sample
+            NativeFeed.frame = frame
+            NativeFeed.active = active
+        }
+    }
 }
