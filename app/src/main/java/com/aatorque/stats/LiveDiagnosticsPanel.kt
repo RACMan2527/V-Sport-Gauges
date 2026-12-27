@@ -45,24 +45,24 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         addView(content, LayoutParams(1,1))
         addView(backView, LayoutParams(1,1))
     }
-    private fun scale(w: Int,h: Int) = minOf(w/1280f,h/637f).coerceAtLeast(0f)
+    private fun scale(w: Int,h: Int) = minOf(w/1280f,h/DESIGN_HEIGHT).coerceAtLeast(0f)
     override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         val k = scale(w,h)
         val kx = k*WIDTH_FRACTION
         val left = (w-1280*kx)/2
-        val top = (h-637*k)/2
+        val top = (h-DESIGN_HEIGHT*k)/2
         val contentLp = content.layoutParams as LayoutParams
         contentLp.width = (1280*kx).roundToInt().coerceAtLeast(1)
-        contentLp.height = (637*k).roundToInt().coerceAtLeast(1)
+        contentLp.height = (DESIGN_HEIGHT*k).roundToInt().coerceAtLeast(1)
         contentLp.leftMargin = left.roundToInt()
         contentLp.topMargin = top.roundToInt()
         val lp = backView.layoutParams as LayoutParams
         lp.width = (1240*kx).roundToInt().coerceAtLeast(1)
         lp.height = (32*k).roundToInt().coerceAtLeast(1)
         lp.leftMargin = (left+20*kx).roundToInt()
-        lp.topMargin = (top+596*k).roundToInt()
+        lp.topMargin = (top+528*k).roundToInt()
         backView.setTextSize(TypedValue.COMPLEX_UNIT_PX,21*k)
         super.onMeasure(widthMeasureSpec,heightMeasureSpec)
     }
@@ -182,14 +182,14 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
             // Content is already measured to the compressed panel bounds.
-            val k=minOf(width/(1280f*WIDTH_FRACTION),height/637f)
+            val k=minOf(width/(1280f*WIDTH_FRACTION),height/DESIGN_HEIGHT)
             if (k<=0f) return
             c.save()
             val kx=k*WIDTH_FRACTION
-            c.translate((width-1280*kx)/2,(height-637*k)/2)
+            c.translate((width-1280*kx)/2,(height-DESIGN_HEIGHT*k)/2)
             c.scale(kx,k)
             val d=data; val h=d.health; val right=Paint.Align.RIGHT; val center=Paint.Align.CENTER
-            rect(c,0f,0f,1280f,637f,BG,8f)
+            rect(c,0f,0f,1280f,DESIGN_HEIGHT,BG,8f)
             text(c,if(d.native) "LIVE DIAGNOSTICS · NATIVE OBD" else "LIVE DIAGNOSTICS · TORQUE PRO",640f,30f,25f,ICE,center,true)
             rect(c,20f,37f,1240f,1.5f,ICE)
             rect(c,20f,42f,1240f,54f,BOX,7f)
@@ -218,79 +218,80 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 text(c,m.third,x+58f,194f,16f,MUTED)
             }
             val responseX=20f
-            rect(c,responseX,214f,610f,143f,BOX,8f)
-            icon(c,responseX+32f,241f,3)
-            text(c,"PID RESPONSE",responseX+58f,247f,20f,ICE,bold=true)
+            rect(c,responseX,204f,610f,126f,BOX,8f)
+            icon(c,responseX+32f,229f,3)
+            text(c,"PID RESPONSE",responseX+58f,235f,20f,ICE,bold=true)
             val responsePct=if(h.active>0) h.responding*100.0/h.active else 0.0
-            bar(c,responseX+25f,258f,560f,13f,responsePct,GREEN)
-            text(c,"Responding",responseX+35f,298f,18f,MUTED)
-            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",responseX+35f,332f,29f,if(h.responding==h.active && h.active>0) GREEN else MUTED,bold=true)
-            text(c,"Faults",responseX+255f,298f,18f,MUTED)
-            text(c,h.faults.toString(),responseX+255f,332f,29f,if(h.faults==0) GREEN else RED,bold=true)
-            text(c,if(d.native) "Avg Adapter Response" else "Avg Torque IPC",responseX+390f,298f,18f,MUTED,max=190f)
-            text(c,ms(d.ipcMs),responseX+390f,332f,26f,Color.WHITE,bold=true,max=190f)
+            bar(c,responseX+25f,246f,560f,11f,responsePct,GREEN)
+            text(c,"Responding",responseX+35f,276f,17f,MUTED)
+            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",responseX+35f,310f,27f,if(h.responding==h.active && h.active>0) GREEN else MUTED,bold=true)
+            text(c,"Faults",responseX+255f,276f,17f,MUTED)
+            text(c,h.faults.toString(),responseX+255f,310f,27f,if(h.faults==0) GREEN else RED,bold=true)
+            text(c,if(d.native) "Avg Adapter Response" else "Avg Torque IPC",responseX+390f,276f,17f,MUTED,max=190f)
+            text(c,ms(d.ipcMs),responseX+390f,310f,24f,Color.WHITE,bold=true,max=190f)
 
             val ignitionX=650f
-            rect(c,ignitionX,214f,610f,143f,BOX,8f)
-            icon(c,ignitionX+32f,241f,2)
-            text(c,"IGNITION STATE PIDs",ignitionX+58f,247f,20f,ICE,bold=true)
+            rect(c,ignitionX,204f,610f,126f,BOX,8f)
+            icon(c,ignitionX+32f,229f,2)
+            text(c,"IGNITION STATE PIDs",ignitionX+58f,235f,20f,ICE,bold=true)
             val ignitionFresh=d.native && d.ignition != "—"
             p.color=if(ignitionFresh) GREEN else MUTED
-            c.drawCircle(ignitionX+34f,282f,7f,p)
-            text(c,"Power Mode  0x207E",ignitionX+58f,289f,20f,MUTED,max=250f)
-            text(c,if(ignitionFresh) d.ignition.substringBefore(" / ") else "—",ignitionX+570f,289f,21f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
+            c.drawCircle(ignitionX+34f,264f,7f,p)
+            text(c,"Power Mode  0x207E",ignitionX+58f,271f,18f,MUTED,max=250f)
+            text(c,if(ignitionFresh) d.ignition.substringBefore(" / ") else "—",ignitionX+570f,271f,20f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
             p.color=if(ignitionFresh) GREEN else MUTED
-            c.drawCircle(ignitionX+34f,320f,7f,p)
-            text(c,"Input ON/OFF  0x20D0",ignitionX+58f,327f,20f,MUTED,max=250f)
-            text(c,if(ignitionFresh) d.ignition.substringAfter(" / ") else "—",ignitionX+570f,327f,21f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
+            c.drawCircle(ignitionX+34f,302f,7f,p)
+            text(c,"Input ON/OFF  0x20D0",ignitionX+58f,309f,18f,MUTED,max=250f)
+            text(c,if(ignitionFresh) d.ignition.substringAfter(" / ") else "—",ignitionX+570f,309f,20f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
 
             val polling=d.polling
             val pc=pollingColor(polling.mode)
-            rect(c,20f,370f,610f,145f,BOX,8f)
-            icon(c,52f,397f,2)
-            text(c,"POLLING EFFECTIVENESS",78f,403f,19f,ICE,bold=true,max=300f)
-            text(c,pollingLabel(polling),600f,403f,18f,pc,right,max=250f)
-            timingBar(c,38f,417f,555f,11f,polling.timing)
-            text(c,"Set ${d.pollingMs} ms",38f,451f,18f,Color.WHITE)
-            text(c,"Actual ${ms(polling.actualMs)}",230f,451f,18f,Color.WHITE,max=170f)
-            text(c,"Source ${ms(polling.observedSourceMs)}",430f,451f,18f,Color.WHITE,max=165f)
-            text(c,timingLabel(polling.timing),38f,488f,19f,if(polling.timing==null) MUTED else ICE)
-            text(c,"Recommended ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",600f,488f,19f,pc,right,max=250f)
+            rect(c,20f,340f,610f,112f,BOX,8f)
+            icon(c,52f,364f,2)
+            text(c,"POLLING EFFECTIVENESS",78f,370f,18f,ICE,bold=true,max=300f)
+            text(c,pollingLabel(polling),600f,370f,17f,pc,right,max=250f)
+            timingBar(c,38f,382f,555f,10f,polling.timing)
+            text(c,"Set ${d.pollingMs} ms",38f,414f,16f,Color.WHITE)
+            text(c,"Actual ${ms(polling.actualMs)}",230f,414f,16f,Color.WHITE,max=170f)
+            text(c,"Source ${ms(polling.observedSourceMs)}",430f,414f,16f,Color.WHITE,max=165f)
+            text(c,timingLabel(polling.timing),38f,440f,17f,if(polling.timing==null) MUTED else ICE)
+            text(c,"Recommended ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",600f,440f,17f,pc,right,max=250f)
 
-            rect(c,650f,370f,610f,145f,BOX,8f)
-            icon(c,682f,397f,0)
-            text(c,"PID HEALTH",708f,403f,19f,ICE,bold=true)
-            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",1235f,403f,25f,if(h.faults==0) GREEN else RED,right,true)
+            rect(c,650f,340f,610f,112f,BOX,8f)
+            icon(c,682f,364f,0)
+            text(c,"PID HEALTH",708f,370f,18f,ICE,bold=true)
+            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",1235f,370f,24f,if(h.faults==0) GREEN else RED,right,true)
             val healthItems=listOf(
                 Triple("Awaiting",h.count(PidHealthEvidence.Status.WAITING),MUTED),
                 Triple("Invalid",h.count(PidHealthEvidence.Status.INVALID),RED),
                 Triple("Missing",h.count(PidHealthEvidence.Status.MISSING),RED))
             healthItems.forEachIndexed { i,item ->
                 val x=682f+i*185f
-                text(c,item.first,x,449f,17f,MUTED)
-                text(c,if(d.connected) item.second.toString() else "—",x,480f,26f,item.third,bold=true)
+                text(c,item.first,x,402f,16f,MUTED)
+                text(c,if(d.connected) item.second.toString() else "—",x,430f,24f,item.third,bold=true)
             }
-            rect(c,20f,528f,1240f,42f,BOX,7f)
-            icon(c,52f,549f,1)
-            text(c,"NATIVE ACQUISITION",78f,555f,18f,ICE,bold=true)
+            rect(c,20f,460f,1240f,38f,BOX,7f)
+            icon(c,52f,479f,1)
+            text(c,"NATIVE ACQUISITION",78f,485f,17f,ICE,bold=true)
             val sourceItems=if(d.native) listOf("Bluetooth: Connected","ECU: Responding","Source: Native OBD","Torque: Inactive")
                 else listOf("Bluetooth: —","ECU: —","Source: Torque Pro","Torque: Active")
             sourceItems.forEachIndexed { i,s ->
                 val x=360f+i*225f
                 p.color=if((d.native && i<3) || (!d.native && i==3)) GREEN else MUTED
-                c.drawCircle(x-14f,548f,5f,p)
-                text(c,s,x,555f,17f,if(p.color==GREEN) GREEN else MUTED,max=190f)
+                c.drawCircle(x-14f,479f,5f,p)
+                text(c,s,x,485f,16f,if(p.color==GREEN) GREEN else MUTED,max=190f)
             }
-            rect(c,20f,582f,1240f,35f,BOX,6f)
-            text(c,"ROAD DATA",38f,606f,17f,ICE,bold=true)
-            roadBar(c,180f,592f,920f,12f,d.roads)
-            text(c,percent(d.roads.agreementPercent),1238f,607f,21f,
+            rect(c,20f,500f,1240f,29f,BOX,6f)
+            text(c,"ROAD DATA",38f,520f,16f,ICE,bold=true)
+            roadBar(c,180f,509f,920f,10f,d.roads)
+            text(c,percent(d.roads.agreementPercent),1238f,521f,19f,
                 if (d.roads.total > 0) RoadSourcePalette.AGREED else MUTED,right,max=100f)
             c.restore()
         }
     }
     companion object {
         private const val WIDTH_FRACTION=0.725f
+        private const val DESIGN_HEIGHT=555f
         private val BG=Color.rgb(9,13,18)
         private val BOX=Color.rgb(32,47,63)
         private val TRACK=Color.rgb(64,86,108)
