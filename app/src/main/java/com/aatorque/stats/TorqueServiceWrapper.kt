@@ -28,6 +28,15 @@ class TorqueServiceWrapper: Service() {
     var torqueService: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     var pids: PidInfo? = null
+    private var unavailableNativePids = emptySet<String>()
+    private var nativePidList = false
+
+    fun canSelectPid(id: String): Boolean {
+        if (id.isEmpty() || VirtualPid.find(id) != null) return true
+        if (TorqueAccess.allowed) return !nativePidList
+        return nativePidList && pids?.any { it.first == id } == true &&
+            id !in unavailableNativePids
+    }
     var connectCount = 0
     val conLock = ReentrantLock()
 
@@ -69,20 +78,27 @@ class TorqueServiceWrapper: Service() {
             val manager = PidDataManager.process
             val catalog = manager.definitions ?: UniversalPidCatalog.parse(
                 assets.open(UniversalPidCatalog.ASSET).bufferedReader().use { it.readText() })
-            val entries = catalog.signals.filter { it.alias.isNotEmpty() &&
-                it.kind != UniversalPidCatalog.Kind.LOCAL && it.id != "transmission.gear" }
-                .map { it.alias to listOf(it.label,it.label,it.unit,it.max?.toString().orEmpty(),it.min?.toString().orEmpty(),"1") }
-            pids = entries.sortedBy { it.second.first() }
+            val candidates = manager.gmCandidates ?: runCatching {
+                fun asset(path: String) = assets.open(path).bufferedReader().use { it.readText() }
+                EscaladeCandidates.load(asset(EscaladeCandidates.DATA),asset(EscaladeCandidates.CASES))
+            }.getOrNull()
+            val entries = NativePidPicker.entries(catalog,candidates)
+            unavailableNativePids = entries.filterNot { it.selectable }.map { it.id }.toSet()
+            pids = entries.map { it.id to it.metadata }
+            nativePidList = true
             onComplete?.invoke(requireNotNull(pids))
             return
         }
-        if (pids != null && !force) {
+        if (pids != null && !force && !nativePidList) {
             onComplete?.invoke(pids!!)
             return
         }
         addConnectCallback {
-            val bg = ListPids(it, onComplete = { newPids ->
+            val bg = ListPids(it, onComplete = complete@{ newPids ->
+                if (!TorqueAccess.allowed) return@complete
                 this.pids = newPids
+                nativePidList = false
+                unavailableNativePids = emptySet()
                 onComplete?.invoke(newPids)
             }, onDeferred = {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({

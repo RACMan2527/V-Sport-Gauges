@@ -67,6 +67,49 @@ class EscaladeCandidatesTest {
         assertNull(plan.bindings.getValue("221c1b,99").read(frame))
     }
 
+    @Test fun exactSavedTemperatureIdsAcquireBothGmValuesWithoutTorqueOrStandardOilReply() {
+        // These are the exact previously UNKNOWN identifiers in the Dec 27
+        // 3.34.0 vehicle log, not synthetic or learned Torque aliases.
+        val oil = "221154,1981320"
+        val trans = "221940,1981320"
+        val plan = DashboardAssociations(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),
+            setOf(oil,trans))
+        val calls = mutableListOf<String>()
+        val elm = OfflineElm()
+        var now = 0L
+        val link = object : ObdTransport by elm {
+            override fun exchange(command: String, timeoutMs: Long): String {
+                calls += command
+                return when {
+                    command == "0100" -> "4100BE3FA813"
+                    command == "ATDPN" -> "7"
+                    command.startsWith("AT") -> "OK"
+                    command == "015C" -> "NO DATA"
+                    command == "221154" -> "18DAF111046211548C"
+                    command == "221940" -> "18DAF1180462194079"
+                    command.length > 4 -> "NO DATA"
+                    else -> elm.exchange(command,timeoutMs).replace("7E8","18DAF111")
+                }
+            }
+        }
+        val reader = NativeObd(link,true,{now},pause={},drive=true,plan={plan},
+            gm=GmAcquisition(catalog)) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        val delivered = mutableMapOf<String,Double>()
+        repeat(20) {
+            now += 1000L
+            val frame = reader.read()
+            for (id in listOf(oil,trans)) plan.bindings.getValue(id).read(frame)?.let {
+                delivered[id] = it
+            }
+        }
+        assertEquals(100.0,delivered.getValue(oil),0.0)
+        assertEquals(81.0,delivered.getValue(trans),0.0)
+        assertTrue(calls.containsAll(listOf("015C","221154","221940")))
+        assertFalse(calls.any { IgnitionDiagnostics.retired(it) })
+    }
+
     @Test fun standardTemperatureSurvivesMissingEnhancedReading() {
         val plan = DashboardAssociations(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),
             setOf("5c,0","221940,12"),mapOf("221940,12" to "transmission.temperature"))

@@ -187,7 +187,7 @@ A round gauge displays its configured Torque Pro PID, label, units, scale, live 
 
 1. On the Android phone, open **V-Sport Gauges → Settings → Dashboards**.
 2. Open the desired dashboard and select the **left, center or right round gauge**.
-3. Select the **PID**. The selector includes Torque Pro PIDs and application-owned V-Sport metrics, including [trip and efficiency PIDs](#guide-average-speed-and-rolling-efficiency) and [Speed Limit Delta](#guide-posted-speed-limit-and-limit-delta). Configure **Enabled**, **Show label**, **Label**, **Unit**, **Minimum**, **Maximum**, **Whole numbers**, and **Ticks** as needed.
+3. Select the **PID**. The selector uses the selected OBD provider’s PID library and includes application-owned V-Sport metrics, including [trip and efficiency PIDs](#guide-average-speed-and-rolling-efficiency) and [Speed Limit Delta](#guide-posted-speed-limit-and-limit-delta). Configure **Enabled**, **Show label**, **Label**, **Unit**, **Minimum**, **Maximum**, **Whole numbers**, and **Ticks** as needed.
 4. Set **High/low markers** (`maxMarksActive`) to **Off**, **Max**, **Min**, or **Both**. This controls the colored triangle. The marker color is theme-dependent for MAX; MIN is cyan.
 5. Set **High/low values** (`maxValuesActive`) independently if you want the separate numeric high/low readout. This is **not** the `PEAK:` all-time label.
 6. Enable **Show all-time peak marker** to display the **white triangle** when a saved peak exists.

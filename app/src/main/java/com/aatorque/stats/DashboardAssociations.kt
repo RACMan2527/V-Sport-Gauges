@@ -81,7 +81,7 @@ internal class DashboardAssociations(
 
     companion object {
         // Exact saved IDs verified on the Escalade, independent of Torque metadata.
-        private val installedGmAliases = mapOf(
+        internal val installedGmAliases = mapOf(
             "221154,1981320" to "engine.oil_temp",
             "221940,1981320" to "transmission.temperature"
         )
