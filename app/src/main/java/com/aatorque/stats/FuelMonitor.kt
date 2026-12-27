@@ -5,6 +5,32 @@ import android.content.Context
 /** Exactly one fuel sampler and file writer per app process. */
 object FuelMonitor {
     private var tracker: FuelTracker? = null
+    private var nativeOpen = false
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    @Synchronized internal fun beginNative(context: Context) {
+        if (tracker == null) tracker = FuelTracker(context.applicationContext,null)
+        nativeOpen = true
+    }
+
+    internal fun nativeBatch(parts: List<NativeAccounting.Delta>, elapsed: Long, finish: Boolean) {
+        val offset = System.currentTimeMillis()-elapsed
+        val job = writer.submit {
+            try {
+                val current = synchronized(this) { tracker }
+                current?.nativeBatch(parts,offset,elapsed,finish)
+            } catch (e: Exception) {
+                DiagnosticLog.event("NATIVE_FUEL_SAVE_ERROR",e.javaClass.simpleName)
+            }
+        }
+        if (finish) {
+            job.get()
+            synchronized(this) {
+                nativeOpen = false
+                updateSourcesOrClose()
+            }
+        }
+    }
     @Volatile private var suspended = false
     private var witnessedDisconnect = false
     fun workerPermitted(): Boolean = !suspended
@@ -64,7 +90,7 @@ object FuelMonitor {
     }
 
     private fun updateSourcesOrClose() {
-        if (backgroundSource != null || dashboardSource != null) {
+        if (nativeOpen || backgroundSource != null || dashboardSource != null) {
             tracker?.setTorqueSources(backgroundSource, dashboardSource)
         } else {
             tracker?.close()

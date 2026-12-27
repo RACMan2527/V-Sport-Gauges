@@ -15,7 +15,7 @@ import com.aatorque.stats.obd.ObdTransport
 import java.util.concurrent.Executors
 import java.util.Locale
 
-/** One bounded read-only session. Main thread owns lease changes. Never publish into trip data. */
+/** One bounded read-only session. Main thread owns lease changes. Only live Native Drive contributes to trip data. */
 internal object ObdTrial {
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private val worker = Executors.newSingleThreadExecutor()
@@ -30,7 +30,8 @@ internal object ObdTrial {
     private var pending: Any? = null
     private var preferred: Int? = null
     private var appContext: Context? = null
-    private var trip = NativeTrip()
+    private var accounting = NativeAccounting()
+    private var trip = NativeTrip(accounting)
     private var reopen: (() -> ObdTransport)? = null
     private var failures = 0
     val driving get() = NativeFeed.active
@@ -117,7 +118,10 @@ internal object ObdTrial {
         val app = c.applicationContext
         appContext = app
         failures = 0
-        if (drive) trip = NativeTrip()
+        if (drive) {
+            accounting = NativeAccounting()
+            trip = NativeTrip(accounting)
+        }
         NativeFeed.active = drive
         val binder = TorqueService.boundProcesses().firstOrNull { it.isBinderAlive }
         if (binder == null) { handoff(app,link,coolant,drive); return }
@@ -250,6 +254,9 @@ internal object ObdTrial {
         val mode = if (task.drive) "Native Drive" else if (task.coolant) "ACC coolant" else if (task.live) "Native" else "Simulator"
         var initialized = false
         var rpmNote = "RPM —"
+        val ledger = accounting
+        var tracking = false
+        var nextBatch = 0L
         val start = SystemClock.elapsedRealtime()
         try {
             if (task.cancelled) return
@@ -329,7 +336,11 @@ internal object ObdTrial {
             val source: ObdSource = reader
             val deadline = if (task.drive) Long.MAX_VALUE else SystemClock.elapsedRealtime() + if (task.live) 30000L else 20000L
             val counters = trip
-            if (task.drive) counters.gap()
+            if (task.drive && task.live) {
+                counters.gap()
+                FuelMonitor.beginNative(requireNotNull(appContext))
+                tracking = true
+            }
             var frames = 0
             var invalid = 0
             var lastRunning = SystemClock.elapsedRealtime()
@@ -373,6 +384,11 @@ internal object ObdTrial {
                     if (invalid == 0) {
                         frame = counters.observe(frame,now,PidDataManager.process.associations?.rate?.request)
                     } else counters.gap()
+                    if (tracking && now >= nextBatch) {
+                        val batch = ledger.drain()
+                        if (batch.isNotEmpty()) FuelMonitor.nativeBatch(batch,now,false)
+                        nextBatch = now + 2000L
+                    }
                     NativeFeed.frame = if (invalid == 0) NativeFeed.Frame(frame,began,System.currentTimeMillis()) else null
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
                     if (now - lastRunning > 300000L) {
@@ -392,7 +408,7 @@ internal object ObdTrial {
                         handler.postDelayed(timeout, 180000L)
                     } }
                     DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames frame=$frame valid=$valid requests=$count")
-                    DiagnosticLog.event("NATIVE_TRIP",counters.summary)
+                    DiagnosticLog.event("NATIVE_TRIP",counters.summary+" qualified="+ledger.qualified)
                     nextLog = now + 5000L
                 }
                 val line = if (task.drive) "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load" else "${n(frame.rpm)} RPM · ${n(frame.kph)} km/h · ${n(frame.seconds)} s · ${n(frame.load)}%"
@@ -427,6 +443,9 @@ internal object ObdTrial {
         } finally {
             if (initialized && task.live && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }
             runCatching { task.link.close() }
+            if (tracking) runCatching {
+                FuelMonitor.nativeBatch(ledger.drain(),SystemClock.elapsedRealtime(),true)
+            }.onFailure { DiagnosticLog.event("NATIVE_FUEL_FLUSH_ERROR",it.javaClass.simpleName) }
             val elapsedMs = SystemClock.elapsedRealtime()-start
             handler.post {
                 if (run === task) {

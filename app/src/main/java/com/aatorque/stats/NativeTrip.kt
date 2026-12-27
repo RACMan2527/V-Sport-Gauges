@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 /** One Native Drive selection, including automatic reconnects. No Torque counter baselines. */
-internal class NativeTrip {
+internal class NativeTrip(private val accounting: NativeAccounting? = null) {
     companion object {
         const val rateId = "fuel.engine_rate"
         const val rollingId = "native.rolling_mpg"
@@ -21,6 +21,7 @@ internal class NativeTrip {
     val summary get() = "km=$km ms=$ms liters=$liters coveredMs=$coveredMs coveredKm=$coveredKm"
 
     fun gap() {
+        accounting?.gap()
         speed = null
         rate = null
         rolling.clear()
@@ -36,7 +37,9 @@ internal class NativeTrip {
         if (prior != null) {
             val dt = now - prior.at
             if (dt !in 1L..2000L) gap() else {
-                km += (kph + prior.value) * 0.5 * dt / 3600000.0
+                val increment = (kph + prior.value) * 0.5 * dt / 3600000.0
+                accounting?.distance(prior.at,now,increment)
+                km += increment
                 ms += dt
             }
         }
@@ -45,6 +48,7 @@ internal class NativeTrip {
         val at = command?.let { frame.sampledAt[it] }
         val flow = command?.let { frame.extra[it] }
         if (flow == null || flow !in 0.0..302.83294272 || at == null || now-at !in 0L..2000L) {
+            accounting?.gap()
             rate = null
             rolling.clear()
             return frame.copy(trip=out)
@@ -57,6 +61,7 @@ internal class NativeTrip {
                 coveredKm += km-prev.km
                 coveredMs += dt
             } else rolling.clear()
+            accounting?.fuel(at,flow,if (prev == null) 0.0 else km-prev.km)
             rate = Point(at,flow,km)
             rolling.observe(at,coveredKm/1.609344,true,liters/3.785411784,kph == 0.0)
         }

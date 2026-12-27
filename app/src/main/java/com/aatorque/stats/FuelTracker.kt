@@ -20,7 +20,7 @@ import java.time.ZoneId
  * 012F fuel level is used solely for refill detection; no 010D or 015E.
  * Cached Torque trip values are read without requesting extra ECU polls.
  */
-class FuelTracker(context: Context, service: TorqueService) {
+class FuelTracker(context: Context, service: TorqueService?) {
     data class Summary(val id: Long, val miles: Double, val gallons: Double?,
                        val seconds: Long, val mpg: Double?)
     private val app = context.applicationContext
@@ -1028,7 +1028,57 @@ class FuelTracker(context: Context, service: TorqueService) {
         save()
     }
 
+    private var nativeStarted = false
+    private var nativeCheckpoint = 0L
+
+    @Synchronized internal fun nativeBatch(parts: List<NativeAccounting.Delta>, offset: Long,
+                                           elapsed: Long, finish: Boolean) {
+        try {
+            applyNativeBatch(parts,offset,elapsed,finish)
+        } finally {
+            if (finish) {
+                nativeStarted = false
+                nativeCheckpoint = 0L
+                lastTripCheckpointMs = 0L
+            }
+        }
+    }
+
+    private fun applyNativeBatch(parts: List<NativeAccounting.Delta>, offset: Long,
+                                 elapsed: Long, finish: Boolean) {
+        if (parts.isNotEmpty()) {
+            val today = daily()
+            val road = trip3()
+            if (!nativeStarted) {
+                clearPendingFuelAll(today)
+                NativeTotals.detachTorque(state,today)
+                partialSessionEstablished = false
+                resetCandidate = null
+                stationaryDistanceHold.clear()
+                observedCounters.clear()
+                fuelReadRecovery.reset()
+                rollingMpg.clear()
+                pidManager.fuel.clearProjection()
+                nativeStarted = true
+                DiagnosticLog.event("NATIVE_FUEL_START","Torque anchors cleared")
+            }
+            val midnight = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            NativeTotals.add(today,parts,midnight-offset)
+            val tripCutoff = road.optLong("fuelCutoffEpochMs",0L)-offset
+            NativeTotals.add(road,parts,tripCutoff)
+            if (!road.has("startedAt") && road.optDouble("seconds",0.0) > 0.0)
+                road.put("startedAt",OffsetDateTime.now().toString())
+            NativeTotals.add(state,parts,state.optLong("fuelCutoffEpochMs",0L)-offset)
+        }
+        if (nativeStarted && (finish || nativeCheckpoint == 0L || elapsed-nativeCheckpoint >= 60000L)) {
+            save()
+            nativeCheckpoint = elapsed
+            DiagnosticLog.event("NATIVE_FUEL_SAVE","finish=$finish coveredMs=${state.optLong("nativeFuelMs")} gallons=${state.optDouble("gallons")}")
+        }
+    }
+
     @Synchronized private fun sample(token: Long) {
+        if (NativeFeed.active || nativeStarted) return
         if (!pidCycle.current(token)) return
         val now = SystemClock.elapsedRealtime()
         if (lastSampleMs != 0L && now - lastSampleMs !in 0L..120_000L) partialSessionEstablished = false
@@ -1419,6 +1469,7 @@ class FuelTracker(context: Context, service: TorqueService) {
         next.put("mpgMiles", 0.0)
         next.remove("pendingFuelMiles")
         next.remove("unmatchedFuelMiles")
+        next.remove("nativeFuelMs")
         next.remove("remoteStartCount")
         next.remove("remoteStartDurationMs")
         next.remove("remoteStartGallons")
