@@ -670,7 +670,7 @@ open class DashboardFragment : CarFragment() {
             val peak = source?.takeIf { it > 0.0 }?.let { 1000.0 / it }
             val health = if (connected) PidDataManager.process.health.latest() else PidHealthMonitor.Snapshot()
             val transport = if (connected) torqueRefresher.combinedRequestDiagnostics(now) else null
-            val reads = transport?.rate
+            val reads = if (connected) AcquisitionStatus.readRate(transport?.rate) else null
             val roads = SpeedLimitController.roadSourceSnapshot()
             if (isResumed && previewHost() == null) DiagnosticEngineRuntime.open(diagnosticRuntimeOwner)
             else DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
@@ -693,7 +693,7 @@ open class DashboardFragment : CarFragment() {
                 },
                 remote = if (!connected) "—" else if (IgnitionDiagnostics.appliedEpoch > 0L &&
                     IgnitionDiagnostics.appliedEpoch == EngineState.connectionStartedAt()) "Detected" else "Unknown",
-                health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
+                health = health, reads = reads, ipcMs = if (connected) AcquisitionStatus.responseTime(transport?.responseMs) else null, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
                 torquePeak = peak, roads = roads, polling = if (connected)
                     PidDataManager.process.pollingEffectiveness.latest() else PollingEffectivenessMonitor.Snapshot()))
             diagnosticsHandler.postDelayed(this, 1_000L)

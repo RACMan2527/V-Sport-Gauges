@@ -10,6 +10,12 @@ internal object AcquisitionStatus {
     val inactive get() = if (direct) "Torque" else "Native"
     val heading get() = if (direct) "NATIVE PID ACQUISITION" else "TORQUE ACQUISITION"
     val readsLabel get() = if (direct) "Native Reads" else "V-Sport Reads"
+    val peakLabel get() = if (direct) "Adapter Peak" else "Torque Peak Rate"
+    val peakDescription get() = if (direct) "Adapter peak rate" else "Torque Peak Rate"
+    val responseLabel get() = if (direct) "Avg Adapter Response" else "Avg Torque IPC"
+    val responseDescription get() = if (direct) "Average adapter response" else "Average value IPC"
+    val badgeBackground get() = if (direct) android.graphics.Color.rgb(118,67,20) else android.graphics.Color.rgb(35,75,125)
+    val badgeForeground get() = if (direct) android.graphics.Color.rgb(255,204,80) else QuickControlsTheme.ICE
     val noFuel get() = if (direct) "Awaiting fuel data" else "Native only"
     val color get() = when {
         !direct -> 0
@@ -21,6 +27,8 @@ internal object AcquisitionStatus {
     fun flow(now: Long) = NativeFeed.freshFuelRate(now)?.let {
         Flow(it.gallonsPerHour,it.litersPerHour,it.sourceLabel)
     }
+    fun readRate(serviceRate: Double?) = if (direct) NativeSource.reads else serviceRate
+    fun responseTime(serviceMs: Double?) = if (direct) NativeSource.meanResponseMs else serviceMs
     fun summary() = NativeConnection.summary()
     fun adapter(context: Context) = NativeConnection.adapter(context)
     fun switch(context: Context) = NativeConnection.switch(context,!direct)

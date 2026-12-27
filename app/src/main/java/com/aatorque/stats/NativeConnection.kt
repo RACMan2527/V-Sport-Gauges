@@ -164,6 +164,12 @@ internal object NativeConnection {
         var valid = 0
         var total = 0L
         var peak = 0L
+        var pollingAt = 0L
+        var received = 0
+        var requests = 0
+        var responseMs = 0L
+        var windowAt = 0L
+        var windowValues = 0
         val mode = "Native OBD"
         var initialized = false
         var rpmNote = "RPM —"
@@ -196,8 +202,22 @@ internal object NativeConnection {
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
                 if (value != null) valid++
-                NativeSource.errors = count-valid
-                NativeSource.rate = valid*1000.0/(SystemClock.elapsedRealtime()-start).coerceAtLeast(1L)
+                if (pollingAt > 0L) {
+                    val now = SystemClock.elapsedRealtime()
+                    val values = if (value == null) 0 else if (cmd == "01628E") 2 else 1
+                    if (value == null) NativeSource.errors++
+                    received += values
+                    windowValues += values
+                    requests++
+                    responseMs += elapsed
+                    NativeSource.meanResponseMs = responseMs.toDouble()/requests
+                    NativeSource.reads = received*1000.0/(now-pollingAt).coerceAtLeast(1L)
+                    if (now-windowAt >= 1000L) {
+                        NativeSource.rate = maxOf(NativeSource.rate,windowValues*1000.0/(now-windowAt))
+                        windowAt = now
+                        windowValues = 0
+                    }
+                }
                 if (count <= 14 || count % 50 == 0)
                     DiagnosticLog.event("NATIVE_PID","mode=$mode cmd=$cmd ms=$elapsed value=$value")
             }
@@ -229,6 +249,12 @@ internal object NativeConnection {
             val counters = trip
             counters.gap()
             NativeSource.protocol = reader.protocol
+            NativeSource.rate = 0.0
+            NativeSource.errors = 0
+            NativeSource.reads = null
+            NativeSource.meanResponseMs = null
+            pollingAt = SystemClock.elapsedRealtime()
+            windowAt = pollingAt
             var frames = 0
             var invalid = 0
             var lastRunning = SystemClock.elapsedRealtime()
@@ -244,7 +270,6 @@ internal object NativeConnection {
                 } catch (e: java.io.IOException) {
                     if (e.message !in setOf("No ECU speed reply","Speed unavailable") || ++invalid >= 3) throw e
                     counters.gap()
-                    NativeSource.errors++
                     DiagnosticLog.event("NATIVE_REPLY","cmd=010D response=missing")
                     Thread.sleep(100L)
                     continue

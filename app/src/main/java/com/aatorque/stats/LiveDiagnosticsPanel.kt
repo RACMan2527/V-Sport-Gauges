@@ -73,8 +73,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. " +
             "Fuel flow: ${fuelNumber(value.fuelRate?.gallonsPerHour)} US gallons per hour, ${fuelNumber(value.fuelRate?.litersPerHour)} liters per hour. ${fuelSource(value)}. " +
             "Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
-            "V-Sport Reads: ${number(value.reads)} PID/s. ${if (AcquisitionStatus.direct) "Adapter peak rate" else "Torque Peak Rate"}: ${number(value.torquePeak)} PID/s. " +
-            "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. ${if (AcquisitionStatus.direct) "Average adapter response" else "Average value IPC"}: ${ms(value.ipcMs)}. " +
+            "V-Sport Reads: ${number(value.reads)} PID/s. ${AcquisitionStatus.peakDescription}: ${number(value.torquePeak)} PID/s. " +
+            "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. ${AcquisitionStatus.responseDescription}: ${ms(value.ipcMs)}. " +
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
             "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${value.polling.recommendedMs?.let { "$it ms" } ?: "—"}. " +
             "Observed timing reference source interval: ${ms(value.polling.observedSourceMs)}. Road data: sources agree ${value.roads.agreed}, OSM used ${value.roads.osm}, state database used ${value.roads.state}, assumed ${value.roads.assumed}. Agreement share ${percent(value.roads.agreementPercent)}."
@@ -207,8 +207,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val dotRadiusX=6f/WIDTH_FRACTION
             c.drawOval(40f-dotRadiusX,92f,40f+dotRadiusX,104f,p)
             text(c,d.ecu,57f,105f,21f,max=298f)
-            rect(c,330f,91f,174f,38f,if(AcquisitionStatus.direct) Color.rgb(118,67,20) else Color.rgb(35,75,125),6f)
-            icon(c,348f,110f,2,if(AcquisitionStatus.direct) YELLOW else ICE)
+            rect(c,330f,91f,174f,38f,AcquisitionStatus.badgeBackground,6f)
+            icon(c,348f,110f,2,AcquisitionStatus.badgeForeground)
             text(c,AcquisitionStatus.name,372f,118f,21f,Color.WHITE,bold=true,max=120f)
             text(c,d.engine,650f,105f,21f,align=center,max=180f)
             text(c,(d.rpm?.toString() ?: "—")+" RPM",860f,105f,21f,align=center,max=180f)
@@ -218,7 +218,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 if ((d.errors ?: 0)>0) YELLOW else MUTED,right,max=208f)
             val metrics=listOf(Triple("Active PIDs",if(d.connected) h.active.toString() else "—",""),
                 Triple(AcquisitionStatus.readsLabel,number(d.reads),"PID/s"),
-                Triple(if(AcquisitionStatus.direct) "Adapter Peak" else "Torque Peak Rate",number(d.torquePeak),"PID/s"))
+                Triple(AcquisitionStatus.peakLabel,number(d.torquePeak),"PID/s"))
             metrics.forEachIndexed { i,m ->
                 val x=20f+i*420f
                 rect(c,x,146f,400f,78f,BOX,8f)
@@ -237,7 +237,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",responseX+35f,330f,25f,if(h.responding==h.active && h.active>0) GREEN else MUTED,bold=true)
             text(c,"Faults",responseX+255f,299f,16f,MUTED)
             text(c,h.faults.toString(),responseX+255f,330f,25f,if(h.faults==0) GREEN else RED,bold=true)
-            text(c,if(AcquisitionStatus.direct) "Avg Adapter Response" else "Avg Torque IPC",responseX+390f,299f,16f,MUTED,max=190f)
+            text(c,AcquisitionStatus.responseLabel,responseX+390f,299f,16f,MUTED,max=190f)
             text(c,ms(d.ipcMs),responseX+390f,330f,22f,Color.WHITE,bold=true,max=190f)
 
             val fuelX=650f
@@ -280,7 +280,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 text(c,if(d.connected) item.second.toString() else "—",x,437f,22f,item.third,bold=true)
             }
             rect(c,20f,42f,1240f,34f,BOX,7f)
-            icon(c,48f,59f,1,if(AcquisitionStatus.direct) YELLOW else ICE)
+            icon(c,48f,59f,1,AcquisitionStatus.badgeForeground)
             text(c,AcquisitionStatus.heading,75f,65f,16f,ICE,bold=true,max=260f)
             val sourceItems=listOf("Bluetooth: Connected","ECU: Responding","Source: "+AcquisitionStatus.name,AcquisitionStatus.inactive+": Inactive")
             sourceItems.forEachIndexed { i,s ->
