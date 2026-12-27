@@ -289,7 +289,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             rect(c,20f,456f,1240f,38f,BOX,6f)
             text(c,"ROAD DATA",38f,481f,16f,ICE,bold=true)
             roadBar(c,180f,466f,920f,10f,d.roads)
-            text(c,percent(d.roads.agreementPercent),1238f,482f,
+            text(c,percent(d.roads.agreementPercent),1238f,482f,19f,
                 if (d.roads.total > 0) RoadSourcePalette.AGREED else MUTED,right,max=100f)
             c.restore()
         }
