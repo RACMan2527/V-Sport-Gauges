@@ -7,8 +7,17 @@ internal class GmAcquisition(catalog: EscaladeCandidates) {
     private val pending = mutableMapOf<String,String>()
     private val retry = mutableMapOf<String,Long>()
 
+    fun eligible(demand: Set<String>, stationary: Boolean, now: Long): List<String> {
+        if (!stationary) pending.clear()
+        pending.keys.retainAll(demand)
+        return sensors.map { it.signal }.filter {
+            it in demand && now >= (retry[it] ?: 0L) && (stationary || it in confirmed)
+        }
+    }
+
     fun poll(demand: Set<String>, stationary: Boolean, now: Long,
              exchange: (String) -> String, log: (String,String) -> Unit,
+             only: String? = null,
              report: (String,Double?) -> Unit = { _,_ -> }): Map<String,Double> {
         val values = mutableMapOf<String,Double>()
         if (!stationary) pending.clear()
@@ -16,6 +25,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates) {
         var tried = false
         for (sensor in sensors) {
             val id = sensor.signal
+            if (only != null && only != id) continue
             if (id !in demand || now < (retry[id] ?: 0L)) continue
             val known = confirmed[id]
             if (known == null) {

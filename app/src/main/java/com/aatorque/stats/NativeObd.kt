@@ -8,7 +8,9 @@ import com.aatorque.stats.obd.SupportedPages
 internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Double? = null,
     val load: Double? = null, val torque: Double? = null, val hp: Double? = null,
     val extra: Map<String,Double> = emptyMap(),
-    val enhanced: Map<String,Double> = emptyMap())
+    val enhanced: Map<String,Double> = emptyMap(),
+    val sampledAt: Map<String,Long> = emptyMap(),
+    val sessionAt: Map<String,Long> = emptyMap())
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -135,7 +137,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
     }
 
+    private var schedule = NativeSchedule()
+    val pollingStats get() = "deferred=${schedule.deferred} reused=${schedule.reused}"
     private var sessionCatalog: UniversalPidCatalog? = null
+    private val sessionTimes = mutableMapOf<String,Long>()
     private val sessionValues = mutableMapOf<Pid,Double>()
     private val retryRound = mutableMapOf<Pid,Int>()
     private var rounds = 0
@@ -352,6 +357,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val mapped = plan()
         val graph = mapped?.calculations
         if (sessionCatalog !== graph?.catalog) {
+            schedule = NativeSchedule()
+            sessionTimes.clear()
             sessionValues.clear()
             retryRound.clear()
             sessionCatalog = graph?.catalog
@@ -365,7 +372,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         for (pid in graph?.session.orEmpty()) {
             if (pid !in sessionValues && rounds >= (retryRound[pid] ?: 0)) {
                 collect(pid)
-                raw[pid]?.let { sessionValues[pid] = it }
+                raw[pid]?.let {
+                    sessionValues[pid] = it
+                    sessionTimes[pid.command] = clock()
+                }
                 retryRound[pid] = rounds + 10
             }
             sessionValues[pid]?.let { raw[pid] = it }
@@ -384,11 +394,72 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         qualified = ready && !responder.isNullOrEmpty() && Pid.ACTUAL in raw &&
             Pid.FRICTION in raw && Pid.RPM in raw
         val calculated = graph?.evaluate(raw,clock()-start).orEmpty()
-        collect(Pid.RUNTIME)
-        collect(Pid.LOAD)
         val extra = calculated.toMutableMap()
+        val enhanced = mutableMapOf<String,Double>()
+        val times = mutableMapOf<String,Long>()
+        if (drive && live && graph != null) {
+            collect(Pid.LOAD)
+            val optional = graph.remaining.filter { it !in attempted && it != Pid.RUNTIME }
+            val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
+            val stopped = speed == 0.0 && stationary()
+            val demandGm = if (gm != null && ready && protocol == 7 && running &&
+                !responder.isNullOrBlank()) requireNotNull(mapped).gmDemand else emptySet()
+            val eligible = gm?.eligible(demandGm,stopped,clock()).orEmpty()
+            val runtime = Pid.RUNTIME.command
+            schedule.retain(optional.map { it.command }.toSet() + demandGm + runtime)
+
+            fun scheduled(pid: Pid, period: Long) {
+                if (!schedule.ready(pid.command,clock())) return
+                val sample = try { value(pid,300L,graph.signals[pid]) }
+                    catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
+                schedule.record(pid.command,sample,clock(),period)
+            }
+            val slower = mutableMapOf<String,Pid>()
+            for (pid in optional) {
+                if (graph.signals[pid]?.priority == UniversalPidCatalog.Priority.FAST)
+                    scheduled(pid,0L)
+                else slower[pid.command] = pid
+            }
+            if (Pid.RUNTIME !in attempted) scheduled(Pid.RUNTIME,500L)
+            val next = schedule.next(eligible + slower.keys,clock())
+            if (next != null) {
+                val pid = slower[next]
+                if (pid != null) {
+                    val slow = graph.signals[pid]?.priority == UniversalPidCatalog.Priority.SLOW
+                    scheduled(pid,if (slow) 1000L else 300L)
+                } else if (gm != null) {
+                    var began = clock()
+                    val result = gm.poll(demandGm,stopped,clock(),{ cmd ->
+                        began = clock()
+                        try { send(cmd,300L) }
+                        catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "TIMEOUT" }
+                    },trace,only=next) { cmd,v -> report(cmd,clock()-began,v) }
+                    val period = when {
+                        result[next] == null -> 0L
+                        next == "engine.oil_pressure" -> 200L
+                        else -> 1000L
+                    }
+                    schedule.record(next,result[next],clock(),period)
+                }
+            }
+            val now = clock()
+            for (pid in optional + Pid.RUNTIME) {
+                if (pid in attempted) continue
+                schedule.sample(pid.command,now)?.let {
+                    raw[pid] = it.value
+                    times[pid.command] = it.at
+                }
+            }
+            for (id in demandGm) schedule.sample(id,now)?.let {
+                enhanced[id] = it.value
+                times[id] = it.at
+            }
+        } else {
+            collect(Pid.RUNTIME)
+            collect(Pid.LOAD)
+            graph?.remaining?.forEach(::collect)
+        }
         if (graph != null) {
-            graph.remaining.forEach(::collect)
             for (pid in graph.requests) raw[pid]?.let { extra[pid.command] = it }
         } else if (drive) {
             for (key in demand().map(NativeFeed::key).distinct()) {
@@ -397,18 +468,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 raw[request]?.let { extra[key] = it }
             }
         }
-        val enhanced = if (gm != null && drive && live && ready && protocol == 7 &&
-            !responder.isNullOrBlank() && speed != null && (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0) {
-            var began = clock()
-            gm.poll(mapped?.gmDemand.orEmpty(),speed == 0.0 && stationary(),clock(),{ cmd ->
-                began = clock()
-                val reply = try { send(cmd,300L) }
-                    catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "TIMEOUT" }
-                reply
-            },trace) { cmd,result -> report(cmd,clock()-began,result) }
-        } else emptyMap()
         return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
-            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced)
+            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap())
     }
 }
 

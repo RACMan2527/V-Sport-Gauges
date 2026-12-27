@@ -43,6 +43,51 @@ class NativeObdTest {
         assertEquals(0.35*528*0.737562,sample.torque!!,0.0001)
     }
 
+    @Test fun schedulingPreservesTokensExpiresAndBacksOff() {
+        val queue = NativeSchedule()
+        val keys = listOf("a","b")
+        assertEquals("a",queue.next(keys,0))
+        queue.record("a",2.0,0,300)
+        assertEquals("b",queue.next(keys,300))
+        queue.record("b",4.0,300,1000)
+        assertEquals("a",queue.next(keys,300))
+        assertEquals(300L,queue.sample("b",900)!!.at)
+        assertNull(queue.sample("b",2301))
+        repeat(3) { queue.record("a",null,400L+it*300L,300) }
+        assertNull(queue.sample("a",1000))
+        assertFalse(queue.ready("a",1999))
+        assertTrue(queue.ready("a",2000))
+        queue.record("a",5.0,2000,300)
+        assertTrue(queue.ready("a",2300))
+        queue.retain(emptySet())
+        assertNull(queue.sample("a",2300))
+    }
+
+    @Test fun liveScheduleSharesSlowSlotsWithoutSlowingCoreDemand() {
+        var now = 0L
+        val link = Script()
+        val plan = DashboardAssociations(catalog,setOf("05,0","0f,0","49,0"))
+        link.overrideReply = { cmd -> when (cmd) {
+            "010F" -> "7E803410F50"
+            "0149" -> "7E803414980"
+            else -> null
+        } }
+        val reader = NativeObd(link,true,{now},drive=true,plan={plan}) { _,_,_ -> }
+        val coolant = plan.bindings.getValue("05,0")
+        val first = reader.read()
+        assertEquals(50.0,coolant.read(first)!!,0.0)
+        assertFalse("010F" in link.calls)
+        now = 100
+        val second = reader.read()
+        assertEquals(coolant.sampledAt(first),coolant.sampledAt(second))
+        assertEquals(40.0,plan.bindings.getValue("0f,0").read(second)!!,0.0)
+        for (i in 2..10) { now = i*100L; reader.read() }
+        for (cmd in listOf("010D","010C","0104","0149")) assertEquals(11,link.calls.count { it == cmd })
+        assertEquals(3,link.calls.count { it == "011F" })
+        assertEquals(2,link.calls.count { it == "0105" })
+        assertEquals(1,link.calls.count { it == "010F" })
+    }
+
     @Test fun changingDemandSharesInputsAndUsesCatalogMath() {
         val link = Script()
         var current = DashboardAssociations(catalog,setOf("0c,0"))

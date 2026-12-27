@@ -384,7 +384,7 @@ internal object ObdTrial {
                         handler.removeCallbacks(timeout)
                         handler.postDelayed(timeout, 180000L)
                     } }
-                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} frames=$frames frame=$frame valid=$valid requests=$count")
+                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames frame=$frame valid=$valid requests=$count")
                     nextLog = now + 5000L
                 }
                 val line = if (task.drive) "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load" else "${n(frame.rpm)} RPM · ${n(frame.kph)} km/h · ${n(frame.seconds)} s · ${n(frame.load)}%"

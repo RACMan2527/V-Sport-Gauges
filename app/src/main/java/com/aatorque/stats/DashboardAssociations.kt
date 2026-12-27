@@ -14,6 +14,12 @@ internal class DashboardAssociations(
         val request: NativeObd.Pid? = null
     ) {
         val available get() = state == State.STANDARD || state == State.CALCULATED
+        fun sampledAt(frame: ObdFrame): Long? {
+            val id = signal?.id ?: return null
+            return if (id in frame.enhanced) frame.sampledAt[id]
+                else request?.let { frame.sampledAt[it.command] }
+        }
+
         fun read(frame: ObdFrame): Double? {
             if (signal == null) return null
             if (signal.id in gmIds) {

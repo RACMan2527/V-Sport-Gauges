@@ -178,8 +178,16 @@ internal class PidDataManager {
                 val frame = NativeFeed.fresh(started)
                 val observation = frame?.let {
                     val plan = associations
-                    val reading = if (plan == null) it.value(pid) else plan.bindings[pid]?.read(it.sample)
-                    GaugePidObservation(reading, PidValidator.Result(PidValidator.Quality.VALID, it.token),
+                    val binding = plan?.bindings?.get(pid)
+                    val at = binding?.sampledAt(it.sample)
+                    val reading = when {
+                        at != null && started - at !in 0L..2000L -> null
+                        plan == null -> it.value(pid)
+                        else -> binding?.read(it.sample)
+                    }
+                    val sessionAt = binding?.request?.let { request -> it.sample.sessionAt[request.command] }
+                    val token = (at ?: sessionAt)?.plus(1L) ?: it.token
+                    GaugePidObservation(reading, PidValidator.Result(PidValidator.Quality.VALID, token),
                         null, PidSampleCache.generation(), TorqueRecoveryGate.generation, it)
                 }
                 val delivery = GaugePidDelivery(frame != null, observation, periodMs, started, false)
