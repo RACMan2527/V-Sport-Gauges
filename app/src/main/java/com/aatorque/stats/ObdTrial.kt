@@ -265,7 +265,9 @@ internal object ObdTrial {
                     Thread.sleep(delay)
                     if (task.cancelled || (!task.drive && SharedRoadGps.rollingStationary() == false))
                         throw java.io.IOException("Vehicle moving")
-                }, drive = task.drive, plan = { PidDataManager.process.associations }, demand = { PidDataManager.process.activeGaugePids() }, preferred = preferred,
+                }, drive = task.drive, plan = {
+                    if (task.drive) PidDataManager.process.associations else PidDataManager.process.diagnosticPlan
+                }, demand = { PidDataManager.process.activeGaugePids() }, preferred = preferred,
                 trace = { cmd,reply -> DiagnosticLog.event("OBD_TRIAL_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
                 totals[cmd] = (totals[cmd] ?: 0)+1

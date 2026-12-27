@@ -21,7 +21,7 @@ internal class DashboardAssociations(
                 NativeObd.Pid.SPEED -> frame.kph
                 NativeObd.Pid.LOAD -> frame.load
                 NativeObd.Pid.RUNTIME -> frame.seconds
-                null -> when (signal.id) {
+                null -> frame.extra[signal.id] ?: when (signal.id) {
                     "engine.crank_horsepower" -> frame.hp
                     "engine.crank_torque" -> frame.torque
                     else -> null
@@ -41,8 +41,9 @@ internal class DashboardAssociations(
         val state = when (s?.kind) {
             UniversalPidCatalog.Kind.STANDARD -> if (request != null && request != NativeObd.Pid.SUPPORTED &&
                 request.bytes == s.bytes) State.STANDARD else State.UNKNOWN
-            UniversalPidCatalog.Kind.CALCULATED -> if (s.id == "engine.crank_horsepower" ||
-                s.id == "engine.crank_torque") State.CALCULATED else State.UNKNOWN
+            UniversalPidCatalog.Kind.CALCULATED -> if (catalog.ordered(listOf(s.id)).all {
+                it.calculation != null || commands[it.request]?.bytes == it.bytes && it.bytes != null
+            }) State.CALCULATED else State.UNKNOWN
             UniversalPidCatalog.Kind.UNVERIFIED -> State.UNVERIFIED
             UniversalPidCatalog.Kind.TORQUE -> State.TORQUE_ONLY
             UniversalPidCatalog.Kind.LOCAL -> State.LOCAL
@@ -50,9 +51,9 @@ internal class DashboardAssociations(
         }
         Binding(saved,s,state,request)
     }
-    // The current reader already supplies the core and torque group in each frame.
-    val additional = bindings.values.filter { it.state == State.STANDARD }
-        .mapNotNull { it.request }.toSet() - setOf(NativeObd.Pid.RPM,NativeObd.Pid.SPEED,
+    val calculations = CalculationPlan(catalog,bindings.values.filter { it.available }
+        .mapNotNull { it.signal?.id })
+    val additional = calculations.requests - setOf(NativeObd.Pid.RPM,NativeObd.Pid.SPEED,
             NativeObd.Pid.LOAD,NativeObd.Pid.RUNTIME,NativeObd.Pid.ACTUAL,
             NativeObd.Pid.FRICTION,NativeObd.Pid.REFERENCE)
     val summary = "${bindings.values.count { it.available }}/${bindings.size} mapped"

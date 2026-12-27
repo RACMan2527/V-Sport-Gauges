@@ -3,30 +3,40 @@
 package com.aatorque.stats
 
 /** Compile bounded arithmetic into a reusable expression. No scripts or function calls. */
-internal class PidFormula private constructor(private val expression: (IntArray) -> Double, val width: Int) {
+internal class PidFormula private constructor(private val expression: (DoubleArray) -> Double, val width: Int) {
     fun evaluate(bytes: IntArray): Double? {
         if (bytes.size != width || bytes.any { it !in 0..255 }) return null
-        return expression(bytes).takeIf { it.isFinite() }
+        return calculate(DoubleArray(width) { bytes[it].toDouble() })
+    }
+
+    fun calculate(inputs: DoubleArray): Double? {
+        if (inputs.size != width || inputs.any { !it.isFinite() }) return null
+        return expression(inputs).takeIf { it.isFinite() }
     }
 
     companion object {
-        fun compile(text: String, width: Int): PidFormula {
+        fun compile(text: String, width: Int): PidFormula = parse(text,width,null)
+
+        fun compileNamed(text: String, names: List<String>): PidFormula =
+            parse(text,names.size,names)
+
+        private fun parse(text: String, width: Int, names: List<String>?): PidFormula {
             require(width in 1..8 && text.length in 1..128)
-            val parser = Parser(text,width)
+            val parser = Parser(text,width,names)
             val expression = parser.expression(0)
             require(parser.next() == null) { "Trailing formula input" }
             return PidFormula(expression,width)
         }
     }
 
-    private class Parser(val text: String, val width: Int) {
+    private class Parser(val text: String, val width: Int, val names: List<String>?) {
         var pos = 0
         fun next(): Char? {
             while (text.getOrNull(pos) == ' ') pos++
             return text.getOrNull(pos)
         }
 
-        fun expression(depth: Int): (IntArray) -> Double {
+        fun expression(depth: Int): (DoubleArray) -> Double {
             var lhs = term(depth)
             while (true) {
                 val op = next()
@@ -37,7 +47,7 @@ internal class PidFormula private constructor(private val expression: (IntArray)
                 lhs = { b -> if (op == '+') left(b)+right(b) else left(b)-right(b) }
             }
         }
-        fun term(depth: Int): (IntArray) -> Double {
+        fun term(depth: Int): (DoubleArray) -> Double {
             var lhs = factor(depth)
             while (true) {
                 val op = next()
@@ -51,10 +61,17 @@ internal class PidFormula private constructor(private val expression: (IntArray)
                 }
             }
         }
-        fun factor(depth: Int): (IntArray) -> Double {
+        fun factor(depth: Int): (DoubleArray) -> Double {
             require(depth <= 16)
             val ch = requireNotNull(next())
             pos++
+            if (names != null && ch in 'a'..'z') {
+                val start = pos-1
+                while (pos < text.length && text[pos] in "abcdefghijklmnopqrstuvwxyz0123456789_") pos++
+                val index = names.indexOf(text.substring(start,pos))
+                require(index >= 0)
+                return { b -> b[index] }
+            }
             when (ch) {
                 '-' -> {
                     val x = factor(depth+1)
@@ -68,7 +85,7 @@ internal class PidFormula private constructor(private val expression: (IntArray)
                 }
                 in 'A'..'H', in 'a'..'h' -> {
                     val index = ch.uppercaseChar()-'A'
-                    require(index < width)
+                    require(names == null && index < width)
                     return { b -> b[index].toDouble() }
                 }
                 else -> {

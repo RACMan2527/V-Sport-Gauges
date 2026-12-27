@@ -83,7 +83,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
     }
 
-    private var reference: Double? = null
+    private val sessionValues = mutableMapOf<Pid,Double>()
+    private val retryRound = mutableMapOf<Pid,Int>()
     private var rounds = 0
     private var initialized = false
     private var noData = false
@@ -290,34 +291,51 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (speed == 0.0 && canProbeGm()) parkedAt = clock()
         if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
         if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
-        if (rounds++ % 10 == 0 && reference == null) reference = value(Pid.REFERENCE)
+        rounds++
+        val graph = plan()?.calculations
+        val raw = mutableMapOf<Pid,Double>()
+        val attempted = mutableSetOf(Pid.SPEED)
+        speed?.let { raw[Pid.SPEED] = it }
+        fun collect(pid: Pid) {
+            if (attempted.add(pid)) value(pid)?.let { raw[pid] = it }
+        }
+        for (pid in graph?.session.orEmpty()) {
+            if (pid !in sessionValues && rounds >= (retryRound[pid] ?: 0)) {
+                collect(pid)
+                raw[pid]?.let { sessionValues[pid] = it }
+                retryRound[pid] = rounds + 10
+            }
+            sessionValues[pid]?.let { raw[pid] = it }
+        }
         val start = clock()
-        val rpm = value(Pid.RPM)
-        val pair = torquePair()
-        val actual = pair?.first ?: value(Pid.ACTUAL)
-        val friction = pair?.second ?: value(Pid.FRICTION)
-        qualified = ready && !responder.isNullOrEmpty() && actual != null && friction != null && rpm != null
-        val ref = reference
-        val torque = if (rpm != null && rpm in 301.0..7000.0 && actual != null &&
-            friction != null && ref != null && clock()-start <= 500L)
-                (actual-friction) * ref * 0.737562 / 100 else null
-        val runtime = value(Pid.RUNTIME)
-        val load = value(Pid.LOAD)
-        val extra = mutableMapOf<String,Double>()
-        if (drive) {
-            val mapped = plan()
-            if (mapped != null) {
-                actual?.let { extra[Pid.ACTUAL.command] = it }
-                friction?.let { extra[Pid.FRICTION.command] = it }
-                ref?.let { extra[Pid.REFERENCE.command] = it }
-                for (request in mapped.additional) value(request)?.let { extra[request.command] = it }
-            } else for (key in demand().map(NativeFeed::key).distinct()) {
+        collect(Pid.RPM)
+        val group = graph?.group.orEmpty()
+        if (Pid.ACTUAL in group && Pid.FRICTION in group) {
+            torquePair()?.let {
+                raw[Pid.ACTUAL] = it.first
+                raw[Pid.FRICTION] = it.second
+                attempted.addAll(listOf(Pid.ACTUAL,Pid.FRICTION))
+            }
+        } else batch = false
+        group.forEach(::collect)
+        qualified = ready && !responder.isNullOrEmpty() && Pid.ACTUAL in raw &&
+            Pid.FRICTION in raw && Pid.RPM in raw
+        val calculated = graph?.evaluate(raw,clock()-start).orEmpty()
+        collect(Pid.RUNTIME)
+        collect(Pid.LOAD)
+        val extra = calculated.toMutableMap()
+        if (graph != null) {
+            graph.remaining.forEach(::collect)
+            for (pid in graph.requests) raw[pid]?.let { extra[pid.command] = it }
+        } else if (drive) {
+            for (key in demand().map(NativeFeed::key).distinct()) {
                 val request = NativeFeed.additional[key] ?: continue
-                value(request)?.let { extra[key] = it }
+                collect(request)
+                raw[request]?.let { extra[key] = it }
             }
         }
-        return ObdFrame(rpm,speed,runtime,load,torque,
-            if (torque != null && rpm != null) torque*rpm/5252 else null, extra)
+        return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
+            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra)
     }
 }
 

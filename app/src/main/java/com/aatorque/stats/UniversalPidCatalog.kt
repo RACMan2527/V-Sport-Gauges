@@ -12,6 +12,8 @@ internal class UniversalPidCatalog private constructor(private val records: List
         val min: Double?, val max: Double?, val priority: Priority,
         val dependencies: Map<String,String>
     ) {
+        val calculation = if (kind == Kind.CALCULATED)
+            PidFormula.compileNamed(formula,dependencies.keys.toList()) else null
         private val decoder = if (kind == Kind.STANDARD)
             PidFormula.compile(formula,requireNotNull(bytes)) else null
 

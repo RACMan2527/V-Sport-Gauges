@@ -27,6 +27,8 @@ internal class PidDataManager {
         gmCandidates = EscaladeCandidates.load(source,vectors)
     }
 
+    @Volatile var diagnosticPlan: DashboardAssociations? = null
+        private set
     @Volatile var associations: DashboardAssociations? = null
         private set
     private var aliasRules = ""
@@ -46,6 +48,7 @@ internal class PidDataManager {
             aliasRules = rules
             aliasStore = prefs
             learned = restored
+            diagnosticPlan = DashboardAssociations(candidate,setOf("engine.crank_horsepower"))
             definitions = candidate
             rebuildAssociations()
         }

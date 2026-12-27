@@ -7,6 +7,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeObdTest {
+    private val source by lazy {
+        listOf("src/main/assets/","app/src/main/assets/")
+            .map { java.io.File(it+UniversalPidCatalog.ASSET) }.first { it.isFile }.readText()
+    }
+    private val catalog by lazy { UniversalPidCatalog.parse(source) }
+    private val diagnostic by lazy { DashboardAssociations(catalog,setOf("engine.crank_horsepower")) }
+
+    @Test fun changingDemandSharesInputsAndUsesCatalogMath() {
+        val link = Script()
+        var current = DashboardAssociations(catalog,setOf("0c,0"))
+        val reader = NativeObd(link,false,{0L},drive=true,plan={current}) { _,_,_ -> }
+        assertNull(reader.read().hp)
+        assertEquals(listOf("010D","010C","011F","0104"),link.calls)
+        link.calls.clear()
+        current = DashboardAssociations(catalog,setOf("62,0"))
+        assertEquals(40.0,current.bindings.getValue("62,0").read(reader.read())!!,0.0)
+        assertFalse("0163" in link.calls || "018E" in link.calls)
+        link.calls.clear()
+        current = DashboardAssociations(catalog,setOf("engine.crank_horsepower","engine.crank_torque","0c,0","62,0"))
+        repeat(2) { assertNotNull(reader.read().hp) }
+        for (cmd in listOf("010C","0162","018E")) assertEquals(2,link.calls.count { it == cmd })
+        assertEquals(1,link.calls.count { it == "0163" })
+        current = DashboardAssociations(UniversalPidCatalog.parse(source.replace("/5252","/1000")),
+            setOf("engine.crank_horsepower"))
+        val frame = reader.read()
+        assertEquals(frame.torque!!*frame.rpm!!/1000,frame.hp!!,0.00001)
+        link.calls.clear()
+        current = DashboardAssociations(catalog,emptySet())
+        assertNull(reader.read().torque)
+        assertEquals(listOf("010D","010C","011F","0104"),link.calls)
+    }
+
+    @Test fun calculationBoundaries() {
+        val raw = mapOf(Pid.RPM to 301.0,Pid.ACTUAL to 5.0,Pid.FRICTION to 10.0,Pid.REFERENCE to 528.0)
+        val plan = diagnostic.calculations
+        assertTrue(plan.evaluate(raw,500).getValue("engine.crank_horsepower") < 0)
+        assertTrue(plan.evaluate(raw,501).isEmpty())
+        assertTrue(plan.evaluate(raw + (Pid.RPM to 300.0),0).isEmpty())
+        assertTrue(plan.evaluate(raw - Pid.FRICTION,0).isEmpty())
+        assertNull(PidFormula.compileNamed("a/0",listOf("a")).calculate(doubleArrayOf(1.0)))
+        assertTrue(runCatching { UniversalPidCatalog.parse(source.replace("/5252","/5252)")) }.isFailure)
+    }
+
     private class Script : ObdTransport by OfflineElm() {
         val calls = mutableListOf<String>()
         var overrideReply: (String) -> String? = { null }
@@ -39,7 +82,7 @@ class NativeObdTest {
                 else -> OfflineElm().exchange(cmd,1000L).replace("7E8","18DAF110")
             }
         }
-        val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
+        val reader = NativeObd(link,true,{0L},pause={},plan={diagnostic}) { _,_,_ -> }
         reader.initialize()
         assertEquals(578.0,reader.awaitEngine { _,_,_ -> }!!,0.0)
         assertEquals("P7 · 18DAF110",reader.route)
@@ -98,7 +141,7 @@ class NativeObdTest {
 
     @Test fun offlineSoakAndReferenceCaching() {
         val link = Script()
-        val reader = NativeObd(link,false,{0L}) { _,_,_ -> }
+        val reader = NativeObd(link,false,{0L},plan={diagnostic}) { _,_,_ -> }
         reader.initialize()
         repeat(1000) { i ->
             val f = reader.read()
@@ -242,7 +285,7 @@ class NativeObdTest {
     @Test fun noStalePowerAcrossRounds() {
         val link = Script()
         var now = 0L
-        val reader = NativeObd(link,true,{now}) { _,_,_ -> }
+        val reader = NativeObd(link,true,{now},plan={diagnostic}) { _,_,_ -> }
         assertNotNull(reader.read().hp)
         link.overrideReply = { if (it == "018E") "NO DATA" else null }
         assertNull(reader.read().hp)
