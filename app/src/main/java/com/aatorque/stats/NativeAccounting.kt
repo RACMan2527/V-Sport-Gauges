@@ -1,62 +1,67 @@
 package com.aatorque.stats
 
-/** Single producer on the OBD worker. Each accepted interval leaves this queue once. */
+/** Qualify session counters, without integrating fuel or writing any totals. */
 internal class NativeAccounting {
-    data class Delta(val from: Long, val to: Long, val miles: Double = 0.0,
-                     val seconds: Double = 0.0, val gallons: Double = 0.0,
-                     val mpgMiles: Double = 0.0, val fuelMs: Long = 0) {
-        fun after(cutoff: Long): Delta {
-            val f = ((to - maxOf(from,cutoff)).coerceAtLeast(0L)).toDouble() / (to-from)
-            return copy(miles=miles*f,seconds=seconds*f,gallons=gallons*f,
-                mpgMiles=mpgMiles*f,fuelMs=(fuelMs*f).toLong())
-        }
-    }
+    data class Counters(val elapsed: Long, val km: Double, val seconds: Double,
+        val liters: Double? = null, val mpg: Double? = null, val coveredKm: Double = 0.0,
+        val rateAt: Long? = null, val seed: Boolean = false)
 
-    private val ready = mutableListOf<Delta>()
-    private val pending = mutableListOf<Delta>()
-    private var last = -1L
-    private var previousRate = 0.0
+    private val ready = mutableListOf<Counters>()
+    private val pending = mutableListOf<Counters>()
+    private var tail: Counters? = null
+    private var lastRate = -1L
+    private var lastFrame = -1L
     private var positive = false
     var qualified = false
         private set
 
     fun gap() {
-        last = -1L
+        for (p in pending) ready.add(Counters(p.elapsed,p.km,p.seconds))
+        pending.clear()
+        tail?.let { ready.add(it) }
+        tail = null
+        lastRate = -1L
         positive = false
         qualified = false
+    }
+
+    fun observe(c: Counters, flow: Double?) {
+        if (c.elapsed <= lastFrame) return
+        lastFrame = c.elapsed
+        val at = c.rateAt
+        if (at == null || c.elapsed-at !in 0L..2000L || flow == null ||
+            flow !in 0.0..302.83294272 || c.liters == null || !c.liters.isFinite() || c.liters < 0) {
+            gap()
+            ready.add(Counters(c.elapsed,c.km,c.seconds))
+            return
+        }
+        if (at == lastRate) {
+            tail = Counters(c.elapsed,c.km,c.seconds)
+            return
+        }
+        if (lastRate >= 0 && at-lastRate !in 1L..2000L) gap()
+        tail = null
+        lastRate = at
+        if (qualified) {
+            ready.add(c)
+            return
+        }
+        pending.add(c)
+        positive = positive || flow > 0.0
+        if (pending.size < 3) return
+        if (!positive) {
+            val p = pending.removeAt(0)
+            ready.add(Counters(p.elapsed,p.km,p.seconds))
+            return
+        }
+        qualified = true
+        ready.add(pending.first().copy(seed=true))
+        ready.addAll(pending.drop(1))
         pending.clear()
     }
 
-    fun distance(from: Long, to: Long, km: Double) {
-        if (to-from in 1L..2000L && km.isFinite() && km >= 0.0)
-            ready.add(Delta(from,to,km/1.609344,(to-from)/1000.0))
+    fun drain(finish: Boolean = false): List<Counters> {
+        if (finish) gap()
+        return ready.toList().also { ready.clear() }
     }
-
-    fun fuel(at: Long, rate: Double, coveredKm: Double) {
-        if (rate !in 0.0..302.83294272 || at < 0 || !coveredKm.isFinite() || coveredKm < 0) {
-            gap()
-            return
-        }
-        if (at == last) return
-        if (last >= 0 && at-last !in 1L..2000L) gap()
-        if (last >= 0) {
-            val dt = at-last
-            val delta = Delta(last,at,gallons=(rate+previousRate)*0.5*dt/3600000.0/3.785411784,
-                mpgMiles=coveredKm/1.609344,fuelMs=dt)
-            if (qualified) ready.add(delta) else {
-                pending.add(delta)
-                if (pending.size > 2) pending.removeAt(0)
-                if (pending.size == 2 && (positive || rate > 0.0)) {
-                    qualified = true
-                    ready.addAll(pending)
-                    pending.clear()
-                }
-            }
-        }
-        positive = positive || rate > 0.0
-        previousRate = rate
-        last = at
-    }
-
-    fun drain(): List<Delta> = ready.toList().also { ready.clear() }
 }

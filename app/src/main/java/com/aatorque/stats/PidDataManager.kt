@@ -93,6 +93,14 @@ internal class PidDataManager {
             data.learnedCustom(), now, wall, connection)
     }
     val fuel = FuelPidAcquisition(this)
+
+    fun nativeTripFrame(trip: NativeTrip, frame: ObdFrame, elapsed: Long): ObdFrame =
+        trip.observe(frame,elapsed,associations?.rate?.request)
+
+    fun publishNativeTrip(ledger: NativeAccounting, elapsed: Long, finish: Boolean = false) {
+        val snapshots = ledger.drain(finish)
+        if (snapshots.isNotEmpty() || finish) FuelMonitor.nativeBatch(snapshots,elapsed,finish)
+    }
     fun fuelCycle(): FuelPidCycle = FuelPidCycle(this)
     fun coreAplAcquisition(torque: TorqueService, checkpoint: () -> Unit): CoreAplPidAcquisition =
         CoreAplPidAcquisition(this, torque, checkpoint)

@@ -38,7 +38,6 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
             val dt = now - prior.at
             if (dt !in 1L..2000L) gap() else {
                 val increment = (kph + prior.value) * 0.5 * dt / 3600000.0
-                accounting?.distance(prior.at,now,increment)
                 km += increment
                 ms += dt
             }
@@ -48,7 +47,7 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
         val at = command?.let { frame.sampledAt[it] }
         val flow = command?.let { frame.extra[it] }
         if (flow == null || flow !in 0.0..302.83294272 || at == null || now-at !in 0L..2000L) {
-            accounting?.gap()
+            accounting?.observe(NativeAccounting.Counters(now,km,ms/1000.0),null)
             rate = null
             rolling.clear()
             return frame.copy(trip=out)
@@ -61,7 +60,6 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
                 coveredKm += km-prev.km
                 coveredMs += dt
             } else rolling.clear()
-            accounting?.fuel(at,flow,if (prev == null) 0.0 else km-prev.km)
             rate = Point(at,flow,km)
             rolling.observe(at,coveredKm/1.609344,true,liters/3.785411784,kph == 0.0)
         }
@@ -70,6 +68,8 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
         else if (flow > 0.0) out["fuel.instant_mpg"] = kph * MPG / flow
         if (coveredMs > 0) out["trip.fuel"] = liters
         if (liters > 0.0) out["trip.mpg"] = coveredKm * MPG / liters
+        accounting?.observe(NativeAccounting.Counters(now,km,ms/1000.0,liters,
+            out["trip.mpg"],coveredKm,at),flow)
         rolling.value(now)?.let { out[rollingId] = it }
         return frame.copy(trip=out,sampledAt=frame.sampledAt + ("fuel.flow" to at))
     }

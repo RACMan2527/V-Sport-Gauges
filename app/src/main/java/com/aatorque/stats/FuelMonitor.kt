@@ -13,12 +13,12 @@ object FuelMonitor {
         nativeOpen = true
     }
 
-    internal fun nativeBatch(parts: List<NativeAccounting.Delta>, elapsed: Long, finish: Boolean) {
+    internal fun nativeBatch(parts: List<NativeAccounting.Counters>, elapsed: Long, finish: Boolean) {
         val offset = System.currentTimeMillis()-elapsed
         val job = writer.submit {
             try {
                 val current = synchronized(this) { tracker }
-                current?.nativeBatch(parts,offset,elapsed,finish)
+                current?.nativeBatch(parts,offset,finish)
             } catch (e: Exception) {
                 DiagnosticLog.event("NATIVE_FUEL_SAVE_ERROR",e.javaClass.simpleName)
             }

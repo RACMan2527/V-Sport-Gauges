@@ -338,8 +338,9 @@ internal object ObdTrial {
             val counters = trip
             if (task.drive && task.live) {
                 counters.gap()
-                FuelMonitor.beginNative(requireNotNull(appContext))
-                tracking = true
+                tracking = runCatching { FuelMonitor.beginNative(requireNotNull(appContext)) }
+                    .onFailure { DiagnosticLog.event("NATIVE_FUEL_UNAVAILABLE",it.javaClass.simpleName) }
+                    .isSuccess
             }
             var frames = 0
             var invalid = 0
@@ -382,11 +383,11 @@ internal object ObdTrial {
                     invalid = if (frame.rpm == null || now - began > 2000L) invalid+1 else 0
                     if (invalid >= 3) throw java.io.IOException("ECU data lost")
                     if (invalid == 0) {
-                        frame = counters.observe(frame,now,PidDataManager.process.associations?.rate?.request)
+                        frame = PidDataManager.process.nativeTripFrame(counters,frame,now)
                     } else counters.gap()
+                    if (!tracking) ledger.drain()
                     if (tracking && now >= nextBatch) {
-                        val batch = ledger.drain()
-                        if (batch.isNotEmpty()) FuelMonitor.nativeBatch(batch,now,false)
+                        PidDataManager.process.publishNativeTrip(ledger,now)
                         nextBatch = now + 2000L
                     }
                     NativeFeed.frame = if (invalid == 0) NativeFeed.Frame(frame,began,System.currentTimeMillis()) else null
@@ -444,7 +445,7 @@ internal object ObdTrial {
             if (initialized && task.live && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }
             runCatching { task.link.close() }
             if (tracking) runCatching {
-                FuelMonitor.nativeBatch(ledger.drain(),SystemClock.elapsedRealtime(),true)
+                PidDataManager.process.publishNativeTrip(ledger,SystemClock.elapsedRealtime(),finish=true)
             }.onFailure { DiagnosticLog.event("NATIVE_FUEL_FLUSH_ERROR",it.javaClass.simpleName) }
             val elapsedMs = SystemClock.elapsedRealtime()-start
             handler.post {
