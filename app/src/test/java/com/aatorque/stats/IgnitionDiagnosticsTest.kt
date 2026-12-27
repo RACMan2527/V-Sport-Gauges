@@ -1,19 +1,16 @@
 package com.aatorque.stats
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class IgnitionDiagnosticsTest {
-    @Test fun retiredImportsNeverJoinGaugeDemandOrHealthInventory() {
-        val manager = PidDataManager()
-        val ids = listOf("22207E,1", "2220d0,-2", "torque_22207e,0", "0x2220D0,65")
-        val keep = listOf("221c1b,-318725782","22199a,65","1f,0","0c,0")
-        val subscription = manager.subscribe("gauge:foreground", ids + keep)
-        assertEquals(keep, manager.demandSnapshot().activePidIds)
-        assertEquals(keep.toSet(), manager.activeGaugePids())
-        subscription.replacePids(ids)
-        assertTrue(manager.activeGaugePids().isEmpty())
-        assertTrue(manager.demandSnapshot().activePidIds.isEmpty())
-        subscription.close()
+    @Test fun nativePowerAndInputValuesAreRenderedAsState() {
+        val frame = ObdFrame(null,0.0,ignitionPowerMode=2,ignitionInput=1,ignitionSampledAt=1_000L)
+        assertEquals("RUN / ON",IgnitionDiagnostics.describe(frame,1_500L))
+    }
+
+    @Test fun staleNativeIgnitionStateIsNotPresentedAsCurrent() {
+        val frame = ObdFrame(null,0.0,ignitionPowerMode=2,ignitionInput=1,ignitionSampledAt=1_000L)
+        assertEquals("—",IgnitionDiagnostics.describe(frame,3_501L))
     }
 }

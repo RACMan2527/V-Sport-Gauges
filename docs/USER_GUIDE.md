@@ -455,7 +455,7 @@ Settings export includes the manually selected **PID Polling Interval** as well 
 
 <img src="images/live-diagnostics-illustrated.svg" alt="C.03 — Live Diagnostics" width="1400" height="740" style="max-width:100%;height:auto;">
 
-Select **Live Diagnostics** from Quick Controls. The centered panel leaves the surrounding dashboard visible, with a 27.5% narrower content width than the full 1280 × 555 design. Its values refresh approximately once per second while the panel is open.
+Select **Live Diagnostics** from Quick Controls. The centered panel leaves the surrounding dashboard visible, with a boxed status-card layout and source-specific Native OBD or Torque indicators. Its values refresh approximately once per second while the panel is open. Native mode also shows the low-rate GM ignition-state reads (`22207E` power mode and `2220D0` input) when both are fresh.
 
 | Display | What it reports |
 | --- | --- |

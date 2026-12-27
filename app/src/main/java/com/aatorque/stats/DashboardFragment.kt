@@ -706,7 +706,8 @@ open class DashboardFragment : CarFragment() {
                     IgnitionDiagnostics.appliedEpoch == EngineState.connectionStartedAt()) "Detected" else "Unknown",
                 health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
                 torquePeak = if (native) null else peak, roads = roads, polling = if (connected)
-                    PidDataManager.process.pollingEffectiveness.latest() else PollingEffectivenessMonitor.Snapshot()))
+                    PidDataManager.process.pollingEffectiveness.latest() else PollingEffectivenessMonitor.Snapshot(),
+                ignition = if (native) IgnitionDiagnostics.describe(NativeFeed.fresh(now)?.sample,now) else "—"))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
