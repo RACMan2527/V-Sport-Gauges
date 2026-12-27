@@ -7,7 +7,8 @@ import com.aatorque.stats.obd.SupportedPages
 /** Physical values in native units. A failed command never reuses another round's value. */
 internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Double? = null,
     val load: Double? = null, val torque: Double? = null, val hp: Double? = null,
-    val extra: Map<String,Double> = emptyMap())
+    val extra: Map<String,Double> = emptyMap(),
+    val enhanced: Map<String,Double> = emptyMap())
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -36,6 +37,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val plan: () -> DashboardAssociations? = { null },
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
+    private val gm: GmAcquisition? = null,
+    private val stationary: () -> Boolean = { true },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
     data class Pid private constructor(val command: String, val bytes: Int) {
         companion object {
@@ -346,7 +349,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
         if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         rounds++
-        val graph = plan()?.calculations
+        val mapped = plan()
+        val graph = mapped?.calculations
         if (sessionCatalog !== graph?.catalog) {
             sessionValues.clear()
             retryRound.clear()
@@ -393,8 +397,18 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 raw[request]?.let { extra[key] = it }
             }
         }
+        val enhanced = if (gm != null && drive && live && ready && protocol == 7 &&
+            !responder.isNullOrBlank() && speed != null && (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0) {
+            var began = clock()
+            gm.poll(mapped?.gmDemand.orEmpty(),speed == 0.0 && stationary(),clock(),{ cmd ->
+                began = clock()
+                val reply = try { send(cmd,300L) }
+                    catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "TIMEOUT" }
+                reply
+            },trace) { cmd,result -> report(cmd,clock()-began,result) }
+        } else emptyMap()
         return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
-            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra)
+            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced)
     }
 }
 

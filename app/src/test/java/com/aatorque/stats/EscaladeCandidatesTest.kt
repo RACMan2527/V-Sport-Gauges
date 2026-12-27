@@ -12,6 +12,72 @@ class EscaladeCandidatesTest {
     private val vectors = asset(EscaladeCandidates.CASES)
     private val catalog = EscaladeCandidates.load(data,vectors)
 
+    @Test fun autoDriveNeedsTwoStationaryRepliesAndDropsFailedSamples() {
+        val acquisition = GmAcquisition(catalog)
+        val ids = setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature",
+            "transmission.gear","fuel.volume_rate")
+        val replies = mutableMapOf("221C1B" to "18DAF11104621C1B28",
+            "221154" to "18DAF111046211548C","221940" to "18DAF1180462194079")
+        val calls = mutableListOf<String>()
+        fun poll(stopped: Boolean, now: Long = 0L) =
+            acquisition.poll(ids,stopped,now,{ calls.add(it); replies.getValue(it) },{ _,_ -> })
+        assertTrue(poll(false).isEmpty())
+        assertTrue(calls.isEmpty())
+        assertTrue(poll(true).isEmpty())
+        assertEquals(listOf("221C1B"),calls)
+        assertTrue(poll(false).isEmpty())
+        repeat(5) { poll(true) }
+        val result = poll(true)
+        assertEquals(3,result.size)
+        assertEquals(23.206,result.getValue("engine.oil_pressure"),0.0001)
+        assertEquals(100.0,result.getValue("engine.oil_temp"),0.0)
+        assertEquals(81.0,result.getValue("transmission.temperature"),0.0)
+        assertEquals(result,poll(false))
+        replies["221C1B"] = "18DAF11804621C1B28"
+        replies["221154"] = "18DAF11104621154FF"
+        replies["221940"] = "NO DATA"
+        assertTrue(poll(false).isEmpty())
+        calls.clear()
+        assertTrue(poll(true,9999).isEmpty())
+        assertTrue(poll(false,11000).isEmpty())
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun nativeDriveDeliversQualifiedOilToExactSavedSlot() {
+        val saved = "221c1b,-318725782"
+        val plan = DashboardAssociations(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),
+            setOf(saved,"221c1b,99"))
+        val link = object : ObdTransport by OfflineElm() {
+            override fun exchange(command: String, timeoutMs: Long): String = when {
+                command == "0100" -> "4100BE3FA813"
+                command == "ATDPN" -> "7"
+                command.startsWith("AT") -> "OK"
+                command == "221C1B" -> "18DAF11104621C1B28"
+                command.length > 4 -> "NO DATA"
+                else -> OfflineElm().exchange(command,timeoutMs).replace("7E8","18DAF111")
+            }
+        }
+        val reader = NativeObd(link,true,{0L},pause={},drive=true,plan={plan},
+            gm=GmAcquisition(catalog)) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        assertNull(plan.bindings.getValue(saved).read(reader.read()))
+        val frame = reader.read()
+        assertEquals(23.206,plan.bindings.getValue(saved).read(frame)!!,0.0001)
+        assertNull(plan.bindings.getValue("221c1b,99").read(frame))
+    }
+
+    @Test fun standardTemperatureSurvivesMissingEnhancedReading() {
+        val plan = DashboardAssociations(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),
+            setOf("5c,0","221940,12"),mapOf("221940,12" to "transmission.temperature"))
+        val frame = ObdFrame(800.0,0.0,extra=mapOf("015C" to 90.0))
+        val gm = frame.copy(enhanced=mapOf("engine.oil_temp" to 91.0,"transmission.temperature" to 75.0))
+        assertEquals(91.0,plan.bindings.getValue("5c,0").read(gm)!!,0.0)
+        assertEquals(90.0,plan.bindings.getValue("5c,0").read(frame)!!,0.0)
+        assertEquals(75.0,plan.bindings.getValue("221940,12").read(gm)!!,0.0)
+        assertNull(plan.bindings.getValue("221940,12").read(frame))
+    }
+
     @Test fun offlineQualification() {
         assertEquals(25,vectors.trim().lines().size)
         assertEquals(12,catalog.entries.count { it.origin != "Torque" })

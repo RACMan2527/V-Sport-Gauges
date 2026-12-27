@@ -268,6 +268,8 @@ internal object ObdTrial {
                 }, drive = task.drive, plan = {
                     if (task.drive) PidDataManager.process.associations else PidDataManager.process.diagnosticPlan
                 }, demand = { PidDataManager.process.activeGaugePids() }, preferred = preferred,
+                gm = if (task.drive) PidDataManager.process.gmCandidates?.let { GmAcquisition(it) } else null,
+                stationary = { !task.cancelled && SharedRoadGps.rollingStationary() != false },
                 trace = { cmd,reply -> DiagnosticLog.event("OBD_TRIAL_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
                 totals[cmd] = (totals[cmd] ?: 0)+1
@@ -398,7 +400,7 @@ internal object ObdTrial {
                         status = if (task.drive && NativeFeed.frame == null) "Native · Waiting" else "$mode · Reading"
                         detail = gmLine ?: line
                         metrics = if (gmLine != null) "$progress · ${n(frame.rpm)} RPM"
-                            else if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${plan?.summary ?: reader.speedMode}"
+                            else if (task.drive) "${n(frame.torque)} lb-ft · ${n(frame.hp)} HP · P${reader.protocol} · ${plan?.summary ?: reader.speedMode} · GM ${frame.enhanced.size}/${plan?.gmDemand?.size ?: 0}"
                             else if (task.live) "${reader.route} · ${reader.speedMode} · $stats" else stats
                     }
                 }

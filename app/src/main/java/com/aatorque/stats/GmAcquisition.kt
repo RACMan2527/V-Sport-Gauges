@@ -1,0 +1,51 @@
+package com.aatorque.stats
+
+/** A new instance per connection. No header changes or exploratory routing on a drive. */
+internal class GmAcquisition(catalog: EscaladeCandidates) {
+    private val sensors = catalog.entries.filter { it.origin == "Torque" && it.route == null }
+    private val confirmed = mutableMapOf<String,String>()
+    private val pending = mutableMapOf<String,String>()
+    private val retry = mutableMapOf<String,Long>()
+
+    fun poll(demand: Set<String>, stationary: Boolean, now: Long,
+             exchange: (String) -> String, log: (String,String) -> Unit,
+             report: (String,Double?) -> Unit = { _,_ -> }): Map<String,Double> {
+        val values = mutableMapOf<String,Double>()
+        if (!stationary) pending.clear()
+        pending.keys.retainAll(demand)
+        var tried = false
+        for (sensor in sensors) {
+            val id = sensor.signal
+            if (id !in demand || now < (retry[id] ?: 0L)) continue
+            val known = confirmed[id]
+            if (known == null) {
+                if (!stationary || tried) continue
+                tried = true
+            }
+            val sample = sensor.autoReading(exchange(sensor.request))
+            val ecu = sample?.first
+            val expected = if (id == "transmission.temperature") "18" else "11"
+            if (sample == null || !sample.first.endsWith(expected) ||
+                (known != null && known != ecu)) {
+                report(sensor.request,null)
+                pending.remove(id)
+                confirmed.remove(id)
+                retry[id] = now + 10000L
+                log(sensor.request,"Rejected $id ECU=$ecu")
+                continue
+            }
+            report(sensor.request,sample.second)
+            if (known == null) {
+                if (pending.put(id,sample.first) != sample.first) {
+                    log(sensor.request,"Checking $id ECU=$ecu")
+                    continue
+                }
+                confirmed[id] = sample.first
+                pending.remove(id)
+                log(sensor.request,"Confirmed $id ECU=$ecu value=${sample.second} ${sensor.unit}")
+            }
+            values[id] = sample.second
+        }
+        return values
+    }
+}

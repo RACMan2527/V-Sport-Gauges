@@ -3,25 +3,36 @@ package com.aatorque.stats
 import com.aatorque.stats.obd.GmRoute
 import com.aatorque.stats.obd.ReadOnlyGuard
 
-/** Escalade Mode 22 candidates. They never enter the production sample cache. */
+/** Decoding alone does not qualify a candidate for a dashboard. */
 internal class EscaladeCandidates private constructor(val entries: List<Candidate>) {
     data class Candidate(
         val origin: String, val signal: String, val route: GmRoute?, val request: String,
         val width: Int, val formula: PidFormula, val unit: String, val min: Double, val max: Double
     ) {
         // Auto inherits the functional header. Reject ambiguity instead of trusting the first ECU.
-        private fun autoData(raw: String): IntArray? {
+        private fun autoFrame(raw: String): String? {
             val prefix = "0"+(3+width)+"62"+request.drop(2)
             val frame = raw.lineSequence().map { it.replace(" ","").trim().uppercase() }
                 .filter { it.length in (8+prefix.length+width*2)..24 && it.length%2 == 0 &&
                     it.all { ch -> ch in "0123456789ABCDEF" } &&
                     (it.startsWith("18DAF1") || it.startsWith("142AF1")) && it.startsWith(prefix,8) }
                 .map { it.take(8+prefix.length+width*2) }.distinct().singleOrNull() ?: return null
-            return frame.takeLast(width*2).chunked(2).map { it.toInt(16) }.toIntArray()
+            return frame
+        }
+
+        private fun bytes(frame: String) =
+            frame.takeLast(width*2).chunked(2).map { it.toInt(16) }.toIntArray()
+
+        fun autoReading(raw: String): Pair<String,Double>? {
+            if (route != null) return null
+            val frame = autoFrame(raw) ?: return null
+            if (width == 1 && frame.endsWith("FF")) return null
+            val value = formula.evaluate(bytes(frame))?.takeIf { it in min..max } ?: return null
+            return frame.take(8) to value
         }
 
         private fun decoded(raw: String): Double? {
-            val data = if (route == null) autoData(raw) else route.data(request,raw,width)
+            val data = if (route == null) autoFrame(raw)?.let(::bytes) else route.data(request,raw,width)
             return data?.let { formula.evaluate(it) }
         }
 

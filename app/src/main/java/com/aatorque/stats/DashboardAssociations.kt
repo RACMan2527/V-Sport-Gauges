@@ -15,7 +15,11 @@ internal class DashboardAssociations(
     ) {
         val available get() = state == State.STANDARD || state == State.CALCULATED
         fun read(frame: ObdFrame): Double? {
-            if (!available || signal == null) return null
+            if (signal == null) return null
+            if (signal.id in gmIds) {
+                frame.enhanced[signal.id]?.takeIf { it.isFinite() }?.let { return it }
+            }
+            if (!available) return null
             val value = when (request) {
                 NativeObd.Pid.RPM -> frame.rpm
                 NativeObd.Pid.SPEED -> frame.kph
@@ -50,6 +54,7 @@ internal class DashboardAssociations(
         }
         Binding(saved,s,state,request)
     }
+    val gmDemand = bindings.values.mapNotNull { it.signal?.id }.toSet().intersect(gmIds)
     val calculations = CalculationPlan(catalog,bindings.values.filter { it.available }
         .mapNotNull { it.signal?.id })
     val additional = calculations.requests - setOf(NativeObd.Pid.RPM,NativeObd.Pid.SPEED,
@@ -61,6 +66,7 @@ internal class DashboardAssociations(
     }
 
     companion object {
+        private val gmIds = setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature")
         // Both the full Torque metadata name and request must agree. Never use a user's
         // editable dashboard label or silently strip an unknown custom equation suffix.
         fun confirmedAliases(names: Map<String,String>, rules: String): Map<String,String> {
