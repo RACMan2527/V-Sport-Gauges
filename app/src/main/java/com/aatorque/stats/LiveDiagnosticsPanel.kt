@@ -62,7 +62,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         lp.width = (1240*kx).roundToInt().coerceAtLeast(1)
         lp.height = (32*k).roundToInt().coerceAtLeast(1)
         lp.leftMargin = (left+20*kx).roundToInt()
-        lp.topMargin = (top+528*k).roundToInt()
+        lp.topMargin = (top+493*k).roundToInt()
         backView.setTextSize(TypedValue.COMPLEX_UNIT_PX,21*k)
         super.onMeasure(widthMeasureSpec,heightMeasureSpec)
     }
@@ -296,7 +296,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     }
     companion object {
         private const val WIDTH_FRACTION=0.725f
-        private const val DESIGN_HEIGHT=555f
+        private const val DESIGN_HEIGHT=525f
         private val BG=Color.rgb(9,13,18)
         private val BOX=Color.rgb(32,47,63)
         private val TRACK=Color.rgb(64,86,108)
