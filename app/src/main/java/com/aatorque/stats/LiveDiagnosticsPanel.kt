@@ -211,75 +211,75 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 Triple(if(d.native) "Adapter Peak" else "Torque Peak Rate",number(d.torquePeak),"PID/s"))
             metrics.forEachIndexed { i,m ->
                 val x=20f+i*410f
-                rect(c,x,101f,390f,102f,BOX,8f)
-                icon(c,x+32f,130f,if(i==0) 1 else if(i==1) 3 else 2)
-                text(c,m.first,x+58f,132f,19f,MUTED,bold=true,max=285f)
-                text(c,m.second,x+58f,176f,34f,if(d.connected) GREEN else MUTED,bold=true,max=285f)
-                text(c,m.third,x+58f,194f,16f,MUTED)
+                rect(c,x,145f,390f,78f,BOX,8f)
+                icon(c,x+30f,168f,if(i==0) 1 else if(i==1) 3 else 2)
+                text(c,m.first,x+54f,171f,17f,MUTED,bold=true,max=300f)
+                text(c,m.second,x+54f,205f,28f,if(d.connected) GREEN else MUTED,bold=true,max=300f)
+                text(c,m.third,x+54f,218f,14f,MUTED)
             }
             val responseX=20f
-            rect(c,responseX,204f,610f,126f,BOX,8f)
-            icon(c,responseX+32f,229f,3)
-            text(c,"PID RESPONSE",responseX+58f,235f,20f,ICE,bold=true)
+            rect(c,responseX,231f,610f,116f,BOX,8f)
+            icon(c,responseX+32f,254f,3)
+            text(c,"PID RESPONSE",responseX+58f,260f,19f,ICE,bold=true)
             val responsePct=if(h.active>0) h.responding*100.0/h.active else 0.0
-            bar(c,responseX+25f,246f,560f,11f,responsePct,GREEN)
-            text(c,"Responding",responseX+35f,276f,17f,MUTED)
-            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",responseX+35f,310f,27f,if(h.responding==h.active && h.active>0) GREEN else MUTED,bold=true)
-            text(c,"Faults",responseX+255f,276f,17f,MUTED)
-            text(c,h.faults.toString(),responseX+255f,310f,27f,if(h.faults==0) GREEN else RED,bold=true)
-            text(c,if(d.native) "Avg Adapter Response" else "Avg Torque IPC",responseX+390f,276f,17f,MUTED,max=190f)
-            text(c,ms(d.ipcMs),responseX+390f,310f,24f,Color.WHITE,bold=true,max=190f)
+            bar(c,responseX+25f,270f,560f,10f,responsePct,GREEN)
+            text(c,"Responding",responseX+35f,298f,16f,MUTED)
+            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",responseX+35f,329f,25f,if(h.responding==h.active && h.active>0) GREEN else MUTED,bold=true)
+            text(c,"Faults",responseX+255f,298f,16f,MUTED)
+            text(c,h.faults.toString(),responseX+255f,329f,25f,if(h.faults==0) GREEN else RED,bold=true)
+            text(c,if(d.native) "Avg Adapter Response" else "Avg Torque IPC",responseX+390f,298f,16f,MUTED,max=190f)
+            text(c,ms(d.ipcMs),responseX+390f,329f,22f,Color.WHITE,bold=true,max=190f)
 
             val ignitionX=650f
-            rect(c,ignitionX,204f,610f,126f,BOX,8f)
-            icon(c,ignitionX+32f,229f,2)
-            text(c,"IGNITION STATE PIDs",ignitionX+58f,235f,20f,ICE,bold=true)
+            rect(c,ignitionX,231f,610f,116f,BOX,8f)
+            icon(c,ignitionX+32f,254f,2)
+            text(c,"IGNITION STATE PIDs",ignitionX+58f,260f,19f,ICE,bold=true)
             val ignitionFresh=d.native && d.ignition != "—"
             p.color=if(ignitionFresh) GREEN else MUTED
-            c.drawCircle(ignitionX+34f,264f,7f,p)
-            text(c,"Power Mode  0x207E",ignitionX+58f,271f,18f,MUTED,max=250f)
-            text(c,if(ignitionFresh) d.ignition.substringBefore(" / ") else "—",ignitionX+570f,271f,20f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
+            c.drawCircle(ignitionX+34f,286f,7f,p)
+            text(c,"Power Mode  0x207E",ignitionX+58f,293f,17f,MUTED,max=250f)
+            text(c,if(ignitionFresh) d.ignition.substringBefore(" / ") else "—",ignitionX+570f,293f,19f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
             p.color=if(ignitionFresh) GREEN else MUTED
-            c.drawCircle(ignitionX+34f,302f,7f,p)
-            text(c,"Input ON/OFF  0x20D0",ignitionX+58f,309f,18f,MUTED,max=250f)
-            text(c,if(ignitionFresh) d.ignition.substringAfter(" / ") else "—",ignitionX+570f,309f,20f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
+            c.drawCircle(ignitionX+34f,321f,7f,p)
+            text(c,"Input ON/OFF  0x20D0",ignitionX+58f,328f,17f,MUTED,max=250f)
+            text(c,if(ignitionFresh) d.ignition.substringAfter(" / ") else "—",ignitionX+570f,328f,19f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
 
             val polling=d.polling
             val pc=pollingColor(polling.mode)
-            rect(c,20f,340f,610f,112f,BOX,8f)
-            icon(c,52f,364f,2)
-            text(c,"POLLING EFFECTIVENESS",78f,370f,18f,ICE,bold=true,max=300f)
-            text(c,pollingLabel(polling),600f,370f,17f,pc,right,max=250f)
-            timingBar(c,38f,382f,555f,10f,polling.timing)
-            text(c,"Set ${d.pollingMs} ms",38f,414f,16f,Color.WHITE)
-            text(c,"Actual ${ms(polling.actualMs)}",230f,414f,16f,Color.WHITE,max=170f)
-            text(c,"Source ${ms(polling.observedSourceMs)}",430f,414f,16f,Color.WHITE,max=165f)
-            text(c,timingLabel(polling.timing),38f,440f,17f,if(polling.timing==null) MUTED else ICE)
-            text(c,"Recommended ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",600f,440f,17f,pc,right,max=250f)
+            rect(c,20f,357f,610f,92f,BOX,8f)
+            icon(c,52f,380f,2)
+            text(c,"POLLING EFFECTIVENESS",78f,386f,17f,ICE,bold=true,max=300f)
+            text(c,pollingLabel(polling),600f,386f,16f,pc,right,max=250f)
+            timingBar(c,38f,397f,555f,9f,polling.timing)
+            text(c,"Set ${d.pollingMs} ms",38f,426f,15f,Color.WHITE)
+            text(c,"Actual ${ms(polling.actualMs)}",230f,426f,15f,Color.WHITE,max=170f)
+            text(c,"Source ${ms(polling.observedSourceMs)}",430f,426f,15f,Color.WHITE,max=165f)
+            text(c,timingLabel(polling.timing),38f,443f,16f,if(polling.timing==null) MUTED else ICE)
+            text(c,"Recommended ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",600f,443f,16f,pc,right,max=250f)
 
-            rect(c,650f,340f,610f,112f,BOX,8f)
-            icon(c,682f,364f,0)
-            text(c,"PID HEALTH",708f,370f,18f,ICE,bold=true)
-            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",1235f,370f,24f,if(h.faults==0) GREEN else RED,right,true)
+            rect(c,650f,357f,610f,92f,BOX,8f)
+            icon(c,682f,380f,0)
+            text(c,"PID HEALTH",708f,386f,17f,ICE,bold=true)
+            text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",1235f,386f,22f,if(h.faults==0) GREEN else RED,right,true)
             val healthItems=listOf(
                 Triple("Awaiting",h.count(PidHealthEvidence.Status.WAITING),MUTED),
                 Triple("Invalid",h.count(PidHealthEvidence.Status.INVALID),RED),
                 Triple("Missing",h.count(PidHealthEvidence.Status.MISSING),RED))
             healthItems.forEachIndexed { i,item ->
                 val x=682f+i*185f
-                text(c,item.first,x,402f,16f,MUTED)
-                text(c,if(d.connected) item.second.toString() else "—",x,430f,24f,item.third,bold=true)
+                text(c,item.first,x,413f,15f,MUTED)
+                text(c,if(d.connected) item.second.toString() else "—",x,438f,22f,item.third,bold=true)
             }
-            rect(c,20f,460f,1240f,38f,BOX,7f)
-            icon(c,52f,479f,1)
-            text(c,"NATIVE ACQUISITION",78f,485f,17f,ICE,bold=true)
+            rect(c,20f,101f,1240f,34f,BOX,7f)
+            icon(c,48f,118f,1,if(d.native) YELLOW else ICE)
+            text(c,if(d.native) "NATIVE PID ACQUISITION" else "TORQUE ACQUISITION",75f,124f,16f,ICE,bold=true,max=260f)
             val sourceItems=if(d.native) listOf("Bluetooth: Connected","ECU: Responding","Source: Native OBD","Torque: Inactive")
-                else listOf("Bluetooth: —","ECU: —","Source: Torque Pro","Torque: Active")
+                else listOf("Bluetooth: Connected","ECU: Responding","Source: Torque Pro","Native: Inactive")
             sourceItems.forEachIndexed { i,s ->
-                val x=360f+i*225f
-                p.color=if((d.native && i<3) || (!d.native && i==3)) GREEN else MUTED
-                c.drawCircle(x-14f,479f,5f,p)
-                text(c,s,x,485f,16f,if(p.color==GREEN) GREEN else MUTED,max=190f)
+                val x=365f+i*220f
+                p.color=if((d.native && i<3) || (!d.native && i<3)) GREEN else MUTED
+                c.drawCircle(x-14f,118f,5f,p)
+                text(c,s,x,124f,15f,if(p.color==GREEN) GREEN else MUTED,max=185f)
             }
             rect(c,20f,500f,1240f,29f,BOX,6f)
             text(c,"ROAD DATA",38f,520f,16f,ICE,bold=true)
