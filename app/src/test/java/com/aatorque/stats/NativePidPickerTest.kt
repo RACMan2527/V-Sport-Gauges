@@ -29,7 +29,7 @@ class NativePidPickerTest {
         assertTrue(ids.getValue("5c,0").selectable)
         assertTrue(ids.getValue("221c1b,-318725782").selectable)
         for (row in list) {
-            assertFalse(IgnitionDiagnostics.retired(row.id))
+            assertFalse(SourceIgnition.retired(row.id))
             assertNull(VirtualPid.find(row.id))
         }
         assertFalse(ids.containsKey("22F085"))

@@ -13,11 +13,12 @@ class DashboardAssociationsTest {
 
     @Test fun savedSlotsRetainIdsAcrossDashboardChangesAndCatalogReload() {
         val manager = PidDataManager()
+        val source = SourceCatalog(manager)
         val saved = listOf("e15b07,-2138499810","e1a236,1880094478","221c1b,-318725782","04,0")
         val foreground = manager.subscribe("gauge:foreground",saved)
         val background = manager.subscribe("gauge:background",listOf("04,0","05,0"))
-        manager.loadDefinitions(raw)
-        val plan = requireNotNull(manager.associations)
+        source.loadDefinitions(raw)
+        val plan = requireNotNull(source.associations)
         val frame = ObdFrame(1200.0,10.0,90.0,35.0,210.0,48.0,mapOf("0105" to 93.0))
         fun read(id: String) = plan.bindings.getValue(id).read(frame)
         assertEquals(48.0,read(saved[0])!!,0.0)
@@ -26,15 +27,15 @@ class DashboardAssociationsTest {
         assertEquals(35.0,read(saved[3])!!,0.0)
         assertEquals(93.0,read("05,0")!!,0.0)
         foreground.replacePids(listOf("0c,0","0105,0","05,0"))
-        assertEquals(setOf(NativeObd.Pid.COOLANT),manager.associations!!.additional)
-        assertFalse(manager.associations!!.bindings.containsKey(saved[0]))
+        assertEquals(setOf(NativeObd.Pid.COOLANT),source.associations!!.additional)
+        assertFalse(source.associations!!.bindings.containsKey(saved[0]))
         foreground.replacePids(saved)
-        manager.loadDefinitions(raw)
+        source.loadDefinitions(raw)
         assertEquals(saved.toSet()+"05,0",manager.activeGaugePids())
-        assertEquals(plan.bindings,manager.associations!!.bindings)
+        assertEquals(plan.bindings,source.associations!!.bindings)
         foreground.close()
         background.close()
-        assertTrue(manager.associations!!.bindings.isEmpty())
+        assertTrue(source.associations!!.bindings.isEmpty())
     }
 
     @Test fun catalogRemapChangesBothRequestAndDeliveryWithoutAnotherAdapterRead() {
@@ -60,15 +61,16 @@ class DashboardAssociationsTest {
             "221940,13" to "[GM]Transmission Fluid Temp (GM Method 2)",
             "221154,14" to "[GM]Oil Temperature (Engine)")
         val manager = PidDataManager()
-        manager.associateMetadata(names)
+        val source = SourceCatalog(manager)
+        source.associateMetadata(names)
         val sub = manager.subscribe("gauge:foreground",names.keys)
-        manager.loadDefinitions(raw,rules)
-        val plan = manager.associations!!
+        source.loadDefinitions(raw,rules)
+        val plan = source.associations!!
         assertEquals(DashboardAssociations.State.UNVERIFIED,plan.bindings.getValue("221940,12").state)
         assertEquals(DashboardAssociations.State.UNKNOWN,plan.bindings.getValue("221940,13").state)
         assertEquals(setOf(NativeObd.Pid.OIL_TEMP),plan.additional)
-        manager.associateMetadata(names + ("221154,15" to names.getValue("221154,14")))
-        assertTrue(manager.associations!!.additional.isEmpty())
+        source.associateMetadata(names + ("221154,15" to names.getValue("221154,14")))
+        assertTrue(source.associations!!.additional.isEmpty())
         sub.close()
     }
 
@@ -95,37 +97,37 @@ class DashboardAssociationsTest {
 
     @Test fun nativePublicationIncludesNonAplGaugePids() {
         val manager = PidDataManager()
-        manager.loadDefinitions(raw)
+        val source = SourceCatalog(manager)
+        source.loadDefinitions(raw)
         val sub = manager.subscribe("gauge:foreground",setOf("05,0","221940,1981320"))
         val wall = 1_780_000_000_000L
         val session = manager.data.beginSession(100L,wall)
         val frame = NativeFeed.Frame(ObdFrame(800.0,0.0,extra=mapOf("0105" to 32.0),
             enhanced=mapOf("transmission.temperature" to 75.0),
             sampledAt=mapOf("0105" to 150L,"transmission.temperature" to 150L)),150L,wall+50L)
-        val previousActive = NativeFeed.active
-        val previousFrame = NativeFeed.frame
-        try {
-            NativeFeed.active = true
-            NativeFeed.frame = frame
-            manager.publishNative(frame,150L,wall)
-            assertEquals(32.0,manager.data.currentReading(session,"05,0")!!.value,0.0)
-            assertEquals(75.0,manager.data.currentReading(session,"221940,1981320")!!.value,0.0)
-        } finally {
-            NativeFeed.frame = previousFrame
-            NativeFeed.active = previousActive
-            sub.close()
-        }
+        val plan = requireNotNull(source.nativePlan)
+        val ids = arrayOf("05,0","221940,1981320")
+        val good = SourceBatch(plan,frame)
+        assertArrayEquals(doubleArrayOf(32.0,75.0),good.values(ids),0.0)
+        assertArrayEquals(longArrayOf(wall+50,wall+50),good.times(ids))
+        val bad = SourceBatch(plan,frame.copy(sample=frame.sample.copy(enhanced=emptyMap())))
+        assertTrue(bad.values(ids)[1].isNaN())
+        assertEquals(0L,bad.times(ids)[1])
+        assertEquals(32.0,bad.values(ids)[0],0.0)
+        assertNull(manager.data.state(session,ids[0]))
+        sub.close()
     }
 
     @Test fun nativeCoreAndRecordingDoNotAlterDashboardDemand() {
         val manager = PidDataManager()
-        manager.loadDefinitions(raw)
+        val source = SourceCatalog(manager)
+        source.loadDefinitions(raw)
         val recording = manager.subscribe("apl",AplPidInventory.ids)
-        val plan = requireNotNull(manager.nativePlan)
+        val plan = requireNotNull(source.nativePlan)
         assertTrue(plan.bindings.keys.containsAll(AplPidInventory.ids))
         assertTrue(plan.bindings.getValue("e15b07,-2138499810").available)
         assertTrue(manager.activeGaugePids().isEmpty())
         recording.close()
-        assertEquals(CorePidInventory.ids,requireNotNull(manager.nativePlan).bindings.keys)
+        assertEquals(CorePidInventory.ids + TripSnapshot.ids.toList() + setOf("1f,0","2f,0"),requireNotNull(source.nativePlan).bindings.keys)
     }
 }

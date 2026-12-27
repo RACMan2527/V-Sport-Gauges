@@ -20,7 +20,7 @@ import java.time.ZoneId
  * 012F fuel level is used solely for refill detection; no 010D or 015E.
  * Cached Torque trip values are read without requesting extra ECU polls.
  */
-class FuelTracker(context: Context, service: TorqueService?) {
+class FuelTracker(context: Context, service: TorqueService) {
     data class Summary(val id: Long, val miles: Double, val gallons: Double?,
                        val seconds: Long, val mpg: Double?)
     private val app = context.applicationContext
@@ -37,10 +37,6 @@ class FuelTracker(context: Context, service: TorqueService?) {
     @Synchronized fun rollingValue(id: String): Double? {
         val recent = rollingMpg.value(SystemClock.elapsedRealtime()) ?: return null
         if (id == VirtualPid.ROLLING_MPG) return recent
-        return rollingDifference(recent)
-    }
-
-    @Synchronized internal fun rollingDifference(recent: Double): Double? {
         val trip = trip3()
         val gallons = trip.optDouble("gallons", 0.0)
         val miles = trip.optDouble("mpgMiles", trip.optDouble("miles", 0.0))
@@ -1028,74 +1024,8 @@ class FuelTracker(context: Context, service: TorqueService?) {
         save()
     }
 
-    private var nativeStarted = false
-    private var nativeLast = -1L
-
-    private fun derivedFuel(distance: TripReading?, mpg: TripReading?): TripReading? =
-        if (distance != null && mpg != null && mpg.value > 0.0)
-            TripReading(distance.value / mpg.value,mpg.token) else null
-
-    private fun miles(km: Double, token: Long) = TripReading(km * 0.621371192,token)
-    private fun gallons(liters: Double, token: Long) = TripReading(liters / 3.785411784,token)
-
-    private fun resetProvider() {
-        clearPendingFuelAll(daily())
-        partialSessionEstablished = false
-        resetCandidate = null
-        stationaryDistanceHold.clear()
-        observedCounters.clear()
-        fuelReadRecovery.reset()
-        rollingMpg.clear()
-        pidManager.fuel.clearProjection()
-        lastTripCheckpointMs = 0L
-    }
-
-    @Synchronized internal fun nativeBatch(parts: List<NativeAccounting.Counters>, offset: Long,
-                                           finish: Boolean) {
-        try {
-            for (p in parts) {
-                if (p.elapsed <= nativeLast) continue
-                if (!nativeStarted) {
-                    resetProvider()
-                    NativeTotals.resetAnchors(state,daily())
-                    state.put("nativeTripActive",true)
-                    nativeStarted = true
-                    DiagnosticLog.event("NATIVE_FUEL_START","Shared trip counter accounting")
-                }
-                nativeLast = p.elapsed
-                if (p.seed) {
-                    // Uncovered distance cannot be charged to the next valid fuel interval.
-                    clearPendingFuelAll(daily())
-                    clearFuelAnchor(accounting())
-                    accounting().remove("driving")
-                }
-                val wall = offset+p.elapsed
-                val token = p.rateAt?.let { offset+it } ?: wall
-                val direct = p.liters?.let { gallons(it,token) }
-                // Native MPG covers only the distance with measured flow.
-                val derived = derivedFuel(miles(p.coveredKm,token),p.mpg?.let { TripReading(it,token) })
-                recordTrip(miles(p.km,wall),TripReading(p.seconds,wall),direct,derived,wall,p.elapsed)
-            }
-        } finally {
-            if (finish && nativeStarted) {
-                nativeStarted = false
-                nativeLast = -1L
-                resetProvider()
-                NativeTotals.resumeTorque(state,daily())
-                save()
-                DiagnosticLog.event("NATIVE_FUEL_SAVE","Shared totals saved and session anchors cleared")
-            }
-        }
-    }
-
     @Synchronized private fun sample(token: Long) {
-        if (NativeFeed.active || nativeStarted) return
         if (!pidCycle.current(token)) return
-        if (state.optBoolean("nativeTripActive",false)) {
-            resetProvider()
-            NativeTotals.resumeTorque(state,daily())
-            save()
-        }
         val now = SystemClock.elapsedRealtime()
         if (lastSampleMs != 0L && now - lastSampleMs !in 0L..120_000L) partialSessionEstablished = false
         // Choose once per sample, on the sampler thread. Dashboard visibility alone
@@ -1177,7 +1107,7 @@ class FuelTracker(context: Context, service: TorqueService?) {
             StationaryDistanceHold.matchesAccountedMiles(it, partialSessionEstablished,
                 resetCandidate != null, accounting().optDouble("tripBaselineMiles", Double.NaN))
         }?.let { TripReading(it.value * 0.621371192, it.token) }
-        val distance = strictDistance?.let { miles(it.value,it.token) }
+        val distance = strictDistance?.let { TripReading(it.value * 0.621371192, it.token) }
         val accountingDistance = distance ?: heldDistance
         val snapshot = readings.mapNotNull { (pid, reading) ->
             reading?.let { pid to TripSnapshot.Reading(it.value, it.token) }
@@ -1188,7 +1118,7 @@ class FuelTracker(context: Context, service: TorqueService?) {
         val metadataVerified = useCumulativeFuel(ts, now)
         val directReading = if (metadataVerified)
             readings["ff1271,0"]
-                ?.let { gallons(it.value,it.token) }
+                ?.let { TripReading(it.value / 3.785411784, it.token) }
             else null
         val establishedDirect = state.optString("tripFuelSource") == "ff1271_liters"
         // Never discard the old usable baseline solely because metadata matched.
@@ -1203,7 +1133,8 @@ class FuelTracker(context: Context, service: TorqueService?) {
         // FF1205 remains Torque-owned. When direct fuel is established, read
         // session MPG only for the periodic comparison, not each two-second poll.
         val mpg = readings["ff1205,0"]?.takeIf { it.value > 0.0 }
-        val derived = derivedFuel(accountingDistance,mpg)
+        val derived = if (accountingDistance != null && mpg != null)
+            TripReading(accountingDistance.value / mpg.value, mpg.token) else null
         val fuel = if (direct) directReading else null
         // Rolling MPG uses the same batch but not the persisted trip-time gate.
         // A stationary distance token can be unchanged while fuel remains live.
@@ -1484,7 +1415,6 @@ class FuelTracker(context: Context, service: TorqueService?) {
         next.put("mpgMiles", 0.0)
         next.remove("pendingFuelMiles")
         next.remove("unmatchedFuelMiles")
-        next.remove("nativeFuelMs")
         next.remove("remoteStartCount")
         next.remove("remoteStartDurationMs")
         next.remove("remoteStartGallons")

@@ -75,7 +75,7 @@ class TorqueServiceWrapper: Service() {
 
     fun loadPidInformation(force: Boolean = false, onComplete: ((PidInfo) -> Unit)? = null) {
         if (!TorqueAccess.allowed) {
-            val manager = PidDataManager.process
+            val manager = SourceCatalog.process
             val catalog = manager.definitions ?: UniversalPidCatalog.parse(
                 assets.open(UniversalPidCatalog.ASSET).bufferedReader().use { it.readText() })
             val candidates = manager.gmCandidates ?: runCatching {

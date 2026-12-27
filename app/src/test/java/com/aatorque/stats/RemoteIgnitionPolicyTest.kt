@@ -34,10 +34,10 @@ class RemoteIgnitionPolicyTest {
         assertFalse(valid(100100L,320000L,100000L))
     }
 
-    @Test fun retiredImportsAreNotRestoredAsLearnedRecoveryTargets() {
-        val store = PidDataStore()
-        val keep = setOf("221c1b,-318725782", "22199a,65")
-        store.restoreLearnedCustom(keep + setOf("22207e,1", "2220D0,-123", "22207E,0"))
-        assertEquals(keep, store.learnedCustom())
+    @Test fun distinctImports() {
+        val names = listOf("VS Ignition Power Mode","VS Ignition Input","VS Auto Power Mode","VS Auto Ignition Input")
+        for (i in names.indices) for (j in names.indices)
+            assertEquals(i == j, IgnitionDiagnostics.matchesName(i,names[j]+",short,raw"))
+        assertFalse(IgnitionDiagnostics.matchesName(0,null))
     }
 }

@@ -11,8 +11,7 @@ internal data class GaugePidObservation(
     val quality: PidValidator.Result,
     val responseMs: Long?,
     val generation: Long?,
-    val recoveryEpoch: Long,
-    val nativeFrame: NativeFeed.Frame? = null
+    val recoveryEpoch: Long
 )
 
 /** Reconcile preliminary gauge validation with the same canonical publication.

@@ -109,7 +109,6 @@ object PidValidator {
                 metadata.clear()
                 metadata.putAll(loaded)
                 names.clear(); names.putAll(loadedNames)
-                PidDataManager.process.associateMetadata(loadedNames)
                 metadataLoaded = true
                 DiagnosticLog.event("PID_BOUNDS_LOADED",
                     "available=${loaded.size} total=${ids.size} tolerance=$BOUND_TOLERANCE")

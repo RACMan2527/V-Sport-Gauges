@@ -38,9 +38,14 @@ class EscaladeCandidatesTest {
         replies["221940"] = "NO DATA"
         assertTrue(poll(false).isEmpty())
         calls.clear()
-        assertTrue(poll(true,9999).isEmpty())
-        assertTrue(poll(false,11000).isEmpty())
+        assertTrue(poll(false,99).isEmpty())
         assertTrue(calls.isEmpty())
+        replies["221154"] = "18DAF111046211548C"
+        replies["221940"] = "18DAF1180462194079"
+        val resumed = poll(false,200)
+        assertEquals(100.0,resumed.getValue("engine.oil_temp"),0.0)
+        assertEquals(81.0,resumed.getValue("transmission.temperature"),0.0)
+        assertFalse(calls.contains("221C1B"))
     }
 
     @Test fun nativeDriveDeliversQualifiedOilToExactSavedSlot() {
@@ -107,7 +112,7 @@ class EscaladeCandidatesTest {
         assertEquals(100.0,delivered.getValue(oil),0.0)
         assertEquals(81.0,delivered.getValue(trans),0.0)
         assertTrue(calls.containsAll(listOf("015C","221154","221940")))
-        assertFalse(calls.any { IgnitionDiagnostics.retired(it) })
+        assertFalse(calls.any { SourceIgnition.retired(it) })
     }
 
     @Test fun gearUsesOwnerDefinitionAndRejectsAmbiguousOrInvalidReplies() {

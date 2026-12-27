@@ -193,6 +193,22 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         if (QueenUpdateShutdown.isPreparing()) return false
         appContext = context.applicationContext
         synchronized(clients) { clients.add(this) }
+        if (NativeFeed.active && !restarting) {
+            val local = NativeSource.client()
+            if (torqueService !== local) {
+                torqueService = local
+                hasBound = true
+                recoveryDeferred = false
+                NativeConnection.attach(context)
+                PidValidator.resetMetadata()
+                PidValidator.loadMetadataAsync(local)
+                conLock.withLock {
+                    onConnect.toList().forEach { it(local) }
+                    onConnect.clear()
+                }
+            }
+            return true
+        }
         if (restarting || !TorqueAccess.allowed) { recoveryDeferred = true; return false }
         if (simulationReceiverContext == null) {
             val filter = android.content.IntentFilter(ACTION_SIMULATION_SETTING_CHANGED)

@@ -20,9 +20,9 @@ class QuickMenuNavigationTest {
     @Test fun mainOrderAndFooterAreStable() {
         val items = QuickMenuNavigation.MainItem.values().toList()
         assertEquals(listOf("Reset Records", "Fuel Summary Preview", "APL", "Speed Limit",
-            "Gauge Sizes", "Polling & Refresh", "Battery Stats", "OBD Interface", "Live Diagnostics", "Close Menu", "Version"),
+            "Gauge Sizes", "Polling & Refresh", "Battery Stats", "GM PID Investigation", "Live Diagnostics", "Close Menu", "Version"),
             items.map { it.label })
-        val gm = items.indexOf(QuickMenuNavigation.MainItem.OBD)
+        val gm = items.indexOf(QuickMenuNavigation.MainItem.GM)
         assertEquals(QuickMenuNavigation.MainItem.BATTERY, items[QuickMenuNavigation.rotate(gm, 1, items.size)])
         assertEquals(QuickMenuNavigation.MainItem.DIAGNOSTICS, items[QuickMenuNavigation.rotate(gm, -1, items.size)])
         val close = QuickMenuNavigation.initialIndex("main", true, items.size)

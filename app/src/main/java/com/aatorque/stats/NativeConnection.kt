@@ -27,8 +27,7 @@ internal object NativeConnection {
     private var retryAt = 0L
     private var waitUntil = 0L
     private var appContext: Context? = null
-    private var accounting = NativeAccounting()
-    private var trip = NativeTrip(accounting)
+    private var trip = NativeTrip()
     private var reopen: (() -> ObdTransport)? = null
     private var failures = 0
     // If the diagnostic route cannot be restored, reconnect to normal polling.
@@ -41,6 +40,13 @@ internal object NativeConnection {
     private var detail = ""
     private var metrics = ""
     private val timeout = Runnable { stop("Connection timeout") }
+    fun attach(context: Context) {
+        val app = context.applicationContext
+        handler.post { appContext = app; restoreSource(app) }
+    }
+    fun ensureReading() {
+        handler.post { appContext?.let { restoreSource(it) } }
+    }
     fun progress(): String {
         if (!native) return "Torque Pro"
         if (!busy) return status
@@ -80,9 +86,11 @@ internal object NativeConnection {
         val context = requireNotNull(appContext)
         TorqueAccess.persist(context,false)
         closingTorque = false
+        TorqueService.resumeAfterRecovery()
         retry(context)
     }
     private fun resumeTorque() {
+        TorqueService.suspendForRecovery()
         TorqueAccess.persist(requireNotNull(appContext),true)
         returning = false
         TorqueService.resumeAfterRecovery()
@@ -110,6 +118,7 @@ internal object NativeConnection {
     @android.annotation.SuppressLint("MissingPermission")
     fun restoreSource(c: Context) {
         if (!native || returning || busy || QueenUpdateShutdown.isPreparing() ||
+            SourceCatalog.process.definitions == null || SourceCatalog.process.gmCandidates == null ||
             SystemClock.elapsedRealtime() < retryAt) return
         retryAt = SystemClock.elapsedRealtime()+30000L
         appContext = c.applicationContext
@@ -126,8 +135,7 @@ internal object NativeConnection {
             BluetoothTransport(device,bt)
         } catch (_: SecurityException) { status = "Allow Nearby devices"; return }
         failures = 0
-        accounting = NativeAccounting()
-        trip = NativeTrip(accounting)
+        trip = NativeTrip()
         launch(link)
     }
     private fun launch(link: ObdTransport) {
@@ -158,9 +166,6 @@ internal object NativeConnection {
         val mode = "Native OBD"
         var initialized = false
         var rpmNote = "RPM —"
-        val ledger = accounting
-        var tracking = false
-        var nextBatch = 0L
         val start = SystemClock.elapsedRealtime()
         try {
             if (task.cancelled) return
@@ -177,9 +182,9 @@ internal object NativeConnection {
                 pause = { delay ->
                     Thread.sleep(delay)
                     if (task.cancelled) throw java.io.IOException("Cancelled")
-                }, drive = true, plan = { PidDataManager.process.nativePlan },
+                }, drive = true, plan = { SourceCatalog.process.nativePlan },
                 demand = { PidDataManager.process.activeGaugePids() },
-                gm = PidDataManager.process.gmCandidates?.let { GmAcquisition(it) },
+                gm = SourceCatalog.process.gmCandidates?.let { GmAcquisition(it) },
                 stationary = { !task.cancelled && SharedRoadGps.rollingStationary() != false },
                 trace = { cmd,reply -> DiagnosticLog.event("NATIVE_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
@@ -188,11 +193,8 @@ internal object NativeConnection {
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
                 if (value != null) valid++
-                if (!task.cancelled && NativeFeed.active && cmd != "0100") {
-                    val monitor = AcquisitionDiagnostics.monitor
-                    val delivered = if (value == null) 0 else if (cmd == "01628E") 2 else 1
-                    monitor.read(SystemClock.elapsedRealtime(),monitor.session(),"native",delivered,elapsed.toDouble())
-                }
+                NativeSource.errors = count-valid
+                NativeSource.rate = valid*1000.0/(SystemClock.elapsedRealtime()-start).coerceAtLeast(1L)
                 if (count <= 14 || count % 50 == 0)
                     DiagnosticLog.event("NATIVE_PID","mode=$mode cmd=$cmd ms=$elapsed value=$value")
             }
@@ -222,10 +224,8 @@ internal object NativeConnection {
             }
             val wallOffset = System.currentTimeMillis()-SystemClock.elapsedRealtime()
             val counters = trip
-                counters.gap()
-                tracking = runCatching { FuelMonitor.beginNative(requireNotNull(appContext)) }
-                    .onFailure { DiagnosticLog.event("NATIVE_FUEL_UNAVAILABLE",it.javaClass.simpleName) }
-                    .isSuccess
+            counters.gap()
+            NativeSource.protocol = reader.protocol
             var frames = 0
             var invalid = 0
             var lastRunning = SystemClock.elapsedRealtime()
@@ -237,18 +237,13 @@ internal object NativeConnection {
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
                 val now = SystemClock.elapsedRealtime()
                 if (!task.cancelled) {
-                    invalid = if (frame.rpm == null || now - began > 2000L) invalid+1 else 0
+                    invalid = if (frame.rpm == null && frame.kph == null) invalid+1 else 0
                     if (invalid >= 3) throw java.io.IOException("ECU data lost")
-                    if (invalid == 0) {
-                        frame = PidDataManager.process.nativeTripFrame(counters,frame,now)
-                    } else counters.gap()
-                    if (!tracking) ledger.drain()
-                    if (tracking && now >= nextBatch) {
-                        PidDataManager.process.publishNativeTrip(ledger,now)
-                        nextBatch = now + 2000L
-                    }
-                    NativeFeed.frame = if (invalid == 0) NativeFeed.Frame(frame,began,System.currentTimeMillis(),wallOffset) else null
-                    NativeFeed.frame?.let { PidDataManager.process.publishNative(it) }
+                    val plan = requireNotNull(SourceCatalog.process.nativePlan)
+                    frame = counters.observe(frame,now,plan.rate?.request)
+                    val completed = NativeFeed.Frame(frame,began,System.currentTimeMillis(),wallOffset)
+                    NativeFeed.frame = completed
+                    NativeSource.batch = SourceBatch(plan,completed)
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
                     if (now - lastRunning > 300000L) {
                         result = "Engine idle timeout"
@@ -256,7 +251,7 @@ internal object NativeConnection {
                     }
                     frames++
                 }
-                val plan = PidDataManager.process.nativePlan
+                val plan = SourceCatalog.process.nativePlan
                 if (plan != null && plan !== previousPlan) {
                     previousPlan = plan
                     DiagnosticLog.event("NATIVE_ASSOCIATIONS",plan.summary+" "+plan.report)
@@ -267,7 +262,7 @@ internal object NativeConnection {
                         handler.postDelayed(timeout, 180000L)
                     } }
                     DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames frame=$frame valid=$valid requests=$count")
-                    DiagnosticLog.event("NATIVE_TRIP",counters.summary+" qualified="+ledger.qualified)
+                    DiagnosticLog.event("NATIVE_TRIP",counters.summary)
                     nextLog = now + 5000L
                 }
                 val line = "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load"
@@ -300,11 +295,9 @@ internal object NativeConnection {
             }
             DiagnosticLog.event("NATIVE_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
         } finally {
+            NativeSource.batch = null
             if (initialized && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }
             runCatching { task.link.close() }
-            if (tracking) runCatching {
-                PidDataManager.process.publishNativeTrip(ledger,SystemClock.elapsedRealtime(),finish=true)
-            }.onFailure { DiagnosticLog.event("NATIVE_FUEL_FLUSH_ERROR",it.javaClass.simpleName) }
             val elapsedMs = SystemClock.elapsedRealtime()-start
             handler.post {
                 if (run === task) {

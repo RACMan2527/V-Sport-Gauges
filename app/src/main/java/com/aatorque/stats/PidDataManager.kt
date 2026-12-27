@@ -16,64 +16,6 @@ internal class PidDataManager {
         val process: PidDataManager by lazy { PidDataManager() }
     }
 
-    // Read-only during catalog qualification. Keep the existing providers authoritative.
-    @Volatile var definitions: UniversalPidCatalog? = null
-        private set
-
-    @Volatile var gmCandidates: EscaladeCandidates? = null
-        private set
-
-    fun qualifyDefinitions(source: String, vectors: String) {
-        gmCandidates = EscaladeCandidates.load(source,vectors)
-    }
-
-    @Volatile var nativePlan: DashboardAssociations? = null
-        private set
-    @Volatile var associations: DashboardAssociations? = null
-        private set
-    private var aliasRules = ""
-    private var metadataNames: Map<String,String>? = null
-    private var aliasStore: android.content.SharedPreferences? = null
-    private var learned = emptyMap<String,String>()
-
-    fun loadDefinitions(source: String, rules: String = "",
-                        prefs: android.content.SharedPreferences? = null) {
-        val candidate = UniversalPidCatalog.parse(source)
-        synchronized(lock) {
-            val restored = prefs?.getStringSet("confirmed", emptySet()).orEmpty()
-                .mapNotNull { row ->
-                    val target = row.substringAfter('|',"")
-                    if (candidate.resolve(target) == null) null else row.substringBefore('|') to target
-                }.toMap()
-            aliasRules = rules
-            aliasStore = prefs
-            learned = restored
-            definitions = candidate
-            rebuildAssociations()
-        }
-    }
-
-    // Reuse Torque's existing metadata fetch, including when it finishes before asset loading.
-    fun associateMetadata(names: Map<String,String>) = synchronized(lock) {
-        metadataNames = names.filterKeys { it.substringBefore(',').length == 6 }
-        rebuildAssociations()
-    }
-
-    private fun rebuildAssociations() {
-        val catalog = definitions ?: return
-        metadataNames?.let { names ->
-            val matches = DashboardAssociations.confirmedAliases(names,aliasRules)
-            if (matches != learned) {
-                learned = matches
-                aliasStore?.edit()?.putStringSet("confirmed", matches.map { "${it.key}|${it.value}" }.toSet())?.apply()
-            }
-            metadataNames = null
-        }
-        associations = DashboardAssociations(catalog,gaugeDemand,learned,trackTrip=true)
-        nativePlan = DashboardAssociations(catalog,gaugeDemand + CorePidInventory.ids +
-            requirements.filterKeys { it.owner == "apl" }.values.flatten(),learned,trackTrip=true)
-    }
-
     data class DemandSnapshot internal constructor(
         val revision: Long,
         val activePidIds: List<String>,
@@ -81,7 +23,6 @@ internal class PidDataManager {
     ) {
         fun subscriberCount(pid: String): Int = ownersByPid[pid]?.size ?: 0
     }
-
 
     val data = PidDataStore()
     val health = PidHealthMonitor()
@@ -92,14 +33,6 @@ internal class PidDataManager {
             data.learnedCustom(), now, wall, connection)
     }
     val fuel = FuelPidAcquisition(this)
-
-    fun nativeTripFrame(trip: NativeTrip, frame: ObdFrame, elapsed: Long): ObdFrame =
-        trip.observe(frame,elapsed,associations?.rate?.request)
-
-    fun publishNativeTrip(ledger: NativeAccounting, elapsed: Long, finish: Boolean = false) {
-        val snapshots = ledger.drain(finish)
-        if (snapshots.isNotEmpty() || finish) FuelMonitor.nativeBatch(snapshots,elapsed,finish)
-    }
     fun fuelCycle(): FuelPidCycle = FuelPidCycle(this)
     fun coreAplAcquisition(torque: TorqueService, checkpoint: () -> Unit): CoreAplPidAcquisition =
         CoreAplPidAcquisition(this, torque, checkpoint)
@@ -156,8 +89,7 @@ internal class PidDataManager {
             targets.forEach { if (it !in next) it.retire() }
             targets = next.toList()
             demandSubscription.replacePids(targets.map { it.pid })
-            gaugeScheduler.replace(this, targets.filterNot { IgnitionDiagnostics.retired(it.pid) }
-                .map { GaugePidScheduler.Request(it.pid, it) })
+            gaugeScheduler.replace(this, targets.map { GaugePidScheduler.Request(it.pid, it) })
         }
 
         fun hasTerminated(): Boolean = gaugeScheduler.hasTerminated(this)
@@ -181,28 +113,6 @@ internal class PidDataManager {
         if (!TorqueRecoveryGate.enter()) return
         try {
             val started = android.os.SystemClock.elapsedRealtime()
-            if (NativeFeed.active) {
-                val frame = NativeFeed.fresh(started)
-                val observation = frame?.let {
-                    val plan = associations
-                    val binding = plan?.bindings?.get(pid)
-                    val at = binding?.sampledAt(it.sample)
-                    val reading = when {
-                        at != null && started - at !in 0L..2000L -> null
-                        plan == null -> it.value(pid)
-                        else -> binding?.read(it.sample)
-                    }
-                    val sessionAt = binding?.request?.let { request -> it.sample.sessionAt[request.command] }
-                    val token = it.sourceToken(at ?: sessionAt)
-                    GaugePidObservation(reading, PidValidator.Result(PidValidator.Quality.VALID, token),
-                        null, PidSampleCache.generation(), TorqueRecoveryGate.generation, it)
-                }
-                val delivery = GaugePidDelivery(frame != null, observation, periodMs, started, false)
-                for (target in targets) if (target.active && NativeFeed.active)
-                    runCatching { target.deliver(delivery) }
-                        .onFailure { timber.log.Timber.w(it, "Native gauge delivery failed: %s", pid) }
-                return
-            }
             val first = targets.firstNotNullOfOrNull { target ->
                 if (target.active) target.service.torqueService else null
             }
@@ -241,26 +151,6 @@ internal class PidDataManager {
     }
 
     /** Passive lookup: no Binder calls and no new demand. */
-    fun publishNative(frame: NativeFeed.Frame, now: Long = android.os.SystemClock.elapsedRealtime(),
-                      epoch: Long = EngineState.connectionStartedAt()) {
-        val session = data.activeSession() ?: return
-        val plan = nativePlan ?: return
-        if (epoch <= 0L || frame.token < epoch) return
-        for ((id,binding) in plan.bindings) {
-            if (!NativeFeed.active || frame !== NativeFeed.frame) return
-            val value = binding.read(frame.sample) ?: continue
-            val at = binding.sampledAt(frame.sample)
-            val token = frame.sourceToken(at)
-            if (token < epoch || at != null && now-at !in 0L..2000L) continue
-            if (id in AplPidInventory.ids) {
-                data.publishTracked(session,id,value,token,PidValidator.Quality.VALID,
-                    now,frame.token,null,frame.elapsed)
-            } else {
-                data.publish(session,id,frame.elapsed,now,frame.token,PidDataStore.Outcome.VALID,value,token)
-            }
-        }
-    }
-
     fun cachedSpecializedCore(request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
         if (TorqueRecoveryGate.paused) return null
         val generation = PidSampleCache.generation()
@@ -291,9 +181,8 @@ internal class PidDataManager {
      * as the gauge scheduler. Existing consumer deadlines remain external.
      * Caller holds the recovery gate and has a live Torque binding.
      */
-    fun readSpecializedCore(api: org.prowl.torque.remote.ITorqueService?,
+    fun readSpecializedCore(api: org.prowl.torque.remote.ITorqueService,
                             request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
-        if (api == null) return if (NativeFeed.active) cachedSpecializedCore(request,periodMs) else null
         val generation = PidSampleCache.generation()
         val session = data.activeSession()?.takeIf { it.generation == generation }
         val connection = EngineState.connectionStartedAt()
@@ -415,7 +304,7 @@ internal class PidDataManager {
     private fun distinctIds(ids: Collection<String>): Set<String> {
         // Preserve the exact Torque identifier, including custom/header suffix.
         require(ids.none { it.isBlank() }) { "PID identifiers must not be blank" }
-        return ids.filterNotTo(LinkedHashSet(), IgnitionDiagnostics::retired)
+        return LinkedHashSet(ids)
     }
 
     private fun replace(subscription: Subscription, ids: Collection<String>): Boolean =
@@ -446,9 +335,8 @@ internal class PidDataManager {
         if (gaugeChanged) {
             val ids = Collections.unmodifiableSet(owners.filterValues { names -> names.any { it.startsWith("gauge:") } }.keys)
             gaugeDemand = ids
-            rebuildAssociations()
             gaugeReads.retain(ids + AplPidInventory.ids + FuelPidAcquisition.LEVEL)
-        } else rebuildAssociations()
+        }
         demand = DemandSnapshot(
             revision = demand.revision + 1L,
             activePidIds = Collections.unmodifiableList(ArrayList(owners.keys)),

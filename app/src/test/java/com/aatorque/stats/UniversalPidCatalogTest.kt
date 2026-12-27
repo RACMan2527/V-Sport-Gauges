@@ -38,7 +38,7 @@ class UniversalPidCatalogTest {
     }
 
     @Test fun invalidReplacementLeavesTheWorkingCatalogIntact() {
-        val manager = PidDataManager()
+        val manager = SourceCatalog(PidDataManager())
         manager.loadDefinitions(raw)
         val original = manager.definitions
         for (bad in listOf(

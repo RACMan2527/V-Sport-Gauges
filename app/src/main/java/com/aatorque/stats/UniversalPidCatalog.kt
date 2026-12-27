@@ -40,7 +40,7 @@ internal class UniversalPidCatalog private constructor(private val records: List
         val requests = mutableSetOf<String>()
         for (s in signals) {
             if (s.alias.isNotEmpty()) {
-                require(!IgnitionDiagnostics.retired(s.alias))
+                require(!SourceIgnition.retired(s.alias))
                 require(aliases.put(key(s.alias),s) == null) { "Duplicate alias for ${s.id}" }
             }
             if (s.kind == Kind.STANDARD) require(requests.add(s.request))

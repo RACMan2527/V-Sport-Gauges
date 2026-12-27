@@ -26,7 +26,7 @@ internal object NativeFeed {
         }?.takeIf { it.isFinite() }
     }
     @Volatile var frame: Frame? = null
-    @Volatile var ignition: IgnitionDiagnostics.PowerSample? = null
+    @Volatile var ignition: SourceIgnition.PowerSample? = null
     @Volatile var epoch = 0L
         private set
     @Volatile var active = false

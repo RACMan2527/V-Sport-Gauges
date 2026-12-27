@@ -65,16 +65,19 @@ internal class GmAcquisition(catalog: EscaladeCandidates) {
                 if (!stationary || tried) continue
                 tried = true
             }
-            val sample = sensor.autoReading(exchange(sensor.request))
+            val raw = exchange(sensor.request)
+            val sample = sensor.autoReading(raw)
             val ecu = sample?.first
             val expected = if (id == "transmission.temperature") "18" else "11"
             if (sample == null || !sample.first.endsWith(expected) ||
                 (known != null && known != ecu)) {
                 report(sensor.request,null)
                 pending.remove(id)
-                confirmed.remove(id)
-                retry[id] = now + 10000L
-                log(sensor.request,"Rejected $id ECU=$ecu")
+                if (known == null || (sample != null && ecu != known)) {
+                    confirmed.remove(id)
+                    retry[id] = now + 10000L
+                } else retry[id] = now + 100L
+                log(sensor.request,"Rejected $id ECU=$ecu raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
                 continue
             }
             report(sensor.request,sample.second)

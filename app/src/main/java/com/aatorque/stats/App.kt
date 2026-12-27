@@ -30,7 +30,7 @@ class App : Application() {
         QueenInstaller.initialize(this)
         applicationScope.launch {
             try {
-                val manager = PidDataManager.process
+                val manager = SourceCatalog.process
                 val rules = assets.open("pids/torque-associations.psv").bufferedReader().use { it.readText() }
                 assets.open(UniversalPidCatalog.ASSET).bufferedReader().use {
                     manager.loadDefinitions(it.readText(),rules,getSharedPreferences("dashboard_pid_aliases",MODE_PRIVATE))
@@ -43,7 +43,7 @@ class App : Application() {
         applicationScope.launch {
             try {
                 fun asset(path: String) = assets.open(path).bufferedReader().use { it.readText() }
-                val manager = PidDataManager.process
+                val manager = SourceCatalog.process
                 manager.qualifyDefinitions(asset(EscaladeCandidates.DATA),asset(EscaladeCandidates.CASES))
                 DiagnosticLog.event("GM_CATALOG","parkedCandidates=${manager.gmCandidates?.entries?.size}")
             } catch (e: Exception) {

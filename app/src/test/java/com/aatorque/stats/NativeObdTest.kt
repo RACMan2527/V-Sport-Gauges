@@ -157,7 +157,7 @@ class NativeObdTest {
             assertNotNull(sample.rpm)
             assertNotNull(sample.seconds)
         }
-        assertFalse(link.calls.any { IgnitionDiagnostics.retired(it) })
+        assertFalse(link.calls.any { SourceIgnition.retired(it) })
         assertTrue(link.calls.contains("011F"))
     }
 
@@ -200,7 +200,7 @@ class NativeObdTest {
         now++
         response = "142AF1400462F08504"
         assertEquals(4,reader.sampleIgnition()?.byte)
-        assertFalse(link.calls.any { IgnitionDiagnostics.retired(it) })
+        assertFalse(link.calls.any { SourceIgnition.retired(it) })
     }
 
     @Test fun failedBcmRestoreCannotResumeNormalPolling() {

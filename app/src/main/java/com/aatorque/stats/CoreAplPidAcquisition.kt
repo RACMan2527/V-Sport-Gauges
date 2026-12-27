@@ -59,14 +59,8 @@ class CoreAplPidAcquisition internal constructor(
     private var task: ScheduledFuture<*>? = null
     @Volatile private var metadataGeneration: Long? = null
     @Volatile private var verified = emptySet<String>()
-    fun triggerVerified(session: Long): Boolean {
-        if (!NativeFeed.active) return metadataGeneration == session && verified.containsAll(AplPidInventory.triggerIds)
-        val plan = manager.nativePlan ?: return false
-        return generation == session && AplPidInventory.triggerIds.all { id ->
-            val binding = plan.bindings[id]
-            binding?.available == true && (id == CorePidInventory.RPM || binding.signal?.unit == "%")
-        }
-    }
+    fun triggerVerified(session: Long): Boolean = metadataGeneration == session &&
+        verified.containsAll(AplPidInventory.triggerIds)
     @Volatile private var inventory = emptyMap<String, String>()
     private var lastVerifyAt = 0L
     @Volatile private var requested = 0L
@@ -120,12 +114,6 @@ class CoreAplPidAcquisition internal constructor(
         if (!current(session, run)) return
         task = worker.schedule(runCycle@ {
             try {
-                if (NativeFeed.active) {
-                    if (current(session,run)) NativeFeed.fresh(SystemClock.elapsedRealtime())?.let {
-                        engineRuntime.native(it,EngineState.connectionStartedAt(),EngineState.state())
-                    }
-                    return@runCycle
-                }
                 if (!current(session, run) || !TorqueRecoveryGate.enter()) return@runCycle
                 try {
                     cycle(session, run)

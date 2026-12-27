@@ -77,7 +77,6 @@ class BackgroundFuelService : Service() {
     private var lastMode: String? = null
     private val wakeReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
-            if (NativeFeed.active && intent.action?.startsWith("org.prowl.torque.") == true) return
             when (intent.action) {
                 Intent.ACTION_BATTERY_CHANGED, Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
                     val before = externalPower
@@ -184,7 +183,6 @@ class BackgroundFuelService : Service() {
     }
 
     private fun recoveryBlockReason(): String? = when {
-        NativeFeed.active -> "native_obd"
         !externalPower -> "no_external_power"
         destroyed -> "service_destroyed"
         QueenUpdateShutdown.isPreparing() -> "queen_update"
@@ -501,23 +499,17 @@ class BackgroundFuelService : Service() {
         }
         apl.update(connected, full, engine)
         reconcileDashboardOne()
-        val native = NativeFeed.active
-        if (!native && fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
+        if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
         val gaugePids = if (full) pidManager.activeGaugePids() else emptySet()
         val demand = pidManager.demandSnapshot()
         val required = if (connected) demand.activePidIds.toSet() + CorePidInventory.ids else emptySet()
         val targets = RecoveryLinkStatus.indicator.attempt?.baseline?.keys.orEmpty()
         val evidence = pidManager.evidence(required + targets + recoveryBaseline.keys, now, wall, connectionEpoch)
-        if (!native) QueenPostInstallRestart.observeDelivery(now, connected && engine == EngineState.State.RUNNING,
+        QueenPostInstallRestart.observeDelivery(now, connected && engine == EngineState.State.RUNNING,
             missing, gaugePids, evidence)
         val previousHealth = pidManager.health.latest()
-        val scoredGaugePids = if (native) gaugePids.filterTo(linkedSetOf()) { id ->
-            pidManager.nativePlan?.bindings?.get(id)?.let { binding ->
-                binding.available || binding.signal?.id?.let { it in pidManager.nativePlan?.gmDemand.orEmpty() } == true
-            } == true
-        } else gaugePids
         val health = pidManager.health.update(pidManager.data.activeSession()?.generation, evidence,
-            if (connected) demand.ownersByPid else emptyMap(), scoredGaugePids, connected && engine == EngineState.State.RUNNING)
+            if (connected) demand.ownersByPid else emptyMap(), gaugePids, connected && engine == EngineState.State.RUNNING)
         if (previousHealth.mode != health.mode) {
             val responsible = health.rows.filter { it.alertTracked && it.faultForMs >= 2000L }
                 .joinToString(";") { "${it.id}:${it.status}:${it.reason}:${it.faultForMs}ms" }
@@ -526,15 +518,6 @@ class BackgroundFuelService : Service() {
         val deliveryFault = health.rows.any { it.alertTracked && it.faultForMs >= 2000L }
         val streamHealthy = connected && engine == EngineState.State.RUNNING && evidence.coreFaults().isEmpty() && !deliveryFault
         RecoveryLinkStatus.indicator.observeStream(streamHealthy)
-        if (native) {
-            pidManager.pollingEffectiveness.observe(now,null,TorqueRefresher.SAMPLE_INTERVAL,false) { emptyMap() }
-            if (connected && now - lastAcquisitionReport >= 60_000L) {
-                lastAcquisitionReport = now
-                DiagnosticLog.event("PID_ACQUISITION_THROUGHPUT", "source=native "+AcquisitionDiagnostics.monitor.report(now))
-                AcquisitionDiagnostics.reportHealth(now)
-            }
-            return
-        }
         // Advisory measurement only. Compare the same manually scheduled cohort
         // during healthy moving operation; do not learn from restricted startup,
         // stationary cached signals, APL events or recovery.
@@ -634,32 +617,9 @@ class BackgroundFuelService : Service() {
         }
     }
 
-    private var sourceEpoch = NativeFeed.epoch
     private val check = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            if (sourceEpoch != NativeFeed.epoch) {
-                sourceEpoch = NativeFeed.epoch
-                apl.update(false,false,EngineState.state(now))
-                EngineState.connection(false)
-                recoveryGeneration++
-                watchdog.reset()
-                lastState = null
-                sleeping = false
-            }
-            if (NativeFeed.active) {
-                val frame = NativeFeed.fresh(now)
-                if (frame == null && mayScreen(now)) NativeConnection.restoreSource(this@BackgroundFuelService)
-                val connected = frame != null
-                EngineState.connection(connected)
-                if (frame != null) EngineState.observe(frame.sample.rpm,frame.token,now,System.currentTimeMillis())
-                lastState = if (connected) "ECU_CONNECTED" else "ECU_DISCONNECTED"
-                reconcileRoadGps(connected,now)
-                InstrumentLifecycle.evaluate(connected,now)
-                applyOperatingState(connected,now)
-                handler.postDelayed(this,1000L)
-                return
-            }
             if (recoveryHold(now)) {
                 handler.postDelayed(this, 1_000L)
                 return
@@ -691,7 +651,7 @@ class BackgroundFuelService : Service() {
             if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
                 emptySet(), emptySet(), emptySet(), recoveryBusy.get())
             if (connected || changed) monitorEngine(connected, now)
-            // GM ignition investigation paused. No custom PID scans on the default path.
+            IgnitionDiagnostics.tick(if (connected) api else null)
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) {
                 indicator.interrupted()
@@ -786,7 +746,7 @@ class BackgroundFuelService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         monitorNotification = Notification.Builder(this, "fuel_monitor")
             .setContentTitle("V-Sport fuel monitoring")
-            .setContentText("Monitoring vehicle data")
+            .setContentText("Monitoring when Torque and ECU data are available")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(open).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(39010, monitorNotification, foregroundTypes(false))

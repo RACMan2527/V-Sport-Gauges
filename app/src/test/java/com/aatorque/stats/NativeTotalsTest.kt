@@ -24,30 +24,34 @@ class NativeTotalsTest {
         assertEquals(15.0,daily.getDouble("miles"),0.0)
     }
 
-    @Test fun realTrackerSplitsCutoffsAndUsesIndependentDirectAndDerivedCounters() {
-        val app = org.robolectric.RuntimeEnvironment.getApplication()
-        val file = java.io.File(app.filesDir,"Fuel-Tracker.json")
-        val epoch = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault())
-            .toInstant().toEpochMilli()+3600000L
-        val state = JSONObject().put("schema",3).put("completed",org.json.JSONArray())
-            .put("miles",100.0).put("seconds",3600).put("gallons",5.0)
-            .put("trip3",JSONObject().put("fuelCutoffEpochMs",epoch+1500L))
-            .put("tripAccounting",JSONObject().put("tripBaselineMiles",42.0))
-        file.writeText(state.toString())
-        val tracker = FuelTracker(app,null)
-        fun point(t: Long, miles: Double, gal: Double) = NativeAccounting.Counters(
-            t,miles/0.621371192,t/1000.0,gal*3.785411784,20.0,miles/0.621371192,t,t==1000L)
-        val points = listOf(point(1000L,0.02,0.001),point(2000L,0.04,0.003))
-        tracker.nativeBatch(points,epoch,false)
-        tracker.nativeBatch(points,epoch,true)
-        val saved = JSONObject(file.readText())
-        assertEquals(100.02,saved.getDouble("miles"),1e-9)
-        assertEquals(5.002,saved.getDouble("gallons"),1e-9)
-        assertEquals(0.001,saved.getJSONObject("daily").getDouble("gallons"),1e-9)
-        val road = saved.getJSONObject("trip3")
-        assertEquals(0.0005,road.getDouble("gallons"),1e-9)
-        assertEquals(0.5,road.getDouble("seconds"),1e-9)
-        assertEquals(0,saved.getJSONObject("tripAccounting").length())
-        assertFalse(saved.has("nativeTripActive"))
+    @Test fun originalFuelInterfaceReadsLitersAndPairsTokensAcrossFrameChanges() {
+        val raw = listOf("src/main/assets/","app/src/main/assets/").map {
+            java.io.File(it+UniversalPidCatalog.ASSET)
+        }.first { it.isFile }.readText()
+        val plan = DashboardAssociations(UniversalPidCatalog.parse(raw),TripSnapshot.ids.toSet())
+        val wall = 1780000000000L
+        fun batch(at: Long,liters: Double) = SourceBatch(plan,NativeFeed.Frame(
+            ObdFrame(800.0,0.0,trip=mapOf("trip.fuel" to liters,"trip.distance" to 1.0,
+                "trip.time" to 10.0,"trip.mpg" to 20.0,"fuel.flow" to 2.5)),at,wall+at))
+        val prior = NativeFeed.active
+        try {
+            NativeFeed.active = true
+            NativeSource.batch = batch(1000L,0.5)
+            val api = NativeSource.client()
+            val ids = TripSnapshot.ids
+            val values = TorquePidSource.readValues(api,ids)
+            NativeSource.batch = batch(2000L,0.6)
+            assertEquals(0.5,values[3],0.0)
+            assertEquals(wall+1000L,TorquePidSource.readUpdateTimes(api,ids)[3])
+            assertEquals(wall+2000L,TorquePidSource.readUpdateTimes(api,ids)[3])
+            assertEquals("L",TorquePidSource.readMetadata(api,ids)[3].split(",")[2])
+            assertEquals("L/h",TorquePidSource.readMetadata(api,ids)[4].split(",")[2])
+            assertFalse(FuelTracker::class.java.declaredMethods.any { it.name.startsWith("nativeBatch") })
+            NativeFeed.active = false
+            assertFalse(api.isConnectedToECU)
+        } finally {
+            NativeSource.batch = null
+            NativeFeed.active = prior
+        }
     }
 }

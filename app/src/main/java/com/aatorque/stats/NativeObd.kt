@@ -339,11 +339,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     }
 
     private var ignitionNextAt = 0L
-    private var ignitionSample: IgnitionDiagnostics.PowerSample? = null
+    private var ignitionSample: SourceIgnition.PowerSample? = null
 
     /** Diagnostic-only ignition reads on the existing worker, after publishing
      * the regular frame. No dependency on speed, RPM, parking or GPS state. */
-    fun sampleIgnition(): IgnitionDiagnostics.PowerSample? {
+    fun sampleIgnition(): SourceIgnition.PowerSample? {
         val now = clock()
         if (!live || !drive || !ready || protocol != 7 || responder.isNullOrBlank()) {
             ignitionSample = null
@@ -353,7 +353,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         ignitionSample = null
         ignitionNextAt = now + 30000L
         val raw = try {
-            com.aatorque.stats.obd.GmRoute.BODY.read(protocol,IgnitionDiagnostics.REQUEST) { cmd ->
+            com.aatorque.stats.obd.GmRoute.BODY.read(protocol,SourceIgnition.REQUEST) { cmd ->
                 // Keep the diagnostic detour small. A restore failure must still cause
                 // the normal connection reset; do not continue with the BCM header.
                 try { send(cmd,if (cmd.startsWith("AT")) 150L else 400L) }
@@ -370,7 +370,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             return null
         }
         val finished = clock()
-        ignitionSample = IgnitionDiagnostics.decode(raw,finished)
+        ignitionSample = SourceIgnition.decode(raw,finished)
         ignitionNextAt = finished + if (ignitionSample != null) 5000L else 30000L
         trace("IGNITION_F085","request=22F085 bcm=142AF140 value=${ignitionSample?.display ?: "Unavailable"} " +
             "elapsedMs=${finished-now} raw=${raw.take(192).replace('\r',' ').replace('\n',' ')}")
@@ -381,10 +381,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
 
     override fun read(): ObdFrame {
         parkedAt = null
-        val speed = first(Pid.SPEED)
+        val times = mutableMapOf<String,Long>()
+        val speed = try { first(Pid.SPEED) } catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
+            if (!drive || !ready) throw e
+            null
+        }
+        if (speed != null) times[Pid.SPEED.command] = clock()
         if (speed == 0.0 && canProbeGm()) parkedAt = clock()
-        if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
-        if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
+        if (live && initialized && speed == null && noData && !(drive && ready)) throw IOException("No ECU speed reply")
+        if (live && !(drive && ready) && (speed == null || speed != 0.0)) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         rounds++
         val mapped = plan()
         val graph = mapped?.calculations
@@ -399,7 +404,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val attempted = mutableSetOf(Pid.SPEED)
         speed?.let { raw[Pid.SPEED] = it }
         fun collect(pid: Pid) {
-            if (attempted.add(pid)) value(pid,signal=graph?.signals?.get(pid))?.let { raw[pid] = it }
+            if (!attempted.add(pid)) return
+            try {
+                value(pid,signal=graph?.signals?.get(pid))?.let {
+                    raw[pid] = it
+                    times[pid.command] = clock()
+                }
+            } catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
+                if (!drive || !ready) throw e
+            }
         }
         for (pid in graph?.session.orEmpty()) {
             if (pid !in sessionValues && rounds >= (retryRound[pid] ?: 0)) {
@@ -417,6 +430,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val group = graph?.group.orEmpty()
         if (Pid.ACTUAL in group && Pid.FRICTION in group) {
             torquePair(requireNotNull(graph))?.let {
+                times[Pid.ACTUAL.command] = clock()
+                times[Pid.FRICTION.command] = clock()
                 raw[Pid.ACTUAL] = it.first
                 raw[Pid.FRICTION] = it.second
                 attempted.addAll(listOf(Pid.ACTUAL,Pid.FRICTION))
@@ -428,7 +443,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val calculated = graph?.evaluate(raw,clock()-start).orEmpty()
         val extra = calculated.toMutableMap()
         val enhanced = mutableMapOf<String,Double>()
-        val times = mutableMapOf<String,Long>()
         val directFuel = graph?.requests?.firstOrNull { it.command == "015E" }
         var fuelRate: NativeFuelRate.Sample? = null
         if (drive && live && graph != null) {
@@ -464,8 +478,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 else slower[pid.command] = pid
             }
             if (Pid.RUNTIME !in attempted) scheduled(Pid.RUNTIME,500L)
-            val next = schedule.next(eligible + slower.keys,clock())
-            if (next != null) {
+            val pressure = "engine.oil_pressure"
+            val fast = pressure.takeIf { it in eligible && schedule.ready(it,clock()) }
+            val slowKey = schedule.next(eligible.filterNot { it == pressure } + slower.keys,clock())
+            for (next in listOfNotNull(fast,slowKey)) {
                 val pid = slower[next]
                 if (pid != null) {
                     val slow = graph.signals[pid]?.priority == UniversalPidCatalog.Priority.SLOW
@@ -487,7 +503,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     },trace,only=next) { cmd,v -> report(cmd,clock()-began,v) }
                     val period = when {
                         result[next] == null -> 0L
-                        next == "engine.oil_pressure" -> 200L
+                        next == "engine.oil_pressure" -> 0L
                         else -> 1000L
                     }
                     schedule.record(next,result[next],clock(),period)
