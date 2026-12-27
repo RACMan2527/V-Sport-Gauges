@@ -85,7 +85,7 @@ internal class DashboardAssociations(
             "221154,1981320" to "engine.oil_temp",
             "221940,1981320" to "transmission.temperature"
         )
-        private val gmIds = setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature")
+        private val gmIds = setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature","transmission.gear")
         // Both the full Torque metadata name and request must agree. Never use a user's
         // editable dashboard label or silently strip an unknown custom equation suffix.
         fun confirmedAliases(names: Map<String,String>, rules: String): Map<String,String> {

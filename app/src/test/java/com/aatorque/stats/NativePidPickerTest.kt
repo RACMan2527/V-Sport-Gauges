@@ -15,8 +15,8 @@ class NativePidPickerTest {
         val ids = list.associateBy { it.id }
         assertEquals(34,list.size)
         assertEquals(list.size,ids.size)
-        assertEquals(27,list.count { it.selectable })
-        assertEquals(7,list.count { !it.selectable })
+        assertEquals(28,list.count { it.selectable })
+        assertEquals(6,list.count { !it.selectable })
         assertEquals(list.map { it.label }.sorted(),list.map { it.label })
         for (s in catalog.signals.filter { it.kind != UniversalPidCatalog.Kind.LOCAL && it.alias.isNotEmpty() }) {
             assertTrue(s.id,ids.containsKey(s.alias))
@@ -38,18 +38,21 @@ class NativePidPickerTest {
     @Test fun researchOnlyMeasurementsNeverBecomeUsableGaugeBindings() {
         val list = NativePidPicker.entries(catalog,gm)
         val unavailable = list.filterNot { it.selectable }
-        assertEquals(setOf("22199a,65","engine.oil_life","fuel.volume_rate","fuel.mass_rate",
+        assertEquals(setOf("engine.oil_life","fuel.volume_rate","fuel.mass_rate",
             "vehicle.odometer","transmission.filtered_temperature","engine.desired_oil_pressure"),
             unavailable.map { it.id }.toSet())
         for (entry in unavailable) assertTrue(entry.metadata.first().endsWith("unavailable in Native"))
-        assertEquals("Current Gear",unavailable.first { it.id == "22199a,65" }.metadata[1])
+        val gear = list.single { it.id == "22199a,65" }
+        assertTrue(gear.selectable)
+        assertEquals(listOf("Current Gear","Current Gear","gear","10.0","0.0","1"),gear.metadata)
         val plan = DashboardAssociations(catalog,list.filter { it.selectable }.map { "torque_"+it.id }.toSet())
         assertTrue(plan.bindings.values.all { it.available || it.state == DashboardAssociations.State.TRIP ||
-            it.signal?.id in setOf("engine.oil_pressure","transmission.temperature") })
+            it.signal?.id in setOf("engine.oil_pressure","transmission.temperature","transmission.gear") })
     }
 
     @Test fun missingGmDefinitionsDoNotAdvertiseAnUnavailableReaderOrEraseSavedIds() {
         val entries = NativePidPicker.entries(catalog,null).associateBy { it.id }
+        assertFalse(entries.getValue("22199a,65").selectable)
         assertFalse(entries.getValue("221940,1981320").selectable)
         assertFalse(entries.getValue("221c1b,-318725782").selectable)
         // An existing oil-temperature binding has a standard fallback.

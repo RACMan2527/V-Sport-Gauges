@@ -1,9 +1,44 @@
 package com.aatorque.stats
 
-/** A new instance per connection. No header changes or exploratory routing on a drive. */
+/** A new instance per connection. Existing GM sensors share the automatic route;
+ * gear may use its specifically identified transmission route on the same worker. */
 internal class GmAcquisition(catalog: EscaladeCandidates) {
     private val sensors = catalog.entries.filter { it.origin == "Torque" && it.route == null }
     private val confirmed = mutableMapOf<String,String>()
+    // The published 10-speed Escalade vector decodes 0x0D as tenth gear.
+    // Use the existing saved gauge/APL identity; never interpret unknown bytes
+    // as forward gears or clamp an out-of-range value into a valid gear.
+    private val gear = catalog.entries.singleOrNull {
+        it.signal == "transmission.gear" && it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION &&
+            it.request == "221B30"
+    }?.copy(min=0.0,max=10.0)
+    private var gearDirect = false
+    private var gearRetryAt = 0L
+    fun gearEligible(demand: Set<String>, now: Long) =
+        gear != null && "transmission.gear" in demand && now >= gearRetryAt
+
+    val gearPeriodMs get() = if (gearDirect) 1000L else 500L
+
+    /** Try the existing functional route first. If absent, try the documented
+     * TCM route in the next slow slot, not both requests in the same frame. */
+    fun pollGear(now: Long, directAllowed: Boolean,
+                 exchange: (String) -> String,
+                 routed: (com.aatorque.stats.obd.GmRoute,String) -> String,
+                 log: (String,String) -> Unit): Double? {
+        val candidate = gear ?: return null
+        val direct = gearDirect && directAllowed
+        val raw = if (direct) routed(requireNotNull(candidate.route),candidate.request)
+            else exchange(candidate.request)
+        val sample = if (direct) candidate.sample(raw)
+            else candidate.copy(route=null).autoReading(raw)?.takeIf { it.first.endsWith("18") }?.second
+        if (sample == null) {
+            if (!direct && directAllowed) gearDirect = true
+            else gearRetryAt = now + 10000L
+        } else gearRetryAt = 0L
+        log(candidate.request,"gear route=${if (direct) "TCM" else "Auto"} value=${sample ?: "Unavailable"} raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
+        return sample
+    }
+
     private val pending = mutableMapOf<String,String>()
     private val retry = mutableMapOf<String,Long>()
 

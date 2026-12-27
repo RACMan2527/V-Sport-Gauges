@@ -22,8 +22,8 @@ internal object NativePidPicker {
 
     fun entries(catalog: UniversalPidCatalog, gm: EscaladeCandidates?): List<Entry> {
         val candidates = gm?.entries.orEmpty()
-        // Only the existing automatic acquisition definitions have a live
-        // reader. Routed research definitions remain visible but unavailable.
+        // Existing automatic acquisition definitions and the dedicated gear
+        // reader are selectable. Other routed research remains unavailable.
         val auto = candidates.filter { it.origin == "Torque" && it.route == null }
             .associateBy { it.signal }
         val signals = catalog.signals.filter { it.kind != UniversalPidCatalog.Kind.LOCAL }
@@ -35,10 +35,14 @@ internal object NativePidPicker {
             val id = signal.alias.ifEmpty { legacy ?: signal.id }
             val binding = plan.bindings.getValue(signal.id)
             val gmReader = auto[signal.id]
+            val gearReader = signal.id == "transmission.gear" && candidates.any {
+                it.signal == signal.id && it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION &&
+                    it.request == "221B30"
+            }
             val available = binding.available || binding.state == DashboardAssociations.State.TRIP ||
-                (signal.id in plan.gmDemand && gmReader != null)
-            entries += Entry(id,signal.label,signal.unit,signal.min ?: gmReader?.min,
-                signal.max ?: gmReader?.max,available)
+                (signal.id in plan.gmDemand && gmReader != null) || gearReader
+            entries += Entry(id,signal.label,signal.unit,if (gearReader) 0.0 else signal.min ?: gmReader?.min,
+                if (gearReader) 10.0 else signal.max ?: gmReader?.max,available)
             // Preserve the installed GM oil temperature ID as a separate
             // choice for dashboards/records which use it. It shares the
             // same existing binding, not a new acquisition.
