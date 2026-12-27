@@ -40,6 +40,15 @@ internal class StatusIconManager(private val container: FrameLayout, private val
     private var transitioning = false
     private var closed = false
     private val step = 40f * container.resources.displayMetrics.density
+
+    init {
+        // Keep every Icon Manager asset in a square fit-center viewport. This
+        // protects the main-screen icons from any parent aspect-ratio changes.
+        views.forEach {
+            it.scaleType = ImageView.ScaleType.FIT_CENTER
+            it.adjustViewBounds = true
+        }
+    }
     private fun x(index: Int) = (index % 2) * step
     private fun y(index: Int) = (index / 2) * step
 
