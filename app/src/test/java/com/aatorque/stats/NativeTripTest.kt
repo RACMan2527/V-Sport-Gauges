@@ -94,15 +94,24 @@ class NativeTripTest {
         val link = object : com.aatorque.stats.obd.ObdTransport by elm {
             override fun exchange(command: String, timeoutMs: Long): String {
                 calls += command
-                return when (command) {
-                    "015E" -> "NO DATA"
-                    "0110" -> mafReply
-                    "010D" -> "7E803410D32"
+                // A moving live reader must first complete protocol discovery.
+                // Also emulate the counted-request optimization after discovery.
+                return when {
+                    command == "ATDPN" -> "6"
+                    command.startsWith("AT") -> "OK"
+                    command == "015E" -> "NO DATA"
+                    command == "0110" || command == "01101" -> mafReply
+                    command == "010D" -> "7E803410D32"
+                    command.length == 5 && command.endsWith("1") ->
+                        elm.exchange(command.dropLast(1),timeoutMs)
                     else -> elm.exchange(command,timeoutMs)
                 }
             }
         }
-        val reader = NativeObd(link,true,{now},drive=true,plan={plan}) { _,_,_ -> }
+        val reader = NativeObd(link,true,{now},pause={},drive=true,plan={plan}) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        calls.clear()
         val accounting = NativeAccounting()
         val trip = NativeTrip(accounting)
         fun step(): ObdFrame {
@@ -129,7 +138,7 @@ class NativeTripTest {
         assertTrue(accounting.qualified)
         assertTrue(accounting.drain().any { it.seed })
         assertEquals(2,calls.count { it == "015E" })
-        assertTrue(calls.count { it == "0110" } >= 3)
+        assertTrue(calls.count { it == "0110" || it == "01101" } >= 3)
         assertFalse(calls.any { it.startsWith("22") })
         mafReply = "NO DATA"
         val unavailable = step()
