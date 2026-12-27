@@ -10,7 +10,7 @@ class UniversalPidCatalogTest {
     private val catalog = UniversalPidCatalog.parse(raw)
 
     @Test fun allCurrentSourcesResolveAndRoundTrip() {
-        assertEquals(27 + VirtualPid.definitions.size,catalog.signals.size)
+        assertEquals(28 + VirtualPid.definitions.size,catalog.signals.size)
         assertEquals(catalog.signals,UniversalPidCatalog.parse(catalog.export()).signals)
         catalog.signals.forEach { s ->
             assertSame(s,catalog.resolve(s.id))

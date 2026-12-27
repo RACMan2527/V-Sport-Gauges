@@ -18,12 +18,14 @@ internal class DashboardAssociations(
         fun sampledAt(frame: ObdFrame): Long? {
             val id = signal?.id ?: return null
             if (id == "fuel.flow") return frame.sampledAt[id]
+            if (id == NativeTrip.rateId && frame.fuelRate != null) return frame.fuelRate.at
             return if (id in frame.enhanced) frame.sampledAt[id]
                 else request?.let { frame.sampledAt[it.command] }
         }
 
         fun read(frame: ObdFrame): Double? {
             if (signal == null) return null
+            if (signal.id == NativeTrip.rateId) frame.fuelRate?.let { return it.litersPerHour }
             if (state == State.TRIP) return frame.trip[signal.id]?.takeIf { it.isFinite() }
             if (signal.id in gmIds) {
                 frame.enhanced[signal.id]?.takeIf { it.isFinite() }?.let { return it }

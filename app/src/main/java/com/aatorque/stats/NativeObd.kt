@@ -11,7 +11,8 @@ internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Do
     val enhanced: Map<String,Double> = emptyMap(),
     val sampledAt: Map<String,Long> = emptyMap(),
     val sessionAt: Map<String,Long> = emptyMap(),
-    val trip: Map<String,Double> = emptyMap())
+    val trip: Map<String,Double> = emptyMap(),
+    val fuelRate: NativeFuelRate.Sample? = null)
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -39,6 +40,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val PEDAL = Pid("0149",1)
             val THROTTLE = Pid("0111",1)
             val FUEL = Pid("012F",1)
+            val MAF = Pid("0110",2)
             val INTAKE = Pid("010F",1)
             val AMBIENT = Pid("0146",1)
             val OIL_TEMP = Pid("015C",1)
@@ -55,6 +57,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 "engine.pedal_d" to PEDAL,
                 "engine.throttle" to THROTTLE,
                 "fuel.level" to FUEL,
+                "engine.maf" to MAF,
                 "engine.intake_temp" to INTAKE,
                 "vehicle.ambient_temp" to AMBIENT,
                 "engine.oil_temp" to OIL_TEMP,
@@ -110,6 +113,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 when (pid) {
                     Pid.COOLANT, Pid.AMBIENT, Pid.INTAKE, Pid.OIL_TEMP -> raw - 40.0
                     Pid.TIMING -> raw / 2.0 - 64.0
+                    Pid.MAF -> raw / 100.0
                     Pid.RPM -> raw / 4.0
                     Pid.LOAD, Pid.THROTTLE, Pid.PEDAL, Pid.FUEL -> raw * 100.0 / 255
                     Pid.ACTUAL, Pid.FRICTION -> (raw - 125).toDouble().takeIf { raw <= 250L }
@@ -123,6 +127,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     }
 
     private var schedule = NativeSchedule()
+    // Connection-scoped: switch only after failed real 015E reads; never
+    // spend a full slow slot on a known nonresponding rate each frame.
+    private var fuelDirectMisses = 0
+    private var fuelMafFallback = false
     val pollingStats get() = "deferred=${schedule.deferred} reused=${schedule.reused}"
     private var sessionCatalog: UniversalPidCatalog? = null
     private val sessionTimes = mutableMapOf<String,Long>()
@@ -421,9 +429,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val extra = calculated.toMutableMap()
         val enhanced = mutableMapOf<String,Double>()
         val times = mutableMapOf<String,Long>()
+        val directFuel = graph?.requests?.firstOrNull { it.command == "015E" }
+        var fuelRate: NativeFuelRate.Sample? = null
         if (drive && live && graph != null) {
             collect(Pid.LOAD)
-            val optional = graph.remaining.filter { it !in attempted && it != Pid.RUNTIME }
+            val mafFallback = directFuel != null && fuelMafFallback && Pid.MAF in graph.signals
+            val optional = (graph.remaining + if (mafFallback) setOf(Pid.MAF) else emptySet())
+                .filter { it !in attempted && it != Pid.RUNTIME && !(mafFallback && it == directFuel) }
             val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
             val stopped = speed == 0.0 && stationary()
             val demandGm = if (gm != null && ready && protocol == 7 && running &&
@@ -438,6 +450,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val sample = try { value(pid,300L,graph.signals[pid]) }
                     catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
                 schedule.record(pid.command,sample,clock(),period)
+                if (pid == directFuel && Pid.MAF in graph.signals && !fuelMafFallback) {
+                    if (sample != null) fuelDirectMisses = 0 else if (++fuelDirectMisses >= 2) {
+                        fuelMafFallback = true
+                        trace("FUEL_METHOD","015E unavailable; using estimated standard 0110 MAF fuel rate")
+                    }
+                }
             }
             val slower = mutableMapOf<String,Pid>()
             for (pid in optional) {
@@ -483,6 +501,14 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     times[pid.command] = it.at
                 }
             }
+            if (directFuel != null) {
+                fuelRate = if (mafFallback) {
+                    if (running) NativeFuelRate.estimate(raw[Pid.MAF],times[Pid.MAF.command]) else null
+                }
+                    else NativeFuelRate.direct(raw[directFuel],times[directFuel.command])
+                // Preserve the actual raw PID identity for diagnostics.
+                if (mafFallback) raw[Pid.MAF]?.let { extra[Pid.MAF.command] = it }
+            }
             for (id in demandGm) schedule.sample(id,now)?.let {
                 enhanced[id] = it.value
                 times[id] = it.at
@@ -503,6 +529,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
             calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
-            trip=emptyMap())
+            trip=emptyMap(),fuelRate=fuelRate)
     }
 }

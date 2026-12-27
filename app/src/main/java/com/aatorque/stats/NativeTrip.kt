@@ -12,6 +12,7 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
     private data class Point(val at: Long, val value: Double, val km: Double)
     private var speed: Point? = null
     private var rate: Point? = null
+    private var rateSource: NativeFuelRate.Source? = null
     private var km = 0.0
     private var ms = 0L
     private var liters = 0.0
@@ -24,6 +25,7 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
         accounting?.gap()
         speed = null
         rate = null
+        rateSource = null
         rolling.clear()
     }
 
@@ -44,14 +46,25 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
         }
         speed = Point(now,kph,km)
         val out = mutableMapOf("trip.distance" to km,"trip.time" to ms/1000.0)
-        val at = command?.let { frame.sampledAt[it] }
-        val flow = command?.let { frame.extra[it] }
+        val sample = frame.fuelRate ?: NativeFuelRate.direct(
+            command?.let { frame.extra[it] },command?.let { frame.sampledAt[it] })
+        val at = sample?.at
+        val flow = sample?.litersPerHour
         if (flow == null || flow !in 0.0..302.83294272 || at == null || now-at !in 0L..2000L) {
             accounting?.observe(NativeAccounting.Counters(now,km,ms/1000.0),null)
             rate = null
+            rateSource = null
             rolling.clear()
             return frame.copy(trip=out)
         }
+        val source = requireNotNull(sample).source
+        if (rateSource != null && rateSource != source) {
+            // Do not interpolate or qualify across a change of measurement method.
+            accounting?.gap()
+            rate = null
+            rolling.clear()
+        }
+        rateSource = source
         val prev = rate
         if (prev == null || at != prev.at) {
             if (prev != null && at-prev.at in 1L..2000L) {

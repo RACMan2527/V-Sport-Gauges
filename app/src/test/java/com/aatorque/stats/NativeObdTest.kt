@@ -15,17 +15,17 @@ class NativeObdTest {
     private val diagnostic by lazy { DashboardAssociations(catalog,setOf("engine.crank_horsepower")) }
 
     @Test fun catalogOnlySignalUsesDeclaredWidthFormulaAndLimitsOncePerFrame() {
-        val row = "engine.maf|Air Flow|g/s|STANDARD|10,0|0110|2|(256*A+B)/100|0|100|NORMAL|"
+        val row = "vehicle.control_voltage|Control Module Voltage|V|STANDARD|42,0|0142|2|(256*A+B)/1000|0|20|NORMAL|"
         val expanded = UniversalPidCatalog.parse(source.trimEnd()+"\n"+row)
-        val plan = DashboardAssociations(expanded,setOf("10,0","engine.maf","0110,0"))
+        val plan = DashboardAssociations(expanded,setOf("42,0","vehicle.control_voltage","0142,0"))
         val link = Script()
-        var reply = "7E804411001F4"
-        link.overrideReply = { if (it == "0110") reply else null }
+        var reply = "7E80441421388"
+        link.overrideReply = { if (it == "0142") reply else null }
         val reader = NativeObd(link,false,{0L},drive=true,plan={plan}) { _,_,_ -> }
         val sample = reader.read()
         for (binding in plan.bindings.values) assertEquals(5.0,binding.read(sample)!!,0.0)
-        assertEquals(1,link.calls.count { it == "0110" })
-        for (bad in listOf("7E8044110FFFF","7E803411001","7E804411101F4","7E904411001F4","NO DATA")) {
+        assertEquals(1,link.calls.count { it == "0142" })
+        for (bad in listOf("7E8044142FFFF","7E803414213","7E80441431388","7E90441421388","NO DATA")) {
             reply = bad
             val frame = reader.read()
             assertTrue(plan.bindings.values.all { it.read(frame) == null })

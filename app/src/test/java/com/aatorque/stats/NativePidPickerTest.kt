@@ -13,9 +13,9 @@ class NativePidPickerTest {
     @Test fun completeInventoryPreservesAllExistingSelectionsAndExposesKnownGmAliases() {
         val list = NativePidPicker.entries(catalog,gm)
         val ids = list.associateBy { it.id }
-        assertEquals(34,list.size)
+        assertEquals(35,list.size)
         assertEquals(list.size,ids.size)
-        assertEquals(28,list.count { it.selectable })
+        assertEquals(29,list.count { it.selectable })
         assertEquals(6,list.count { !it.selectable })
         assertEquals(list.map { it.label }.sorted(),list.map { it.label })
         for (s in catalog.signals.filter { it.kind != UniversalPidCatalog.Kind.LOCAL && it.alias.isNotEmpty() }) {
