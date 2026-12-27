@@ -192,19 +192,19 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             rect(c,0f,0f,1280f,DESIGN_HEIGHT,BG,8f)
             text(c,if(d.native) "LIVE DIAGNOSTICS · NATIVE OBD" else "LIVE DIAGNOSTICS · TORQUE PRO",640f,30f,25f,ICE,center,true)
             rect(c,20f,37f,1240f,1.5f,ICE)
-            rect(c,20f,42f,1240f,54f,BOX,7f)
+            rect(c,20f,80f,1240f,54f,BOX,7f)
             p.color=if(d.connected) GREEN else YELLOW
             val dotRadiusX=6f/WIDTH_FRACTION
-            c.drawOval(40f-dotRadiusX,50f,40f+dotRadiusX,62f,p)
-            text(c,d.ecu,57f,63f,21f,max=298f)
-            rect(c,330f,49f,174f,38f,if(d.native) Color.rgb(118,67,20) else Color.rgb(35,75,125),6f)
-            icon(c,348f,68f,2,if(d.native) YELLOW else ICE)
-            text(c,if(d.native) "Native OBD" else "Torque Pro",372f,76f,21f,Color.WHITE,bold=true,max=120f)
-            text(c,d.engine,650f,63f,21f,align=center,max=180f)
-            text(c,(d.rpm?.toString() ?: "—")+" RPM",860f,63f,21f,align=center,max=180f)
-            text(c,"Runtime "+d.runtime.ifBlank { "—" },1240f,63f,21f,align=right,max=308f)
-            text(c,if(d.native) "Ignition state  ${d.ignition}" else "Remote start "+d.remote,38f,88f,20f,ICE,max=650f)
-            text(c,"Errors "+(d.errors?.toString() ?: "—"),1240f,88f,20f,
+            c.drawOval(40f-dotRadiusX,88f,40f+dotRadiusX,100f,p)
+            text(c,d.ecu,57f,101f,21f,max=298f)
+            rect(c,330f,87f,174f,38f,if(d.native) Color.rgb(118,67,20) else Color.rgb(35,75,125),6f)
+            icon(c,348f,106f,2,if(d.native) YELLOW else ICE)
+            text(c,if(d.native) "Native OBD" else "Torque Pro",372f,114f,21f,Color.WHITE,bold=true,max=120f)
+            text(c,d.engine,650f,101f,21f,align=center,max=180f)
+            text(c,(d.rpm?.toString() ?: "—")+" RPM",860f,101f,21f,align=center,max=180f)
+            text(c,"Runtime "+d.runtime.ifBlank { "—" },1240f,101f,21f,align=right,max=308f)
+            text(c,if(d.native) "Ignition state  ${d.ignition}" else "Remote start "+d.remote,38f,126f,20f,ICE,max=650f)
+            text(c,"Errors "+(d.errors?.toString() ?: "—"),1240f,126f,20f,
                 if ((d.errors ?: 0)>0) YELLOW else MUTED,right,max=208f)
             val metrics=listOf(Triple("Active PIDs",if(d.connected) h.active.toString() else "—",""),
                 Triple(if(d.native) "Native Reads" else "V-Sport Reads",number(d.reads),"PID/s"),
@@ -270,21 +270,21 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 text(c,item.first,x,413f,15f,MUTED)
                 text(c,if(d.connected) item.second.toString() else "—",x,438f,22f,item.third,bold=true)
             }
-            rect(c,20f,101f,1240f,34f,BOX,7f)
-            icon(c,48f,118f,1,if(d.native) YELLOW else ICE)
-            text(c,if(d.native) "NATIVE PID ACQUISITION" else "TORQUE ACQUISITION",75f,124f,16f,ICE,bold=true,max=260f)
+            rect(c,20f,42f,1240f,34f,BOX,7f)
+            icon(c,48f,59f,1,if(d.native) YELLOW else ICE)
+            text(c,if(d.native) "NATIVE PID ACQUISITION" else "TORQUE ACQUISITION",75f,65f,16f,ICE,bold=true,max=260f)
             val sourceItems=if(d.native) listOf("Bluetooth: Connected","ECU: Responding","Source: Native OBD","Torque: Inactive")
                 else listOf("Bluetooth: Connected","ECU: Responding","Source: Torque Pro","Native: Inactive")
             sourceItems.forEachIndexed { i,s ->
                 val x=365f+i*220f
                 p.color=if((d.native && i<3) || (!d.native && i<3)) GREEN else MUTED
-                c.drawCircle(x-14f,118f,5f,p)
-                text(c,s,x,124f,15f,if(p.color==GREEN) GREEN else MUTED,max=185f)
+                c.drawCircle(x-14f,59f,5f,p)
+                text(c,s,x,65f,15f,if(p.color==GREEN) GREEN else MUTED,max=185f)
             }
-            rect(c,20f,500f,1240f,29f,BOX,6f)
-            text(c,"ROAD DATA",38f,520f,16f,ICE,bold=true)
-            roadBar(c,180f,509f,920f,10f,d.roads)
-            text(c,percent(d.roads.agreementPercent),1238f,521f,19f,
+            rect(c,20f,455f,1240f,38f,BOX,6f)
+            text(c,"ROAD DATA",38f,480f,16f,ICE,bold=true)
+            roadBar(c,180f,465f,920f,10f,d.roads)
+            text(c,percent(d.roads.agreementPercent),1238f,481f,19f,
                 if (d.roads.total > 0) RoadSourcePalette.AGREED else MUTED,right,max=100f)
             c.restore()
         }
