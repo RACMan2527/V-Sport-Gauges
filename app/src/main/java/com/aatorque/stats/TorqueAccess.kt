@@ -20,6 +20,7 @@ internal object TorqueAccess {
     @Synchronized fun select(torque: Boolean) {
         lease = if (torque) Any() else null
         NativeFeed.frame = null
+        NativeFeed.ignition = null
         NativeFeed.active = !torque
     }
 

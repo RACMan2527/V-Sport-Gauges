@@ -1,33 +1,33 @@
 package com.aatorque.stats
 
-/** Low-rate Native GM ignition-state evidence. Values remain raw until validated. */
+import com.aatorque.stats.obd.GmRoute
+
+/** Remote-start diagnostic marker and exclusion of retired experimental PID aliases. */
 internal object IgnitionDiagnostics {
     @Volatile var appliedEpoch = 0L
 
-    data class State(val powerMode: Int?, val input: Int?, val sampledAt: Long?) {
-        fun fresh(now: Long) = sampledAt != null && now - sampledAt in 0L..2500L
-        fun label(now: Long): String {
-            if (!fresh(now)) return "—"
-            val mode = when (powerMode) {
-                0 -> "OFF"
+    const val REQUEST = "22F085"
+
+    /** Adjacent GM Global B research, not yet qualified on the 2023 Escalade.
+     * Retain the exact byte even when its meaning is unknown. Never drive engine
+     * state, remote start, fuel accounting or gauge availability from this sample. */
+    data class PowerSample(val byte: Int, val at: Long) {
+        fun fresh(now: Long) = now-at in 0L..10000L
+        val display: String get() {
+            val hex = byte.toString(16).uppercase().padStart(2,'0')
+            val name = when (byte) {
+                0 -> "Off"
                 1 -> "ACC"
-                2 -> "RUN"
-                else -> powerMode?.let { "0x%02X".format(it) } ?: "—"
+                2 -> "Run"
+                4 -> "Propulsion"
+                else -> "Unknown"
             }
-            val inputLabel = when (input) {
-                0 -> "OFF"
-                1 -> "ON"
-                else -> input?.let { "0x%02X".format(it) } ?: "—"
-            }
-            return "$mode / $inputLabel"
+            return "0x$hex · $name"
         }
     }
 
-    fun from(frame: ObdFrame, now: Long): State =
-        State(frame.ignitionPowerMode, frame.ignitionInput, frame.ignitionSampledAt)
-
-    fun describe(frame: ObdFrame?, now: Long): String =
-        frame?.let { from(it, now).label(now) } ?: "—"
+    fun decode(raw: String, at: Long): PowerSample? =
+        GmRoute.BODY.data(REQUEST,raw,1)?.singleOrNull()?.let { PowerSample(it,at) }
 
     // Exclude both automatic and explicit-header imports, including saved Torque suffixes.
     fun retired(id: String): Boolean {

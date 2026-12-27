@@ -134,6 +134,89 @@ class NativeObdTest {
         }
     }
 
+    @Test fun retiredIgnitionCommandsAreNeverAttemptedDuringLiveDrive() {
+        val link = Script()
+        var now = 0L
+        link.overrideReply = { cmd -> when {
+            cmd == "ATDPN" -> "6"
+            cmd.startsWith("AT") -> "OK"
+            else -> null
+        } }
+        val reader = NativeObd(link,true,{now},pause={},drive=true,preferred=6,plan={diagnostic}) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        repeat(12) {
+            now += 1000L
+            val sample = reader.read()
+            assertNotNull(sample.rpm)
+            assertNotNull(sample.seconds)
+        }
+        assertFalse(link.calls.any { IgnitionDiagnostics.retired(it) })
+        assertTrue(link.calls.contains("011F"))
+    }
+
+    @Test fun bcmIgnitionReplacesOldQueriesWithoutDependingOnMotion() {
+        val link = Script()
+        var now = 1000L
+        var response = "142AF1400462F08500"
+        val traces = mutableListOf<Pair<String,String>>()
+        link.overrideReply = { cmd -> when {
+            cmd == "ATDPN" -> "7"
+            cmd.startsWith("AT") -> "OK"
+            cmd == "010C" || cmd == "010C1" -> "18DAF11004410C0908"
+            cmd == "22F085" -> response
+            else -> null
+        } }
+        val reader = NativeObd(link,true,{now},pause={},drive=true,preferred=7,
+            stationary={error("Ignition must not check stationary state")},trace={cmd,reply -> traces += cmd to reply}) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        link.calls.clear()
+        val first = reader.sampleIgnition()!!
+        assertEquals(0,first.byte)
+        assertEquals("0x00 · Off",first.display)
+        assertEquals(listOf("ATCP14","ATSHDA40F1","ATCRA142AF140","ATFCSH14DA40F1",
+            "ATFCSD300000","ATFCSM1","22F085","ATFCSM0","ATCRA","ATCP18","ATSHDB33F1"),link.calls)
+        assertTrue(traces.any { it.first == "IGNITION_F085" && it.second.contains("142AF1400462F08500") })
+        now += 4999
+        assertEquals(first,reader.sampleIgnition())
+        assertEquals(1,link.calls.count { it == "22F085" })
+        now++
+        response = "142AF1400462F08502"
+        assertEquals(2,reader.sampleIgnition()?.byte)
+        assertEquals(2,link.calls.count { it == "22F085" })
+        now += 5000
+        response = "NO DATA"
+        assertNull(reader.sampleIgnition())
+        now += 29999
+        assertNull(reader.sampleIgnition())
+        assertEquals(3,link.calls.count { it == "22F085" })
+        now++
+        response = "142AF1400462F08504"
+        assertEquals(4,reader.sampleIgnition()?.byte)
+        assertFalse(link.calls.any { IgnitionDiagnostics.retired(it) })
+    }
+
+    @Test fun failedBcmRestoreCannotResumeNormalPolling() {
+        val link = Script()
+        link.overrideReply = { cmd -> when {
+            cmd == "ATDPN" -> "7"
+            cmd == "ATCP18" -> "?"
+            cmd.startsWith("AT") -> "OK"
+            cmd == "010C" -> "18DAF11004410C0908"
+            cmd == "22F085" -> "142AF1400462F08500"
+            else -> null
+        } }
+        val reader = NativeObd(link,true,{100L},pause={},drive=true,preferred=7) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        try {
+            reader.sampleIgnition()
+            fail("Failed route restoration must invalidate the connection")
+        } catch (_: GmRoute.RestoreException) {}
+        assertEquals("ATSHDB33F1",link.calls.last())
+    }
+
     @Test fun extendedDiscoveryAndPollingFallback() {
         assertEquals(listOf(6,7,0),NativeObd.order(6).take(3))
         assertEquals(7,NativeObd.order(null).first())

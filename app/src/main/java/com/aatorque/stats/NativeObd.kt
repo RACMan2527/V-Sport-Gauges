@@ -11,9 +11,7 @@ internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Do
     val enhanced: Map<String,Double> = emptyMap(),
     val sampledAt: Map<String,Long> = emptyMap(),
     val sessionAt: Map<String,Long> = emptyMap(),
-    val trip: Map<String,Double> = emptyMap(),
-    val ignitionPowerMode: Int? = null, val ignitionInput: Int? = null,
-    val ignitionSampledAt: Long? = null)
+    val trip: Map<String,Double> = emptyMap())
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -130,10 +128,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val sessionTimes = mutableMapOf<String,Long>()
     private val sessionValues = mutableMapOf<Pid,Double>()
     private val retryRound = mutableMapOf<Pid,Int>()
-    private var ignitionNextAt = 0L
-    private var ignitionPowerMode: Int? = null
-    private var ignitionInput: Int? = null
-    private var ignitionSampledAt: Long? = null
     private var rounds = 0
     private var initialized = false
     private var noData = false
@@ -178,29 +172,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return reply
     }
     private fun ok(cmd: String) = send(cmd).lineSequence().any { it.trim() == "OK" }
-    private fun ignitionByte(command: String): Int? {
-        val started = clock()
-        val reply = try { send(command,500L) } catch (_: Exception) { "" }
-        val compact = reply.replace(" ","").replace("\r","").replace("\n","").uppercase()
-        val marker = "62" + command.substring(2).uppercase()
-        val index = compact.indexOf(marker)
-        val value = if (index >= 0 && compact.length >= index + marker.length + 2)
-            compact.substring(index + marker.length,index + marker.length + 2).toIntOrNull(16) else null
-        report(command,clock()-started,value?.toDouble())
-        return value
-    }
-    private fun sampleIgnition(now: Long) {
-        if (!live || !drive || !ready || now < ignitionNextAt) return
-        ignitionNextAt = now + 1000L
-        val power = ignitionByte("22207E")
-        val input = ignitionByte("2220D0")
-        if (power != null && input != null) {
-            ignitionPowerMode = power
-            ignitionInput = input
-            ignitionSampledAt = now
-            DiagnosticLog.event("NATIVE_IGNITION", "power=0x${power.toString(16).padStart(2,'0')} input=0x${input.toString(16).padStart(2,'0')}")
-        }
-    }
     private fun info(cmd: String): String = try {
         send(cmd).lineSequence().map { it.trim() }.firstOrNull {
             it.isNotEmpty() && it != cmd && it != "?" && it != "OK"
@@ -359,6 +330,45 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return candidate.route?.read(protocol,candidate.request,::exchange) ?: exchange(candidate.request)
     }
 
+    private var ignitionNextAt = 0L
+    private var ignitionSample: IgnitionDiagnostics.PowerSample? = null
+
+    /** Diagnostic-only ignition reads on the existing worker, after publishing
+     * the regular frame. No dependency on speed, RPM, parking or GPS state. */
+    fun sampleIgnition(): IgnitionDiagnostics.PowerSample? {
+        val now = clock()
+        if (!live || !drive || !ready || protocol != 7 || responder.isNullOrBlank()) {
+            ignitionSample = null
+            return null
+        }
+        if (now < ignitionNextAt) return ignitionSample?.takeIf { it.fresh(now) }
+        ignitionSample = null
+        ignitionNextAt = now + 30000L
+        val raw = try {
+            com.aatorque.stats.obd.GmRoute.BODY.read(protocol,IgnitionDiagnostics.REQUEST) { cmd ->
+                // Keep the diagnostic detour small. A restore failure must still cause
+                // the normal connection reset; do not continue with the BCM header.
+                try { send(cmd,if (cmd.startsWith("AT")) 150L else 400L) }
+                catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
+                    if (cmd.startsWith("AT")) throw e
+                    "TIMEOUT"
+                }
+            }
+        } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
+            trace("IGNITION_F085","route restore failed")
+            throw e
+        } catch (e: IOException) {
+            trace("IGNITION_F085","read unavailable: ${e.javaClass.simpleName}")
+            return null
+        }
+        val finished = clock()
+        ignitionSample = IgnitionDiagnostics.decode(raw,finished)
+        ignitionNextAt = finished + if (ignitionSample != null) 5000L else 30000L
+        trace("IGNITION_F085","request=22F085 bcm=142AF140 value=${ignitionSample?.display ?: "Unavailable"} " +
+            "elapsedMs=${finished-now} raw=${raw.take(192).replace('\r',' ').replace('\n',' ')}")
+        return ignitionSample
+    }
+
     fun parkedCoolantC(): Double = first(Pid.COOLANT) ?: throw IOException("No coolant reply")
 
     override fun read(): ObdFrame {
@@ -482,10 +492,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 raw[request]?.let { extra[key] = it }
             }
         }
-        sampleIgnition(clock())
         return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
             calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
-            trip=emptyMap(), ignitionPowerMode=ignitionPowerMode, ignitionInput=ignitionInput,
-            ignitionSampledAt=ignitionSampledAt)
+            trip=emptyMap())
     }
 }

@@ -31,6 +31,9 @@ internal object NativeConnection {
     private var trip = NativeTrip(accounting)
     private var reopen: (() -> ObdTransport)? = null
     private var failures = 0
+    // If the diagnostic route cannot be restored, reconnect to normal polling.
+    // Do not repeat that optional detour on subsequent automatic reconnects.
+    private var ignitionProbeBlocked = false
     val busy get() = run != null
     val native get() = NativeFeed.active
     private var stageAt = 0L
@@ -128,6 +131,7 @@ internal object NativeConnection {
         launch(link)
     }
     private fun launch(link: ObdTransport) {
+        NativeFeed.ignition = null
         val task = Run(link)
         run = task
         handler.removeCallbacks(timeout)
@@ -277,7 +281,17 @@ internal object NativeConnection {
                         metrics = "P${reader.protocol} · ${plan?.summary ?: reader.speedMode} · GM ${frame.enhanced.size}/${plan?.gmDemand?.size ?: 0}"
                     }
                 }
-                Thread.sleep((100L - (now-began)).coerceAtLeast(5L))
+                if (!task.cancelled && !ignitionProbeBlocked) {
+                    try {
+                        val power = reader.sampleIgnition()
+                        if (!task.cancelled) NativeFeed.ignition = power
+                    } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
+                        ignitionProbeBlocked = true
+                        NativeFeed.ignition = null
+                        throw e
+                    }
+                } else NativeFeed.ignition = null
+                Thread.sleep((100L - (SystemClock.elapsedRealtime()-began)).coerceAtLeast(5L))
             }
         } catch (e: Exception) {
             result = when (e.message) {
@@ -296,6 +310,7 @@ internal object NativeConnection {
                 if (run === task) {
                     run = null
                     NativeFeed.frame = null
+                    NativeFeed.ignition = null
                     val factory = reopen
                     handler.removeCallbacks(timeout)
                     if (returning) { resumeTorque(); return@post }

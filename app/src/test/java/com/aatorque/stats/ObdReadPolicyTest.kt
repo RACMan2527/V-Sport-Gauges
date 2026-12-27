@@ -8,7 +8,7 @@ import java.io.File
 
 class ObdReadPolicyTest {
     @Test fun readOnlyTransport() {
-        for (cmd in listOf("ATZ","ATD","ATTP7","ATSP0","ATAT1","ATDPN","010C1","01628E","221940"))
+        for (cmd in listOf("ATZ","ATD","ATTP7","ATSP0","ATAT1","ATDPN","010C1","01628E","221940","22F085","ATSHDA40F1","ATCRA142AF140","ATFCSH14DA40F1"))
             assertTrue(cmd,ReadOnlyGuard.allowed(cmd))
         for (cmd in listOf("","04","2E123400","1003","ATWM00","ATSH000","STPX","010D\r04",
             "010C\n","01","010C2","22","22207E","2220D0","22194000"))

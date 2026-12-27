@@ -26,6 +26,7 @@ internal object NativeFeed {
         }?.takeIf { it.isFinite() }
     }
     @Volatile var frame: Frame? = null
+    @Volatile var ignition: IgnitionDiagnostics.PowerSample? = null
     @Volatile var epoch = 0L
         private set
     @Volatile var active = false
@@ -36,4 +37,5 @@ internal object NativeFeed {
             }
         }
     fun fresh(now: Long) = frame?.takeIf { active && it.fresh(now) }
+    fun freshIgnition(now: Long) = ignition?.takeIf { fresh(now) != null && it.fresh(now) }
 }
