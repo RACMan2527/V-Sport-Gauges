@@ -124,6 +124,19 @@ open class DashboardFragment : CarFragment() {
     private var lastHeaderConnectionDiagnostic: String? = null
     private fun renderHeaderStatus() {
         val now = android.os.SystemClock.elapsedRealtime()
+        val clock = binding.dashboardClock
+        val badge = AcquisitionStatus.color
+        if ((clock.compoundDrawablesRelative[0]?.level ?: 0) != (badge and 0xffff)) {
+            val dot = if (badge == 0) null else android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(badge)
+                val size = (9 * clock.resources.displayMetrics.density).toInt()
+                setSize(size,size)
+                level = badge and 0xffff
+            }
+            clock.compoundDrawablePadding = (5 * clock.resources.displayMetrics.density).toInt()
+            clock.setCompoundDrawablesRelativeWithIntrinsicBounds(dot,null,null,null)
+        }
         val engine = EngineState.state(now)
         val accConfirmed = EngineState.accConfirmed()
         val stopped = EngineState.stoppedForDisplay() || accConfirmed
@@ -417,7 +430,7 @@ open class DashboardFragment : CarFragment() {
     private var quickIndex = 0
     private val quickHandler = Handler(Looper.getMainLooper())
     private val quickTimeout = Runnable {
-        if (quickPage != "gm" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
+        if (quickPage != "obd" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") closeQuickControls()
     }
     private val quickMain = QuickMenuNavigation.MainItem.values().toList()
     private val quickTiming = listOf("PID Polling", "Screen Refresh", "Back")
@@ -463,7 +476,7 @@ open class DashboardFragment : CarFragment() {
                 rate to count
                 } finally { TorqueRecoveryGate.leave() }
             }
-            if ((quickPage == "gm" || quickPage == "diagnostics") && quickOverlay != null && api === torqueReadSpeedApi) {
+            if (quickPage == "diagnostics" && quickOverlay != null && api === torqueReadSpeedApi) {
                 torqueReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
 
                 adapterErrors = errors
@@ -624,16 +637,30 @@ open class DashboardFragment : CarFragment() {
             String.format(java.util.Locale.US, "%-14s %10s %-19s %8s", pid.key, value, quality, age?.let { "${it}ms" } ?: "—")
         }
     }
+    private var obdProgress: TextView? = null
+    private var obdActiveAtRender = false
+    private fun obdProgressText() = AcquisitionStatus.summary()
+
     private val diagnosticsRefresh = object : Runnable {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
+            if (quickPage == "obd") {
+                if (obdActiveAtRender != (AcquisitionStatus.direct)) {
+                    quickIndex = 0
+                    renderQuickControls()
+                } else {
+                    obdProgress?.text = obdProgressText()
+                    diagnosticsHandler.postDelayed(this,500L)
+                }
+                return
+            }
             if (quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
                 if (quickPage == "aplLive") aplLiveText?.text = styledAplLive() else refreshAplSummaryRows()
                 if (quickPage == "apl") updateAplBar()
                 diagnosticsHandler.postDelayed(this, 1000L)
                 return
             }
-            if (quickPage != "gm" && quickPage != "diagnostics") return
+            if (quickPage != "diagnostics") return
             if (isResumed && previewHost() == null) RecoveryLinkStatus.indicator.acknowledge()
             val now = android.os.SystemClock.elapsedRealtime()
             val connected = currentConnectionStatus == ConnectStatus.CONNECTED &&
@@ -657,8 +684,7 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
-                investigation = quickPage == "gm", ignition = IgnitionDiagnostics.latest.takeIf { connected && it.epoch == EngineState.connectionStartedAt() &&
-                    now - it.at in 0L..2000L } ?: IgnitionDiagnostics.Reading(),
+                fuelRate = if (connected) AcquisitionStatus.flow(now) else null,
                 rpm = if (connected) EngineState.diagnosticRpm(now) else null,
                 engine = if (!connected) "—" else when (EngineState.state(now)) {
                     EngineState.State.RUNNING -> "Running"
@@ -1361,7 +1387,7 @@ open class DashboardFragment : CarFragment() {
     private fun quickTouch() {
         quickHandler.removeCallbacks(quickTimeout)
         // Keep diagnostics open until the user explicitly exits it.
-        if (quickPage != "gm" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
+        if (quickPage != "obd" && quickPage != "diagnostics" && quickPage != "battery" && quickPage != "apl" && quickPage != "aplLive" && quickPage != "aplStats" && quickPage != "aplFiles" && quickPage != "queen") quickHandler.postDelayed(quickTimeout, 5_000L)
     }
 
     private fun closeQuickControls() {
@@ -1370,6 +1396,7 @@ open class DashboardFragment : CarFragment() {
         resetTorqueReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
+        obdProgress = null
         aplLiveText = null
         aplSummaryValues = emptyList()
         aplBufferBar = null
@@ -1388,6 +1415,7 @@ open class DashboardFragment : CarFragment() {
         dismissQuickSlider(save = false, returnToParent = false)
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
+        obdProgress = null
         aplLiveText = null
         aplSummaryValues = emptyList()
         aplBufferBar = null
@@ -1434,6 +1462,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.size
             "speedLimit" -> QuickMenuNavigation.speedItems(
                 OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
+            "obd" -> if (AcquisitionStatus.direct) 3 else 2
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1460,7 +1489,7 @@ open class DashboardFragment : CarFragment() {
                 QuickMenuNavigation.MainItem.SIZES -> openQuickControls("sizes")
                 QuickMenuNavigation.MainItem.TIMING -> openQuickControls("timing")
                 QuickMenuNavigation.MainItem.BATTERY -> openQuickControls("battery")
-                QuickMenuNavigation.MainItem.GM -> { IgnitionDiagnostics.rescan.set(true); openQuickControls("gm") }
+                QuickMenuNavigation.MainItem.OBD -> openQuickControls("obd")
                 QuickMenuNavigation.MainItem.DIAGNOSTICS -> openQuickControls("diagnostics")
                 QuickMenuNavigation.MainItem.CLOSE -> closeQuickControls()
                 QuickMenuNavigation.MainItem.VERSION -> {
@@ -1487,6 +1516,14 @@ open class DashboardFragment : CarFragment() {
                     QuickMenuNavigation.SpeedItem.TEST -> OverspeedAudio.play(requireContext(), current, source = "quick_test")
                     QuickMenuNavigation.SpeedItem.BACK, null -> openQuickControls()
                 }
+            }
+            "obd" -> {
+                when (quickIndex) {
+                    0 -> AcquisitionStatus.switch(requireContext())
+                    1 -> if (AcquisitionStatus.direct) AcquisitionStatus.retry(requireContext()) else { openQuickControls(); return }
+                    else -> { openQuickControls(); return }
+                }
+                renderQuickControls()
             }
             "timing" -> when (quickIndex) {
                 0 -> openQuickSlider(QuickSliderSpec.POLLING)
@@ -1539,7 +1576,7 @@ open class DashboardFragment : CarFragment() {
                 0 -> queenPrimaryAction()
                 else -> if (queenCancellable) cancelQueenUpdate() else openQuickControls()
             }
-            "gm", "diagnostics", "battery" -> openQuickControls()
+            "diagnostics", "battery" -> openQuickControls()
             else -> openQuickControls()
         }
     }
@@ -1782,7 +1819,7 @@ open class DashboardFragment : CarFragment() {
             isClickable = true
             setOnClickListener { quickBack() }
         }
-        if (quickPage == "gm" || quickPage == "diagnostics") {
+        if (quickPage == "diagnostics") {
             val screen = LiveDiagnosticsPanel(context) { quickSelect() }
             liveDiagnosticsPanel = screen
             overlay.addView(screen, FrameLayout.LayoutParams(-1, -1))
@@ -1837,6 +1874,7 @@ open class DashboardFragment : CarFragment() {
                 else -> "HORIZONTAL FONT"
             }
             "speedLimit" -> "SPEED LIMIT"
+            "obd" -> "OBD INTERFACE  ·  DATA SOURCE"
             "timing" -> "POLLING & REFRESH"
             "confirm" -> "CONFIRM RESET"
             "battery" -> "BATTERY STATS"
@@ -1970,6 +2008,22 @@ open class DashboardFragment : CarFragment() {
             }
             "dailyReset" -> quickDailyReset.forEachIndexed { i, label ->
                 row(label, i == quickIndex, submenu = i < 3) { quickIndex = i; quickSelect() }
+            }
+            "obd" -> {
+                obdActiveAtRender = AcquisitionStatus.direct
+                val progress = TextView(context).apply {
+                    gravity = Gravity.CENTER
+                    setTextColor(QuickControlsTheme.ICE)
+                    textSize = 16f
+                    minLines = 3
+                    text = obdProgressText()
+                }
+                obdProgress = progress
+                panel.addView(progress)
+                row(AcquisitionStatus.toggleLabel,quickIndex == 0,toggle=AcquisitionStatus.direct) { quickIndex=0; quickSelect() }
+                if (AcquisitionStatus.direct) row("Reconnect adapter",quickIndex == 1,value=AcquisitionStatus.adapter(context)) { quickIndex=1; quickSelect() }
+                val backIndex = if (AcquisitionStatus.direct) 2 else 1
+                row("Back",quickIndex == backIndex) { quickIndex=backIndex; quickSelect() }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
                 val value = when (i) {
@@ -2110,7 +2164,10 @@ open class DashboardFragment : CarFragment() {
         })
         overlay.bringToFront()
         quickOverlay = overlay
-        if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
+        if (quickPage == "obd") {
+            diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
+            diagnosticsHandler.postDelayed(diagnosticsRefresh, 500L)
+        } else if (quickPage == "diagnostics" || quickPage == "apl" || quickPage == "aplLive" || quickPage == "aplStats") {
             diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
             diagnosticsHandler.post(diagnosticsRefresh)
         }

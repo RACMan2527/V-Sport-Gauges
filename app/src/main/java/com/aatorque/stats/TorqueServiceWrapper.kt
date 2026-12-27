@@ -28,15 +28,8 @@ class TorqueServiceWrapper: Service() {
     var torqueService: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     var pids: PidInfo? = null
-    private var unavailableNativePids = emptySet<String>()
     private var nativePidList = false
 
-    fun canSelectPid(id: String): Boolean {
-        if (id.isEmpty() || VirtualPid.find(id) != null) return true
-        if (TorqueAccess.allowed) return !nativePidList
-        return nativePidList && pids?.any { it.first == id } == true &&
-            id !in unavailableNativePids
-    }
     var connectCount = 0
     val conLock = ReentrantLock()
 
@@ -83,8 +76,7 @@ class TorqueServiceWrapper: Service() {
                 EscaladeCandidates.load(asset(EscaladeCandidates.DATA),asset(EscaladeCandidates.CASES))
             }.getOrNull()
             val entries = NativePidPicker.entries(catalog,candidates)
-            unavailableNativePids = entries.filterNot { it.selectable }.map { it.id }.toSet()
-            pids = entries.map { it.id to it.metadata }
+            pids = entries.filter { it.selectable }.map { it.id to it.metadata }
             nativePidList = true
             onComplete?.invoke(requireNotNull(pids))
             return
@@ -98,7 +90,6 @@ class TorqueServiceWrapper: Service() {
                 if (!TorqueAccess.allowed) return@complete
                 this.pids = newPids
                 nativePidList = false
-                unavailableNativePids = emptySet()
                 onComplete?.invoke(newPids)
             }, onDeferred = {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({

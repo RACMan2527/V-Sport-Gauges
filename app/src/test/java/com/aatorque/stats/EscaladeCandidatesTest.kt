@@ -237,4 +237,27 @@ class EscaladeCandidatesTest {
             assertEquals(if (drive) 0 else 1,queries)
         }
     }
+
+    @Test fun temperatureFallbackRequiresTwoMatchingTcmRepliesAndRestoresHeader() {
+        val gm = GmAcquisition(catalog,true)
+        val id = "transmission.temperature"
+        val calls = mutableListOf<String>()
+        fun read(now: Long, stopped: Boolean) = gm.poll(setOf(id),stopped,now,{ cmd ->
+            calls += cmd
+            when {
+                cmd.startsWith("AT") -> "OK"
+                "ATSHDA18F1" in calls -> "142AF1180462194079"
+                else -> "NO DATA"
+            }
+        },{ _,_ -> })[id]
+        assertNull(read(0,true))
+        assertNull(read(1000,true))
+        assertNull(read(2000,false))
+        assertFalse("ATSHDA18F1" in calls)
+        assertNull(read(2100,true))
+        assertEquals("ATSHDB33F1",calls.last())
+        assertEquals(81.0,read(2200,true)!!,0.0)
+        assertEquals(81.0,read(3300,false)!!,0.0)
+        assertEquals("ATSHDB33F1",calls.last())
+    }
 }

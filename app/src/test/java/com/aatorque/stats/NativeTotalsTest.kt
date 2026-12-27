@@ -54,4 +54,40 @@ class NativeTotalsTest {
             NativeFeed.active = prior
         }
     }
+
+    @Test fun badPressureReachesUnmodifiedManagerAndPreservesLastUsable() {
+        val raw = listOf("src/main/assets/","app/src/main/assets/").map {
+            java.io.File(it+UniversalPidCatalog.ASSET)
+        }.first { it.isFile }.readText()
+        val id = "221c1b,-318725782"
+        val plan = DashboardAssociations(UniversalPidCatalog.parse(raw),setOf(id))
+        val manager = PidDataManager.process
+        val generation = PidSampleCache.beginSession()
+        val session = requireNotNull(manager.data.activeSession())
+        val prior = NativeFeed.active
+        try {
+            NativeFeed.active = true
+            val api = NativeSource.client()
+            val wall = System.currentTimeMillis()-500L
+            fun read(psi: Double?,at: Long): GaugePidObservation {
+                val oil = if (psi == null) emptyMap() else mapOf("engine.oil_pressure" to psi)
+                NativeSource.batch = SourceBatch(plan,NativeFeed.Frame(
+                    ObdFrame(800.0,0.0,enhanced=oil,sampledAt=mapOf("engine.oil_pressure" to at)),at,wall+at))
+                android.os.SystemClock.sleep(5L)
+                return requireNotNull(GaugePidAcquisition(manager,PidReadCoordinator()).read(api,id,"gauge_manager",1L).value)
+            }
+            assertEquals(23.0,read(23.0,100L).value!!,0.0)
+            assertEquals(PidValidator.Quality.SUSPECT,read(null,200L).quality.quality)
+            val rejected = requireNotNull(manager.data.state(session,id))
+            assertNull(rejected.currentReading)
+            assertEquals(23.0,rejected.lastUsable!!.value,0.0)
+            assertEquals(wall+100L,rejected.lastUsable!!.sourceToken)
+            assertEquals(26.0,read(26.0,300L).value!!,0.0)
+            assertEquals(26.0,manager.data.currentReading(session,id)!!.value,0.0)
+        } finally {
+            PidSampleCache.endSession(generation)
+            NativeSource.batch = null
+            NativeFeed.active = prior
+        }
+    }
 }

@@ -2,7 +2,6 @@ package com.aatorque.stats
 
 import android.os.Binder
 import android.os.IBinder
-import android.os.SystemClock
 import org.prowl.torque.remote.ITorqueService
 
 /** The adapter owns request planning. The application only sees its existing service contract. */
@@ -89,8 +88,11 @@ internal class NativeSource(private val epoch: Long) : ITorqueService.Default() 
         if (!active || batch == null) return LongArray(ids.size)
         return (previous?.takeIf { it.first == ids.toList() }?.second ?: batch)?.times(ids) ?: LongArray(ids.size)
     }
-    private fun entries() = catalog.definitions?.let { NativePidPicker.entries(it,catalog.gmCandidates) }
-        .orEmpty().filter { it.selectable }.associateBy { it.id }
+    private val inventory by lazy {
+        NativePidPicker.entries(requireNotNull(catalog.definitions),catalog.gmCandidates)
+            .filter { it.selectable }.associateBy { it.id }
+    }
+    private fun entries() = if (catalog.definitions == null || catalog.gmCandidates == null) emptyMap() else inventory
     override fun listAllPIDs() = entries().keys.toTypedArray()
     override fun listActivePIDs() = catalog.nativePlan?.bindings?.keys.orEmpty().toTypedArray()
     override fun getPIDInformation(ids: Array<out String>): Array<String> {

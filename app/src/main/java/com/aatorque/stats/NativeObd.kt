@@ -382,14 +382,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     override fun read(): ObdFrame {
         parkedAt = null
         val times = mutableMapOf<String,Long>()
-        val speed = try { first(Pid.SPEED) } catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
-            if (!drive || !ready) throw e
-            null
-        }
+        val speed = first(Pid.SPEED)
         if (speed != null) times[Pid.SPEED.command] = clock()
         if (speed == 0.0 && canProbeGm()) parkedAt = clock()
-        if (live && initialized && speed == null && noData && !(drive && ready)) throw IOException("No ECU speed reply")
-        if (live && !(drive && ready) && (speed == null || speed != 0.0)) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
+        if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
+        if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         rounds++
         val mapped = plan()
         val graph = mapped?.calculations
@@ -499,7 +496,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     val result = gm.poll(demandGm,stopped,clock(),{ cmd ->
                         began = clock()
                         try { send(cmd,300L) }
-                        catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "TIMEOUT" }
+                        catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
+                            if (cmd.startsWith("AT")) throw e
+                            "TIMEOUT"
+                        }
                     },trace,only=next) { cmd,v -> report(cmd,clock()-began,v) }
                     val period = when {
                         result[next] == null -> 0L

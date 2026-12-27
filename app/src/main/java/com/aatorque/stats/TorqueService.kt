@@ -200,8 +200,6 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
                 hasBound = true
                 recoveryDeferred = false
                 NativeConnection.attach(context)
-                PidValidator.resetMetadata()
-                PidValidator.loadMetadataAsync(local)
                 conLock.withLock {
                     onConnect.toList().forEach { it(local) }
                     onConnect.clear()

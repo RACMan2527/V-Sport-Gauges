@@ -33,6 +33,7 @@ internal object NativeConnection {
     // If the diagnostic route cannot be restored, reconnect to normal polling.
     // Do not repeat that optional detour on subsequent automatic reconnects.
     private var ignitionProbeBlocked = false
+    private var transmissionRouteBlocked = false
     val busy get() = run != null
     val native get() = NativeFeed.active
     private var stageAt = 0L
@@ -177,6 +178,8 @@ internal object NativeConnection {
                     detail = "Initializing adapter"
                 } }
             }
+            PidValidator.resetMetadata()
+            PidValidator.loadMetadataAsync(NativeSource.client())
             val reader = NativeObd(task.link,true,{ SystemClock.elapsedRealtime() },
                 { command, reply -> DiagnosticLog.event("NATIVE_REPLY","cmd=$command response=$reply") },
                 pause = { delay ->
@@ -184,7 +187,7 @@ internal object NativeConnection {
                     if (task.cancelled) throw java.io.IOException("Cancelled")
                 }, drive = true, plan = { SourceCatalog.process.nativePlan },
                 demand = { PidDataManager.process.activeGaugePids() },
-                gm = SourceCatalog.process.gmCandidates?.let { GmAcquisition(it) },
+                gm = SourceCatalog.process.gmCandidates?.let { GmAcquisition(it, !transmissionRouteBlocked) },
                 stationary = { !task.cancelled && SharedRoadGps.rollingStationary() != false },
                 trace = { cmd,reply -> DiagnosticLog.event("NATIVE_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
@@ -233,7 +236,19 @@ internal object NativeConnection {
             var previousPlan: DashboardAssociations? = null
             while (!task.cancelled) {
                 val began = SystemClock.elapsedRealtime()
-                var frame = reader.read()
+                var frame = try { reader.read() }
+                catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
+                    transmissionRouteBlocked = true
+                    DiagnosticLog.event("NATIVE_ROUTE","Transmission route restore failed, reconnecting on Auto")
+                    throw e
+                } catch (e: java.io.IOException) {
+                    if (e.message !in setOf("No ECU speed reply","Speed unavailable") || ++invalid >= 3) throw e
+                    counters.gap()
+                    NativeSource.errors++
+                    DiagnosticLog.event("NATIVE_REPLY","cmd=010D response=missing")
+                    Thread.sleep(100L)
+                    continue
+                }
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
                 val now = SystemClock.elapsedRealtime()
                 if (!task.cancelled) {

@@ -246,12 +246,6 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             }
         }
         pidPref.setOnPreferenceChangeListener { _, newValue ->
-            val selectedId = (newValue as String).removePrefix("torque_")
-            if (torqueService?.canSelectPid(selectedId) == false) {
-                android.widget.Toast.makeText(requireContext(),
-                    "This PID has no available Native OBD reader.", android.widget.Toast.LENGTH_SHORT).show()
-                return@setOnPreferenceChangeListener false
-            }
             if (newValue != pidPref.value) {
                 // A different PID must never inherit an active modifier or its duration.
                 modifierEnabledPref.isChecked = false

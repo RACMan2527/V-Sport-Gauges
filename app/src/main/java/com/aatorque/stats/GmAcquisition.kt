@@ -1,7 +1,11 @@
 package com.aatorque.stats
 
-/** A new instance per connection. All live GM reads share the automatic route. */
-internal class GmAcquisition(catalog: EscaladeCandidates) {
+/** A new instance per connection. Only a failed automatic temperature request can qualify the dedicated route. */
+internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: Boolean = false) {
+    private val tcm = catalog.entries.singleOrNull { it.origin == "ESC_TFT" &&
+        it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION && it.request == "221940" }
+    private var misses = 0
+    private var routed = false
     private val sensors = catalog.entries.filter {
         it.origin == "Torque" && it.route == null && it.signal != "transmission.gear"
     }
@@ -65,17 +69,27 @@ internal class GmAcquisition(catalog: EscaladeCandidates) {
                 if (!stationary || tried) continue
                 tried = true
             }
-            val raw = exchange(sensor.request)
-            val sample = sensor.autoReading(raw)
+            val trans = id == "transmission.temperature"
+            val route = tcm?.route?.takeIf { trans && allowTcm &&
+                (routed || (known == null && stationary && misses >= 2)) }
+            val raw = if (route == null) exchange(sensor.request) else try {
+                route.read(7,sensor.request,exchange)
+            } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) { throw e }
+            catch (_: java.io.IOException) { "TIMEOUT" }
+            val sample = if (route == null) sensor.autoReading(raw) else {
+                route.data(sensor.request,raw,1)?.singleOrNull()?.takeIf { it != 255 }
+                    ?.let { tcm?.sample(raw) }?.let { route.reply to it }
+            }
             val ecu = sample?.first
             val expected = if (id == "transmission.temperature") "18" else "11"
             if (sample == null || !sample.first.endsWith(expected) ||
                 (known != null && known != ecu)) {
+                if (trans) misses++
                 report(sensor.request,null)
                 pending.remove(id)
                 if (known == null || (sample != null && ecu != known)) {
                     confirmed.remove(id)
-                    retry[id] = now + 10000L
+                    retry[id] = now + if (trans && allowTcm && route == null) 1000L else 10000L
                 } else retry[id] = now + 100L
                 log(sensor.request,"Rejected $id ECU=$ecu raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
                 continue
@@ -86,6 +100,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates) {
                     log(sensor.request,"Checking $id ECU=$ecu")
                     continue
                 }
+                if (trans) { routed = route != null; misses = 0 }
                 confirmed[id] = sample.first
                 pending.remove(id)
                 log(sensor.request,"Confirmed $id ECU=$ecu value=${sample.second} ${sensor.unit}")

@@ -11,7 +11,7 @@ internal object QuickMenuNavigation {
         SIZES("Gauge Sizes"),
         TIMING("Polling & Refresh"),
         BATTERY("Battery Stats"),
-        GM("GM PID Investigation"),
+        OBD("OBD Interface"),
         DIAGNOSTICS("Live Diagnostics"),
         CLOSE("Close Menu"),
         VERSION("Version")

@@ -1,0 +1,28 @@
+package com.aatorque.stats
+
+import android.content.Context
+
+/** Source selection and presentation metadata only. No gauge, health or engine decisions. */
+internal object AcquisitionStatus {
+    val direct get() = NativeFeed.active
+    val toggleLabel = "Use Native OBD"
+    val name get() = if (direct) "Native OBD" else "Torque Pro"
+    val inactive get() = if (direct) "Torque" else "Native"
+    val heading get() = if (direct) "NATIVE PID ACQUISITION" else "TORQUE ACQUISITION"
+    val readsLabel get() = if (direct) "Native Reads" else "V-Sport Reads"
+    val noFuel get() = if (direct) "Awaiting fuel data" else "Native only"
+    val color get() = when {
+        !direct -> 0
+        NativeSource.batch != null -> 0xff49dc90.toInt()
+        NativeConnection.busy -> 0xff8acfff.toInt()
+        else -> 0xffffb340.toInt()
+    }
+    data class Flow(val gallonsPerHour: Double, val litersPerHour: Double, val sourceLabel: String)
+    fun flow(now: Long) = NativeFeed.freshFuelRate(now)?.let {
+        Flow(it.gallonsPerHour,it.litersPerHour,it.sourceLabel)
+    }
+    fun summary() = NativeConnection.summary()
+    fun adapter(context: Context) = NativeConnection.adapter(context)
+    fun switch(context: Context) = NativeConnection.switch(context,!direct)
+    fun retry(context: Context) = NativeConnection.retry(context)
+}
