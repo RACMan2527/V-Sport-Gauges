@@ -147,6 +147,18 @@ class NativeTripTest {
         assertFalse(accounting.qualified)
     }
 
+    @Test fun diagnosticFuelRateShowsActualUnitsAndRejectsStaleSamples() {
+        val direct = NativeFuelRate.direct(3.785411784,1000L)!!
+        val estimated = NativeFuelRate.estimate(10.0,1000L)!!
+        assertEquals(1.0,direct.gallonsPerHour,1e-9)
+        assertEquals(estimated.litersPerHour/3.785411784,estimated.gallonsPerHour,1e-9)
+        assertEquals("ECU reported · 015E",direct.sourceLabel)
+        assertEquals("MAF estimate · 0110",estimated.sourceLabel)
+        assertFalse(direct.fresh(999L))
+        assertTrue(estimated.fresh(3000L))
+        assertFalse(estimated.fresh(3001L))
+    }
+
     @Test fun noIntegrationAcrossFuelMethodChangeOrInvalidMaf() {
         val trip = NativeTrip()
         trip.observe(frame(0),0,command)

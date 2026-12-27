@@ -696,7 +696,7 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, native = native, runtime = runtime, errors = if (native) null else adapterErrors,
-                ignition = if (native && connected) NativeFeed.freshIgnition(now)?.display else null,
+                fuelRate = if (native && connected) NativeFeed.freshFuelRate(now) else null,
                 rpm = if (connected) EngineState.diagnosticRpm(now) else null,
                 engine = if (!connected) "—" else when (EngineState.state(now)) {
                     EngineState.State.RUNNING -> "Running"

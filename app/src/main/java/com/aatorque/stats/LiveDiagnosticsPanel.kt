@@ -25,7 +25,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
         val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null,
         val roads: RoadSourceUsage.Snapshot = RoadSourceUsage.Snapshot(), val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot(),
-        val native: Boolean = false, val ignition: String? = null)
+        val native: Boolean = false, val fuelRate: NativeFuelRate.Sample? = null)
     private var data = Data()
     private val content = Content(context)
     private val backView = TextView(context).apply {
@@ -71,7 +71,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val h = value.health
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. " +
-            "Direct ignition power mode (candidate): ${value.ignition ?: "Unavailable"}. " +
+            "Fuel flow: ${fuelNumber(value.fuelRate?.gallonsPerHour)} US gallons per hour, ${fuelNumber(value.fuelRate?.litersPerHour)} liters per hour. ${fuelSource(value)}. " +
             "Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. ${if (value.native) "Adapter peak rate" else "Torque Peak Rate"}: ${number(value.torquePeak)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. ${if (value.native) "Average adapter response" else "Average value IPC"}: ${ms(value.ipcMs)}. " +
@@ -81,6 +81,11 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.invalidate()
     }
     private fun number(x: Double?) = x?.takeIf { it.isFinite() }?.let { String.format(Locale.US,"%.1f",it) } ?: "—"
+    private fun fuelNumber(x: Double?) = x?.takeIf { it.isFinite() }?.let {
+        String.format(Locale.US,"%.2f",it)
+    } ?: "—"
+    private fun fuelSource(d: Data) = d.fuelRate?.sourceLabel ?:
+        if (d.native) "Awaiting fuel data" else "Native only"
     private fun ms(x: Double?) = x?.takeIf { it.isFinite() }?.let { number(it)+" ms" } ?: "—"
     private fun percent(x: Double?) = when {
         x == null || !x.isFinite() -> "—"
@@ -235,18 +240,18 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,if(d.native) "Avg Adapter Response" else "Avg Torque IPC",responseX+390f,299f,16f,MUTED,max=190f)
             text(c,ms(d.ipcMs),responseX+390f,330f,22f,Color.WHITE,bold=true,max=190f)
 
-            val ignitionX=650f
-            rect(c,ignitionX,232f,610f,116f,BOX,8f)
-            icon(c,ignitionX+32f,255f,2)
-            text(c,"ENGINE POWER MODE",ignitionX+58f,260f,19f,ICE,bold=true)
-            p.color=MUTED
-            c.drawOval(ignitionX+34f-7f/WIDTH_FRACTION,280f,ignitionX+34f+7f/WIDTH_FRACTION,294f,p)
-            text(c,"22F085 (candidate)",ignitionX+58f,294f,17f,MUTED,max=250f)
-            text(c,d.ignition ?: "Unavailable",ignitionX+570f,294f,19f,if(d.ignition != null) ICE else MUTED,right,true,max=220f)
-            p.color=if(d.connected && d.engine!="Unknown") ICE else MUTED
-            c.drawOval(ignitionX+34f-7f/WIDTH_FRACTION,315f,ignitionX+34f+7f/WIDTH_FRACTION,329f,p)
-            text(c,"Inferred engine state",ignitionX+58f,329f,17f,MUTED,max=250f)
-            text(c,d.engine,ignitionX+570f,329f,19f,if(d.connected) ICE else MUTED,right,true,max=150f)
+            val fuelX=650f
+            rect(c,fuelX,232f,610f,116f,BOX,8f)
+            icon(c,fuelX+32f,255f,3)
+            text(c,"FUEL FLOW",fuelX+58f,260f,19f,ICE,bold=true)
+            text(c,fuelSource(d),fuelX+575f,260f,17f,
+                if(d.fuelRate != null) ICE else MUTED,right,max=320f)
+            text(c,"US gal/h",fuelX+35f,297f,16f,MUTED)
+            text(c,"L/h",fuelX+325f,297f,16f,MUTED)
+            text(c,fuelNumber(d.fuelRate?.gallonsPerHour),fuelX+35f,330f,27f,
+                if(d.fuelRate != null) Color.WHITE else MUTED,bold=true,max=245f)
+            text(c,fuelNumber(d.fuelRate?.litersPerHour),fuelX+325f,330f,27f,
+                if(d.fuelRate != null) Color.WHITE else MUTED,bold=true,max=245f)
 
             val polling=d.polling
             val pc=pollingColor(polling.mode)

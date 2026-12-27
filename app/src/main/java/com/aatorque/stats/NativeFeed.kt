@@ -37,5 +37,6 @@ internal object NativeFeed {
             }
         }
     fun fresh(now: Long) = frame?.takeIf { active && it.fresh(now) }
+    fun freshFuelRate(now: Long) = fresh(now)?.sample?.fuelRate?.takeIf { it.fresh(now) }
     fun freshIgnition(now: Long) = ignition?.takeIf { fresh(now) != null && it.fresh(now) }
 }
