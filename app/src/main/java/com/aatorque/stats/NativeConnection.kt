@@ -34,7 +34,6 @@ internal object NativeConnection {
     // If the diagnostic route cannot be restored, reconnect to normal polling.
     // Do not repeat that optional detour on subsequent automatic reconnects.
     private var ignitionProbeBlocked = false
-    private var gearRouteBlocked = false
     val busy get() = run != null
     val native get() = NativeFeed.active
     private var stageAt = 0L
@@ -182,7 +181,6 @@ internal object NativeConnection {
                 demand = { PidDataManager.process.activeGaugePids() },
                 gm = PidDataManager.process.gmCandidates?.let { GmAcquisition(it) },
                 stationary = { !task.cancelled && SharedRoadGps.rollingStationary() != false },
-                gearRouteAllowed = { !task.cancelled && !gearRouteBlocked },
                 trace = { cmd,reply -> DiagnosticLog.event("NATIVE_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
                 totals[cmd] = (totals[cmd] ?: 0)+1
@@ -235,14 +233,7 @@ internal object NativeConnection {
             var previousPlan: DashboardAssociations? = null
             while (!task.cancelled) {
                 val began = SystemClock.elapsedRealtime()
-                var frame = try { reader.read() }
-                catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
-                    // Disable only the optional physical gear route for future
-                    // reconnects. Resume functional/core OBD with a clean adapter.
-                    gearRouteBlocked = true
-                    DiagnosticLog.event("NATIVE_GEAR_ROUTE","disabled=restore_failed")
-                    throw e
-                }
+                var frame = reader.read()
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
                 val now = SystemClock.elapsedRealtime()
                 if (!task.cancelled) {

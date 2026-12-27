@@ -2,6 +2,7 @@ source|signal|route|request|bytes|formula|unit|min|max
 Torque|engine.oil_pressure|AUTO|221C1B|1|A*0.58015|psi|0|150
 Torque|engine.oil_temp|AUTO|221154|1|A-40|C|-40|215
 Torque|transmission.temperature|AUTO|221940|1|A-40|C|-40|215
+Torque|transmission.gear|AUTO|22199A|1|A|gear|0|10
 ESC_EOP_ACT|engine.oil_pressure|ENGINE|222345|1|A*4|kPa|0|1020
 ESC_CURRENT_GEAR_DA18|transmission.gear|TRANSMISSION|221B30|1|A-3|gear|-3|252
 ESC_TFT|transmission.temperature|TRANSMISSION|221940|1|A-40|C|-40|215

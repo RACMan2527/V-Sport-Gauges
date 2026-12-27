@@ -36,8 +36,8 @@ internal object NativePidPicker {
             val binding = plan.bindings.getValue(signal.id)
             val gmReader = auto[signal.id]
             val gearReader = signal.id == "transmission.gear" && candidates.any {
-                it.signal == signal.id && it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION &&
-                    it.request == "221B30"
+                it.signal == signal.id && it.origin == "Torque" && it.route == null &&
+                    it.request == "22199A"
             }
             val available = binding.available || binding.state == DashboardAssociations.State.TRIP ||
                 (signal.id in plan.gmDemand && gmReader != null) || gearReader

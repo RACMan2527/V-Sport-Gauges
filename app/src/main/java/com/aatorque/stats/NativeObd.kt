@@ -26,7 +26,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val trace: (String,String) -> Unit = { _,_ -> },
     private val gm: GmAcquisition? = null,
     private val stationary: () -> Boolean = { true },
-    private val gearRouteAllowed: () -> Boolean = { true },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
     data class Pid private constructor(val command: String, val bytes: Int) {
         companion object {
@@ -455,24 +454,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     scheduled(pid,if (slow) 1000L else 300L)
                 } else if (gm != null && next == "transmission.gear") {
                     val began = clock()
-                    val result = gm.pollGear(began,gearRouteAllowed(),{ cmd ->
+                    val result = gm.pollGear(began,{ cmd ->
                         try { send(cmd,300L) }
                         catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "TIMEOUT" }
-                    },{ route,cmd ->
-                        try {
-                            route.read(protocol,cmd) { request ->
-                                try { send(request,if (request.startsWith("AT")) 150L else 400L) }
-                                catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
-                                    if (request.startsWith("AT")) throw e
-                                    "TIMEOUT"
-                                }
-                            }
-                        } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
-                            throw e
-                        } catch (_: IOException) { "ROUTE UNAVAILABLE" }
                     },trace)
-                    report("221B30",clock()-began,result)
-                    schedule.record(next,result,clock(),if (result == null) 0L else gm.gearPeriodMs)
+                    report("22199A",clock()-began,result)
+                    schedule.record(next,result,clock(),if (result == null) 0L else 500L)
                 } else if (gm != null) {
                     var began = clock()
                     val result = gm.poll(demandGm,stopped,clock(),{ cmd ->

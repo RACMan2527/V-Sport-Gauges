@@ -1,42 +1,40 @@
 package com.aatorque.stats
 
-/** A new instance per connection. Existing GM sensors share the automatic route;
- * gear may use its specifically identified transmission route on the same worker. */
+/** A new instance per connection. All live GM reads share the automatic route. */
 internal class GmAcquisition(catalog: EscaladeCandidates) {
-    private val sensors = catalog.entries.filter { it.origin == "Torque" && it.route == null }
+    private val sensors = catalog.entries.filter {
+        it.origin == "Torque" && it.route == null && it.signal != "transmission.gear"
+    }
     private val confirmed = mutableMapOf<String,String>()
-    // The published 10-speed Escalade vector decodes 0x0D as tenth gear.
-    // Use the existing saved gauge/APL identity; never interpret unknown bytes
-    // as forward gears or clamp an out-of-range value into a valid gear.
+    // Owner's actual Torque PID: 22199A, automatic header, A, 0..10.
+    // The alternate published 221B30 remains research-only.
     private val gear = catalog.entries.singleOrNull {
-        it.signal == "transmission.gear" && it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION &&
-            it.request == "221B30"
-    }?.copy(min=0.0,max=10.0)
-    private var gearDirect = false
+        it.origin == "Torque" && it.signal == "transmission.gear" &&
+            it.route == null && it.request == "22199A"
+    }
     private var gearRetryAt = 0L
+    private var gearResponder: String? = null
     fun gearEligible(demand: Set<String>, now: Long) =
         gear != null && "transmission.gear" in demand && now >= gearRetryAt
 
-    val gearPeriodMs get() = if (gearDirect) 1000L else 500L
-
-    /** Try the existing functional route first. If absent, try the documented
-     * TCM route in the next slow slot, not both requests in the same frame. */
-    fun pollGear(now: Long, directAllowed: Boolean,
-                 exchange: (String) -> String,
-                 routed: (com.aatorque.stats.obd.GmRoute,String) -> String,
+    /** Read only on demand, including while moving. Never change the adapter header. */
+    fun pollGear(now: Long, exchange: (String) -> String,
                  log: (String,String) -> Unit): Double? {
         val candidate = gear ?: return null
-        val direct = gearDirect && directAllowed
-        val raw = if (direct) routed(requireNotNull(candidate.route),candidate.request)
-            else exchange(candidate.request)
-        val sample = if (direct) candidate.sample(raw)
-            else candidate.copy(route=null).autoReading(raw)?.takeIf { it.first.endsWith("18") }?.second
-        if (sample == null) {
-            if (!direct && directAllowed) gearDirect = true
-            else gearRetryAt = now + 10000L
-        } else gearRetryAt = 0L
-        log(candidate.request,"gear route=${if (direct) "TCM" else "Auto"} value=${sample ?: "Unavailable"} raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
-        return sample
+        val raw = exchange(candidate.request)
+        val reading = candidate.autoReading(raw)?.takeIf {
+            it.first.takeLast(2) in setOf("10","11","18") &&
+                (gearResponder == null || gearResponder == it.first)
+        }
+        if (reading == null) {
+            gearRetryAt = now + 10000L
+            gearResponder = null
+        } else {
+            gearRetryAt = 0L
+            gearResponder = reading.first
+        }
+        log(candidate.request,"gear route=Auto value=${reading?.second ?: "Unavailable"} raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
+        return reading?.second
     }
 
     private val pending = mutableMapOf<String,String>()
