@@ -99,26 +99,20 @@ internal object EngineRuntimeEvidence {
 internal class EngineRuntimeProbe {
     private val policy = EngineRuntimePolicy()
 
-    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State,
-             stillCurrent: () -> Boolean, reader: RuntimePidReader) {
-        if (epoch <= 0L) return
-        // Both confirmed and inferred OFF are recognized by the shared engine state.
-        // Preserve the previous fresh runtime sample for bounded OFF-state
-        // comparison; stale samples are still rejected by source timestamps.
-        val now = SystemClock.elapsedRealtime()
-        // Gate before the binder connection check: normal driving adds no Torque IPC.
-        val runtimeOnly = !EngineState.hasFreshRpm(now)
-        if (!policy.due(epoch, now, engine, runtimeOnly)) return
-        try {
-            val observed = reader.read(ts, epoch, "engine_runtime", stillCurrent) ?: return
-            if (observed.error == "unsupported") return
-            val r0 = observed.sample
-            if (r0 == null) {
-                DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
-                    "epoch=$epoch engine=$engine raw=${observed.raw} before=${observed.before} after=${observed.after} " +
-                        "ageMs=${observed.wall - observed.after} error=${observed.error}")
-                return
-            }
+    internal fun native(frame: NativeFeed.Frame, epoch: Long, engine: EngineState.State) {
+        val at = frame.sample.sampledAt[NativeObd.Pid.RUNTIME.command] ?: return
+        val age = SystemClock.elapsedRealtime()-at
+        val wall = System.currentTimeMillis()
+        val token = frame.sourceToken(at)
+        val seconds = frame.sample.seconds ?: return
+        if (age !in 0L..2000L || !EngineRuntimeEvidence.validResponse(seconds,token,token,epoch,wall)) return
+        if (at == lastNativeAt) return
+        lastNativeAt = at
+        accept(epoch,engine,EngineRuntimeEvidence.Reading(epoch,seconds.toLong(),token,at,0L,false))
+    }
+    private var lastNativeAt = -1L
+
+    private fun accept(epoch: Long, engine: EngineState.State, r0: EngineRuntimeEvidence.Reading) {
             val seconds = r0.seconds
             val after = r0.token
             val previous = EngineRuntimeEvidence.current(epoch)
@@ -127,8 +121,6 @@ internal class EngineRuntimeProbe {
             val r = r0.copy(increasing = increasing)
             EngineRuntimeEvidence.publish(r)
             // Classify fresh runtime evidence without modifying fuel accounting.
-            // The ECU is responding here
-            // because this fresh runtime PID came from the active Torque connection.
             val mode = RuntimeEngineClassifier.mode(previous, r, ecuResponding = true,
                 rpmRunning = engine == EngineState.State.RUNNING)
             EngineState.observeRuntimeMode(epoch, mode, r, SystemClock.elapsedRealtime())
@@ -155,6 +147,29 @@ internal class EngineRuntimeProbe {
             DiagnosticLog.event("ENGINE_RUNTIME_SAMPLE",
                 "epoch=$epoch engine=$engine seconds=$seconds token=$after startWall=${r.startWall} " +
                     "beforeConnectionMs=$beforeConnection increasing=$increasing qualification=$classification accounting=diagnostic_only")
+    }
+
+    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State,
+             stillCurrent: () -> Boolean, reader: RuntimePidReader) {
+        if (epoch <= 0L) return
+        // Both confirmed and inferred OFF are recognized by the shared engine state.
+        // Preserve the previous fresh runtime sample for bounded OFF-state
+        // comparison; stale samples are still rejected by source timestamps.
+        val now = SystemClock.elapsedRealtime()
+        // Gate before the binder connection check: normal driving adds no Torque IPC.
+        val runtimeOnly = !EngineState.hasFreshRpm(now)
+        if (!policy.due(epoch, now, engine, runtimeOnly)) return
+        try {
+            val observed = reader.read(ts, epoch, "engine_runtime", stillCurrent) ?: return
+            if (observed.error == "unsupported") return
+            val r0 = observed.sample
+            if (r0 == null) {
+                DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
+                    "epoch=$epoch engine=$engine raw=${observed.raw} before=${observed.before} after=${observed.after} " +
+                        "ageMs=${observed.wall - observed.after} error=${observed.error}")
+                return
+            }
+            accept(epoch,engine,r0)
         } catch (e: Exception) {
             if (stillCurrent()) DiagnosticLog.event("ENGINE_RUNTIME_UNAVAILABLE",
                 "epoch=$epoch engine=$engine error=${e.javaClass.simpleName}")

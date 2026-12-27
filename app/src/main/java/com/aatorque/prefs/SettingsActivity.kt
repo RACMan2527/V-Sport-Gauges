@@ -1,7 +1,7 @@
 package com.aatorque.prefs
 
 import android.app.Activity
-import com.aatorque.stats.ObdTrial
+import com.aatorque.stats.NativeConnection
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
@@ -154,7 +154,7 @@ class SettingsActivity : AppCompatActivity(),
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { allowed ->
         if (allowed) chooseAdapter() else android.widget.Toast.makeText(this,
-            "Nearby devices permission is needed for Bluetooth testing",android.widget.Toast.LENGTH_LONG).show()
+            "Nearby devices permission is needed for Bluetooth OBD",android.widget.Toast.LENGTH_LONG).show()
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -172,12 +172,12 @@ class SettingsActivity : AppCompatActivity(),
         val dialog = AlertDialog.Builder(this).setTitle("Paired OBD adapter")
         if (devices.isEmpty()) dialog.setMessage("Pair the Bluetooth Classic adapter in Android Settings first.")
         else dialog.setItems(devices.map { it.second }.toTypedArray()) { _, i ->
-            ObdTrial.select(this,devices[i].first,devices[i].second)
+            NativeConnection.select(this,devices[i].first,devices[i].second)
         }
         dialog.setNegativeButton("Cancel",null).show()
     }
 
-    private fun showObdTrial() {
+    private fun showNativeConnection() {
         val panel = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(36,24,36,24)
@@ -192,38 +192,38 @@ class SettingsActivity : AppCompatActivity(),
             text=label; isAllCaps=false; setOnClickListener { action() }; panel.addView(this)
         }
         val choose = button("Choose paired adapter") { chooseAdapter() }
-        val demo = button("Offline test · 20 seconds") { ObdTrial.start(this,false) }
-        val coolant = button("ACC test · Engine coolant") { ObdTrial.start(this,true,coolant=true) }
-        val live = button("Native OBD") { ObdTrial.start(this,true) }
-        val drive = button("Native OBD · Live gauges") { ObdTrial.start(this,true,drive=true) }
-        button("Use Torque Pro") { ObdTrial.torque(this) }
+        val source = androidx.appcompat.widget.SwitchCompat(this).apply {
+            text = "Use Native OBD"
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 18f
+            isChecked = NativeConnection.native
+            setOnClickListener { NativeConnection.switch(this@SettingsActivity,isChecked) }
+        }
+        panel.addView(source)
+        val retry = button("Reconnect adapter") { NativeConnection.retry(this) }
         panel.addView(android.widget.TextView(this).apply {
-            text="Live gauges remember Native OBD after a successful read. Clock dot — green for live, blue for connecting, amber for offline. Park for the short tests.\n\nAdapted signal data by OBDb contributors (https://github.com/OBDb), CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
+            text="On uses Native OBD. Off uses Torque Pro. Close Torque Pro if it already holds the Bluetooth adapter.\n\nAdapted signal data by OBDb contributors (https://github.com/OBDb), CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
             setTextColor(0xffcad5df.toInt()); textSize=15f
         })
         val dialog = AlertDialog.Builder(this).setTitle("OBD Interface")
             .setView(android.widget.ScrollView(this).apply { addView(panel) }).setNegativeButton("Close",null).create()
         val refresh = object : Runnable {
             override fun run() {
-                status.text = listOf(ObdTrial.adapter(this@SettingsActivity),ObdTrial.progress(),
-                    ObdTrial.comparison(),ObdTrial.metrics).joinToString("\n")
-                choose.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
-                live.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
-                drive.isEnabled = live.isEnabled
-                coolant.isEnabled = live.isEnabled
-                demo.isEnabled = !ObdTrial.busy && !ObdTrial.reserved
-                live.text = if (ObdTrial.reserved) "Native OBD in progress" else "Parked GM test · 30 seconds"
+                status.text = NativeConnection.adapter(this@SettingsActivity)+"\n"+NativeConnection.summary()
+                source.isChecked = NativeConnection.native
+                choose.isEnabled = NativeConnection.native
+                retry.isEnabled = choose.isEnabled
                 status.postDelayed(this,500L)
             }
         }
-        dialog.setOnDismissListener { status.removeCallbacks(refresh); if (!ObdTrial.driving) ObdTrial.stop() }
+        dialog.setOnDismissListener { status.removeCallbacks(refresh) }
         dialog.show()
         refresh.run()
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         menuInflater.inflate(R.menu.settings_menu, menu)
-        menu?.add("OBD Interface")?.setOnMenuItemClickListener { showObdTrial(); true }
+        menu?.add("OBD Interface")?.setOnMenuItemClickListener { showNativeConnection(); true }
         menu?.findItem(R.id.action_apl)?.isChecked = com.aatorque.stats.AplStatus.enabled(this)
         return true
     }

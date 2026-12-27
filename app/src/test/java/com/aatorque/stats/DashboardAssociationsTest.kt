@@ -80,4 +80,16 @@ class DashboardAssociationsTest {
         assertTrue(plan.bindings.values.all { it.read(sample) == null })
         assertEquals(DashboardAssociations.State.LOCAL,plan.bindings.getValue("vs_VS_DAILY_MPG").state)
     }
+
+    @Test fun nativeCoreAndRecordingDoNotAlterDashboardDemand() {
+        val manager = PidDataManager()
+        manager.loadDefinitions(raw)
+        val recording = manager.subscribe("apl",AplPidInventory.ids)
+        val plan = requireNotNull(manager.nativePlan)
+        assertTrue(plan.bindings.keys.containsAll(AplPidInventory.ids))
+        assertTrue(plan.bindings.getValue("e15b07,-2138499810").available)
+        assertTrue(manager.activeGaugePids().isEmpty())
+        recording.close()
+        assertEquals(CorePidInventory.ids,requireNotNull(manager.nativePlan).bindings.keys)
+    }
 }

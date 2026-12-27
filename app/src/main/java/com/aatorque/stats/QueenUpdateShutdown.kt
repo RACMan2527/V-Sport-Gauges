@@ -12,10 +12,9 @@ object QueenUpdateShutdown {
     private var previousBindings: List<TorqueService> = emptyList()
     internal fun torqueSelected(context: Context): Boolean {
         val settings = context.getSharedPreferences("runtime_settings", Context.MODE_PRIVATE)
-        // Legacy installations only have Torque as a persistent provider.
         return QueenPostInstallPolicy.restartAllowed(
-            settings.getString("obdSource", "torque").equals("torque", ignoreCase = true),
-            ObdTrial.busy || ObdTrial.reserved,
+            TorqueAccess.allowed,
+            NativeConnection.busy,
             settings.getBoolean("simulateEcuData", false) || BuildConfig.SIMULATE_METRICS)
     }
 

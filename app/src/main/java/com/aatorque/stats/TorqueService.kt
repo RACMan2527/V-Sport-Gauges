@@ -103,8 +103,8 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
          */
         override fun onServiceConnected(arg0: ComponentName, service: IBinder) {
             try {
-                if (ObdTrial.reserved) return
-                val svc = ITorqueService.Stub.asInterface(service)
+                if (!TorqueAccess.allowed || !hasBound) return
+                val svc = TorqueAccess.client(service) ?: return
                 torqueService = svc
                 if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECTED", "elapsedMs=${elapsedMs()} component=$arg0")
                 applySimulationSetting()
@@ -186,14 +186,14 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
     }
 
     fun requestQuit(context: Context) {
-        context.sendBroadcast(Intent("org.prowl.torque.REQUEST_TORQUE_QUIT").setPackage("org.prowl.torque"))
+        TorqueAccess.send { context.sendBroadcast(Intent("org.prowl.torque.REQUEST_TORQUE_QUIT").setPackage("org.prowl.torque")) }
         Timber.i("Torque stop")
     }
     fun startTorque(context: Context): Boolean {
         if (QueenUpdateShutdown.isPreparing()) return false
         appContext = context.applicationContext
         synchronized(clients) { clients.add(this) }
-        if (restarting || ObdTrial.reserved) { recoveryDeferred = true; return false }
+        if (restarting || !TorqueAccess.allowed) { recoveryDeferred = true; return false }
         if (simulationReceiverContext == null) {
             val filter = android.content.IntentFilter(ACTION_SIMULATION_SETTING_CHANGED)
             ContextCompat.registerReceiver(
@@ -210,7 +210,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECT_ATTEMPT", "elapsedMs=0")
         // Keep the original binding owner until its matching unbind.
         if (hasBound) return true
-        hasBound = context.bindService(intent, torqueConnection, Activity.BIND_AUTO_CREATE)
+        hasBound = TorqueAccess.bind { context.bindService(intent, torqueConnection, Activity.BIND_AUTO_CREATE) }
         bindingContext = if (hasBound) context else null
         if (!hasBound && !quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECT_FAILURE", "elapsedMs=${elapsedMs()} reason=bind_failed")
         torqueConnection.forceReconnect = {

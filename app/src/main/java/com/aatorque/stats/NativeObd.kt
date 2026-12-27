@@ -15,22 +15,6 @@ internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Do
 
 internal interface ObdSource { fun read(): ObdFrame }
 
-/** Compare against the manager's existing Torque samples without another IPC call. */
-internal object TorqueFrameSource : ObdSource {
-    override fun read(): ObdFrame {
-        val now = android.os.SystemClock.elapsedRealtime()
-        val samples = PidSampleCache.generation()?.let { PidSampleCache.coreSnapshot(it).latest }
-        fun fresh(id: String): Double? {
-            val s = samples?.get(id) ?: return null
-            if (s.quality == PidValidator.Quality.SUSPECT ||
-                (s.ageMs(now) ?: Long.MAX_VALUE) !in 0L..s.freshnessLimitMs) return null
-            return s.value?.takeIf { it.isFinite() }
-        }
-        return ObdFrame(fresh(CorePidInventory.RPM),fresh(CorePidInventory.OBD_SPEED),
-            load=fresh(CorePidInventory.ENGINE_LOAD))
-    }
-}
-
 internal class NativeObd(private val link: ObdTransport, private val live: Boolean,
     private val clock: () -> Long,
     private val rejected: (String,String) -> Unit = { _,_ -> },
@@ -471,30 +455,5 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
             calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap())
-    }
-}
-
-/** Deterministic adapter for the same request pipeline as RFCOMM. */
-internal class OfflineElm : ObdTransport {
-    override val name = "Simulator"
-    private var cycle = 0
-    override fun open() { cycle = 0 }
-    override fun close() {}
-    override fun exchange(command: String, timeoutMs: Long): String {
-        val bytes = when(command) {
-            "ATE0","ATL0","ATH1","ATTP6" -> return "OK\r"
-            "0100" -> "BE3FA813"
-            "0105" -> "5A"
-            "010D" -> { cycle++; "00" }
-            "010C" -> ((650 + (cycle % 12)*125)*4).toString(16).padStart(4,'0')
-            "011F" -> (120+cycle).toString(16).padStart(4,'0')
-            "0104" -> "48"
-            "015E" -> "00C8"
-            "0162" -> "A5"
-            "0163" -> "0210"
-            "018E" -> "87"
-            else -> throw IOException("Unexpected command")
-        }
-        return "7E8 0${2+bytes.length/2} 41 ${command.takeLast(2)} $bytes\r"
     }
 }

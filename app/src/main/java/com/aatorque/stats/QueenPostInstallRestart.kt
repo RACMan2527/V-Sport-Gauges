@@ -128,8 +128,8 @@ internal object QueenPostInstallRestart {
                 override fun onBindingDied(name: ComponentName) { finish(false) }
             }
             bound = runCatching {
-                app.bindService(Intent().setClassName("org.prowl.torque", "org.prowl.torque.remote.TorqueService"),
-                    connection, Context.BIND_AUTO_CREATE)
+                TorqueAccess.bind { app.bindService(Intent().setClassName("org.prowl.torque", "org.prowl.torque.remote.TorqueService"),
+                    connection, Context.BIND_AUTO_CREATE) }
             }.getOrDefault(false)
             if (!bound) finish(false)
             else handler.postDelayed({ finish(false) }, QueenPostInstallPolicy.BIND_TIMEOUT_MS)

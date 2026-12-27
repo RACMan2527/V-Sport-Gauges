@@ -65,6 +65,17 @@ class TorqueServiceWrapper: Service() {
     }
 
     fun loadPidInformation(force: Boolean = false, onComplete: ((PidInfo) -> Unit)? = null) {
+        if (!TorqueAccess.allowed) {
+            val manager = PidDataManager.process
+            val catalog = manager.definitions ?: UniversalPidCatalog.parse(
+                assets.open(UniversalPidCatalog.ASSET).bufferedReader().use { it.readText() })
+            val entries = catalog.signals.filter { it.alias.isNotEmpty() &&
+                it.kind != UniversalPidCatalog.Kind.LOCAL && it.id != "transmission.gear" }
+                .map { it.alias to listOf(it.label,it.label,it.unit,it.max?.toString().orEmpty(),it.min?.toString().orEmpty(),"1") }
+            pids = entries.sortedBy { it.second.first() }
+            onComplete?.invoke(requireNotNull(pids))
+            return
+        }
         if (pids != null && !force) {
             onComplete?.invoke(pids!!)
             return
@@ -118,7 +129,8 @@ class TorqueServiceWrapper: Service() {
          * @param service
          */
         override fun onServiceConnected(arg0: ComponentName, service: IBinder) {
-            val svc = ITorqueService.Stub.asInterface(service)
+            if (!torqueBound) return
+            val svc = TorqueAccess.client(service) ?: return
             conLock.withLock {
                 for (funt in onConnect) {
                     funt(svc)
@@ -142,9 +154,9 @@ class TorqueServiceWrapper: Service() {
         val intent = Intent()
         intent.setClassName("org.prowl.torque", "org.prowl.torque.remote.TorqueService")
         if (QueenUpdateShutdown.isPreparing()) return false
-        if (restarting) { recoveryDeferred = true; return false }
+        if (!TorqueAccess.allowed || restarting) { recoveryDeferred = true; return false }
         if (torqueBound) return true
-        val torqueBind = bindService(intent, torqueConnection, Activity.BIND_AUTO_CREATE)
+        val torqueBind = TorqueAccess.bind { bindService(intent, torqueConnection, Activity.BIND_AUTO_CREATE) }
         torqueBound = torqueBind
         Timber.i(
             if (torqueBind) "Connected to torque service!" else "Unable to connect to Torque plugin service"

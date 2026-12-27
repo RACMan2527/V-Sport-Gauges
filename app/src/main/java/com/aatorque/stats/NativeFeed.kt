@@ -12,7 +12,8 @@ internal object NativeFeed {
         "11,0" to NativeObd.Pid.THROTTLE, "2f,0" to NativeObd.Pid.FUEL,
         "05,0" to NativeObd.Pid.COOLANT, "0f,0" to NativeObd.Pid.INTAKE,
         "46,0" to NativeObd.Pid.AMBIENT, "5c,0" to NativeObd.Pid.OIL_TEMP)
-    data class Frame(val sample: ObdFrame, val elapsed: Long, val token: Long) {
+    data class Frame(val sample: ObdFrame, val elapsed: Long, val token: Long, val wallOffset: Long = token-elapsed) {
+        fun sourceToken(at: Long?) = if (at == null) token else wallOffset + at
         fun fresh(now: Long) = now - elapsed in 0L..2000L
         fun value(pid: String): Double? = when (val id = key(pid)) {
             CorePidInventory.RPM -> sample.rpm?.takeIf { it in 0.0..7000.0 }

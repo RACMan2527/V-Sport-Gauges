@@ -27,7 +27,7 @@ internal class PidDataManager {
         gmCandidates = EscaladeCandidates.load(source,vectors)
     }
 
-    @Volatile var diagnosticPlan: DashboardAssociations? = null
+    @Volatile var nativePlan: DashboardAssociations? = null
         private set
     @Volatile var associations: DashboardAssociations? = null
         private set
@@ -48,7 +48,6 @@ internal class PidDataManager {
             aliasRules = rules
             aliasStore = prefs
             learned = restored
-            diagnosticPlan = DashboardAssociations(candidate,setOf("engine.crank_horsepower"))
             definitions = candidate
             rebuildAssociations()
         }
@@ -71,6 +70,8 @@ internal class PidDataManager {
             metadataNames = null
         }
         associations = DashboardAssociations(catalog,gaugeDemand,learned,trackTrip=true)
+        nativePlan = DashboardAssociations(catalog,gaugeDemand + CorePidInventory.ids +
+            requirements.filterKeys { it.owner == "apl" }.values.flatten(),learned,trackTrip=true)
     }
 
     data class DemandSnapshot internal constructor(
@@ -81,8 +82,6 @@ internal class PidDataManager {
         fun subscriberCount(pid: String): Int = ownersByPid[pid]?.size ?: 0
     }
 
-    // Trial frames use a separate projection, never the production extrema or fuel store.
-    fun readTrialFrame(source: ObdSource = TorqueFrameSource): ObdFrame = source.read()
 
     val data = PidDataStore()
     val health = PidHealthMonitor()
@@ -194,7 +193,7 @@ internal class PidDataManager {
                         else -> binding?.read(it.sample)
                     }
                     val sessionAt = binding?.request?.let { request -> it.sample.sessionAt[request.command] }
-                    val token = (at ?: sessionAt)?.plus(1L) ?: it.token
+                    val token = it.sourceToken(at ?: sessionAt)
                     GaugePidObservation(reading, PidValidator.Result(PidValidator.Quality.VALID, token),
                         null, PidSampleCache.generation(), TorqueRecoveryGate.generation, it)
                 }
@@ -242,6 +241,23 @@ internal class PidDataManager {
     }
 
     /** Passive lookup: no Binder calls and no new demand. */
+    fun publishNative(frame: NativeFeed.Frame) {
+        val generation = PidSampleCache.generation() ?: return
+        val plan = nativePlan ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val epoch = EngineState.connectionStartedAt()
+        if (epoch <= 0L || frame.token < epoch) return
+        for ((id,binding) in plan.bindings) {
+            if (!NativeFeed.active || frame !== NativeFeed.frame) return
+            val value = binding.read(frame.sample) ?: continue
+            val at = binding.sampledAt(frame.sample)
+            val token = frame.sourceToken(at)
+            if (token < epoch || at != null && now-at !in 0L..2000L) continue
+            PidSampleCache.publish(generation,id,value,token,PidValidator.Quality.VALID,
+                now,frame.token,requestedAtMs=frame.elapsed)
+        }
+    }
+
     fun cachedSpecializedCore(request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
         if (TorqueRecoveryGate.paused) return null
         val generation = PidSampleCache.generation()
@@ -272,8 +288,9 @@ internal class PidDataManager {
      * as the gauge scheduler. Existing consumer deadlines remain external.
      * Caller holds the recovery gate and has a live Torque binding.
      */
-    fun readSpecializedCore(api: org.prowl.torque.remote.ITorqueService,
+    fun readSpecializedCore(api: org.prowl.torque.remote.ITorqueService?,
                             request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
+        if (api == null) return if (NativeFeed.active) cachedSpecializedCore(request,periodMs) else null
         val generation = PidSampleCache.generation()
         val session = data.activeSession()?.takeIf { it.generation == generation }
         val connection = EngineState.connectionStartedAt()
@@ -428,7 +445,7 @@ internal class PidDataManager {
             gaugeDemand = ids
             rebuildAssociations()
             gaugeReads.retain(ids + AplPidInventory.ids + FuelPidAcquisition.LEVEL)
-        }
+        } else rebuildAssociations()
         demand = DemandSnapshot(
             revision = demand.revision + 1L,
             activePidIds = Collections.unmodifiableList(ArrayList(owners.keys)),

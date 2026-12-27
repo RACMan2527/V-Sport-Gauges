@@ -127,8 +127,8 @@ open class DashboardFragment : CarFragment() {
         val clock = binding.dashboardClock
         val badge = when {
             NativeFeed.fresh(now) != null -> 0xff49dc90.toInt()
-            NativeFeed.active -> 0xff8acfff.toInt()
-            ObdTrial.nativeDefault(clock.context) -> 0xffffb340.toInt()
+            NativeConnection.busy -> 0xff8acfff.toInt()
+            NativeConnection.native -> 0xffffb340.toInt()
             else -> 0
         }
         if ((clock.compoundDrawablesRelative[0]?.level ?: 0) != (badge and 0xffff)) {
@@ -644,14 +644,13 @@ open class DashboardFragment : CarFragment() {
     }
     private var obdProgress: TextView? = null
     private var obdActiveAtRender = false
-    private fun obdProgressText() = listOf(ObdTrial.progress(),ObdTrial.comparison(),ObdTrial.metrics)
-        .joinToString("\n")
+    private fun obdProgressText() = NativeConnection.summary()
 
     private val diagnosticsRefresh = object : Runnable {
         override fun run() {
             if (quickOverlay == null || !isAdded) return
             if (quickPage == "obd") {
-                if (obdActiveAtRender != (ObdTrial.busy || ObdTrial.reserved)) {
+                if (obdActiveAtRender != (NativeConnection.native)) {
                     quickIndex = 0
                     renderQuickControls()
                 } else {
@@ -764,7 +763,7 @@ open class DashboardFragment : CarFragment() {
         torqueRefresher.initialize(context)
         // The virtual context is for drawing only; use the real phone host
         // for Android receiver and service lifecycle ownership.
-        ObdTrial.restoreSource(context)
+        NativeConnection.restoreSource(context)
         torqueService.startTorque(if (previewRenderContext() != null) requireActivity() else context)
         fuelTracker.start()
         val registerWithView = { call: suspend (Flow<UserPreference>) -> Unit ->
@@ -1397,7 +1396,6 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun closeQuickControls() {
-        if (quickPage == "obd" && !ObdTrial.driving) ObdTrial.stop()
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         cancelAplFileRequest()
         resetTorqueReadSpeed()
@@ -1415,7 +1413,6 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun openQuickControls(page: String = "main") {
-        if (quickPage == "obd" && page != "obd" && !ObdTrial.driving) ObdTrial.stop()
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         if (page != "aplFiles") cancelAplFileRequest()
         resetTorqueReadSpeed()
@@ -1470,7 +1467,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.size
             "speedLimit" -> QuickMenuNavigation.speedItems(
                 OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
-            "obd" -> if (obdActiveAtRender) 1 else 6
+            "obd" -> if (NativeConnection.native) 3 else 2
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1527,11 +1524,9 @@ open class DashboardFragment : CarFragment() {
             }
             "obd" -> {
                 when (quickIndex) {
-                    0 -> ObdTrial.torque(requireContext())
-                    1 -> ObdTrial.start(requireContext(), false)
-                    4 -> ObdTrial.start(requireContext(), true, drive = true)
-                    2, 3 -> ObdTrial.start(requireContext(), true, coolant = quickIndex == 3)
-                    else -> { ObdTrial.stop(); openQuickControls(); return }
+                    0 -> NativeConnection.switch(requireContext(),!NativeConnection.native)
+                    1 -> if (NativeConnection.native) NativeConnection.retry(requireContext()) else { openQuickControls(); return }
+                    else -> { openQuickControls(); return }
                 }
                 renderQuickControls()
             }
@@ -2020,8 +2015,7 @@ open class DashboardFragment : CarFragment() {
                 row(label, i == quickIndex, submenu = i < 3) { quickIndex = i; quickSelect() }
             }
             "obd" -> {
-                obdActiveAtRender = ObdTrial.busy || ObdTrial.reserved
-                if (obdActiveAtRender) quickIndex = 0
+                obdActiveAtRender = NativeConnection.native
                 val progress = TextView(context).apply {
                     gravity = Gravity.CENTER
                     setTextColor(QuickControlsTheme.ICE)
@@ -2031,17 +2025,10 @@ open class DashboardFragment : CarFragment() {
                 }
                 obdProgress = progress
                 panel.addView(progress)
-                if (obdActiveAtRender) {
-                    row("Stop and return to Torque",true) { quickIndex=0; quickSelect() }
-                } else {
-                    row("Torque Pro",quickIndex == 0,value=if (ObdTrial.nativeDefault(context)) "Select" else "Default") { quickIndex=0; quickSelect() }
-                    row("Offline test",quickIndex == 1,value="Simulator") { quickIndex=1; quickSelect() }
-                    row("Parked GM test",quickIndex == 2,value=ObdTrial.adapter(context)) { quickIndex=2; quickSelect() }
-                    row("ACC coolant test",quickIndex == 3,value="RPM + 0105") { quickIndex=3; quickSelect() }
-                    row("Native OBD",quickIndex == 4,value="Live gauges") { quickIndex=4; quickSelect() }
-                    row("Back",quickIndex == 5) { quickIndex=5; quickSelect() }
-                    if (ObdTrial.status != "Ready" && quickIndex in 2..4) selectedView = progress
-                }
+                row("Use Native OBD",quickIndex == 0,toggle=NativeConnection.native) { quickIndex=0; quickSelect() }
+                if (NativeConnection.native) row("Reconnect adapter",quickIndex == 1,value=NativeConnection.adapter(context)) { quickIndex=1; quickSelect() }
+                val backIndex = if (NativeConnection.native) 2 else 1
+                row("Back",quickIndex == backIndex) { quickIndex=backIndex; quickSelect() }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
                 val value = when (i) {

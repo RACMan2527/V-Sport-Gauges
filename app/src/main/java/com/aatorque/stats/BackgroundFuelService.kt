@@ -77,6 +77,7 @@ class BackgroundFuelService : Service() {
     private var lastMode: String? = null
     private val wakeReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (NativeFeed.active && intent.action?.startsWith("org.prowl.torque.") == true) return
             when (intent.action) {
                 Intent.ACTION_BATTERY_CHANGED, Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
                     val before = externalPower
@@ -183,7 +184,7 @@ class BackgroundFuelService : Service() {
     }
 
     private fun recoveryBlockReason(): String? = when {
-        ObdTrial.reserved -> "native_obd_test"
+        NativeFeed.active -> "native_obd"
         !externalPower -> "no_external_power"
         destroyed -> "service_destroyed"
         QueenUpdateShutdown.isPreparing() -> "queen_update"
@@ -500,6 +501,7 @@ class BackgroundFuelService : Service() {
         }
         apl.update(connected, full, engine)
         reconcileDashboardOne()
+        if (NativeFeed.active) return
         if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
         val gaugePids = if (full) pidManager.activeGaugePids() else emptySet()
         val demand = pidManager.demandSnapshot()
@@ -618,9 +620,32 @@ class BackgroundFuelService : Service() {
         }
     }
 
+    private var sourceEpoch = NativeFeed.epoch
     private val check = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
+            if (sourceEpoch != NativeFeed.epoch) {
+                sourceEpoch = NativeFeed.epoch
+                apl.update(false,false,EngineState.state(now))
+                EngineState.connection(false)
+                recoveryGeneration++
+                watchdog.reset()
+                lastState = null
+                sleeping = false
+            }
+            if (NativeFeed.active) {
+                val frame = NativeFeed.fresh(now)
+                if (frame == null && mayScreen(now)) NativeConnection.restoreSource(this@BackgroundFuelService)
+                val connected = frame != null
+                EngineState.connection(connected)
+                if (frame != null) EngineState.observe(frame.sample.rpm,frame.token,now,System.currentTimeMillis())
+                lastState = if (connected) "ECU_CONNECTED" else "ECU_DISCONNECTED"
+                reconcileRoadGps(connected,now)
+                InstrumentLifecycle.evaluate(connected,now)
+                applyOperatingState(connected,now)
+                handler.postDelayed(this,1000L)
+                return
+            }
             if (recoveryHold(now)) {
                 handler.postDelayed(this, 1_000L)
                 return
@@ -747,7 +772,7 @@ class BackgroundFuelService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         monitorNotification = Notification.Builder(this, "fuel_monitor")
             .setContentTitle("V-Sport fuel monitoring")
-            .setContentText("Monitoring when Torque and ECU data are available")
+            .setContentText("Monitoring vehicle data")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(open).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(39010, monitorNotification, foregroundTypes(false))

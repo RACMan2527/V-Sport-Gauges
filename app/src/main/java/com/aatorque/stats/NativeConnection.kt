@@ -1,0 +1,328 @@
+package com.aatorque.stats
+
+import android.bluetooth.BluetoothManager
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.aatorque.stats.obd.BluetoothTransport
+import com.aatorque.stats.obd.ObdTransport
+import java.util.concurrent.Executors
+import java.util.Locale
+
+/** One bounded read-only session. Main thread owns lease changes. Only live Native Drive contributes to trip data. */
+internal object NativeConnection {
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val worker = Executors.newSingleThreadExecutor()
+    private val closer = Executors.newSingleThreadExecutor()
+    private class Run(val link: ObdTransport) {
+        @Volatile var cancelled = false
+        var reason = "Stopped"
+    }
+    private var run: Run? = null
+    private var closingTorque = false
+    private var reconnect = false
+    private var returning = false
+    private var retryAt = 0L
+    private var waitUntil = 0L
+    private var appContext: Context? = null
+    private var accounting = NativeAccounting()
+    private var trip = NativeTrip(accounting)
+    private var reopen: (() -> ObdTransport)? = null
+    private var failures = 0
+    val busy get() = run != null
+    val native get() = NativeFeed.active
+    private var stageAt = 0L
+    private var status = "Ready"
+    private var detail = ""
+    private var metrics = ""
+    private val timeout = Runnable { stop("Connection timeout") }
+    fun progress(): String {
+        if (!native) return "Torque Pro"
+        if (!busy) return status
+        return "$status · ${(SystemClock.elapsedRealtime()-stageAt).coerceAtLeast(0L)/1000L} s"
+    }
+    fun summary() = if (closingTorque) "Disconnecting Torque" else if (native) listOf(progress(),detail,metrics).filter { it.isNotBlank() }.joinToString("\n")
+        else "Torque Pro"
+    private fun prefs(c: Context) = c.getSharedPreferences("obd_trial",0)
+    fun adapter(c: Context) = prefs(c).getString("label",null) ?: "Choose adapter on phone"
+    fun select(c: Context,address: String,label: String) {
+        prefs(c).edit().putString("address",address).putString("label",label).apply()
+        if (native) retry(c)
+    }
+    fun switch(c: Context, useNative: Boolean) {
+        if (closingTorque || returning || QueenUpdateShutdown.isPreparing() || useNative == native) return
+        appContext = c.applicationContext
+        if (useNative) {
+            // The only quit request occurs before revoking the outgoing Torque selection.
+            runCatching { TorqueService().requestQuit(c.applicationContext) }
+            closingTorque = true
+            TorqueAccess.revoke(c)
+            TorqueServiceWrapper.suspendForRecovery()
+            TorqueService.suspendForRecovery()
+            waitUntil = SystemClock.elapsedRealtime()+4000L
+            finishHandoff()
+        } else {
+            reconnect = false
+            returning = true
+            if (busy) stop("Switching to Torque Pro") else resumeTorque()
+        }
+    }
+    private fun finishHandoff() {
+        if (!TorqueAccess.drained()) {
+            handler.postDelayed({ finishHandoff() },100L)
+            return
+        }
+        val context = requireNotNull(appContext)
+        TorqueAccess.persist(context,false)
+        closingTorque = false
+        retry(context)
+    }
+    private fun resumeTorque() {
+        TorqueAccess.persist(requireNotNull(appContext),true)
+        returning = false
+        TorqueService.resumeAfterRecovery()
+        TorqueServiceWrapper.resumeAfterRecovery()
+        status = "Torque Pro"
+    }
+    private fun stop(reason: String) {
+        val task = run ?: return
+        if (task.cancelled) return
+        task.reason = reason
+        task.cancelled = true
+        status = "Closing"
+        closer.execute { runCatching { task.link.close() } }
+    }
+    fun retry(c: Context) {
+        if (!native || returning) return
+        if (busy) {
+            reconnect = true
+            stop("Reconnecting")
+            return
+        }
+        retryAt = 0L
+        restoreSource(c)
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    fun restoreSource(c: Context) {
+        if (!native || returning || busy || QueenUpdateShutdown.isPreparing() ||
+            SystemClock.elapsedRealtime() < retryAt) return
+        retryAt = SystemClock.elapsedRealtime()+30000L
+        appContext = c.applicationContext
+        detail = ""
+        metrics = ""
+        val link = try {
+            val addr = prefs(c).getString("address",null)
+            val bt = c.getSystemService(BluetoothManager::class.java)?.adapter
+            if (addr == null) { status = "Choose paired adapter on phone"; return }
+            if (bt == null || !bt.isEnabled) { status = "Enable Bluetooth"; return }
+            val device = bt.bondedDevices.singleOrNull { it.address == addr }
+            if (device == null) { status = "Pair adapter on phone"; return }
+            reopen = { BluetoothTransport(device,bt) }
+            BluetoothTransport(device,bt)
+        } catch (_: SecurityException) { status = "Allow Nearby devices"; return }
+        failures = 0
+        accounting = NativeAccounting()
+        trip = NativeTrip(accounting)
+        launch(link)
+    }
+    private fun launch(link: ObdTransport) {
+        val task = Run(link)
+        run = task
+        handler.removeCallbacks(timeout)
+        handler.postDelayed(timeout,180000L)
+        stageAt = SystemClock.elapsedRealtime()
+        val delay = maxOf(waitUntil-stageAt,failures*2000L)
+        status = if (delay > 0L) "Waiting for adapter" else "Connecting Bluetooth"
+        metrics = ""
+        detail = adapter(requireNotNull(appContext))
+        worker.execute {
+            if (delay > 0L) Thread.sleep(delay)
+            execute(task)
+        }
+    }
+    private fun execute(task: Run) {
+        var result = "Complete"
+        val samples = mutableMapOf<String, MutableList<Long>>()
+        val accepted = mutableMapOf<String,Int>()
+        val totals = mutableMapOf<String,Int>()
+        var count = 0
+        var valid = 0
+        var total = 0L
+        var peak = 0L
+        val mode = "Native OBD"
+        var initialized = false
+        var rpmNote = "RPM —"
+        val ledger = accounting
+        var tracking = false
+        var nextBatch = 0L
+        val start = SystemClock.elapsedRealtime()
+        try {
+            if (task.cancelled) return
+            task.link.open()
+            kotlin.run {
+                DiagnosticLog.event("OBD_HANDOFF","step=socket_connected mode=$mode elapsedMs=${SystemClock.elapsedRealtime()-start}")
+                handler.post { if (run === task && !task.cancelled) {
+                    status = "Bluetooth OK"
+                    detail = "Initializing adapter"
+                } }
+            }
+            val reader = NativeObd(task.link,true,{ SystemClock.elapsedRealtime() },
+                { command, reply -> DiagnosticLog.event("NATIVE_REPLY","cmd=$command response=$reply") },
+                pause = { delay ->
+                    Thread.sleep(delay)
+                    if (task.cancelled) throw java.io.IOException("Cancelled")
+                }, drive = true, plan = { PidDataManager.process.nativePlan },
+                demand = { PidDataManager.process.activeGaugePids() },
+                gm = PidDataManager.process.gmCandidates?.let { GmAcquisition(it) },
+                stationary = { !task.cancelled && SharedRoadGps.rollingStationary() != false },
+                trace = { cmd,reply -> DiagnosticLog.event("NATIVE_ROUTE","cmd=$cmd response=$reply") }
+            ) { cmd,elapsed,value ->
+                totals[cmd] = (totals[cmd] ?: 0)+1
+                samples.getOrPut(cmd) { mutableListOf() }.apply { if (size < 4096) add(elapsed) }
+                if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
+                count++; total += elapsed; peak = maxOf(peak,elapsed)
+                if (value != null) valid++
+                if (count <= 14 || count % 50 == 0)
+                    DiagnosticLog.event("NATIVE_PID","mode=$mode cmd=$cmd ms=$elapsed value=$value")
+            }
+            if (task.cancelled) return
+            reader.initialize()
+            initialized = true
+            kotlin.run {
+                val waitAt = SystemClock.elapsedRealtime()
+                val rpm = reader.awaitEngine { header,elapsed,_ ->
+                    if (task.cancelled) throw java.io.IOException("Cancelled")
+                    DiagnosticLog.event("OBD_ECU_PROBE","route=$header elapsedMs=$elapsed")
+                    handler.post { if (run === task && !task.cancelled) {
+                        stageAt = waitAt
+                        status = "Waiting for ECU"
+                        detail = "Bluetooth OK · ${reader.identity} ${reader.voltage}"
+                        metrics = "$header · 0100 / RPM · 90 s limit"
+                    } }
+                }
+                rpmNote = rpm?.let { "Native RPM ${it.toInt()}" } ?: "RPM unavailable"
+                DiagnosticLog.event("OBD_ECU_READY","route=${reader.route} rpm=$rpm waitMs=${SystemClock.elapsedRealtime()-waitAt}")
+                handler.post { if (run === task && !task.cancelled) {
+                    stageAt = SystemClock.elapsedRealtime()
+                    status = "ECU connected"
+                    detail = "$rpmNote · ${reader.route}"
+                    metrics = "Checking vehicle speed"
+                } }
+            }
+            val wallOffset = System.currentTimeMillis()-SystemClock.elapsedRealtime()
+            val counters = trip
+                counters.gap()
+                tracking = runCatching { FuelMonitor.beginNative(requireNotNull(appContext)) }
+                    .onFailure { DiagnosticLog.event("NATIVE_FUEL_UNAVAILABLE",it.javaClass.simpleName) }
+                    .isSuccess
+            var frames = 0
+            var invalid = 0
+            var lastRunning = SystemClock.elapsedRealtime()
+            var nextLog = 0L
+            var previousPlan: DashboardAssociations? = null
+            while (!task.cancelled) {
+                val began = SystemClock.elapsedRealtime()
+                var frame = reader.read()
+                fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
+                val now = SystemClock.elapsedRealtime()
+                if (!task.cancelled) {
+                    invalid = if (frame.rpm == null || now - began > 2000L) invalid+1 else 0
+                    if (invalid >= 3) throw java.io.IOException("ECU data lost")
+                    if (invalid == 0) {
+                        frame = PidDataManager.process.nativeTripFrame(counters,frame,now)
+                    } else counters.gap()
+                    if (!tracking) ledger.drain()
+                    if (tracking && now >= nextBatch) {
+                        PidDataManager.process.publishNativeTrip(ledger,now)
+                        nextBatch = now + 2000L
+                    }
+                    NativeFeed.frame = if (invalid == 0) NativeFeed.Frame(frame,began,System.currentTimeMillis(),wallOffset) else null
+                    NativeFeed.frame?.let { PidDataManager.process.publishNative(it) }
+                    if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
+                    if (now - lastRunning > 300000L) {
+                        result = "Engine idle timeout"
+                        break
+                    }
+                    frames++
+                }
+                val plan = PidDataManager.process.nativePlan
+                if (plan != null && plan !== previousPlan) {
+                    previousPlan = plan
+                    DiagnosticLog.event("NATIVE_ASSOCIATIONS",plan.summary+" "+plan.report)
+                }
+                if (now >= nextLog) {
+                    handler.post { if (run === task && !task.cancelled) {
+                        handler.removeCallbacks(timeout)
+                        handler.postDelayed(timeout, 180000L)
+                    } }
+                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames frame=$frame valid=$valid requests=$count")
+                    DiagnosticLog.event("NATIVE_TRIP",counters.summary+" qualified="+ledger.qualified)
+                    nextLog = now + 5000L
+                }
+                val line = "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load"
+                handler.post {
+                    if (run === task && !task.cancelled) {
+                        if (NativeFeed.frame != null) {
+                            if (frames >= 20) failures = 0
+                        }
+                        status = if (NativeFeed.frame == null) "Native · Waiting" else "$mode · Reading"
+                        detail = line
+                        metrics = "P${reader.protocol} · ${plan?.summary ?: reader.speedMode} · GM ${frame.enhanced.size}/${plan?.gmDemand?.size ?: 0}"
+                    }
+                }
+                Thread.sleep((100L - (now-began)).coerceAtLeast(5L))
+            }
+        } catch (e: Exception) {
+            result = when (e.message) {
+                "ECU not responding", "Vehicle moving", "Speed unavailable", "No ECU speed reply", "No coolant reply" -> e.message.orEmpty()
+                else -> if (count == 0) "Check adapter" else "Read interrupted"
+            }
+            DiagnosticLog.event("NATIVE_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
+        } finally {
+            if (initialized && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }
+            runCatching { task.link.close() }
+            if (tracking) runCatching {
+                PidDataManager.process.publishNativeTrip(ledger,SystemClock.elapsedRealtime(),finish=true)
+            }.onFailure { DiagnosticLog.event("NATIVE_FUEL_FLUSH_ERROR",it.javaClass.simpleName) }
+            val elapsedMs = SystemClock.elapsedRealtime()-start
+            handler.post {
+                if (run === task) {
+                    run = null
+                    NativeFeed.frame = null
+                    val factory = reopen
+                    handler.removeCallbacks(timeout)
+                    if (returning) { resumeTorque(); return@post }
+                    if (reconnect) {
+                        reconnect = false
+                        retry(requireNotNull(appContext))
+                        return@post
+                    }
+                    if (result != "Engine idle timeout" && !task.cancelled && failures < 3 && factory != null &&
+                        !QueenUpdateShutdown.isPreparing()) {
+                        failures++
+                        DiagnosticLog.event("OBD_RETRY","attempt=$failures reason=$result")
+                        launch(factory())
+                        return@post
+                    }
+                    retryAt = SystemClock.elapsedRealtime()+60000L
+                    status = "$mode · "+if (task.cancelled) task.reason else result
+                    if (result == "ECU not responding" && !task.cancelled) {
+                        detail = "Bluetooth OK · Adapter ready"
+                        metrics = "No valid 0100 or RPM response"
+                    }
+                    if ((result == "No ECU speed reply" || result == "No coolant reply") && !task.cancelled) {
+                        detail = "ECU replied · $rpmNote"
+                        metrics = "010D · No valid speed"
+                    }
+                    samples.forEach { (cmd, times) ->
+                        val sorted = times.sorted()
+                        DiagnosticLog.event("NATIVE_SUMMARY","mode=$mode cmd=$cmd valid=${accepted[cmd] ?: 0} requests=${totals[cmd]} timedSamples=${times.size} p50Ms=${sorted[(times.size-1)/2]} p95Ms=${sorted[(times.size*95-1)/100]} maxMs=${sorted.last()}")
+                    }
+                    DiagnosticLog.event("NATIVE_END","status=$status valid=$valid requests=$count totalMs=$total peakMs=$peak elapsedMs=$elapsedMs")
+                }
+            }
+        }
+    }
+}

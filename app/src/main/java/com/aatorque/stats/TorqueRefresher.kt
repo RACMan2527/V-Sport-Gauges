@@ -120,8 +120,20 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         diagLastResponseMs.get(), diagLastSuccessAtMs.get(), PidValidator.snapshot()
     )
 
+    private fun sourceConnected(api: org.prowl.torque.remote.ITorqueService?): Boolean =
+        if (api == null) NativeFeed.fresh(android.os.SystemClock.elapsedRealtime()) != null
+        else TorqueAccess.allowed && api.isConnectedToECU
+
+    private fun withCoreSource(service: TorqueService, block: (org.prowl.torque.remote.ITorqueService?) -> Unit): Boolean {
+        if (!NativeFeed.active) return service.runIfConnected { block(it) }
+        if (!sourceConnected(null)) return false
+        block(null)
+        return true
+    }
+
     private fun ecuUnavailable(service: TorqueService): Boolean =
-        !runCatching { service.torqueService?.isConnectedToECU == true }.getOrDefault(false)
+        if (NativeFeed.active) NativeFeed.fresh(android.os.SystemClock.elapsedRealtime()) == null
+        else !runCatching { service.torqueService?.isConnectedToECU == true }.getOrDefault(false)
 
     private fun suspendPhysicalPolling() {
         clearPeaks("ecu_disconnected")
@@ -429,11 +441,6 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
             return
         }
         torqueData.hasReceivedReading = true
-        if (observation.nativeFrame != null) {
-            // Road testing is display-only. Do not promote provisional data into permanent records.
-            handler.post { if (NativeFeed.active && pollingEnabled && activeService === service) torqueData.sendNotifyUpdate() }
-            return
-        }
         if (pollingOwner == "background" && quality.quality == PidValidator.Quality.VALID &&
             !PidValidator.sourceExpired(pid, quality.updateTime) &&
             backgroundStarted.compareAndSet(false, true)) {
@@ -518,10 +525,10 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
         var obdMph = mph(cached)
         var speedToken = cached?.sourceToken ?: 0L
         if (reading != null && obdMph == null) {
-            service.runIfConnected { ts ->
-                val sample = manager.readSpecializedCore(ts, purpose, SAMPLE_INTERVAL) ?: return@runIfConnected
+            withCoreSource(service) { ts ->
+                val sample = manager.readSpecializedCore(ts, purpose, SAMPLE_INTERVAL) ?: return@withCoreSource
                 if (!pollingEnabled || activeService !== service || !manager.specializedReadingCurrent(sample))
-                    return@runIfConnected
+                    return@withCoreSource
                 // Only count actual IPC, not a shared cached result or GPS.
                 sample.responseMs?.let { response ->
                     timing?.responseMs = response
@@ -626,14 +633,14 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                     var initialEvidence: SpecializedCoreReading? = null
                     val manager = PidDataManager.process
                     val initialStarted = android.os.SystemClock.elapsedRealtime()
-                    service.runIfConnected { ts ->
+                    withCoreSource(service) { ts ->
                         // A freshly connected Torque service may have no RPM timestamp yet.
                         // Retry briefly off the gauge thread; never accept a stale or
                         // engine-off RPM, and never start collecting before validation.
                         val deadline = android.os.SystemClock.elapsedRealtime() + 1000L
                         var initialAgeMs: Long? = null
                         do {
-                            if (TorqueRecoveryGate.paused || !ts.isConnectedToECU || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
+                            if (TorqueRecoveryGate.paused || !sourceConnected(ts) || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
                             val sample = manager.readSpecializedCore(ts, SpecializedCoreRequest.RPM_MINIMUM, SAMPLE_INTERVAL)
                             val rpm = sample?.value
                             initialRpm = rpm
@@ -641,14 +648,14 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                             val wall = System.currentTimeMillis()
                             initialAgeMs = SpecializedCorePidPolicy.age(initialRpmUpdate, wall)
                             rpmValid = sample?.usable == true && manager.specializedReadingCurrent(sample) &&
-                                ts.isConnectedToECU && SpecializedCorePidPolicy.runningRpm(rpm, initialRpmUpdate, wall)
+                                sourceConnected(ts) && SpecializedCorePidPolicy.runningRpm(rpm, initialRpmUpdate, wall)
                             if (rpmValid) initialEvidence = sample
                             if (rpmValid || !pollingEnabled || activeService !== service ||
                                 android.os.SystemClock.elapsedRealtime() >= deadline) break
                             Thread.sleep(200L)
                         } while (true)
                         DiagnosticLog.event("MIN_RPM_INITIAL",
-                            "id=${pending.id} ${diagnosticPid(gauge)} rpm=$initialRpm rpmUpdateMs=$initialRpmUpdate ageMs=$initialAgeMs valid=$rpmValid ecu=${ts.isConnectedToECU} durationMs=${android.os.SystemClock.elapsedRealtime() - initialStarted}")
+                            "id=${pending.id} ${diagnosticPid(gauge)} rpm=$initialRpm rpmUpdateMs=$initialRpmUpdate ageMs=$initialAgeMs valid=$rpmValid ecu=${sourceConnected(ts)} durationMs=${android.os.SystemClock.elapsedRealtime() - initialStarted}")
                     }
 
                     synchronized(pendingMinimums) {
@@ -679,7 +686,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                     var finalRpm: Double? = null
                                     var finalEvidence: SpecializedCoreReading? = null
                                     val finalStarted = android.os.SystemClock.elapsedRealtime()
-                                    val finalQueried = service.runIfConnected { ts ->
+                                    val finalQueried = withCoreSource(service) { ts ->
                                         // Torque can return a cached RPM that is already over two seconds old.
                                         // Close the candidate window at five seconds (above), then allow a
                                         // bounded asynchronous retry for a genuinely fresh RPM timestamp.
@@ -689,7 +696,7 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                         var finalAgeMs: Long? = null
                                         do {
                                             if (initialEvidence?.let(manager::specializedReadingCurrent) != true || TorqueRecoveryGate.paused ||
-                                                !ts.isConnectedToECU || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
+                                                !sourceConnected(ts) || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
                                             val sample = manager.readSpecializedCore(ts, SpecializedCoreRequest.RPM_MINIMUM, SAMPLE_INTERVAL)
                                             val rpm = sample?.value
                                             finalRpm = rpm
@@ -698,14 +705,14 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                                             finalAgeMs = SpecializedCorePidPolicy.age(finalUpdate, wall)
                                             finalRpmValid = sample?.usable == true &&
                                                 initialEvidence?.sameSessionAs(sample) == true &&
-                                                manager.specializedReadingCurrent(sample) && ts.isConnectedToECU &&
+                                                manager.specializedReadingCurrent(sample) && sourceConnected(ts) &&
                                                 SpecializedCorePidPolicy.runningRpm(rpm, finalUpdate, wall, initialRpm, initialRpmUpdate)
                                             if (finalRpmValid) finalEvidence = sample
                                             if (finalRpmValid || !pollingEnabled || activeService !== service ||
                                                 android.os.SystemClock.elapsedRealtime() >= deadline) break
                                             Thread.sleep(200L)
                                         } while (true)
-                                        DiagnosticLog.event("MIN_RPM_FINAL", "id=${pending.id} ${diagnosticPid(gauge)} rpm=$finalRpm rpmUpdateMs=$finalUpdate ageMs=$finalAgeMs initialRpmUpdateMs=$initialRpmUpdate valid=$finalRpmValid ecu=${ts.isConnectedToECU} candidate=$minimum samples=${pending.samples} elapsedMs=${android.os.SystemClock.elapsedRealtime() - pending.startMs} durationMs=${android.os.SystemClock.elapsedRealtime() - finalStarted}")
+                                        DiagnosticLog.event("MIN_RPM_FINAL", "id=${pending.id} ${diagnosticPid(gauge)} rpm=$finalRpm rpmUpdateMs=$finalUpdate ageMs=$finalAgeMs initialRpmUpdateMs=$initialRpmUpdate valid=$finalRpmValid ecu=${sourceConnected(ts)} candidate=$minimum samples=${pending.samples} elapsedMs=${android.os.SystemClock.elapsedRealtime() - pending.startMs} durationMs=${android.os.SystemClock.elapsedRealtime() - finalStarted}")
                                     }
                                     if (!finalQueried) DiagnosticLog.event("MIN_RPM_FINAL", "id=${pending.id} ${diagnosticPid(gauge)} error=torque_unbound")
                                     synchronized(pendingMinimums) {
