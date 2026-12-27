@@ -132,6 +132,10 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             c.drawText(s,x,y,p)
         }
         private fun icon(c: Canvas,x: Float,y: Float,type: Int,color: Int=ICE) {
+            // The panel is horizontally compressed for the AA viewport. Keep every
+            // icon geometrically square by compensating only the icon canvas.
+            val saved = c.save()
+            c.scale(1f/WIDTH_FRACTION,1f,x,y)
             p.color=color; p.style=Paint.Style.STROKE; p.strokeWidth=2.5f
             when (type) {
                 0 -> { c.drawCircle(x,y,11f,p); c.drawLine(x-16,y,x-7,y,p); c.drawLine(x+7,y,x+16,y,p) }
@@ -140,6 +144,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 else -> { c.drawLine(x-12,y,x-4,y,p); c.drawLine(x-4,y,x+2,y-8,p); c.drawLine(x+2,y-8,x+12,y+7,p) }
             }
             p.style=Paint.Style.FILL
+            c.restoreToCount(saved)
         }
         private fun bar(c: Canvas,x: Float,y: Float,w: Float,h: Float,value: Double?,color: Int) {
             rect(c,x,y,w,h,TRACK,4f)
@@ -236,11 +241,11 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,"IGNITION STATE PIDs",ignitionX+58f,260f,19f,ICE,bold=true)
             val ignitionFresh=d.native && d.ignition != "—"
             p.color=if(ignitionFresh) GREEN else MUTED
-            c.drawCircle(ignitionX+34f,286f,7f,p)
+            c.drawOval(ignitionX+34f-7f/WIDTH_FRACTION,279f,ignitionX+34f+7f/WIDTH_FRACTION,293f,p)
             text(c,"Power Mode  0x207E",ignitionX+58f,293f,17f,MUTED,max=250f)
             text(c,if(ignitionFresh) d.ignition.substringBefore(" / ") else "—",ignitionX+570f,293f,19f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
             p.color=if(ignitionFresh) GREEN else MUTED
-            c.drawCircle(ignitionX+34f,321f,7f,p)
+            c.drawOval(ignitionX+34f-7f/WIDTH_FRACTION,314f,ignitionX+34f+7f/WIDTH_FRACTION,328f,p)
             text(c,"Input ON/OFF  0x20D0",ignitionX+58f,328f,17f,MUTED,max=250f)
             text(c,if(ignitionFresh) d.ignition.substringAfter(" / ") else "—",ignitionX+570f,328f,19f,if(ignitionFresh) GREEN else MUTED,right,true,max=150f)
 
@@ -278,7 +283,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             sourceItems.forEachIndexed { i,s ->
                 val x=365f+i*220f
                 p.color=if((d.native && i<3) || (!d.native && i<3)) GREEN else MUTED
-                c.drawCircle(x-14f,59f,5f,p)
+                c.drawOval(x-14f-5f/WIDTH_FRACTION,54f,x-14f+5f/WIDTH_FRACTION,64f,p)
                 text(c,s,x,65f,15f,if(p.color==GREEN) GREEN else MUTED,max=185f)
             }
             rect(c,20f,455f,1240f,38f,BOX,6f)
