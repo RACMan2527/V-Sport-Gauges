@@ -33,16 +33,15 @@ internal class DashboardAssociations(
         }
     }
 
-    private val commands = NativeObd.Pid.values().associateBy { it.command }
     val bindings = selections.associateWith { saved ->
         val normalized = saved.trim().lowercase().removePrefix("torque_")
         val s = catalog.resolve(saved) ?: learned[normalized]?.let { catalog.resolve(it) }
-        val request = s?.let { commands[it.request] }
+        val request = s?.let { NativeObd.Pid.from(it) }
         val state = when (s?.kind) {
             UniversalPidCatalog.Kind.STANDARD -> if (request != null && request != NativeObd.Pid.SUPPORTED &&
                 request.bytes == s.bytes) State.STANDARD else State.UNKNOWN
             UniversalPidCatalog.Kind.CALCULATED -> if (catalog.ordered(listOf(s.id)).all {
-                it.calculation != null || commands[it.request]?.bytes == it.bytes && it.bytes != null
+                it.calculation != null || NativeObd.Pid.from(it) != null
             }) State.CALCULATED else State.UNKNOWN
             UniversalPidCatalog.Kind.UNVERIFIED -> State.UNVERIFIED
             UniversalPidCatalog.Kind.TORQUE -> State.TORQUE_ONLY

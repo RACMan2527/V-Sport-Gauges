@@ -4,10 +4,13 @@ import com.aatorque.stats.NativeObd.Pid
 import com.aatorque.stats.UniversalPidCatalog.Kind
 
 /** Resolve the graph once per dashboard change. Only the session cache survives a frame. */
-internal class CalculationPlan(catalog: UniversalPidCatalog, selections: List<String>) {
+internal class CalculationPlan(val catalog: UniversalPidCatalog, selections: List<String>) {
     private val ordered = catalog.ordered(selections)
     private val inputs = ordered.filter { it.kind == Kind.STANDARD }
-        .associateWith { signal -> Pid.values().first { it.command == signal.request } }
+        .associateWith { signal -> requireNotNull(Pid.from(signal)) }
+    val signals = catalog.signals.mapNotNull { signal ->
+        Pid.from(signal)?.let { it to signal }
+    }.toMap()
     val requests = inputs.values.toSet()
     private val derived = ordered.filter { it.kind == Kind.CALCULATED }
     private val dependencies = derived.flatMap { it.dependencies.values }.toSet()

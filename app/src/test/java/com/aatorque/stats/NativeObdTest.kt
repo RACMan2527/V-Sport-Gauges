@@ -14,6 +14,35 @@ class NativeObdTest {
     private val catalog by lazy { UniversalPidCatalog.parse(source) }
     private val diagnostic by lazy { DashboardAssociations(catalog,setOf("engine.crank_horsepower")) }
 
+    @Test fun catalogOnlySignalUsesDeclaredWidthFormulaAndLimitsOncePerFrame() {
+        val row = "engine.maf|Air Flow|g/s|STANDARD|10,0|0110|2|(256*A+B)/100|0|100|NORMAL|"
+        val expanded = UniversalPidCatalog.parse(source.trimEnd()+"\n"+row)
+        val plan = DashboardAssociations(expanded,setOf("10,0","engine.maf","0110,0"))
+        val link = Script()
+        var reply = "7E804411001F4"
+        link.overrideReply = { if (it == "0110") reply else null }
+        val reader = NativeObd(link,false,{0L},drive=true,plan={plan}) { _,_,_ -> }
+        val sample = reader.read()
+        for (binding in plan.bindings.values) assertEquals(5.0,binding.read(sample)!!,0.0)
+        assertEquals(1,link.calls.count { it == "0110" })
+        for (bad in listOf("7E8044110FFFF","7E803411001","7E804411101F4","7E904411001F4","NO DATA")) {
+            reply = bad
+            val frame = reader.read()
+            assertTrue(plan.bindings.values.all { it.read(frame) == null })
+        }
+    }
+
+    @Test fun catalogChangesAffectExistingSensorsAndCalculatedInputs() {
+        val edited = source.replace("0105|1|A-40","0105|1|A-30")
+            .replace("0162|1|A-125","0162|1|A-120")
+        val plan = DashboardAssociations(UniversalPidCatalog.parse(edited),
+            setOf("05,0","engine.crank_horsepower"))
+        val reader = NativeObd(Script(),false,{0L},drive=true,plan={plan}) { _,_,_ -> }
+        val sample = reader.read()
+        assertEquals(60.0,plan.bindings.getValue("05,0").read(sample)!!,0.0)
+        assertEquals(0.35*528*0.737562,sample.torque!!,0.0001)
+    }
+
     @Test fun changingDemandSharesInputsAndUsesCatalogMath() {
         val link = Script()
         var current = DashboardAssociations(catalog,setOf("0c,0"))

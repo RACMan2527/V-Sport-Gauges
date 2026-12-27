@@ -37,11 +37,54 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
-    enum class Pid(val command: String, val bytes: Int) {
-        SUPPORTED("0100",4), COOLANT("0105",1), SPEED("010D",1), RPM("010C",2), RUNTIME("011F",2), LOAD("0104",1),
-        TIMING("010E",1), PEDAL("0149",1), THROTTLE("0111",1), FUEL("012F",1),
-        INTAKE("010F",1), AMBIENT("0146",1), OIL_TEMP("015C",1),
-        ACTUAL("0162",1), REFERENCE("0163",2), FRICTION("018E",1)
+    data class Pid private constructor(val command: String, val bytes: Int) {
+        companion object {
+            val SUPPORTED = Pid("0100",4)
+            val COOLANT = Pid("0105",1)
+            val SPEED = Pid("010D",1)
+            val RPM = Pid("010C",2)
+            val RUNTIME = Pid("011F",2)
+            val LOAD = Pid("0104",1)
+            val TIMING = Pid("010E",1)
+            val PEDAL = Pid("0149",1)
+            val THROTTLE = Pid("0111",1)
+            val FUEL = Pid("012F",1)
+            val INTAKE = Pid("010F",1)
+            val AMBIENT = Pid("0146",1)
+            val OIL_TEMP = Pid("015C",1)
+            val ACTUAL = Pid("0162",1)
+            val REFERENCE = Pid("0163",2)
+            val FRICTION = Pid("018E",1)
+            private val reserved = mapOf(
+                "engine.coolant" to COOLANT,
+                "vehicle.speed" to SPEED,
+                "engine.rpm" to RPM,
+                "engine.runtime" to RUNTIME,
+                "engine.load" to LOAD,
+                "engine.timing" to TIMING,
+                "engine.pedal_d" to PEDAL,
+                "engine.throttle" to THROTTLE,
+                "fuel.level" to FUEL,
+                "engine.intake_temp" to INTAKE,
+                "vehicle.ambient_temp" to AMBIENT,
+                "engine.oil_temp" to OIL_TEMP,
+                "engine.actual_torque_percent" to ACTUAL,
+                "engine.reference_torque" to REFERENCE,
+                "engine.friction_torque_percent" to FRICTION
+            )
+            fun values() = reserved.values + SUPPORTED
+
+            // Existing dashboard identities retain their wire format. New Mode 01
+            // definitions need no Kotlin entry. Support bitmaps belong to discovery.
+            fun from(signal: UniversalPidCatalog.Signal): Pid? {
+                if (signal.kind != UniversalPidCatalog.Kind.STANDARD) return null
+                val pid = Pid(signal.request,signal.bytes ?: return null)
+                if (pid.command.takeLast(2).toInt(16) % 32 == 0) return null
+                val fixed = reserved[signal.id]
+                if (fixed != null) return fixed.takeIf { it == pid }
+                return pid.takeUnless { candidate -> reserved.values.any { it.command == candidate.command } }
+            }
+        }
     }
 
     companion object {
@@ -64,10 +107,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             return s.substring(prefix.length,end)
         }
 
-        fun decode(pid: Pid, reply: String, expected: String? = null): Double? {
+        fun decode(pid: Pid, reply: String, expected: String? = null,
+                   signal: UniversalPidCatalog.Signal? = null): Double? {
             val values = reply.replace("SEARCHING...", "").lineSequence().mapNotNull { line ->
                 val bytes = payload(line,2+pid.bytes,expected) ?: return@mapNotNull null
                 if (!bytes.startsWith("41"+pid.command.takeLast(2))) return@mapNotNull null
+                if (signal != null) return@mapNotNull signal.decode(IntArray(pid.bytes) {
+                    bytes.substring(4+2*it,6+2*it).toInt(16)
+                })
+                // Discovery and standalone tests can run before catalog initialization.
                 val raw = bytes.substring(4).toLong(16)
                 when (pid) {
                     Pid.COOLANT, Pid.AMBIENT, Pid.INTAKE, Pid.OIL_TEMP -> raw - 40.0
@@ -76,13 +124,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     Pid.LOAD, Pid.THROTTLE, Pid.PEDAL, Pid.FUEL -> raw * 100.0 / 255
                     Pid.ACTUAL, Pid.FRICTION -> (raw - 125).toDouble().takeIf { raw <= 250L }
                     Pid.REFERENCE -> raw.toDouble().takeIf { raw in 1L..65534L }
-                    else -> raw.toDouble()
+                    Pid.SUPPORTED, Pid.SPEED, Pid.RUNTIME -> raw.toDouble()
+                    else -> null
                 }
             }.distinct().toList()
             return values.singleOrNull()
         }
     }
 
+    private var sessionCatalog: UniversalPidCatalog? = null
     private val sessionValues = mutableMapOf<Pid,Double>()
     private val retryRound = mutableMapOf<Pid,Int>()
     private var rounds = 0
@@ -150,12 +200,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         initialized = true
     }
 
-    private fun probe(pid: Pid, wait: Long, id: String?, command: String = pid.command): Pair<String,Double?> {
+    private fun probe(pid: Pid, wait: Long, id: String?, command: String = pid.command,
+                      signal: UniversalPidCatalog.Signal? = null): Pair<String,Double?> {
         if (wait <= 0) return "" to null
         val started = clock()
         val reply = try { send(command,wait) }
         catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
-        val decoded = decode(pid,reply,id) ?: if (id == "") decode(pid,reply) else null
+        val decoded = decode(pid,reply,id,signal) ?: if (id == "") decode(pid,reply,null,signal) else null
         report(command,clock()-started,decoded)
         return reply to decoded
     }
@@ -214,10 +265,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         throw IOException("ECU not responding")
     }
 
-    private fun value(pid: Pid, wait: Long = if (rounds == 0 && pid == Pid.SPEED) 9000L else 1800L): Double? {
+    private fun value(pid: Pid, wait: Long = if (rounds == 0 && pid == Pid.SPEED) 9000L else 1800L,
+                      signal: UniversalPidCatalog.Signal? = null): Double? {
         val cmd = pid.command
         if (cmd in learned) {
-            val quick = probe(pid,wait,responder,cmd+"1").second
+            val quick = probe(pid,wait,responder,cmd+"1",signal).second
             if (quick != null) return quick
             disabled.add(cmd)
             learned.remove(cmd)
@@ -226,7 +278,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val start = clock()
         val reply = send(cmd,wait)
         noData = reply.trim().equals("NO DATA",true)
-        val result = decode(pid,reply,responder)
+        val result = decode(pid,reply,responder,signal)
         if (ready && !responder.isNullOrEmpty() && result != null && pid != Pid.SPEED &&
             cmd !in disabled && reply.trim().lines().size == 1) learned.add(cmd)
         if (live && rounds <= 1 && result == null)
@@ -235,7 +287,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return result
     }
     private var qualified = false
-    private fun torquePair(): Pair<Double,Double>? {
+    private fun torquePair(graph: CalculationPlan): Pair<Double,Double>? {
         if (!qualified || batchFailed) return null
         val start = clock()
         val reply = try { send("01628E",1800L) }
@@ -245,7 +297,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (!s.startsWith("4162") || s.substring(6,8) != "8E") return@mapNotNull null
             val a = s.substring(4,6).toInt(16)
             val b = s.substring(8).toInt(16)
-            if (a > 250 || b > 250) null else (a-125.0) to (b-125.0)
+            val actual = graph.signals[Pid.ACTUAL]?.decode(intArrayOf(a)) ?: return@mapNotNull null
+            val friction = graph.signals[Pid.FRICTION]?.decode(intArrayOf(b)) ?: return@mapNotNull null
+            actual to friction
         }.distinct().toList().singleOrNull()
         report("01628E",clock()-start,pair?.first)
         batch = pair != null
@@ -293,11 +347,16 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
         rounds++
         val graph = plan()?.calculations
+        if (sessionCatalog !== graph?.catalog) {
+            sessionValues.clear()
+            retryRound.clear()
+            sessionCatalog = graph?.catalog
+        }
         val raw = mutableMapOf<Pid,Double>()
         val attempted = mutableSetOf(Pid.SPEED)
         speed?.let { raw[Pid.SPEED] = it }
         fun collect(pid: Pid) {
-            if (attempted.add(pid)) value(pid)?.let { raw[pid] = it }
+            if (attempted.add(pid)) value(pid,signal=graph?.signals?.get(pid))?.let { raw[pid] = it }
         }
         for (pid in graph?.session.orEmpty()) {
             if (pid !in sessionValues && rounds >= (retryRound[pid] ?: 0)) {
@@ -311,7 +370,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         collect(Pid.RPM)
         val group = graph?.group.orEmpty()
         if (Pid.ACTUAL in group && Pid.FRICTION in group) {
-            torquePair()?.let {
+            torquePair(requireNotNull(graph))?.let {
                 raw[Pid.ACTUAL] = it.first
                 raw[Pid.FRICTION] = it.second
                 attempted.addAll(listOf(Pid.ACTUAL,Pid.FRICTION))
