@@ -184,6 +184,11 @@ internal object NativeConnection {
                 if (value != null) accepted[cmd] = (accepted[cmd] ?: 0)+1
                 count++; total += elapsed; peak = maxOf(peak,elapsed)
                 if (value != null) valid++
+                if (!task.cancelled && NativeFeed.active && cmd != "0100") {
+                    val monitor = AcquisitionDiagnostics.monitor
+                    val delivered = if (value == null) 0 else if (cmd == "01628E") 2 else 1
+                    monitor.read(SystemClock.elapsedRealtime(),monitor.session(),"native",delivered,elapsed.toDouble())
+                }
                 if (count <= 14 || count % 50 == 0)
                     DiagnosticLog.event("NATIVE_PID","mode=$mode cmd=$cmd ms=$elapsed value=$value")
             }

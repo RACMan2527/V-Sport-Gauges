@@ -459,11 +459,11 @@ Select **Live Diagnostics** from Quick Controls. The centered panel leaves the s
 
 | Display | What it reports |
 | --- | --- |
-| **ECU status / Engine Run Time / Adapter Errors** | Current connection state, the Torque engine-runtime reading when available, and reported adapter errors. A blank runtime means no usable runtime evidence; it is not an estimated running time. |
+| **ECU status / Engine Run Time / Adapter Errors** | Current connection state, the Native OBD or Torque engine-runtime reading when available, and reported adapter errors. Native OBD shows adapter response metrics instead of Torque-only errors. A blank runtime means no usable runtime evidence; it is not an estimated running time. |
 | **Active PIDs** | Number of distinct PIDs requested within the health measurement window. |
-| **V-Sport Reads (PID/s)** | Rate of PID values returned by the Torque API across V-Sport acquisition owners over the recent ten-second window. Returned cached or invalid values can contribute; failed or incomplete batches do not. It is not a measure of fresh ECU updates. |
+| **V-Sport Reads (PID/s)** | Rate of PID values returned by the selected source across V-Sport acquisition owners over the recent ten-second window. In Native OBD mode this is the adapter-read stream; in Torque mode it is the Torque API stream. Returned cached or invalid values can contribute; failed or incomplete batches do not. It is not a measure of fresh ECU updates. |
 | **Torque Peak Rate (PID/s)** | Mean of Torque's reported maximum PID read rates over the recent ten-second measurement window. It is not the V-Sport read rate or individual request latency. |
-| **PID response status / Avg Torque IPC** | Responding PIDs out of active PIDs, with average Torque request response time. |
+| **PID response status / Avg Torque IPC** | Responding PIDs out of active PIDs, with average request response time. The label changes to Avg Adapter Response in Native OBD mode. |
 | **Polling Effectiveness** | Timing balance is available after one qualified measurement window: ice blue is the overlapping request/source interval, green is spare timing headroom, yellow is request interval over the observed source interval. Comparative capture and Learning/Optimal/Too fast/Too slow are separate. |
 | **Set / Actual avg / Recommended / Source avg** | Configured interval, observed average request interval, measured recommended setting when enough evidence exists, and observed source update interval. |
 | **PID Health** | Count and share of active PIDs in each status: Responding, Awaiting data, Source stopped, Invalid, Missing and Unresponsive. |

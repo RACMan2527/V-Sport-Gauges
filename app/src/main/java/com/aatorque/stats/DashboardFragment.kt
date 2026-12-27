@@ -466,7 +466,7 @@ open class DashboardFragment : CarFragment() {
         adapterErrors = null
     }
     private fun sampleTorqueReadSpeed(connected: Boolean) {
-        val api = if (connected) torqueService.torqueService else null
+        val api = if (connected && !NativeFeed.active && TorqueAccess.allowed) torqueService.torqueService else null
         if (api !== torqueReadSpeedApi) {
             resetTorqueReadSpeed()
             torqueReadSpeedApi = api
@@ -668,7 +668,8 @@ open class DashboardFragment : CarFragment() {
             if (quickPage != "diagnostics") return
             if (isResumed && previewHost() == null) RecoveryLinkStatus.indicator.acknowledge()
             val now = android.os.SystemClock.elapsedRealtime()
-            val connected = currentConnectionStatus == ConnectStatus.CONNECTED &&
+            val native = NativeFeed.active
+            val connected = if (native) NativeFeed.fresh(now) != null else currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (!EngineState.connectionKnown() || EngineState.state(now) != EngineState.State.DISCONNECTED)
             sampleTorqueReadSpeed(connected)
             val source = torqueReadSpeed.intervalMs(now)
@@ -679,7 +680,13 @@ open class DashboardFragment : CarFragment() {
             val roads = SpeedLimitController.roadSourceSnapshot()
             if (isResumed && previewHost() == null) DiagnosticEngineRuntime.open(diagnosticRuntimeOwner)
             else DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
-            val runtime = if (connected)
+            val runtime = if (native) {
+                NativeFeed.fresh(now)?.sample?.let { sample ->
+                    val at = sample.sampledAt[NativeObd.Pid.RUNTIME.command]
+                    sample.seconds?.toLong()?.takeIf { at != null && now-at in 0L..2000L }
+                }?.let { seconds -> String.format(java.util.Locale.US,"%02d:%02d:%02d",
+                    seconds/3600L,seconds/60L%60L,seconds%60L) }.orEmpty()
+            } else if (connected)
                 DiagnosticEngineRuntime.display(diagnosticRuntimeOwner, EngineState.connectionStartedAt(), now) else ""
             liveDiagnosticsPanel?.update(LiveDiagnosticsPanel.Data(
                 ecu = if (connected) "ECU Connected" else when (currentConnectionStatus) {
@@ -688,7 +695,7 @@ open class DashboardFragment : CarFragment() {
                     ConnectStatus.SETUP_GAUGE -> "ECU Waiting"
                     else -> "ECU Disconnected"
                 },
-                connected = connected, runtime = runtime, errors = adapterErrors,
+                connected = connected, native = native, runtime = runtime, errors = if (native) null else adapterErrors,
                 rpm = if (connected) EngineState.diagnosticRpm(now) else null,
                 engine = if (!connected) "—" else when (EngineState.state(now)) {
                     EngineState.State.RUNNING -> "Running"
@@ -698,7 +705,7 @@ open class DashboardFragment : CarFragment() {
                 remote = if (!connected) "—" else if (IgnitionDiagnostics.appliedEpoch > 0L &&
                     IgnitionDiagnostics.appliedEpoch == EngineState.connectionStartedAt()) "Detected" else "Unknown",
                 health = health, reads = reads, ipcMs = transport?.responseMs, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
-                torquePeak = peak, roads = roads, polling = if (connected)
+                torquePeak = if (native) null else peak, roads = roads, polling = if (connected)
                     PidDataManager.process.pollingEffectiveness.latest() else PollingEffectivenessMonitor.Snapshot()))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }

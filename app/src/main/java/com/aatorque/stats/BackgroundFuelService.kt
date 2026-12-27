@@ -501,18 +501,23 @@ class BackgroundFuelService : Service() {
         }
         apl.update(connected, full, engine)
         reconcileDashboardOne()
-        if (NativeFeed.active) return
-        if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
+        val native = NativeFeed.active
+        if (!native && fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
         val gaugePids = if (full) pidManager.activeGaugePids() else emptySet()
         val demand = pidManager.demandSnapshot()
         val required = if (connected) demand.activePidIds.toSet() + CorePidInventory.ids else emptySet()
         val targets = RecoveryLinkStatus.indicator.attempt?.baseline?.keys.orEmpty()
         val evidence = pidManager.evidence(required + targets + recoveryBaseline.keys, now, wall, connectionEpoch)
-        QueenPostInstallRestart.observeDelivery(now, connected && engine == EngineState.State.RUNNING,
+        if (!native) QueenPostInstallRestart.observeDelivery(now, connected && engine == EngineState.State.RUNNING,
             missing, gaugePids, evidence)
         val previousHealth = pidManager.health.latest()
+        val scoredGaugePids = if (native) gaugePids.filterTo(linkedSetOf()) { id ->
+            pidManager.nativePlan?.bindings?.get(id)?.let { binding ->
+                binding.available || binding.signal?.id?.let { it in pidManager.nativePlan?.gmDemand.orEmpty() } == true
+            } == true
+        } else gaugePids
         val health = pidManager.health.update(pidManager.data.activeSession()?.generation, evidence,
-            if (connected) demand.ownersByPid else emptyMap(), gaugePids, connected && engine == EngineState.State.RUNNING)
+            if (connected) demand.ownersByPid else emptyMap(), scoredGaugePids, connected && engine == EngineState.State.RUNNING)
         if (previousHealth.mode != health.mode) {
             val responsible = health.rows.filter { it.alertTracked && it.faultForMs >= 2000L }
                 .joinToString(";") { "${it.id}:${it.status}:${it.reason}:${it.faultForMs}ms" }
@@ -521,6 +526,15 @@ class BackgroundFuelService : Service() {
         val deliveryFault = health.rows.any { it.alertTracked && it.faultForMs >= 2000L }
         val streamHealthy = connected && engine == EngineState.State.RUNNING && evidence.coreFaults().isEmpty() && !deliveryFault
         RecoveryLinkStatus.indicator.observeStream(streamHealthy)
+        if (native) {
+            pidManager.pollingEffectiveness.observe(now,null,TorqueRefresher.SAMPLE_INTERVAL,false) { emptyMap() }
+            if (connected && now - lastAcquisitionReport >= 60_000L) {
+                lastAcquisitionReport = now
+                DiagnosticLog.event("PID_ACQUISITION_THROUGHPUT", "source=native "+AcquisitionDiagnostics.monitor.report(now))
+                AcquisitionDiagnostics.reportHealth(now)
+            }
+            return
+        }
         // Advisory measurement only. Compare the same manually scheduled cohort
         // during healthy moving operation; do not learn from restricted startup,
         // stationary cached signals, APL events or recovery.

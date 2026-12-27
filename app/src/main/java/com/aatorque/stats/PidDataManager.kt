@@ -241,11 +241,10 @@ internal class PidDataManager {
     }
 
     /** Passive lookup: no Binder calls and no new demand. */
-    fun publishNative(frame: NativeFeed.Frame) {
-        val generation = PidSampleCache.generation() ?: return
+    fun publishNative(frame: NativeFeed.Frame, now: Long = android.os.SystemClock.elapsedRealtime(),
+                      epoch: Long = EngineState.connectionStartedAt()) {
+        val session = data.activeSession() ?: return
         val plan = nativePlan ?: return
-        val now = android.os.SystemClock.elapsedRealtime()
-        val epoch = EngineState.connectionStartedAt()
         if (epoch <= 0L || frame.token < epoch) return
         for ((id,binding) in plan.bindings) {
             if (!NativeFeed.active || frame !== NativeFeed.frame) return
@@ -253,8 +252,12 @@ internal class PidDataManager {
             val at = binding.sampledAt(frame.sample)
             val token = frame.sourceToken(at)
             if (token < epoch || at != null && now-at !in 0L..2000L) continue
-            PidSampleCache.publish(generation,id,value,token,PidValidator.Quality.VALID,
-                now,frame.token,requestedAtMs=frame.elapsed)
+            if (id in AplPidInventory.ids) {
+                data.publishTracked(session,id,value,token,PidValidator.Quality.VALID,
+                    now,frame.token,null,frame.elapsed)
+            } else {
+                data.publish(session,id,frame.elapsed,now,frame.token,PidDataStore.Outcome.VALID,value,token)
+            }
         }
     }
 

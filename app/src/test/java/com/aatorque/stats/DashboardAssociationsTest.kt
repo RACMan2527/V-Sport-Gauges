@@ -81,6 +81,42 @@ class DashboardAssociationsTest {
         assertEquals(DashboardAssociations.State.LOCAL,plan.bindings.getValue("vs_VS_DAILY_MPG").state)
     }
 
+    @Test fun installedGmTemperatureAliasesNeedNoTorqueMetadata() {
+        val oil = "221154,1981320"
+        val trans = "221940,1981320"
+        val plan = DashboardAssociations(catalog,setOf("torque_"+oil,trans,"221154,99","221940,99"))
+        assertEquals(setOf("engine.oil_temp","transmission.temperature"),plan.gmDemand)
+        val frame = ObdFrame(800.0,0.0,enhanced=mapOf("engine.oil_temp" to 91.0,"transmission.temperature" to 75.0))
+        assertEquals(91.0,plan.bindings.getValue("torque_"+oil).read(frame)!!,0.0)
+        assertEquals(75.0,plan.bindings.getValue(trans).read(frame)!!,0.0)
+        assertNull(plan.bindings.getValue("221154,99").read(frame))
+        assertNull(plan.bindings.getValue("221940,99").read(frame))
+    }
+
+    @Test fun nativePublicationIncludesNonAplGaugePids() {
+        val manager = PidDataManager()
+        manager.loadDefinitions(raw)
+        val sub = manager.subscribe("gauge:foreground",setOf("05,0","221940,1981320"))
+        val wall = 1_780_000_000_000L
+        val session = manager.data.beginSession(100L,wall)
+        val frame = NativeFeed.Frame(ObdFrame(800.0,0.0,extra=mapOf("0105" to 32.0),
+            enhanced=mapOf("transmission.temperature" to 75.0),
+            sampledAt=mapOf("0105" to 150L,"transmission.temperature" to 150L)),150L,wall+50L)
+        val previousActive = NativeFeed.active
+        val previousFrame = NativeFeed.frame
+        try {
+            NativeFeed.active = true
+            NativeFeed.frame = frame
+            manager.publishNative(frame,150L,wall)
+            assertEquals(32.0,manager.data.currentReading(session,"05,0")!!.value,0.0)
+            assertEquals(75.0,manager.data.currentReading(session,"221940,1981320")!!.value,0.0)
+        } finally {
+            NativeFeed.frame = previousFrame
+            NativeFeed.active = previousActive
+            sub.close()
+        }
+    }
+
     @Test fun nativeCoreAndRecordingDoNotAlterDashboardDemand() {
         val manager = PidDataManager()
         manager.loadDefinitions(raw)

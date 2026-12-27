@@ -48,7 +48,8 @@ internal class DashboardAssociations(
 
     val bindings = selections.associateWith { saved ->
         val normalized = saved.trim().lowercase().removePrefix("torque_")
-        val s = catalog.resolve(saved) ?: learned[normalized]?.let { catalog.resolve(it) }
+        val s = catalog.resolve(saved) ?: installedGmAliases[normalized]?.let { catalog.resolve(it) }
+            ?: learned[normalized]?.let { catalog.resolve(it) }
         val request = s?.let { NativeObd.Pid.from(it) }
         val state = when (s?.kind) {
             UniversalPidCatalog.Kind.STANDARD -> if (request != null && request != NativeObd.Pid.SUPPORTED &&
@@ -79,6 +80,11 @@ internal class DashboardAssociations(
     }
 
     companion object {
+        // Exact saved IDs verified on the Escalade, independent of Torque metadata.
+        private val installedGmAliases = mapOf(
+            "221154,1981320" to "engine.oil_temp",
+            "221940,1981320" to "transmission.temperature"
+        )
         private val gmIds = setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature")
         // Both the full Torque metadata name and request must agree. Never use a user's
         // editable dashboard label or silently strip an unknown custom equation suffix.

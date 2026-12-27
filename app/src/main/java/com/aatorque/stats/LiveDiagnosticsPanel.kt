@@ -24,7 +24,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val runtime: String = "", val errors: Int? = null,
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
         val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null,
-        val roads: RoadSourceUsage.Snapshot = RoadSourceUsage.Snapshot(), val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot())
+        val roads: RoadSourceUsage.Snapshot = RoadSourceUsage.Snapshot(), val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot(),
+        val native: Boolean = false)
     private var data = Data()
     private val content = Content(context)
     private val backView = TextView(context).apply {
@@ -71,8 +72,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. " +
             "Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
-            "V-Sport Reads: ${number(value.reads)} PID/s. Torque Peak Rate: ${number(value.torquePeak)} PID/s. " +
-            "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. Average value IPC: ${ms(value.ipcMs)}. " +
+            "V-Sport Reads: ${number(value.reads)} PID/s. ${if (value.native) "Adapter peak rate" else "Torque Peak Rate"}: ${number(value.torquePeak)} PID/s. " +
+            "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. ${if (value.native) "Average adapter response" else "Average value IPC"}: ${ms(value.ipcMs)}. " +
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
             "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${value.polling.recommendedMs?.let { "$it ms" } ?: "—"}. " +
             "Observed timing reference source interval: ${ms(value.polling.observedSourceMs)}. Road data: sources agree ${value.roads.agreed}, OSM used ${value.roads.osm}, state database used ${value.roads.state}, assumed ${value.roads.assumed}. Agreement share ${percent(value.roads.agreementPercent)}."
@@ -195,7 +196,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,"DATA STREAM",38f,129f,20f,ICE,bold=true)
             val metrics=listOf(Triple("Active PIDs",if(d.connected) h.active.toString() else "—",""),
                 Triple("V-Sport Reads",number(d.reads),"PID/s"),
-                Triple("Torque Peak Rate",number(d.torquePeak),"PID/s"))
+                Triple(if(d.native) "Adapter Peak Rate" else "Torque Peak Rate",number(d.torquePeak),"PID/s"))
             metrics.forEachIndexed { i,m ->
                 val x=140f+i*205f
                 text(c,m.first,x,162f,20f,MUTED,center,max=190f)
@@ -206,7 +207,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,"PID RESPONSE STATUS",685f,155f,21f,ICE,bold=true)
             text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",1238f,155f,30f,
                 if(!d.connected) MUTED else alarmColor(h.mode),right,true)
-            text(c,"Avg Torque IPC",685f,190f,22f)
+            text(c,if(d.native) "Avg Adapter Response" else "Avg Torque IPC",685f,190f,22f)
             text(c,ms(d.ipcMs),1238f,190f,26f,Color.WHITE,right,true)
             text(c,"Configured polling",685f,220f,22f)
             text(c,"${d.pollingMs} ms",1238f,220f,26f,Color.WHITE,right,true)
