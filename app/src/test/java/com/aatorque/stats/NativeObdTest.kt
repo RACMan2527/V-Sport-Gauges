@@ -137,9 +137,15 @@ class NativeObdTest {
     @Test fun retiredIgnitionCommandsAreNeverAttemptedDuringLiveDrive() {
         val link = Script()
         var now = 0L
+        // The live reader learns counted commands and attempts torque batching.
+        // Emulate those wire responses instead of letting the offline fixture throw.
+        val counted = OfflineElm()
         link.overrideReply = { cmd -> when {
             cmd == "ATDPN" -> "6"
             cmd.startsWith("AT") -> "OK"
+            cmd == "01628E" -> "7E8054162A58E87"
+            cmd.startsWith("01") && cmd.length == 5 && cmd.endsWith("1") ->
+                counted.exchange(cmd.dropLast(1),1000L)
             else -> null
         } }
         val reader = NativeObd(link,true,{now},pause={},drive=true,preferred=6,plan={diagnostic}) { _,_,_ -> }
