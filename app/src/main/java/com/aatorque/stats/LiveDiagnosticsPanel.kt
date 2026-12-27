@@ -45,7 +45,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         addView(content, LayoutParams(1,1))
         addView(backView, LayoutParams(1,1))
     }
-    private fun scale(w: Int,h: Int) = minOf(w/1280f,h/DESIGN_HEIGHT).coerceAtLeast(0f)
+    private fun scale(w: Int,h: Int) = minOf(w/(1280f*WIDTH_FRACTION),h/DESIGN_HEIGHT).coerceAtLeast(0f)
     override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
