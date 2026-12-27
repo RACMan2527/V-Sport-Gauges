@@ -6,9 +6,10 @@ package com.aatorque.stats
 internal class DashboardAssociations(
     catalog: UniversalPidCatalog,
     selections: Set<String>,
-    learned: Map<String,String> = emptyMap()
+    learned: Map<String,String> = emptyMap(),
+    trackTrip: Boolean = false
 ) {
-    enum class State { STANDARD, CALCULATED, LOCAL, TORQUE_ONLY, UNVERIFIED, UNKNOWN }
+    enum class State { STANDARD, CALCULATED, TRIP, LOCAL, TORQUE_ONLY, UNVERIFIED, UNKNOWN }
     data class Binding(
         val saved: String, val signal: UniversalPidCatalog.Signal?, val state: State,
         val request: NativeObd.Pid? = null
@@ -16,12 +17,14 @@ internal class DashboardAssociations(
         val available get() = state == State.STANDARD || state == State.CALCULATED
         fun sampledAt(frame: ObdFrame): Long? {
             val id = signal?.id ?: return null
+            if (id == "fuel.flow") return frame.sampledAt[id]
             return if (id in frame.enhanced) frame.sampledAt[id]
                 else request?.let { frame.sampledAt[it.command] }
         }
 
         fun read(frame: ObdFrame): Double? {
             if (signal == null) return null
+            if (state == State.TRIP) return frame.trip[signal.id]?.takeIf { it.isFinite() }
             if (signal.id in gmIds) {
                 frame.enhanced[signal.id]?.takeIf { it.isFinite() }?.let { return it }
             }
@@ -54,19 +57,23 @@ internal class DashboardAssociations(
                 it.calculation != null || NativeObd.Pid.from(it) != null
             }) State.CALCULATED else State.UNKNOWN
             UniversalPidCatalog.Kind.UNVERIFIED -> State.UNVERIFIED
-            UniversalPidCatalog.Kind.TORQUE -> State.TORQUE_ONLY
+            UniversalPidCatalog.Kind.TORQUE -> if (s.id in NativeTrip.outputs) State.TRIP else State.TORQUE_ONLY
             UniversalPidCatalog.Kind.LOCAL -> State.LOCAL
             null -> State.UNKNOWN
         }
         Binding(saved,s,state,request)
     }
     val gmDemand = bindings.values.mapNotNull { it.signal?.id }.toSet().intersect(gmIds)
+    private val needsRate = trackTrip || bindings.values.any { it.state == State.TRIP }
+    val rate = catalog.resolve(NativeTrip.rateId)?.takeIf {
+        needsRate && it.unit == "L/h" && NativeObd.Pid.from(it) != null
+    }
     val calculations = CalculationPlan(catalog,bindings.values.filter { it.available }
-        .mapNotNull { it.signal?.id })
-    val additional = calculations.requests - setOf(NativeObd.Pid.RPM,NativeObd.Pid.SPEED,
+        .mapNotNull { it.signal?.id } + listOfNotNull(rate?.id))
+    val additional = calculations.requests - listOfNotNull(rate?.let { NativeObd.Pid.from(it) }).toSet() - setOf(NativeObd.Pid.RPM,NativeObd.Pid.SPEED,
             NativeObd.Pid.LOAD,NativeObd.Pid.RUNTIME,NativeObd.Pid.ACTUAL,
             NativeObd.Pid.FRICTION,NativeObd.Pid.REFERENCE)
-    val summary = "${bindings.values.count { it.available }}/${bindings.size} mapped"
+    val summary = "${bindings.values.count { it.available || it.state == State.TRIP }}/${bindings.size} mapped"
     val report = bindings.values.joinToString(" ") {
         "${it.saved}=${it.signal?.id ?: "-"}(${it.state})"
     }

@@ -37,6 +37,10 @@ class FuelTracker(context: Context, service: TorqueService) {
     @Synchronized fun rollingValue(id: String): Double? {
         val recent = rollingMpg.value(SystemClock.elapsedRealtime()) ?: return null
         if (id == VirtualPid.ROLLING_MPG) return recent
+        return rollingDifference(recent)
+    }
+
+    @Synchronized internal fun rollingDifference(recent: Double): Double? {
         val trip = trip3()
         val gallons = trip.optDouble("gallons", 0.0)
         val miles = trip.optDouble("mpgMiles", trip.optDouble("miles", 0.0))

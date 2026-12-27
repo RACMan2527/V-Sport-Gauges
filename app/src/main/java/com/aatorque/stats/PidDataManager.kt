@@ -70,7 +70,7 @@ internal class PidDataManager {
             }
             metadataNames = null
         }
-        associations = DashboardAssociations(catalog,gaugeDemand,learned)
+        associations = DashboardAssociations(catalog,gaugeDemand,learned,trackTrip=true)
     }
 
     data class DemandSnapshot internal constructor(

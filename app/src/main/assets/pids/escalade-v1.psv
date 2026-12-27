@@ -7,6 +7,7 @@ engine.runtime|Engine Runtime|s|STANDARD|1f,0|011F|2|256*A+B|0|65535|NORMAL|
 engine.timing|Timing Advance|deg|STANDARD|0e,0|010E|1|A/2-64|-64|63.5|NORMAL|
 engine.pedal_d|Accelerator Pedal D|%|STANDARD|49,0|0149|1|A*100/255|0|100|FAST|
 engine.throttle|Throttle Position|%|STANDARD|11,0|0111|1|A*100/255|0|100|FAST|
+fuel.engine_rate|Engine Fuel Rate|L/h|STANDARD|5e,0|015E|2|(256*A+B)/20|0|302.83294272|NORMAL|
 fuel.level|Fuel Level|%|STANDARD|2f,0|012F|1|A*100/255|0|100|SLOW|
 engine.coolant|Coolant Temperature|C|STANDARD|05,0|0105|1|A-40|-40|215|SLOW|
 engine.intake_temp|Intake Air Temperature|C|STANDARD|0f,0|010F|1|A-40|-40|215|SLOW|

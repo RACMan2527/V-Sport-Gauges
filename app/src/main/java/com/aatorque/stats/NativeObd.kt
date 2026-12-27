@@ -10,7 +10,8 @@ internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Do
     val extra: Map<String,Double> = emptyMap(),
     val enhanced: Map<String,Double> = emptyMap(),
     val sampledAt: Map<String,Long> = emptyMap(),
-    val sessionAt: Map<String,Long> = emptyMap())
+    val sessionAt: Map<String,Long> = emptyMap(),
+    val trip: Map<String,Double> = emptyMap())
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -488,6 +489,7 @@ internal class OfflineElm : ObdTransport {
             "010C" -> ((650 + (cycle % 12)*125)*4).toString(16).padStart(4,'0')
             "011F" -> (120+cycle).toString(16).padStart(4,'0')
             "0104" -> "48"
+            "015E" -> "00C8"
             "0162" -> "A5"
             "0163" -> "0210"
             "018E" -> "87"

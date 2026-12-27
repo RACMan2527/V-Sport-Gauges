@@ -10,17 +10,17 @@ class UniversalPidCatalogTest {
     private val catalog = UniversalPidCatalog.parse(raw)
 
     @Test fun allCurrentSourcesResolveAndRoundTrip() {
-        assertEquals(26 + VirtualPid.definitions.size,catalog.signals.size)
+        assertEquals(27 + VirtualPid.definitions.size,catalog.signals.size)
         assertEquals(catalog.signals,UniversalPidCatalog.parse(catalog.export()).signals)
         catalog.signals.forEach { s ->
             assertSame(s,catalog.resolve(s.id))
             if (s.alias.isNotEmpty()) assertSame(s,catalog.resolve(s.alias))
             if (s.kind == UniversalPidCatalog.Kind.STANDARD) {
                 assertSame(s,catalog.resolve("torque_"+s.request+",0"))
-                assertEquals(s.bytes,NativeObd.Pid.values().single { it.command == s.request }.bytes)
+                assertEquals(s.bytes,requireNotNull(NativeObd.Pid.from(s)).bytes)
             } else assertTrue(s.request.isEmpty())
         }
-        assertEquals(NativeObd.Pid.values().map { it.command }.toSet() - "0100",
+        assertEquals(NativeObd.Pid.values().map { it.command }.toSet() - "0100" + "015E",
             catalog.signals.map { it.request }.filter { it.isNotEmpty() }.toSet())
         (AplPidInventory.ids + TripSnapshot.ids.toList() + CorePidInventory.ids +
             NativeFeed.additional.keys).forEach { assertNotNull(it,catalog.resolve("torque_"+it)) }

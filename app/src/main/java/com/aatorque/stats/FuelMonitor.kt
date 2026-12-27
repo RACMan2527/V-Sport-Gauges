@@ -29,7 +29,13 @@ object FuelMonitor {
         }
     }
 
-    @Synchronized fun rollingValue(id: String): Double? = tracker?.rollingValue(id)
+    @Synchronized fun rollingValue(id: String): Double? {
+        if (!NativeFeed.active) return tracker?.rollingValue(id)
+        val recent = NativeFeed.fresh(android.os.SystemClock.elapsedRealtime())
+            ?.sample?.trip?.get(NativeTrip.rollingId) ?: return null
+        if (id == VirtualPid.ROLLING_MPG) return recent
+        return tracker?.rollingDifference(recent)
+    }
     @Synchronized fun dailyValue(id: String): Double? = tracker?.dailyValue(id)
     @Synchronized fun trip3Value(id: String): Double? = tracker?.trip3Value(id)
     @Synchronized fun tankValue(id: String): Double? = tracker?.tankValue(id)

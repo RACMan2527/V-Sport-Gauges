@@ -30,6 +30,7 @@ internal object ObdTrial {
     private var pending: Any? = null
     private var preferred: Int? = null
     private var appContext: Context? = null
+    private var trip = NativeTrip()
     private var reopen: (() -> ObdTransport)? = null
     private var failures = 0
     val driving get() = NativeFeed.active
@@ -116,6 +117,7 @@ internal object ObdTrial {
         val app = c.applicationContext
         appContext = app
         failures = 0
+        if (drive) trip = NativeTrip()
         NativeFeed.active = drive
         val binder = TorqueService.boundProcesses().firstOrNull { it.isBinderAlive }
         if (binder == null) { handoff(app,link,coolant,drive); return }
@@ -326,6 +328,8 @@ internal object ObdTrial {
             val readings = linkedMapOf<String,String>()
             val source: ObdSource = reader
             val deadline = if (task.drive) Long.MAX_VALUE else SystemClock.elapsedRealtime() + if (task.live) 30000L else 20000L
+            val counters = trip
+            if (task.drive) counters.gap()
             var frames = 0
             var invalid = 0
             var lastRunning = SystemClock.elapsedRealtime()
@@ -333,7 +337,7 @@ internal object ObdTrial {
             var previousPlan: DashboardAssociations? = null
             while (!task.cancelled && SystemClock.elapsedRealtime() < deadline) {
                 val began = SystemClock.elapsedRealtime()
-                val frame = PidDataManager.process.readTrialFrame(source)
+                var frame = PidDataManager.process.readTrialFrame(source)
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
                 if (checked < probes.size && !task.cancelled) {
                     if (SharedRoadGps.rollingStationary() == false) throw java.io.IOException("Vehicle moving")
@@ -366,6 +370,9 @@ internal object ObdTrial {
                 if (task.drive && !task.cancelled) {
                     invalid = if (frame.rpm == null || now - began > 2000L) invalid+1 else 0
                     if (invalid >= 3) throw java.io.IOException("ECU data lost")
+                    if (invalid == 0) {
+                        frame = counters.observe(frame,now,PidDataManager.process.associations?.rate?.request)
+                    } else counters.gap()
                     NativeFeed.frame = if (invalid == 0) NativeFeed.Frame(frame,began,System.currentTimeMillis()) else null
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
                     if (now - lastRunning > 300000L) {
@@ -385,6 +392,7 @@ internal object ObdTrial {
                         handler.postDelayed(timeout, 180000L)
                     } }
                     DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames frame=$frame valid=$valid requests=$count")
+                    DiagnosticLog.event("NATIVE_TRIP",counters.summary)
                     nextLog = now + 5000L
                 }
                 val line = if (task.drive) "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load" else "${n(frame.rpm)} RPM · ${n(frame.kph)} km/h · ${n(frame.seconds)} s · ${n(frame.load)}%"
