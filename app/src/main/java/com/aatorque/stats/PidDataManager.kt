@@ -194,7 +194,9 @@ internal class PidDataManager {
                     }
                     val sessionAt = binding?.request?.let { request -> it.sample.sessionAt[request.command] }
                     val token = it.sourceToken(at ?: sessionAt)
-                    GaugePidObservation(reading, PidValidator.Result(PidValidator.Quality.VALID, token),
+                    GaugePidObservation(reading, PidValidator.Result(
+                        if (reading == null) PidValidator.Quality.SUSPECT else PidValidator.Quality.VALID,
+                        token, suspectReason = if (reading == null) "native_missing_or_expired" else null),
                         null, PidSampleCache.generation(), TorqueRecoveryGate.generation, it)
                 }
                 val delivery = GaugePidDelivery(frame != null, observation, periodMs, started, false)
