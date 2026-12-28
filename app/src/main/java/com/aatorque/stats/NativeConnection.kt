@@ -170,6 +170,9 @@ internal object NativeConnection {
         var total = 0L
         var peak = 0L
         var pollingAt = 0L
+        val averages = NativeFuelAverages.process
+        NativeSource.pollingHealth = null
+        averages.breakCoverage()
         var received = 0
         var requests = 0
         var responseMs = 0L
@@ -278,6 +281,7 @@ internal object NativeConnection {
                 } catch (e: java.io.IOException) {
                     if (e.message !in setOf("No ECU speed reply","Speed unavailable") || ++invalid >= 3) throw e
                     counters.acquisitionGap(SystemClock.elapsedRealtime(),"speed_request_failure")
+                    averages.breakCoverage()
                     DiagnosticLog.event("NATIVE_REPLY","cmd=010D response=missing")
                     Thread.sleep(100L)
                     continue
@@ -291,6 +295,9 @@ internal object NativeConnection {
                     NativeSource.batchCycleMs = now-began
                     lastFrameRpm = frame.rpm
                     frame = counters.observe(frame,now,plan.rate?.request)
+                    if ((frame.rpm ?: 0.0) in 301.0..7000.0)
+                        averages.observe(frame.ecuFuelRate,frame.mafFuelRate,now)
+                    else averages.breakCoverage()
                     val completed = NativeFeed.Frame(frame,began,System.currentTimeMillis(),wallOffset)
                     NativeFeed.frame = completed
                     NativeSource.batch = SourceBatch(plan,completed)
@@ -301,6 +308,9 @@ internal object NativeConnection {
                         break
                     }
                     frames++
+                    NativeSource.pollingHealth = PollingEffectivenessMonitor.AcquisitionCounters(
+                        pollingAt,requests.toLong(),NativeSource.errors.toLong(),frames.toLong(),
+                        reader.schedulerDeferred.toLong(),reader.expiredSamples.toLong(),counters.gapCount)
                 }
                 val plan = SourceCatalog.process.nativePlan
                 if (plan != null && plan !== previousPlan) {
@@ -356,6 +366,8 @@ internal object NativeConnection {
             DiagnosticLog.event("NATIVE_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
         } finally {
             val endedAt = SystemClock.elapsedRealtime()
+            averages.breakCoverage()
+            NativeSource.pollingHealth = null
             val expectedOff = NativeFeed.ignition?.let { it.fresh(endedAt) && it.expectsPids == false } == true &&
                 lastFrameRpm == 0.0
             if (!expectedOff) trip.acquisitionGap(endedAt,"connection_ended:$result") else trip.gap()

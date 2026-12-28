@@ -13,7 +13,6 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
     private data class Point(val at: Long, val value: Double, val km: Double)
     private var speed: Point? = null
     private var rate: Point? = null
-    private var rateSource: NativeFuelRate.Source? = null
     private var km = 0.0
     private var ms = 0L
     private var liters = 0.0
@@ -23,6 +22,7 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
     private var gapAt: Long? = null
     private var gapCause: String? = null
     private var gaps = 0L
+    val gapCount get() = gaps
     private var gapMs = 0L
     val summary get() = "km=$km ms=$ms liters=$liters coveredMs=$coveredMs coveredKm=$coveredKm fuelGaps=$gaps closedGapMs=$gapMs openGapCause=$gapCause"
 
@@ -53,7 +53,6 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
         accounting?.gap()
         speed = null
         rate = null
-        rateSource = null
         rolling.clear()
     }
 
@@ -88,19 +87,11 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
             openGap(rate?.at ?: now, frame.fuelGapCause ?: "fuel_sample_unavailable")
             accounting?.observe(NativeAccounting.Counters(now,km,ms/1000.0),null)
             rate = null
-            rateSource = null
             rolling.clear()
             return frame.copy(trip=out)
         }
-        val source = requireNotNull(sample).source
-        if (rateSource != null && rateSource != source) {
-            // Do not interpolate or qualify across a change of measurement method.
-            openGap(rate?.at ?: now,"fuel_source_changed")
-            accounting?.gap()
-            rate = null
-            rolling.clear()
-        }
-        rateSource = source
+        // Blending/failover is one continuous effective rate. Only a genuine
+        // missing or expired sample/interval resets integration qualification.
         val prev = rate
         if (prev == null || at != prev.at) {
             if (prev != null && at-prev.at in 1L..2000L) {
@@ -124,6 +115,6 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
         accounting?.observe(NativeAccounting.Counters(now,km,ms/1000.0,liters,
             out["trip.mpg"],coveredKm,at),flow)
         rolling.value(now)?.let { out[rollingId] = it }
-        return frame.copy(trip=out,sampledAt=frame.sampledAt + ("fuel.flow" to at))
+        return frame.copy(trip=out,sampledAt=frame.sampledAt + ("fuel.flow" to requireNotNull(sample).calculatedAt))
     }
 }

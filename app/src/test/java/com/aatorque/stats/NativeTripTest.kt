@@ -56,14 +56,15 @@ class NativeTripTest {
         val reader = NativeObd(OfflineElm(),true,{now},drive=true,plan={plan}) { _,_,_ -> }
         val trip = NativeTrip()
         fun step() = trip.observe(reader.read(),now,command)
-        assertEquals(10.0,step().trip.getValue("fuel.flow"),0.0)
+        val blend = (10.0 + NativeFuelRate.estimate(10.0,0)!!.litersPerHour)/2
+        assertEquals(blend,step().trip.getValue("fuel.flow"),1e-9)
         now = 100
-        assertEquals(10.0*100/3600000,step().trip.getValue("trip.fuel"),1e-9)
+        assertEquals(blend*100/3600000,step().trip.getValue("trip.fuel"),1e-9)
         now = 300
-        assertEquals(10.0*300/3600000,step().trip.getValue("trip.fuel"),1e-9)
+        assertEquals(blend*300/3600000,step().trip.getValue("trip.fuel"),1e-9)
     }
 
-    @Test fun directRateTakesPrecedenceAndDoesNotPollUnrequestedMaf() {
+    @Test fun bothRatesGetDedicatedRequestsAndPublishBlend() {
         val plan = DashboardAssociations(catalog,setOf("5e,0"),trackTrip=true)
         val elm = OfflineElm()
         val calls = mutableListOf<String>()
@@ -78,11 +79,15 @@ class NativeTripTest {
         repeat(5) {
             now += 500
             val frame = reader.read()
-            assertEquals(NativeFuelRate.Source.DIRECT_015E,frame.fuelRate?.source)
-            assertEquals(10.0,frame.fuelRate!!.litersPerHour,0.0)
-            assertEquals(10.0,plan.bindings.getValue("5e,0").read(frame)!!,0.0)
+            val expected = (10.0 + NativeFuelRate.estimate(10.0,now)!!.litersPerHour)/2
+            assertEquals(NativeFuelRate.Source.BLEND,frame.fuelRate?.source)
+            assertEquals(expected,frame.fuelRate!!.litersPerHour,1e-9)
+            assertEquals(expected,plan.bindings.getValue("5e,0").read(frame)!!,1e-9)
+            assertEquals(10.0,frame.ecuFuelRate!!.litersPerHour,0.0)
+            assertEquals(10.0,frame.extra.getValue("0110"),0.0)
         }
-        assertFalse(calls.contains("0110"))
+        assertEquals(5,calls.count { it == "0110" || it == "01101" })
+        assertEquals(5,calls.count { it == "015E" || it == "015E1" })
     }
 
     @Test fun noDataFallsBackToStandardMafForAllExistingFuelCounters() {
@@ -90,6 +95,7 @@ class NativeTripTest {
         val elm = OfflineElm()
         val calls = mutableListOf<String>()
         var now = 0L
+        var directReply = "NO DATA"
         var mafReply = "7E804411003E8" // 10.00 g/s
         val link = object : com.aatorque.stats.obd.ObdTransport by elm {
             override fun exchange(command: String, timeoutMs: Long): String {
@@ -99,7 +105,7 @@ class NativeTripTest {
                 return when {
                     command == "ATDPN" -> "6"
                     command.startsWith("AT") -> "OK"
-                    command == "015E" -> "NO DATA"
+                    command == "015E" || command == "015E1" -> directReply
                     command == "0110" || command == "01101" -> mafReply
                     command == "010D" -> "7E803410D32"
                     command == "010F" || command == "010F1" -> "7E803410F50"
@@ -121,8 +127,6 @@ class NativeTripTest {
             now += 500L
             return trip.observe(reader.read(),now,command)
         }
-        assertNull(step().fuelRate)
-        assertNull(step().fuelRate)
         val first = step()
         val expected = 10.0*3600/(14.7*745.0)
         assertEquals(NativeFuelRate.Source.ESTIMATED_MAF_0110,first.fuelRate?.source)
@@ -140,7 +144,7 @@ class NativeTripTest {
         assertEquals(frame.trip["trip.mpg"]!!,frame.trip["fuel.instant_mpg"]!!,1e-9)
         assertTrue(accounting.qualified)
         assertTrue(accounting.drain().any { it.seed })
-        assertEquals(2,calls.count { it == "015E" })
+        assertTrue(calls.count { it == "015E" || it == "015E1" } in 3..6)
         assertTrue(calls.count { it == "0110" || it == "01101" } >= 3)
         assertFalse(calls.any { it.startsWith("22") })
         mafReply = "NO DATA"
@@ -152,6 +156,14 @@ class NativeTripTest {
         assertNull(unavailable.fuelRate)
         assertNull(unavailable.trip["fuel.flow"])
         assertFalse(accounting.qualified)
+        // An unavailable method is retried, not permanently demoted.
+        directReply = "7E804415E00C8"
+        repeat(24) { frame = step() }
+        assertEquals(NativeFuelRate.Source.DIRECT_015E,frame.fuelRate?.source)
+        mafReply = "7E804411003E8"
+        repeat(24) { frame = step() }
+        assertEquals(NativeFuelRate.Source.BLEND,frame.fuelRate?.source)
+        assertTrue(accounting.qualified)
     }
 
     @Test fun integrationGapLogsOriginalCauseWithoutAddingFuelAcrossGap() {
@@ -180,16 +192,22 @@ class NativeTripTest {
         assertFalse(estimated.fresh(3001L))
     }
 
-    @Test fun noIntegrationAcrossFuelMethodChangeOrInvalidMaf() {
+    @Test fun continuousIntegrationAcrossMethodChangesAndInvalidMafRejected() {
         val trip = NativeTrip()
         trip.observe(frame(0),0,command)
         val direct = trip.observe(frame(1000),1000,command)
         val firstMaf = trip.observe(ObdFrame(1500.0,100.0,
             fuelRate=NativeFuelRate.estimate(10.0,2000)),2000,command)
-        assertEquals(direct.trip["trip.fuel"],firstMaf.trip["trip.fuel"])
+        val maf = NativeFuelRate.estimate(10.0,2000)!!
+        assertEquals(direct.trip.getValue("trip.fuel")+(10.0+maf.litersPerHour)/2/3600,
+            firstMaf.trip.getValue("trip.fuel"),1e-9)
+        assertEquals(0L,trip.gapCount)
         val next = trip.observe(ObdFrame(1500.0,100.0,
             fuelRate=NativeFuelRate.estimate(10.0,3000)),3000,command)
         assertTrue(next.trip.getValue("trip.fuel") > firstMaf.trip.getValue("trip.fuel"))
+        val back = trip.observe(frame(4000),4000,command)
+        assertTrue(back.trip.getValue("trip.fuel") > next.trip.getValue("trip.fuel"))
+        assertEquals(0L,trip.gapCount)
         for (bad in listOf(-1.0,0.0,Double.NaN,655.36,Double.POSITIVE_INFINITY))
             assertNull(NativeFuelRate.estimate(bad,4000))
         assertNull(NativeFuelRate.estimate(10.0,null))

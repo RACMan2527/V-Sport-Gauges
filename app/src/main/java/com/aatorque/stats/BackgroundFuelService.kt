@@ -535,7 +535,8 @@ class BackgroundFuelService : Service() {
         pidManager.pollingEffectiveness.observe(now, pollingScope, TorqueRefresher.SAMPLE_INTERVAL,
             full && streamHealthy && coreReady && moving && !TorqueRecoveryGate.paused &&
                 AplStatus.state() != AplRecorder.State.RECORDING &&
-                cadenceIds.isNotEmpty()) {
+                cadenceIds.isNotEmpty(),
+            acquisition = if (NativeFeed.active) NativeSource.pollingHealth else null) {
             pollingSession?.let { pidManager.data.pollingCounters(it, cadenceIds) }.orEmpty()
         }
         if (transportGuard.observe(now, streamHealthy && coreReady &&

@@ -80,6 +80,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Engine $engineLabel. RPM ${value.rpm ?: "unknown"}. " +
             "Fuel flow: ${fuelNumber(value.fuelRate?.gallonsPerHour)} US gallons per hour, ${fuelNumber(value.fuelRate?.litersPerHour)} liters per hour. ${fuelSource(value)}. " +
+            "ECU current ${fuelNumber(value.fuelRate?.ecuCurrent)}, session average ${fuelNumber(value.fuelRate?.ecuAverage)} US gal/h. " +
+            "MAF current ${fuelNumber(value.fuelRate?.mafCurrent)}, session average ${fuelNumber(value.fuelRate?.mafAverage)} US gal/h. " +
             "$ignitionLabel. Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. ${AcquisitionStatus.peakDescription}: ${number(value.torquePeak)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Session faults ${history.faults}, resolved ${history.recovered}, recovery attempts ${history.recoveryAttempts}. Configured polling: ${value.pollingMs} ms. ${AcquisitionStatus.responseDescription}: ${ms(value.ipcMs)}. " +
@@ -255,14 +257,31 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             rect(c,fuelX,232f,610f,116f,BOX,8f)
             icon(c,fuelX+32f,255f,3)
             text(c,"FUEL FLOW",fuelX+58f,260f,19f,ICE,bold=true)
-            text(c,fuelSource(d),fuelX+575f,260f,17f,
-                if(d.fuelRate != null) ICE else MUTED,right,max=320f)
-            text(c,"US gal/h",fuelX+35f,297f,16f,MUTED)
-            text(c,"L/h",fuelX+325f,297f,16f,MUTED)
-            text(c,fuelNumber(d.fuelRate?.gallonsPerHour),fuelX+35f,330f,27f,
-                if(d.fuelRate != null) Color.WHITE else MUTED,bold=true,max=245f)
-            text(c,fuelNumber(d.fuelRate?.litersPerHour),fuelX+325f,330f,27f,
-                if(d.fuelRate != null) Color.WHITE else MUTED,bold=true,max=245f)
+            val flow=d.fuelRate
+            if (AcquisitionStatus.direct) {
+                val effective = if (flow?.gallonsPerHour != null)
+                    "${fuelSource(d)} ${fuelNumber(flow.gallonsPerHour)} gal/h · ${fuelNumber(flow.litersPerHour)} L/h"
+                    else fuelSource(d)
+                text(c,effective,fuelX+575f,260f,17f,
+                    if(flow?.gallonsPerHour != null) ICE else MUTED,right,max=335f)
+                text(c,"US gal/h",fuelX+35f,281f,16f,MUTED)
+                text(c,"Current",fuelX+390f,281f,16f,MUTED,right)
+                text(c,"Session avg",fuelX+575f,281f,16f,MUTED,right)
+                rect(c,fuelX+25f,287f,560f,1f,TRACK)
+                fun method(label: String, current: Double?, average: Double?, y: Float) {
+                    text(c,label,fuelX+35f,y,17f,Color.WHITE)
+                    text(c,fuelNumber(current),fuelX+390f,y,21f,if(current != null) Color.WHITE else MUTED,right,bold=true)
+                    text(c,fuelNumber(average),fuelX+575f,y,21f,if(average != null) Color.WHITE else MUTED,right,bold=true)
+                }
+                method("ECU · 015E",flow?.ecuCurrent,flow?.ecuAverage,309f)
+                method("MAF · 0110",flow?.mafCurrent,flow?.mafAverage,335f)
+            } else {
+                text(c,fuelSource(d),fuelX+575f,260f,17f,MUTED,right,max=320f)
+                text(c,"US gal/h",fuelX+35f,297f,16f,MUTED)
+                text(c,"L/h",fuelX+325f,297f,16f,MUTED)
+                text(c,"—",fuelX+35f,330f,27f,MUTED,bold=true,max=245f)
+                text(c,"—",fuelX+325f,330f,27f,MUTED,bold=true,max=245f)
+            }
 
             val polling=d.polling
             val pc=pollingColor(polling.mode)

@@ -65,7 +65,10 @@ internal object EngineSessionHistory {
     @Synchronized fun running(token: Long) {
         if (token <= latest.runningAt || token <= latest.stoppedAt) return
         val changed = latest.qualifiedStop != null || latest.runningAt == 0L
-        if (changed) SessionDeliveryHistory.process.reset("confirmed_new_engine_session")
+        if (changed) {
+            SessionDeliveryHistory.process.reset("confirmed_new_engine_session")
+            NativeFuelAverages.process.reset()
+        }
         latest = latest.copy(runningAt = token)
         persist(force = changed)
     }
@@ -74,8 +77,10 @@ internal object EngineSessionHistory {
     @Synchronized fun runtimeRunning(startWall: Long, sourceToken: Long) {
         if (startWall <= 0L || sourceToken <= startWall || sourceToken <= latest.stoppedAt) return
         if (latest.runtimeStartAt > 0L && kotlin.math.abs(latest.runtimeStartAt - startWall) <= 5_000L) return
-        if (latest.runtimeReason(startWall) == "new_engine_session")
+        if (latest.runtimeReason(startWall) == "new_engine_session") {
             SessionDeliveryHistory.process.reset("runtime_confirmed_new_engine_session")
+            NativeFuelAverages.process.reset()
+        }
         latest = latest.copy(runtimeStartAt = startWall)
         persist(force = true)
         DiagnosticLog.event("ENGINE_SESSION_RUNTIME_IDENTITY", "startWall=$startWall sourceToken=$sourceToken")

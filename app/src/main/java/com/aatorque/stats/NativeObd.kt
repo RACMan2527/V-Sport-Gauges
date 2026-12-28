@@ -13,7 +13,9 @@ internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Do
     val sessionAt: Map<String,Long> = emptyMap(),
     val trip: Map<String,Double> = emptyMap(),
     val fuelRate: NativeFuelRate.Sample? = null,
-    val fuelGapCause: String? = null)
+    val fuelGapCause: String? = null,
+    val ecuFuelRate: NativeFuelRate.Sample? = null,
+    val mafFuelRate: NativeFuelRate.Sample? = null)
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -128,10 +130,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     }
 
     private var schedule = NativeSchedule()
-    // Connection-scoped: switch only after failed real 015E reads; never
-    // spend a full slow slot on a known nonresponding rate each frame.
-    private var fuelDirectMisses = 0
-    private var fuelMafFallback = false
+    private val fuelSelector = NativeFuelRate.Selector()
+    // Each fuel method has its own dedicated due slot and bounded backoff.
+    val schedulerDeferred get() = schedule.deferred
+    val expiredSamples get() = schedule.expired
     val pollingStats get() = "schedulerDeferred=${schedule.deferred} reused=${schedule.reused} expired=${schedule.expired}"
     private var sessionCatalog: UniversalPidCatalog? = null
     private val sessionTimes = mutableMapOf<String,Long>()
@@ -454,11 +456,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val directFuel = graph?.requests?.firstOrNull { it.command == "015E" }
         var fuelRate: NativeFuelRate.Sample? = null
         var fuelGapCause: String? = null
+        var ecuFuelRate: NativeFuelRate.Sample? = null
+        var mafFuelRate: NativeFuelRate.Sample? = null
         if (drive && live && graph != null) {
             collect(Pid.LOAD)
-            val mafFallback = directFuel != null && fuelMafFallback && Pid.MAF in graph.signals
-            val optional = (graph.remaining + if (mafFallback) setOf(Pid.MAF) else emptySet())
-                .filter { it !in attempted && it != Pid.RUNTIME && !(mafFallback && it == directFuel) }
+            val fuelMethods = listOfNotNull(directFuel,Pid.MAF.takeIf { directFuel != null && it in graph.signals }).toSet()
+            val optional = (graph.remaining + fuelMethods)
+                .filter { it !in attempted && it != Pid.RUNTIME }
             val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
             val stopped = speed == 0.0 && stationary()
             val demandGm = if (gm != null && ready && protocol == 7 && running &&
@@ -468,25 +472,22 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val runtime = Pid.RUNTIME.command
             schedule.retain(optional.map { it.command }.toSet() + demandGm + runtime)
 
-            fun scheduled(pid: Pid, period: Long, priority: Boolean = false) {
+            fun scheduled(pid: Pid, period: Long) {
                 if (!schedule.ready(pid.command,clock())) return
                 val sample = try { value(pid,300L,graph.signals[pid]) }
                     catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
-                schedule.record(pid.command,sample,clock(),period,priority)
-                if (pid == directFuel && Pid.MAF in graph.signals && !fuelMafFallback) {
-                    if (sample != null) fuelDirectMisses = 0 else if (++fuelDirectMisses >= 2) {
-                        fuelMafFallback = true
-                        trace("FUEL_METHOD","015E unavailable; using estimated standard 0110 MAF fuel rate")
-                    }
-                }
+                schedule.record(pid.command,sample,clock(),period)
             }
-            // A dedicated per-round slot for the selected fuel method, not a slow-queue
-            // competitor. Keep bounded adapter timeout and original sample validity.
-            val activeFuel = if (mafFallback) Pid.MAF else directFuel
-            if (activeFuel != null && activeFuel in optional) scheduled(activeFuel,0L,priority=true)
+            // Both methods bypass the optional slow queue. Successful methods run
+            // every round; repeated real failures back off independently (1–8 s),
+            // so an unsupported 015E never starves a working 0110 or core PIDs.
+            // Read MAF first to protect delivery when direct 015E times out.
+            listOfNotNull(Pid.MAF.takeIf { it in fuelMethods },directFuel).forEach { pid ->
+                if (pid in optional) scheduled(pid,0L)
+            }
             val slower = mutableMapOf<String,Pid>()
             for (pid in optional) {
-                if (pid == activeFuel) continue
+                if (pid in fuelMethods) continue
                 if (graph.signals[pid]?.priority == UniversalPidCatalog.Priority.FAST)
                     scheduled(pid,0L)
                 else slower[pid.command] = pid
@@ -535,14 +536,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 }
             }
             if (directFuel != null) {
-                fuelRate = if (mafFallback) {
-                    if (running) NativeFuelRate.estimate(raw[Pid.MAF],times[Pid.MAF.command]) else null
-                }
-                    else NativeFuelRate.direct(raw[directFuel],times[directFuel.command])
-                if (fuelRate == null && running && activeFuel != null)
-                    fuelGapCause = schedule.unavailableReason(activeFuel.command,now) + ":" + activeFuel.command
-                // Preserve the actual raw PID identity for diagnostics.
-                if (mafFallback) raw[Pid.MAF]?.let { extra[Pid.MAF.command] = it }
+                ecuFuelRate = NativeFuelRate.direct(raw[directFuel],times[directFuel.command])?.takeIf { it.fresh(now) }
+                mafFuelRate = if (running) NativeFuelRate.estimate(raw[Pid.MAF],times[Pid.MAF.command])?.takeIf { it.fresh(now) } else null
+                fuelRate = fuelSelector.select(ecuFuelRate,mafFuelRate,now)
+                if (fuelRate == null && running)
+                    fuelGapCause = fuelMethods.joinToString(";") { it.command + ":" + schedule.unavailableReason(it.command,now) }
+                // Preserve independent physical readings (never replace raw MAF).
+                raw[Pid.MAF]?.let { extra[Pid.MAF.command] = it }
             }
             for (id in demandGm) schedule.sample(id,now)?.let {
                 enhanced[id] = it.value
@@ -564,6 +564,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
             calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
-            trip=emptyMap(),fuelRate=fuelRate,fuelGapCause=fuelGapCause)
+            trip=emptyMap(),fuelRate=fuelRate,fuelGapCause=fuelGapCause,ecuFuelRate=ecuFuelRate,mafFuelRate=mafFuelRate)
     }
 }

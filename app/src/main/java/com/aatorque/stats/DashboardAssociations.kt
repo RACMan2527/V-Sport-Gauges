@@ -18,7 +18,7 @@ internal class DashboardAssociations(
         fun sampledAt(frame: ObdFrame): Long? {
             val id = signal?.id ?: return null
             if (id == "fuel.flow") return frame.sampledAt[id]
-            if (id == NativeTrip.rateId && frame.fuelRate != null) return frame.fuelRate.at
+            if (id == NativeTrip.rateId && frame.fuelRate != null) return frame.fuelRate.calculatedAt
             return if (id in frame.enhanced) frame.sampledAt[id]
                 else request?.let { frame.sampledAt[it.command] }
         }

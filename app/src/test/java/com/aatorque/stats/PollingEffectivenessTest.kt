@@ -10,19 +10,24 @@ class PollingEffectivenessTest {
     private var now = 0L
     private var total = PollingEffectivenessMonitor.Counters(0,0.0,0,0)
 
+    private var load = PollingEffectivenessMonitor.AcquisitionCounters(1,0,0,0,0,0,0)
     /** 20-second qualified window, using only synthetic cumulative counters.
      * 3-second setting settle; no reads or changes to a real scheduler. */
-    private fun window(period: Long, fresh: Long, reads: Long, s: PollingEffectivenessMonitor.Scope = scope, samplePid: String = pid) {
+    private fun window(period: Long, fresh: Long, reads: Long, s: PollingEffectivenessMonitor.Scope = scope, samplePid: String = pid,
+        failuresPerSecond: Long = 0, deferredPerSecond: Long = 0, expiredPerSecond: Long = 0, gap: Boolean = false) {
         repeat(4) {
-            monitor.observe(now,s,period,true) { mapOf(samplePid to total) }
+            monitor.observe(now,s,period,true,if(s.native) load else null) { mapOf(samplePid to total) }
             now+=1000
         }
         repeat(20) { i ->
             val deltaFresh = (i+1)*fresh/20 - i*fresh/20
             val deltaReads = (i+1)*reads/20 - i*reads/20
+            if (s.native) load = load.copy(requests=load.requests+100,failures=load.failures+failuresPerSecond,
+                frames=load.frames+5,deferred=load.deferred+deferredPerSecond,
+                expired=load.expired+expiredPerSecond,fuelGaps=load.fuelGaps+if(gap && i == 0) 1 else 0)
             total = PollingEffectivenessMonitor.Counters(total.intervals+deltaFresh,
                 total.sourceMs+deltaFresh*105.0,total.attempts+deltaReads,total.responses+deltaReads)
-            monitor.observe(now,s,period,true) { mapOf(samplePid to total) }
+            monitor.observe(now,s,period,true,if(s.native) load else null) { mapOf(samplePid to total) }
             now+=1000
         }
     }
@@ -76,30 +81,30 @@ class PollingEffectivenessTest {
         assertNull(pidHealthPercent(true,0,0))
     }
 
-    @Test fun capturesOnlyMeasuredPlateauAndRecommendsLongestTestedRate() {
+    @Test fun capturesOnlyMeasuredPlateauAndRecommendsFastestSustainableRate() {
         window(50,192,400)
         assertEquals(PollingEffectivenessMonitor.Mode.LEARNING,monitor.latest().mode)
         assertNull(monitor.latest().capturePercent)
         window(100,190,194)
         val best=monitor.latest()
         assertEquals(PollingEffectivenessMonitor.Mode.OPTIMAL,best.mode)
-        assertEquals(100L,best.recommendedMs!!)
+        assertEquals(50L,best.recommendedMs!!)
         assertEquals(100.0*190/192,best.capturePercent!!,0.001)
         assertEquals(20000.0/194,best.actualMs!!,0.001)
         assertEquals(105.0,best.observedSourceMs!!,0.001)
         window(125,160,160)
         assertEquals(PollingEffectivenessMonitor.Mode.TOO_SLOW,monitor.latest().mode)
-        assertEquals(100L,monitor.latest().recommendedMs!!)
+        assertEquals(50L,monitor.latest().recommendedMs!!)
         window(50,192,400)
         assertEquals(PollingEffectivenessMonitor.Mode.OPTIMAL,monitor.latest().mode)
-        assertEquals(100L,monitor.latest().recommendedMs!!)
+        assertEquals(50L,monitor.latest().recommendedMs!!)
     }
 
     @Test fun noCalibrationAcrossDifferentDemandOrDisconnectedSession() {
         window(50,192,400)
         window(100,190,194)
         monitor.observe(now,null,100,false) { error("must not sample") }
-        assertEquals(100L,monitor.latest().recommendedMs!!)
+        assertEquals(50L,monitor.latest().recommendedMs!!)
         assertTrue(monitor.latest().recommendationPrior)
         assertNull(monitor.latest().timing)
         window(100,190,194,scope.copy(session=2))
@@ -111,7 +116,7 @@ class PollingEffectivenessTest {
         window(50,192,400)
         window(90,190,222)
         monitor.observe(now,scope,70,true) { error("settling") }
-        assertEquals(90L,monitor.latest().recommendedMs!!)
+        assertEquals(50L,monitor.latest().recommendedMs!!)
         assertTrue(monitor.latest().recommendationPrior)
         assertEquals(PollingEffectivenessMonitor.Mode.LEARNING,monitor.latest().mode)
         assertNull(monitor.latest().actualMs)
@@ -124,6 +129,22 @@ class PollingEffectivenessTest {
         window(100,190,200)
         window(50,192,250)
         assertEquals(PollingEffectivenessMonitor.Mode.TOO_FAST,monitor.latest().mode)
+    }
+
+    @Test fun nativeRecommendationRequiresRealAcquisitionHeadroom() {
+        val native = scope.copy(native=true)
+        window(100,190,200,native)
+        window(50,192,400,native,failuresPerSecond=4)
+        assertEquals(100L,monitor.latest().recommendedMs!!)
+        assertEquals(PollingEffectivenessMonitor.Mode.TOO_FAST,monitor.latest().mode)
+        window(60,192,333,native,deferredPerSecond=10)
+        assertEquals(100L,monitor.latest().recommendedMs!!)
+        window(70,192,285,native,expiredPerSecond=2)
+        assertEquals(100L,monitor.latest().recommendedMs!!)
+        window(80,192,250,native,gap=true)
+        assertEquals(100L,monitor.latest().recommendedMs!!)
+        window(50,192,400,native)
+        assertEquals(50L,monitor.latest().recommendedMs!!)
     }
 
     @Test fun stationaryOrInterruptedWindowCannotBecomeBenchmark() {

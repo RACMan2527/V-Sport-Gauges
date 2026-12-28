@@ -19,6 +19,7 @@ internal class OfflineElm : ObdTransport {
             "011F" -> (120+cycle).toString(16).padStart(4,'0')
             "0104" -> "48"
             "015E" -> "00C8"
+            "0110" -> "03E8"
             "0162" -> "A5"
             "0163" -> "0210"
             "018E" -> "87"

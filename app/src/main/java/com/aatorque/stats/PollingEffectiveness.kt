@@ -10,6 +10,32 @@ internal class PollingEffectivenessMonitor {
     enum class Mode { LEARNING, OPTIMAL, TOO_FAST, TOO_SLOW }
     data class Scope(val session: Long, val ids: Set<String>, val gaugeIds: Set<String>, val native: Boolean = false)
     data class Counters(val intervals: Long, val sourceMs: Double, val attempts: Long, val responses: Long)
+    /** Native worker counters, independent of manager sampling/read responses. */
+    data class AcquisitionCounters(val generation: Long, val requests: Long, val failures: Long,
+        val frames: Long, val deferred: Long, val expired: Long, val fuelGaps: Long)
+    private data class Load(val failureRate: Double, val deferredPerFrame: Double,
+        val expiredPerFrame: Double, val gaps: Long) {
+        fun noWorseThan(slower: Load) =
+            failureRate <= slower.failureRate + 0.02 &&
+            deferredPerFrame <= slower.deferredPerFrame + maxOf(0.25, slower.deferredPerFrame*0.25) &&
+            expiredPerFrame <= slower.expiredPerFrame + 0.05
+        val safe get() = gaps == 0L && failureRate <= 0.05
+        companion object {
+            fun between(a: AcquisitionCounters?, b: AcquisitionCounters?): Load? {
+                if (a == null || b == null || a.generation != b.generation) return null
+                val requests = b.requests-a.requests
+                val frames = b.frames-a.frames
+                val failures = b.failures-a.failures
+                val deferred = b.deferred-a.deferred
+                val expired = b.expired-a.expired
+                val gaps = b.fuelGaps-a.fuelGaps
+                if (requests <= 0 || frames <= 0 || failures !in 0L..requests ||
+                    deferred < 0 || expired < 0 || gaps < 0) return null
+                return Load(failures.toDouble()/requests,deferred.toDouble()/frames,
+                    expired.toDouble()/frames,gaps)
+            }
+        }
+    }
     data class Snapshot(val mode: Mode = Mode.LEARNING, val capturePercent: Double? = null,
         val actualMs: Double? = null, val recommendedMs: Long? = null,
         val observedSourceMs: Double? = null, val referencePid: String? = null,
@@ -18,8 +44,8 @@ internal class PollingEffectivenessMonitor {
         val timing: PollingTimingBalance? get() = PollingTimingBalance.from(actualMs, observedSourceMs)
     }
     private data class Rate(val freshPerSec: Double, val actualMs: Double, val sourceMs: Double)
-    private data class Measurement(val at: Long, val rates: Map<String, Rate>)
-    private data class Window(val at: Long, val counters: Map<String, Counters>)
+    private data class Measurement(val at: Long, val rates: Map<String, Rate>, val load: Load?)
+    private data class Window(val at: Long, val counters: Map<String, Counters>, val acquisition: AcquisitionCounters?)
 
     private var scope: Scope? = null
     private var adviceScope: Scope? = null
@@ -36,6 +62,7 @@ internal class PollingEffectivenessMonitor {
 
     // Called from the existing one-second background readiness check only.
     @Synchronized fun observe(now: Long, current: Scope?, periodMs: Long, eligible: Boolean,
+                              acquisition: AcquisitionCounters? = null,
                               counters: () -> Map<String, Counters>) {
         if (current == null || scope != current) {
             scope = current
@@ -69,7 +96,7 @@ internal class PollingEffectivenessMonitor {
         }
         if (now >= settleUntil) {
             val start = window
-            if (start == null) window = Window(now, counters())
+            if (start == null) window = Window(now, counters(), acquisition)
             else if (now - start.at >= WINDOW_MS) {
                 val end = counters()
                 val elapsed = now - start.at
@@ -87,14 +114,15 @@ internal class PollingEffectivenessMonitor {
                             !sourceMs.isFinite() || sourceMs <= 0.0 || fresh > responses) return@mapNotNull null
                         pid to Rate(1000.0 * fresh / elapsed, elapsed.toDouble() / attempts, sourceMs / fresh)
                     }.toMap()
-                    currentQualified = rates.isNotEmpty()
+                    val load = Load.between(start.acquisition,acquisition)
+                    currentQualified = rates.isNotEmpty() && (!current.native || load != null)
                     if (currentQualified) {
                         measurements.remove(periodMs)
-                        measurements[periodMs] = Measurement(now, rates)
+                        measurements[periodMs] = Measurement(now, rates,load)
                         while (measurements.size > MAX_SETTINGS) measurements.remove(measurements.keys.first())
                     } else measurements.remove(periodMs)
                 } else currentQualified = false
-                window = Window(now, end)
+                window = Window(now, end, acquisition)
             }
         }
         published = prior(assess(periodMs),now,current)
@@ -105,6 +133,10 @@ internal class PollingEffectivenessMonitor {
             advice = snapshot.recommendedMs; adviceAt = now; adviceScope = current
             return snapshot
         }
+        // A measured adverse result supersedes old advice. During settling or
+        // recovery, keep a previous measured recommendation explicitly marked prior.
+        if (currentQualified && snapshot.recommendedMs == null && setting == advice &&
+            snapshot.testedSettings >= 2) advice = null
         return snapshot.copy(recommendedMs=advice,recommendationPrior=advice != null)
     }
 
@@ -130,19 +162,30 @@ internal class PollingEffectivenessMonitor {
                 referencePid = ref, testedSettings = rates.size, timingReferencePid = timing?.key)
         }
         val percent = (100.0 * actual.freshPerSec / best).coerceIn(0.0, 100.0)
-        val qualified = rates.filterValues { it.freshPerSec >= best * MIN_CAPTURE }.keys
-        // Avoid declaring a maximum from one setting. A plateau across two
-        // tested settings, or the fastest supported 50 ms reference plus
-        // another measured setting, establishes a useful measured baseline.
-        val recommended = if (rates.size >= 2 && (qualified.size >= 2 || 50L in qualified))
-            qualified.maxOrNull() else null
+        fun safe(setting: Long, rate: Rate): Boolean {
+            if (rate.actualMs > setting * 1.20) return false
+            if (scope?.native != true) return true
+            val load = measurements[setting]?.load ?: return false
+            if (!load.safe) return false
+            // Evaluate normalized acquisition pressure against every safe, slower
+            // comparable setting. Ordinary scheduler deferrals are not failures.
+            return rates.keys.filter { it > setting }.all { slower ->
+                val baseline = measurements[slower]?.load
+                baseline == null || !baseline.safe || load.noWorseThan(baseline)
+            }
+        }
+        val qualified = rates.filter { (setting,rate) ->
+            rate.freshPerSec >= best * MIN_CAPTURE && safe(setting,rate)
+        }.keys
+        // Two comparable measured settings are required. Choose the fastest
+        // sustainable capture, never the slowest point on a capture plateau.
+        val recommended = if (rates.size >= 2) qualified.minOrNull() else null
         val mode = when {
             rates.size < 2 -> Mode.LEARNING
+            recommended != null && period < recommended -> Mode.TOO_FAST
             percent < MIN_CAPTURE * 100 && period > (recommended ?: rates.keys.minOrNull() ?: period) -> Mode.TOO_SLOW
             recommended == null -> Mode.LEARNING
-            period < recommended && actual.actualMs > period * 1.20 &&
-                rates[recommended]?.actualMs?.let { it <= recommended * 1.20 } == true -> Mode.TOO_FAST
-            percent >= MIN_CAPTURE * 100 -> Mode.OPTIMAL
+            period in qualified -> Mode.OPTIMAL
             else -> Mode.LEARNING
         }
         return Snapshot(mode, if (rates.size >= 2) percent else null, actual.actualMs,

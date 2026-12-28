@@ -684,7 +684,7 @@ open class DashboardFragment : CarFragment() {
                     else -> "ECU Disconnected"
                 },
                 connected = connected, runtime = runtime, errors = adapterErrors,
-                fuelRate = if (connected) AcquisitionStatus.flow(now) else null,
+                fuelRate = AcquisitionStatus.flow(now,connected),
                 rpm = if (connected) EngineState.diagnosticRpm(now) else null,
                 engine = if (!connected) "—" else when (EngineState.state(now)) {
                     EngineState.State.RUNNING -> "Running"
@@ -1540,7 +1540,10 @@ open class DashboardFragment : CarFragment() {
             "confirm" -> {
                 if (quickIndex == 0) {
                     if (quickResetSelection == 3) FuelMonitor.resetTrip3()
-                    else if (quickResetSelection == 4) SessionDeliveryHistory.process.reset("explicit_reset")
+                    else if (quickResetSelection == 4) {
+                        SessionDeliveryHistory.process.reset("explicit_reset")
+                        NativeFuelAverages.process.reset()
+                    }
                     else DailyPeakStore.resetToday(requireContext(),
                         resetMin = quickResetSelection != 0, resetMax = quickResetSelection != 1)
                 }

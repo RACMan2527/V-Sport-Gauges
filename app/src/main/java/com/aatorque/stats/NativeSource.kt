@@ -56,7 +56,8 @@ internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame)
         val sample = frame.sample
         val value = binding.read(sample)
         val at = when (signal) {
-            "trip.fuel","trip.mpg","fuel.flow" -> sample.fuelRate?.at
+            "trip.fuel","trip.mpg" -> sample.fuelRate?.at
+            "fuel.flow" -> sample.fuelRate?.calculatedAt
             else -> binding.sampledAt(sample) ?: binding.request?.let { sample.sessionAt[it.command] }
         }
         if (value == null) Double.NaN to 0L else value to frame.sourceToken(at)
@@ -117,6 +118,7 @@ internal class NativeSource(private val epoch: Long) : ITorqueService.Default() 
         @Volatile var reads: Double? = null
         @Volatile var meanResponseMs: Double? = null
         @Volatile var batchCycleMs: Long? = null
+        @Volatile var pollingHealth: PollingEffectivenessMonitor.AcquisitionCounters? = null
         private var instance: NativeSource? = null
         @Synchronized fun client(): NativeSource = instance?.takeIf { it.active }
             ?: NativeSource(NativeFeed.epoch).also { instance = it }

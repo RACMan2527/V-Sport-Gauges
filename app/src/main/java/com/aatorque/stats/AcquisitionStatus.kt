@@ -23,9 +23,22 @@ internal object AcquisitionStatus {
         NativeConnection.busy -> 0xff8acfff.toInt()
         else -> 0xffffb340.toInt()
     }
-    data class Flow(val gallonsPerHour: Double, val litersPerHour: Double, val sourceLabel: String)
-    fun flow(now: Long) = NativeFeed.freshFuelRate(now)?.let {
-        Flow(it.gallonsPerHour,it.litersPerHour,it.sourceLabel)
+    data class Flow(val gallonsPerHour: Double?, val litersPerHour: Double?, val sourceLabel: String,
+        val ecuCurrent: Double?, val ecuAverage: Double?, val mafCurrent: Double?, val mafAverage: Double?)
+    fun flow(now: Long, connected: Boolean = true): Flow? {
+        if (!direct) return null
+        val frame = NativeFeed.fresh(now)?.sample?.takeIf { connected }
+        val effective = frame?.fuelRate?.takeIf { it.fresh(now) }
+        val averages = NativeFuelAverages.process.snapshot()
+        val label = when (effective?.source) {
+            NativeFuelRate.Source.BLEND -> "Blend"
+            NativeFuelRate.Source.DIRECT_015E -> "ECU"
+            NativeFuelRate.Source.ESTIMATED_MAF_0110 -> "MAF"
+            null -> noFuel
+        }
+        return Flow(effective?.gallonsPerHour,effective?.litersPerHour,label,
+            frame?.ecuFuelRate?.takeIf { it.fresh(now) }?.gallonsPerHour,averages.ecu.gallonsPerHour,
+            frame?.mafFuelRate?.takeIf { it.fresh(now) }?.gallonsPerHour,averages.maf.gallonsPerHour)
     }
     // Display only. Never substitute inferred engine state for the BCM byte.
     fun ignition(connected: Boolean, now: Long): String = when {
