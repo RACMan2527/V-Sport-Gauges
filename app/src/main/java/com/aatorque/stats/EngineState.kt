@@ -98,11 +98,15 @@ object EngineState {
     @Synchronized fun runtimeShutdownCandidate(): Boolean =
         connected && runtimeShutdownCandidateAt > 0L &&
             android.os.SystemClock.elapsedRealtime() - runtimeShutdownCandidateAt <= 45_000L
-    @Synchronized fun accConfirmed(): Boolean =
-        connected && runtimeAccConfirmed &&
+    @Synchronized fun accConfirmed(): Boolean {
+        val power = NativeFeed.freshIgnition(android.os.SystemClock.elapsedRealtime())
+        if (power?.expectsPids != null) return connected && power.byte == 1 && state() != State.RUNNING &&
+            !(hasFreshRpm(android.os.SystemClock.elapsedRealtime()) && rpm > 0.0)
+        return connected && runtimeAccConfirmed &&
             android.os.SystemClock.elapsedRealtime() - runtimeAccObservedAt <= 45_000L &&
             state() != State.RUNNING &&
             !(hasFreshRpm(android.os.SystemClock.elapsedRealtime()) && rpm > 0.0)
+    }
     private var inferredEpisode = 0L
     private var previouslyRunning = false
     private var zeroCount = 0
@@ -215,6 +219,8 @@ object EngineState {
     /** Only the shared core observations may infer shutdown; never a cached RPM alone. */
     @Synchronized fun shutdownEvidence(samples: PidSampleCache.CoreSnapshot, now: Long, wall: Long): Boolean {
         if (!connected || !previouslyRunning) return false
+        // Do not infer an electrical shutdown from PID loss with known key-on power.
+        if (NativeFeed.freshIgnition(now)?.expectsPids == true) return false
         val rpmSample = samples.lastUsable[CorePidInventory.RPM] ?: return false
         val speed = samples.lastUsable[CorePidInventory.OBD_SPEED] ?: return false
         if (rpmSample.value?.let { it in 0.0..800.0 } != true || speed.value != 0.0) return false
@@ -255,6 +261,10 @@ object EngineState {
     @Synchronized fun minimumBlocked(now: Long = android.os.SystemClock.elapsedRealtime()): Boolean =
         confirmedStopped || (connected && token != 0L && now - observedAt + sourceAge > 2000L)
     @Synchronized fun state(now: Long = android.os.SystemClock.elapsedRealtime()): State {
+        val fallback = rpmRuntimeState(now)
+        return SourceIgnition.engineState(NativeFeed.freshIgnition(now),fallback,rpm.takeIf { hasFreshRpm(now) })
+    }
+    private fun rpmRuntimeState(now: Long): State {
         if (!connected) return State.DISCONNECTED
         if (confirmedStopped) return State.OFF
         if (token == 0L || now - observedAt + sourceAge > 5000L) {

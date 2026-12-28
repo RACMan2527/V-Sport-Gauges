@@ -58,7 +58,7 @@ class NativeTripTest {
         fun step() = trip.observe(reader.read(),now,command)
         assertEquals(10.0,step().trip.getValue("fuel.flow"),0.0)
         now = 100
-        assertNull(step().trip["trip.fuel"])
+        assertEquals(10.0*100/3600000,step().trip.getValue("trip.fuel"),1e-9)
         now = 300
         assertEquals(10.0*300/3600000,step().trip.getValue("trip.fuel"),1e-9)
     }
@@ -86,7 +86,7 @@ class NativeTripTest {
     }
 
     @Test fun noDataFallsBackToStandardMafForAllExistingFuelCounters() {
-        val plan = DashboardAssociations(catalog,setOf("5e,0","ff125d,0","ff1271,0","ff1205,0","ff1201,0"),trackTrip=true)
+        val plan = DashboardAssociations(catalog,setOf("5e,0","ff125d,0","ff1271,0","ff1205,0","ff1201,0","05,0","0f,0","46,0","2f,0"),trackTrip=true)
         val elm = OfflineElm()
         val calls = mutableListOf<String>()
         var now = 0L
@@ -102,6 +102,9 @@ class NativeTripTest {
                     command == "015E" -> "NO DATA"
                     command == "0110" || command == "01101" -> mafReply
                     command == "010D" -> "7E803410D32"
+                    command == "010F" || command == "010F1" -> "7E803410F50"
+                    command == "0146" || command == "01461" -> "7E803414650"
+                    command == "012F" || command == "012F1" -> "7E803412F80"
                     command.length == 5 && command.endsWith("1") ->
                         elm.exchange(command.dropLast(1),timeoutMs)
                     else -> elm.exchange(command,timeoutMs)
@@ -141,10 +144,28 @@ class NativeTripTest {
         assertTrue(calls.count { it == "0110" || it == "01101" } >= 3)
         assertFalse(calls.any { it.startsWith("22") })
         mafReply = "NO DATA"
+        val held = step()
+        assertEquals(frame.fuelRate!!.at,held.fuelRate!!.at)
+        assertEquals(expected,held.trip.getValue("fuel.flow"),1e-9)
+        repeat(3) { assertNotNull(step().fuelRate) }
         val unavailable = step()
         assertNull(unavailable.fuelRate)
         assertNull(unavailable.trip["fuel.flow"])
         assertFalse(accounting.qualified)
+    }
+
+    @Test fun integrationGapLogsOriginalCauseWithoutAddingFuelAcrossGap() {
+        val events = mutableListOf<String>()
+        val trip = NativeTrip(reportGap = { events.add(it) })
+        trip.observe(frame(0),0,command)
+        val before = trip.observe(frame(1000),1000,command).trip.getValue("trip.fuel")
+        trip.observe(ObdFrame(1500.0,100.0,fuelGapCause="expired_after_request_failure:0110"),3500,command)
+        val resumed = trip.observe(frame(4000),4000,command)
+        assertEquals(before,resumed.trip.getValue("trip.fuel"),1e-9)
+        val next = trip.observe(frame(4500),4500,command)
+        assertEquals(before+10.0*500/3600000,next.trip.getValue("trip.fuel"),1e-9)
+        assertTrue(events.any { it.contains("expired_after_request_failure") })
+        assertTrue(events.any { it.contains("durationMs=3000") })
     }
 
     @Test fun diagnosticFuelRateShowsActualUnitsAndRejectsStaleSamples() {

@@ -27,7 +27,9 @@ internal object NativeConnection {
     private var retryAt = 0L
     private var waitUntil = 0L
     private var appContext: Context? = null
-    private var trip = NativeTrip()
+    private var trip = newTrip()
+    private var tripEpoch = -1L
+    private fun newTrip() = NativeTrip(reportGap = { DiagnosticLog.event("NATIVE_FUEL_GAP",it) })
     private var reopen: (() -> ObdTransport)? = null
     private var failures = 0
     // If the diagnostic route cannot be restored, reconnect to normal polling.
@@ -136,7 +138,10 @@ internal object NativeConnection {
             BluetoothTransport(device,bt)
         } catch (_: SecurityException) { status = "Allow Nearby devices"; return }
         failures = 0
-        trip = NativeTrip()
+        if (tripEpoch != NativeFeed.epoch) {
+            trip = newTrip()
+            tripEpoch = NativeFeed.epoch
+        }
         launch(link)
     }
     private fun launch(link: ObdTransport) {
@@ -173,6 +178,8 @@ internal object NativeConnection {
         val mode = "Native OBD"
         var initialized = false
         var rpmNote = "RPM —"
+        var lastIgnitionTrace: String? = null
+        var lastFrameRpm: Double? = null
         val start = SystemClock.elapsedRealtime()
         try {
             if (task.cancelled) return
@@ -253,6 +260,7 @@ internal object NativeConnection {
             NativeSource.errors = 0
             NativeSource.reads = null
             NativeSource.meanResponseMs = null
+            NativeSource.batchCycleMs = null
             pollingAt = SystemClock.elapsedRealtime()
             windowAt = pollingAt
             var frames = 0
@@ -269,7 +277,7 @@ internal object NativeConnection {
                     throw e
                 } catch (e: java.io.IOException) {
                     if (e.message !in setOf("No ECU speed reply","Speed unavailable") || ++invalid >= 3) throw e
-                    counters.gap()
+                    counters.acquisitionGap(SystemClock.elapsedRealtime(),"speed_request_failure")
                     DiagnosticLog.event("NATIVE_REPLY","cmd=010D response=missing")
                     Thread.sleep(100L)
                     continue
@@ -280,12 +288,15 @@ internal object NativeConnection {
                     invalid = if (frame.rpm == null && frame.kph == null) invalid+1 else 0
                     if (invalid >= 3) throw java.io.IOException("ECU data lost")
                     val plan = requireNotNull(SourceCatalog.process.nativePlan)
+                    NativeSource.batchCycleMs = now-began
+                    lastFrameRpm = frame.rpm
                     frame = counters.observe(frame,now,plan.rate?.request)
                     val completed = NativeFeed.Frame(frame,began,System.currentTimeMillis(),wallOffset)
                     NativeFeed.frame = completed
                     NativeSource.batch = SourceBatch(plan,completed)
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
-                    if (now - lastRunning > 300000L) {
+                    // Key-on/ACC/propulsion still expects PID delivery, even at zero RPM.
+                    if (now - lastRunning > 300000L && NativeFeed.freshIgnition(now)?.expectsPids != true) {
                         result = "Engine idle timeout"
                         break
                     }
@@ -319,7 +330,16 @@ internal object NativeConnection {
                 if (!task.cancelled && !ignitionProbeBlocked) {
                     try {
                         val power = reader.sampleIgnition()
-                        if (!task.cancelled) NativeFeed.ignition = power
+                        if (!task.cancelled) {
+                            NativeFeed.ignition = power
+                            val rpmState = frame.rpm?.let { if (it > 300.0) "running" else if (it == 0.0) "zero" else "cranking" } ?: "missing"
+                            val identity = "${power?.display ?: "Unavailable"}:$rpmState"
+                            if (identity != lastIgnitionTrace) {
+                                DiagnosticLog.event("NATIVE_IGNITION_TRANSITION",
+                                    "ignition=${power?.display ?: "Unavailable"} rpm=${frame.rpm} runtime=${frame.seconds} powerToken=${power?.at} rpmToken=${frame.sampledAt["010C"]}")
+                                lastIgnitionTrace = identity
+                            }
+                        }
                     } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
                         ignitionProbeBlocked = true
                         NativeFeed.ignition = null
@@ -335,7 +355,12 @@ internal object NativeConnection {
             }
             DiagnosticLog.event("NATIVE_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
         } finally {
+            val endedAt = SystemClock.elapsedRealtime()
+            val expectedOff = NativeFeed.ignition?.let { it.fresh(endedAt) && it.expectsPids == false } == true &&
+                lastFrameRpm == 0.0
+            if (!expectedOff) trip.acquisitionGap(endedAt,"connection_ended:$result") else trip.gap()
             NativeSource.batch = null
+            NativeSource.batchCycleMs = null
             if (initialized && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }
             runCatching { task.link.close() }
             val elapsedMs = SystemClock.elapsedRealtime()-start
@@ -352,14 +377,18 @@ internal object NativeConnection {
                         retry(requireNotNull(appContext))
                         return@post
                     }
-                    if (result != "Engine idle timeout" && !task.cancelled && failures < 3 && factory != null &&
+                    if (!expectedOff && result != "Engine idle timeout" && !task.cancelled && failures < 3 && factory != null &&
                         !QueenUpdateShutdown.isPreparing()) {
                         failures++
+                        SessionDeliveryHistory.process.recoveryAttempt("native",result)
                         DiagnosticLog.event("OBD_RETRY","attempt=$failures reason=$result")
                         launch(factory())
                         return@post
                     }
-                    retryAt = SystemClock.elapsedRealtime()+60000L
+                    // Off is an expected absence, not a recovery failure. Continue bounded
+                    // screening so a later Run/start is never locked out.
+                    retryAt = SystemClock.elapsedRealtime() + (if (expectedOff) 5000L else 60000L)
+                    if (expectedOff) DiagnosticLog.event("NATIVE_END_REASON","expected_ignition_off=true")
                     status = "$mode · "+if (task.cancelled) task.reason else result
                     if (result == "ECU not responding" && !task.cancelled) {
                         detail = "Bluetooth OK · Adapter ready"

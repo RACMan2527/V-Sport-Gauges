@@ -1,7 +1,8 @@
 package com.aatorque.stats
 
 /** One Native Drive selection, including automatic reconnects. No Torque counter baselines. */
-internal class NativeTrip(private val accounting: NativeAccounting? = null) {
+internal class NativeTrip(private val accounting: NativeAccounting? = null,
+    private val reportGap: (String) -> Unit = {}) {
     companion object {
         const val rateId = "fuel.engine_rate"
         const val rollingId = "native.rolling_mpg"
@@ -19,7 +20,34 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
     private var coveredKm = 0.0
     private var coveredMs = 0L
     private val rolling = RollingMpg()
-    val summary get() = "km=$km ms=$ms liters=$liters coveredMs=$coveredMs coveredKm=$coveredKm"
+    private var gapAt: Long? = null
+    private var gapCause: String? = null
+    private var gaps = 0L
+    private var gapMs = 0L
+    val summary get() = "km=$km ms=$ms liters=$liters coveredMs=$coveredMs coveredKm=$coveredKm fuelGaps=$gaps closedGapMs=$gapMs openGapCause=$gapCause"
+
+    private fun openGap(now: Long, cause: String) {
+        if (gapAt == null) {
+            gapAt = now; gaps++
+            gapCause = cause
+            reportGap("state=started at=$now cause=$cause")
+        } else if (gapCause != cause) {
+            gapCause = cause
+            reportGap("state=cause_changed at=$now cause=$cause")
+        }
+    }
+    private fun closeGap(now: Long, reason: String) {
+        val at = gapAt ?: return
+        val duration = (now-at).coerceAtLeast(0L)
+        gapMs += duration
+        reportGap("state=ended at=$now durationMs=$duration cause=$gapCause reason=$reason")
+        gapAt = null; gapCause = null
+    }
+    fun acquisitionGap(now: Long, cause: String) {
+        // Only an established running/distance stream can start an acquisition gap.
+        if (speed != null || rate != null || gapAt != null) openGap(rate?.at ?: speed?.at ?: now,cause)
+        gap()
+    }
 
     fun gap() {
         accounting?.gap()
@@ -32,13 +60,19 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
     fun observe(frame: ObdFrame, now: Long, command: String?): ObdFrame {
         val kph = frame.kph
         if (kph == null || kph !in 0.0..255.0 || (frame.rpm ?: 0.0) !in 301.0..7000.0) {
+            if (frame.rpm == 0.0) closeGap(now,"engine_stopped")
+            else if (speed != null || rate != null) openGap(rate?.at ?: speed?.at ?: now,
+                if (kph == null) "speed_unavailable" else "rpm_unavailable")
             gap()
             return frame
         }
         val prior = speed
         if (prior != null) {
             val dt = now - prior.at
-            if (dt !in 1L..2000L) gap() else {
+            if (dt !in 1L..2000L) {
+                openGap(rate?.at ?: prior.at,"frame_interval")
+                gap()
+            } else {
                 val increment = (kph + prior.value) * 0.5 * dt / 3600000.0
                 km += increment
                 ms += dt
@@ -51,6 +85,7 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
         val at = sample?.at
         val flow = sample?.litersPerHour
         if (flow == null || flow !in 0.0..302.83294272 || at == null || now-at !in 0L..2000L) {
+            openGap(rate?.at ?: now, frame.fuelGapCause ?: "fuel_sample_unavailable")
             accounting?.observe(NativeAccounting.Counters(now,km,ms/1000.0),null)
             rate = null
             rateSource = null
@@ -60,6 +95,7 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
         val source = requireNotNull(sample).source
         if (rateSource != null && rateSource != source) {
             // Do not interpolate or qualify across a change of measurement method.
+            openGap(rate?.at ?: now,"fuel_source_changed")
             accounting?.gap()
             rate = null
             rolling.clear()
@@ -72,7 +108,11 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null) {
                 liters += (flow + prev.value) * 0.5 * dt / 3600000.0
                 coveredKm += km-prev.km
                 coveredMs += dt
-            } else rolling.clear()
+                closeGap(prev.at,"integration_resumed")
+            } else {
+                if (prev != null) openGap(prev.at,"fuel_sample_interval")
+                rolling.clear()
+            }
             rate = Point(at,flow,km)
             rolling.observe(at,coveredKm/1.609344,true,liters/3.785411784,kph == 0.0)
         }

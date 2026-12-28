@@ -8,11 +8,18 @@ internal object SourceIgnition {
 
     const val REQUEST = "22F085"
 
-    /** Adjacent GM Global B research, not yet qualified on the 2023 Escalade.
-     * Retain the exact byte even when its meaning is unknown. Never drive engine
-     * state, remote start, fuel accounting or gauge availability from this sample. */
+    /** Observed on the 2023 Escalade: 00 Off, 01 ACC, 02 Run, 04 Propulsion.
+     * Remote-start byte is not yet verified; preserve independently running RPM. */
     data class PowerSample(val byte: Int, val at: Long) {
         fun fresh(now: Long) = now-at in 0L..10000L
+        val expectsPids: Boolean? get() = when (byte) {
+            0 -> false
+            1, 2, 4 -> true
+            else -> null
+        }
+        val modeName: String? get() = when (byte) {
+            0 -> "Off"; 1 -> "ACC"; 2 -> "Run"; 4 -> "Propulsion"; else -> null
+        }
         val display: String get() {
             val hex = byte.toString(16).uppercase().padStart(2,'0')
             val name = when (byte) {
@@ -23,6 +30,26 @@ internal object SourceIgnition {
                 else -> "Unknown"
             }
             return "0x$hex · $name"
+        }
+    }
+
+    /** Engine state remains physical; ignition describes electrical eligibility.
+     * Positive qualified RPM can corroborate remote start even with Off reported.
+     * Missing or unknown ignition delegates to the established RPM/runtime path. */
+    fun engineState(power: PowerSample?, fallback: EngineState.State, freshRpm: Double?): EngineState.State {
+        if (fallback == EngineState.State.DISCONNECTED) return fallback
+        if (power?.expectsPids == null) return fallback
+        if (fallback == EngineState.State.RUNNING || (freshRpm ?: 0.0) > 0.0) return fallback
+        return if (power.expectsPids == false) EngineState.State.OFF else fallback
+    }
+
+    fun displayState(power: PowerSample?, state: EngineState.State): String? {
+        val name = power?.modeName ?: return null
+        return when (state) {
+            EngineState.State.DISCONNECTED -> null
+            EngineState.State.RUNNING -> "Running"
+            EngineState.State.OFF -> name
+            EngineState.State.UNKNOWN -> "$name · RPM?"
         }
     }
 

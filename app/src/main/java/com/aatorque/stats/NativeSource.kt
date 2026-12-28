@@ -116,6 +116,7 @@ internal class NativeSource(private val epoch: Long) : ITorqueService.Default() 
         @Volatile var rate = 0.0
         @Volatile var reads: Double? = null
         @Volatile var meanResponseMs: Double? = null
+        @Volatile var batchCycleMs: Long? = null
         private var instance: NativeSource? = null
         @Synchronized fun client(): NativeSource = instance?.takeIf { it.active }
             ?: NativeSource(NativeFeed.epoch).also { instance = it }

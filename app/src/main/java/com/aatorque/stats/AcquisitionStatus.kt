@@ -30,7 +30,7 @@ internal object AcquisitionStatus {
     // Display only. Never substitute inferred engine state for the BCM byte.
     fun ignition(connected: Boolean, now: Long): String = when {
         !direct -> "N/A"
-        !connected -> "Disconnected"
+        !connected -> "—"
         else -> NativeFeed.freshIgnition(now)?.display ?: "No data"
     }
     fun readRate(serviceRate: Double?) = if (direct) NativeSource.reads else serviceRate

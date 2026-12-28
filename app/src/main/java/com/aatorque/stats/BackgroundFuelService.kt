@@ -183,6 +183,7 @@ class BackgroundFuelService : Service() {
     }
 
     private fun recoveryBlockReason(): String? = when {
+        NativeFeed.active -> "native_transport_owns_recovery"
         !externalPower -> "no_external_power"
         destroyed -> "service_destroyed"
         QueenUpdateShutdown.isPreparing() -> "queen_update"
@@ -336,6 +337,7 @@ class BackgroundFuelService : Service() {
         val targets = if (missing.isEmpty()) recoveryBaseline.keys else missing
         recoveryBaseline = recoveryEvidence(targets, recoveryStarted).baseline(targets)
         recoveryAttemptId++
+        SessionDeliveryHistory.process.recoveryAttempt("torque",step.name)
         lastRecoveryStep = step
         lastRecoveryAttemptAt = recoveryStarted
         recoveryOutcomeLogged = false
@@ -510,6 +512,7 @@ class BackgroundFuelService : Service() {
         val previousHealth = pidManager.health.latest()
         val health = pidManager.health.update(pidManager.data.activeSession()?.generation, evidence,
             if (connected) demand.ownersByPid else emptyMap(), gaugePids, connected && engine == EngineState.State.RUNNING)
+        SessionDeliveryHistory.process.observe(now,health)
         if (previousHealth.mode != health.mode) {
             val responsible = health.rows.filter { it.alertTracked && it.faultForMs >= 2000L }
                 .joinToString(";") { "${it.id}:${it.status}:${it.reason}:${it.faultForMs}ms" }
@@ -522,11 +525,12 @@ class BackgroundFuelService : Service() {
         // during healthy moving operation; do not learn from restricted startup,
         // stationary cached signals, APL events or recovery.
         val pollingSession = pidManager.data.activeSession()
-        val cadenceIds = gaugePids
+        val pollingGaugePids = pidManager.activeGaugePids()
+        val cadenceIds = pollingGaugePids
             .filterNotTo(linkedSetOf()) { TorqueRecoveryPolicy.isDerivedTorquePid(it) || it == "2f,0" }
         val moving = evidence.states[CorePidInventory.OBD_SPEED]?.currentReading?.value?.let { it > 0.0 } == true
         val pollingScope = pollingSession?.let {
-            PollingEffectivenessMonitor.Scope(it.generation, cadenceIds, gaugePids)
+            PollingEffectivenessMonitor.Scope(it.generation, cadenceIds, pollingGaugePids, NativeFeed.active)
         }
         pidManager.pollingEffectiveness.observe(now, pollingScope, TorqueRefresher.SAMPLE_INTERVAL,
             full && streamHealthy && coreReady && moving && !TorqueRecoveryGate.paused &&
@@ -651,7 +655,7 @@ class BackgroundFuelService : Service() {
             if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
                 emptySet(), emptySet(), emptySet(), recoveryBusy.get())
             if (connected || changed) monitorEngine(connected, now)
-            IgnitionDiagnostics.tick(if (connected) api else null)
+            IgnitionDiagnostics.tick(if (connected && !NativeFeed.active) api else null)
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) {
                 indicator.interrupted()
@@ -667,7 +671,7 @@ class BackgroundFuelService : Service() {
             FuelMonitor.connectionChanged(connected)
             if (connected || changed) {
             InstrumentLifecycle.evaluate(state == "ECU_CONNECTED", now)
-            val engineDiagnostic = "state=${EngineState.state(now)} reason=${EngineState.stopReason()} confirmationSource=${EngineState.stopConfirmationSource()}"
+            val engineDiagnostic = "state=${EngineState.state(now)} ignition=${NativeFeed.freshIgnition(now)?.display} reason=${EngineState.stopReason()} confirmationSource=${EngineState.stopConfirmationSource()}"
             if (engineDiagnostic != lastEngineDiagnostic) {
                 DiagnosticLog.event("ENGINE_STATE", engineDiagnostic)
                 lastEngineDiagnostic = engineDiagnostic
@@ -692,7 +696,7 @@ class BackgroundFuelService : Service() {
                 val polling = pidManager.pollingEffectiveness.latest()
                 DiagnosticLog.event("PID_POLLING_EFFECTIVENESS",
                     "settingMs=${TorqueRefresher.SAMPLE_INTERVAL} mode=${polling.mode} capture=${polling.capturePercent} " +
-                        "actualMs=${polling.actualMs} recommendedMs=${polling.recommendedMs} " +
+                        "actualMs=${polling.actualMs} recommendedMs=${polling.recommendedMs} prior=${polling.recommendationPrior} " +
                         "sourceMs=${polling.observedSourceMs} reference=${polling.referencePid} tested=${polling.testedSettings} " +
                         "timingReference=${polling.timingReferencePid} headroomMs=${polling.timing?.headroomMs}")
             }

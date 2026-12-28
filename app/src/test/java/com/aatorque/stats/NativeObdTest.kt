@@ -54,7 +54,10 @@ class NativeObdTest {
         assertEquals(300L,queue.sample("b",900)!!.at)
         assertNull(queue.sample("b",2301))
         repeat(3) { queue.record("a",null,400L+it*300L,300) }
-        assertNull(queue.sample("a",1000))
+        assertEquals(0L,queue.sample("a",1000)!!.at)
+        assertEquals(2.0,queue.sample("a",2000)!!.value,0.0)
+        assertNull(queue.sample("a",2001))
+        assertEquals("expired_after_request_failure",queue.unavailableReason("a",2001))
         assertFalse(queue.ready("a",1999))
         assertTrue(queue.ready("a",2000))
         queue.record("a",5.0,2000,300)
@@ -193,9 +196,9 @@ class NativeObdTest {
         assertEquals(2,link.calls.count { it == "22F085" })
         now += 5000
         response = "NO DATA"
-        assertNull(reader.sampleIgnition())
-        now += 29999
-        assertNull(reader.sampleIgnition())
+        assertEquals(2,reader.sampleIgnition()?.byte)
+        now += 999
+        assertEquals(2,reader.sampleIgnition()?.byte)
         assertEquals(3,link.calls.count { it == "22F085" })
         now++
         response = "142AF1400462F08504"

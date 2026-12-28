@@ -4,7 +4,7 @@ import com.aatorque.stats.obd.ObdTransport
 import java.io.IOException
 import com.aatorque.stats.obd.SupportedPages
 
-/** Physical values in native units. A failed command never reuses another round's value. */
+/** Physical values in native units. Scheduled samples retain their original token and expire at the existing validity limit. */
 internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Double? = null,
     val load: Double? = null, val torque: Double? = null, val hp: Double? = null,
     val extra: Map<String,Double> = emptyMap(),
@@ -12,7 +12,8 @@ internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Do
     val sampledAt: Map<String,Long> = emptyMap(),
     val sessionAt: Map<String,Long> = emptyMap(),
     val trip: Map<String,Double> = emptyMap(),
-    val fuelRate: NativeFuelRate.Sample? = null)
+    val fuelRate: NativeFuelRate.Sample? = null,
+    val fuelGapCause: String? = null)
 
 internal interface ObdSource { fun read(): ObdFrame }
 
@@ -131,7 +132,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     // spend a full slow slot on a known nonresponding rate each frame.
     private var fuelDirectMisses = 0
     private var fuelMafFallback = false
-    val pollingStats get() = "deferred=${schedule.deferred} reused=${schedule.reused}"
+    val pollingStats get() = "schedulerDeferred=${schedule.deferred} reused=${schedule.reused} expired=${schedule.expired}"
     private var sessionCatalog: UniversalPidCatalog? = null
     private val sessionTimes = mutableMapOf<String,Long>()
     private val sessionValues = mutableMapOf<Pid,Double>()
@@ -277,7 +278,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             trace(cmd,"Count disabled")
         }
         val start = clock()
-        val reply = send(cmd,wait)
+        val reply = try { send(cmd,wait) } catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
+            report(cmd,clock()-start,null)
+            throw e
+        }
         noData = reply.trim().equals("NO DATA",true)
         val result = decode(pid,reply,responder,signal)
         if (ready && !responder.isNullOrEmpty() && result != null && pid != Pid.SPEED &&
@@ -339,9 +343,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     }
 
     private var ignitionNextAt = 0L
+    private var ignitionMisses = 0
     private var ignitionSample: SourceIgnition.PowerSample? = null
 
-    /** Diagnostic-only ignition reads on the existing worker, after publishing
+    /** Ignition reads on the existing worker, after publishing
      * the regular frame. No dependency on speed, RPM, parking or GPS state. */
     fun sampleIgnition(): SourceIgnition.PowerSample? {
         val now = clock()
@@ -350,7 +355,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             return null
         }
         if (now < ignitionNextAt) return ignitionSample?.takeIf { it.fresh(now) }
-        ignitionSample = null
         ignitionNextAt = now + 30000L
         val raw = try {
             com.aatorque.stats.obd.GmRoute.BODY.read(protocol,SourceIgnition.REQUEST) { cmd ->
@@ -367,14 +371,21 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             throw e
         } catch (e: IOException) {
             trace("IGNITION_F085","read unavailable: ${e.javaClass.simpleName}")
-            return null
+            return ignitionSample?.takeIf { it.fresh(clock()) }
         }
         val finished = clock()
-        ignitionSample = SourceIgnition.decode(raw,finished)
-        ignitionNextAt = finished + if (ignitionSample != null) 5000L else 30000L
-        trace("IGNITION_F085","request=22F085 bcm=142AF140 value=${ignitionSample?.display ?: "Unavailable"} " +
+        val decoded = SourceIgnition.decode(raw,finished)
+        if (decoded != null) { ignitionSample = decoded; ignitionMisses = 0 }
+        else ignitionMisses = (ignitionMisses+1).coerceAtMost(3)
+        ignitionNextAt = finished + when (ignitionMisses) {
+            0 -> 5000L
+            1 -> 1000L
+            2 -> 5000L
+            else -> 30000L
+        }
+        trace("IGNITION_F085","request=22F085 bcm=142AF140 value=${decoded?.display ?: "Unavailable"} " +
             "elapsedMs=${finished-now} raw=${raw.take(192).replace('\r',' ').replace('\n',' ')}")
-        return ignitionSample
+        return ignitionSample?.takeIf { it.fresh(finished) }
     }
 
     fun parkedCoolantC(): Double = first(Pid.COOLANT) ?: throw IOException("No coolant reply")
@@ -442,6 +453,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val enhanced = mutableMapOf<String,Double>()
         val directFuel = graph?.requests?.firstOrNull { it.command == "015E" }
         var fuelRate: NativeFuelRate.Sample? = null
+        var fuelGapCause: String? = null
         if (drive && live && graph != null) {
             collect(Pid.LOAD)
             val mafFallback = directFuel != null && fuelMafFallback && Pid.MAF in graph.signals
@@ -456,11 +468,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val runtime = Pid.RUNTIME.command
             schedule.retain(optional.map { it.command }.toSet() + demandGm + runtime)
 
-            fun scheduled(pid: Pid, period: Long) {
+            fun scheduled(pid: Pid, period: Long, priority: Boolean = false) {
                 if (!schedule.ready(pid.command,clock())) return
                 val sample = try { value(pid,300L,graph.signals[pid]) }
                     catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
-                schedule.record(pid.command,sample,clock(),period)
+                schedule.record(pid.command,sample,clock(),period,priority)
                 if (pid == directFuel && Pid.MAF in graph.signals && !fuelMafFallback) {
                     if (sample != null) fuelDirectMisses = 0 else if (++fuelDirectMisses >= 2) {
                         fuelMafFallback = true
@@ -468,8 +480,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     }
                 }
             }
+            // A dedicated per-round slot for the selected fuel method, not a slow-queue
+            // competitor. Keep bounded adapter timeout and original sample validity.
+            val activeFuel = if (mafFallback) Pid.MAF else directFuel
+            if (activeFuel != null && activeFuel in optional) scheduled(activeFuel,0L,priority=true)
             val slower = mutableMapOf<String,Pid>()
             for (pid in optional) {
+                if (pid == activeFuel) continue
                 if (graph.signals[pid]?.priority == UniversalPidCatalog.Priority.FAST)
                     scheduled(pid,0L)
                 else slower[pid.command] = pid
@@ -522,6 +539,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     if (running) NativeFuelRate.estimate(raw[Pid.MAF],times[Pid.MAF.command]) else null
                 }
                     else NativeFuelRate.direct(raw[directFuel],times[directFuel.command])
+                if (fuelRate == null && running && activeFuel != null)
+                    fuelGapCause = schedule.unavailableReason(activeFuel.command,now) + ":" + activeFuel.command
                 // Preserve the actual raw PID identity for diagnostics.
                 if (mafFallback) raw[Pid.MAF]?.let { extra[Pid.MAF.command] = it }
             }
@@ -545,6 +564,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
             calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
-            trip=emptyMap(),fuelRate=fuelRate)
+            trip=emptyMap(),fuelRate=fuelRate,fuelGapCause=fuelGapCause)
     }
 }

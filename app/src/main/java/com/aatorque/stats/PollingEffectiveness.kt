@@ -8,12 +8,13 @@ package com.aatorque.stats
  */
 internal class PollingEffectivenessMonitor {
     enum class Mode { LEARNING, OPTIMAL, TOO_FAST, TOO_SLOW }
-    data class Scope(val session: Long, val ids: Set<String>, val gaugeIds: Set<String>)
+    data class Scope(val session: Long, val ids: Set<String>, val gaugeIds: Set<String>, val native: Boolean = false)
     data class Counters(val intervals: Long, val sourceMs: Double, val attempts: Long, val responses: Long)
     data class Snapshot(val mode: Mode = Mode.LEARNING, val capturePercent: Double? = null,
         val actualMs: Double? = null, val recommendedMs: Long? = null,
         val observedSourceMs: Double? = null, val referencePid: String? = null,
-        val testedSettings: Int = 0, val timingReferencePid: String? = referencePid) {
+        val testedSettings: Int = 0, val timingReferencePid: String? = referencePid,
+        val recommendationPrior: Boolean = false) {
         val timing: PollingTimingBalance? get() = PollingTimingBalance.from(actualMs, observedSourceMs)
     }
     private data class Rate(val freshPerSec: Double, val actualMs: Double, val sourceMs: Double)
@@ -21,6 +22,10 @@ internal class PollingEffectivenessMonitor {
     private data class Window(val at: Long, val counters: Map<String, Counters>)
 
     private var scope: Scope? = null
+    private var adviceScope: Scope? = null
+    private var advice: Long? = null
+    private var adviceAt = 0L
+    private var currentQualified = false
     private var setting: Long? = null
     private var settleUntil = 0L
     private var previousTick = Long.MIN_VALUE
@@ -37,9 +42,17 @@ internal class PollingEffectivenessMonitor {
             measurements.clear()
             setting = null
             window = null
-            published = Snapshot()
+            currentQualified = false
         }
-        if (current == null) return
+        if (current != null && adviceScope?.let { it.ids != current.ids || it.gaugeIds != current.gaugeIds || it.native != current.native } == true) {
+            advice = null
+            adviceScope = null
+        }
+        if (now - adviceAt > RETENTION_MS) advice = null
+        if (current == null) {
+            published = Snapshot(recommendedMs=advice,recommendationPrior=advice != null)
+            return
+        }
         measurements.entries.removeAll { now - it.value.at > RETENTION_MS }
         val paused = !eligible || (previousTick != Long.MIN_VALUE && now - previousTick > MAX_TICK_GAP_MS)
         previousTick = now
@@ -47,10 +60,11 @@ internal class PollingEffectivenessMonitor {
             setting = periodMs
             settleUntil = now + SETTLE_MS
             window = null
+            currentQualified = false
         }
         if (!eligible) {
             // Retain measured advice while parked; never create a sample.
-            published = assess(periodMs)
+            published = prior(assess(periodMs),now,current)
             return
         }
         if (now >= settleUntil) {
@@ -73,20 +87,29 @@ internal class PollingEffectivenessMonitor {
                             !sourceMs.isFinite() || sourceMs <= 0.0 || fresh > responses) return@mapNotNull null
                         pid to Rate(1000.0 * fresh / elapsed, elapsed.toDouble() / attempts, sourceMs / fresh)
                     }.toMap()
-                    if (rates.isNotEmpty()) {
+                    currentQualified = rates.isNotEmpty()
+                    if (currentQualified) {
                         measurements.remove(periodMs)
                         measurements[periodMs] = Measurement(now, rates)
                         while (measurements.size > MAX_SETTINGS) measurements.remove(measurements.keys.first())
                     } else measurements.remove(periodMs)
-                }
+                } else currentQualified = false
                 window = Window(now, end)
             }
         }
-        published = assess(periodMs)
+        published = prior(assess(periodMs),now,current)
+    }
+
+    private fun prior(snapshot: Snapshot, now: Long, current: Scope): Snapshot {
+        if (snapshot.recommendedMs != null && currentQualified) {
+            advice = snapshot.recommendedMs; adviceAt = now; adviceScope = current
+            return snapshot
+        }
+        return snapshot.copy(recommendedMs=advice,recommendationPrior=advice != null)
     }
 
     private fun assess(period: Long): Snapshot {
-        val measured = measurements[period]
+        val measured = measurements[period]?.takeIf { currentQualified }
         // The reference is the fastest observed valid, advancing PID; compare
         // that exact ID at every rate, not a mixture of slower/derived signals.
         val reference = measurements.values.flatMap { it.rates.entries }
@@ -115,10 +138,11 @@ internal class PollingEffectivenessMonitor {
             qualified.maxOrNull() else null
         val mode = when {
             rates.size < 2 -> Mode.LEARNING
-            percent < MIN_CAPTURE * 100 -> Mode.TOO_SLOW
+            percent < MIN_CAPTURE * 100 && period > (recommended ?: rates.keys.minOrNull() ?: period) -> Mode.TOO_SLOW
             recommended == null -> Mode.LEARNING
-            period < recommended -> Mode.TOO_FAST
-            period == recommended -> Mode.OPTIMAL
+            period < recommended && actual.actualMs > period * 1.20 &&
+                rates[recommended]?.actualMs?.let { it <= recommended * 1.20 } == true -> Mode.TOO_FAST
+            percent >= MIN_CAPTURE * 100 -> Mode.OPTIMAL
             else -> Mode.LEARNING
         }
         return Snapshot(mode, if (rates.size >= 2) percent else null, actual.actualMs,

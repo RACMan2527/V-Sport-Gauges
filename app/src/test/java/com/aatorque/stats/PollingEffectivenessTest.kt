@@ -91,18 +91,39 @@ class PollingEffectivenessTest {
         assertEquals(PollingEffectivenessMonitor.Mode.TOO_SLOW,monitor.latest().mode)
         assertEquals(100L,monitor.latest().recommendedMs!!)
         window(50,192,400)
-        assertEquals(PollingEffectivenessMonitor.Mode.TOO_FAST,monitor.latest().mode)
+        assertEquals(PollingEffectivenessMonitor.Mode.OPTIMAL,monitor.latest().mode)
+        assertEquals(100L,monitor.latest().recommendedMs!!)
     }
 
     @Test fun noCalibrationAcrossDifferentDemandOrDisconnectedSession() {
         window(50,192,400)
         window(100,190,194)
         monitor.observe(now,null,100,false) { error("must not sample") }
-        assertNull(monitor.latest().recommendedMs)
+        assertEquals(100L,monitor.latest().recommendedMs!!)
+        assertTrue(monitor.latest().recommendationPrior)
         assertNull(monitor.latest().timing)
         window(100,190,194,scope.copy(session=2))
         assertEquals(PollingEffectivenessMonitor.Mode.LEARNING,monitor.latest().mode)
         assertNull(monitor.latest().capturePercent)
+    }
+
+    @Test fun priorAdviceSurvivesManualChangeButNotSourceChange() {
+        window(50,192,400)
+        window(90,190,222)
+        monitor.observe(now,scope,70,true) { error("settling") }
+        assertEquals(90L,monitor.latest().recommendedMs!!)
+        assertTrue(monitor.latest().recommendationPrior)
+        assertEquals(PollingEffectivenessMonitor.Mode.LEARNING,monitor.latest().mode)
+        assertNull(monitor.latest().actualMs)
+        monitor.observe(now,scope.copy(native=true),70,true) { error("settling") }
+        assertNull(monitor.latest().recommendedMs)
+    }
+
+    @Test fun genuineSchedulerOverrunCanBeTooFast() {
+        window(50,192,250) // actual 80ms, materially misses 50ms target
+        window(100,190,200)
+        window(50,192,250)
+        assertEquals(PollingEffectivenessMonitor.Mode.TOO_FAST,monitor.latest().mode)
     }
 
     @Test fun stationaryOrInterruptedWindowCannotBecomeBenchmark() {

@@ -28,6 +28,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val fuelRate: AcquisitionStatus.Flow? = null)
     private var data = Data()
     private var ignitionLabel = ""
+    private var engineLabel = "—"
+    private var history = SessionDeliveryHistory.Snapshot()
     private val content = Content(context)
     private val backView = TextView(context).apply {
         text = "Back"
@@ -69,17 +71,20 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     }
     fun update(value: Data) {
         data = value
-        val ignition = AcquisitionStatus.ignition(value.connected, android.os.SystemClock.elapsedRealtime())
+        val now = android.os.SystemClock.elapsedRealtime()
+        val ignition = AcquisitionStatus.ignition(value.connected, now)
+        engineLabel = if (value.connected) SourceIgnition.displayState(NativeFeed.freshIgnition(now),EngineState.state(now)) ?: value.engine else value.engine
+        history = SessionDeliveryHistory.process.snapshot()
         ignitionLabel = "Ignition 22F085  $ignition"
         val h = value.health
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
-            "Engine ${value.engine}. RPM ${value.rpm ?: "unknown"}. " +
+            "Engine $engineLabel. RPM ${value.rpm ?: "unknown"}. " +
             "Fuel flow: ${fuelNumber(value.fuelRate?.gallonsPerHour)} US gallons per hour, ${fuelNumber(value.fuelRate?.litersPerHour)} liters per hour. ${fuelSource(value)}. " +
             "$ignitionLabel. Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
             "V-Sport Reads: ${number(value.reads)} PID/s. ${AcquisitionStatus.peakDescription}: ${number(value.torquePeak)} PID/s. " +
-            "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Configured polling: ${value.pollingMs} ms. ${AcquisitionStatus.responseDescription}: ${ms(value.ipcMs)}. " +
+            "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Session faults ${history.faults}, resolved ${history.recovered}, recovery attempts ${history.recoveryAttempts}. Configured polling: ${value.pollingMs} ms. ${AcquisitionStatus.responseDescription}: ${ms(value.ipcMs)}. " +
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
-            "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${value.polling.recommendedMs?.let { "$it ms" } ?: "—"}. " +
+            "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${recommendation(value.polling)}. " +
             "Observed timing reference source interval: ${ms(value.polling.observedSourceMs)}. Road data: sources agree ${value.roads.agreed}, OSM used ${value.roads.osm}, state database used ${value.roads.state}, assumed ${value.roads.assumed}. Agreement share ${percent(value.roads.agreementPercent)}."
         content.invalidate()
     }
@@ -95,9 +100,11 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         x > 0 && x < 0.1 -> "<0.1%"
         else -> number(x)+"%"
     }
+    private fun recommendation(s: PollingEffectivenessMonitor.Snapshot) =
+        s.recommendedMs?.let { "$it ms" + if (s.recommendationPrior) " (prior)" else "" } ?: "—"
     private fun pollingModeLabel(s: PollingEffectivenessMonitor.Snapshot) = when (s.mode) {
         PollingEffectivenessMonitor.Mode.LEARNING -> if (s.testedSettings == 1) "Learning · 1 setting" else "Learning"
-        PollingEffectivenessMonitor.Mode.OPTIMAL -> "Optimal"
+        PollingEffectivenessMonitor.Mode.OPTIMAL -> "Good capture"
         PollingEffectivenessMonitor.Mode.TOO_FAST -> "Too fast"
         PollingEffectivenessMonitor.Mode.TOO_SLOW -> "Too slow"
     }
@@ -213,7 +220,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             rect(c,330f,91f,174f,38f,AcquisitionStatus.badgeBackground,6f)
             icon(c,348f,110f,2,AcquisitionStatus.badgeForeground)
             text(c,AcquisitionStatus.name,372f,118f,21f,Color.WHITE,bold=true,max=120f)
-            text(c,d.engine,650f,105f,21f,align=center,max=180f)
+            text(c,engineLabel,650f,105f,21f,align=center,max=180f)
             text(c,(d.rpm?.toString() ?: "—")+" RPM",860f,105f,21f,align=center,max=180f)
             text(c,"Runtime "+d.runtime.ifBlank { "—" },1240f,105f,21f,align=right,max=308f)
             text(c,"Remote start "+d.remote,38f,130f,20f,ICE,max=460f)
@@ -265,14 +272,21 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             text(c,pollingLabel(polling),600f,385f,16f,pc,right,max=250f)
             timingBar(c,38f,396f,555f,9f,polling.timing)
             text(c,"Set ${d.pollingMs} ms",38f,425f,15f,Color.WHITE)
-            text(c,"Actual ${ms(polling.actualMs)}",230f,425f,15f,Color.WHITE,max=170f)
-            text(c,"Source ${ms(polling.observedSourceMs)}",430f,425f,15f,Color.WHITE,max=165f)
+            if (AcquisitionStatus.direct) {
+                text(c,"Poll ${ms(polling.actualMs)}",170f,425f,15f,Color.WHITE,max=135f)
+                text(c,"PID ${ms(polling.observedSourceMs)}",315f,425f,15f,Color.WHITE,max=135f)
+                text(c,"Batch ${ms(NativeSource.batchCycleMs?.toDouble())}",455f,425f,15f,Color.WHITE,max=140f)
+            } else {
+                text(c,"Poll ${ms(polling.actualMs)}",230f,425f,15f,Color.WHITE,max=170f)
+                text(c,"PID ${ms(polling.observedSourceMs)}",430f,425f,15f,Color.WHITE,max=165f)
+            }
             text(c,timingLabel(polling.timing),38f,442f,16f,if(polling.timing==null) MUTED else ICE)
-            text(c,"Recommended ${polling.recommendedMs?.let { "$it ms" } ?: "—"}",600f,442f,16f,pc,right,max=250f)
+            text(c,"Recommended ${recommendation(polling)}",600f,442f,16f,pc,right,max=295f)
 
             rect(c,650f,356f,610f,92f,BOX,8f)
             icon(c,682f,379f,0)
             text(c,"PID HEALTH",708f,385f,17f,ICE,bold=true)
+            text(c,"Session F/R ${history.faults}/${history.recovered}",995f,385f,15f,MUTED,center,max=235f)
             text(c,if(d.connected) "${h.responding} / ${h.active}" else "—",1235f,385f,22f,if(h.faults==0) GREEN else RED,right,true)
             val healthItems=listOf(
                 Triple("Awaiting",h.count(PidHealthEvidence.Status.WAITING),MUTED),
@@ -286,10 +300,12 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             rect(c,20f,42f,1240f,34f,BOX,7f)
             icon(c,48f,59f,1,AcquisitionStatus.badgeForeground)
             text(c,AcquisitionStatus.heading,75f,65f,16f,ICE,bold=true,max=260f)
-            val sourceItems=listOf("Bluetooth: Connected","ECU: Responding","Source: "+AcquisitionStatus.name,AcquisitionStatus.inactive+": Inactive")
+            val sourceItems=listOf(if(d.connected) "Bluetooth: Connected" else "Bluetooth: —",
+                if(d.connected) "ECU: Responding" else "ECU: Disconnected",
+                "Source: "+AcquisitionStatus.name,AcquisitionStatus.inactive+": Inactive")
             sourceItems.forEachIndexed { i,s ->
                 val x=365f+i*220f
-                p.color=if(i<3) GREEN else MUTED
+                p.color=if(i==2 || (i<2 && d.connected)) GREEN else MUTED
                 c.drawOval(x-14f-5f/WIDTH_FRACTION,54f,x-14f+5f/WIDTH_FRACTION,64f,p)
                 text(c,s,x,65f,15f,if(p.color==GREEN) GREEN else MUTED,max=185f)
             }

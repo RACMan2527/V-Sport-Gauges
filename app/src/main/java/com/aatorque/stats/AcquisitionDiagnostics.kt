@@ -24,6 +24,8 @@ internal object AcquisitionDiagnostics {
     }
     fun reportHealth(now: Long) {
         val s = PidDataManager.process.health.latest()
+        val history = SessionDeliveryHistory.process.snapshot()
+        DiagnosticLog.event("PID_SESSION_SUMMARY", "faults=${history.faults} recovered=${history.recovered} recoveryAttempts=${history.recoveryAttempts} open=${history.open}")
         DiagnosticLog.event("PID_HEALTH_SUMMARY", "active=${s.active} responding=${s.responding} faults=${s.faults} waiting=${s.count(PidHealthEvidence.Status.WAITING)} running=${s.running} mode=${s.mode}")
         for (p in s.rows) DiagnosticLog.event("PID_HEALTH_DETAIL", "pid=${p.id} status=${p.status} sourceToken=${p.sourceToken} responseAgeMs=${p.responseAgeMs} sourceAgeMs=${p.sourceAgeMs} heldMs=${p.heldMs} reason=${p.reason} owners=${p.owners.joinToString(";")} alertTracked=${p.alertTracked} faultForMs=${p.faultForMs}")
     }

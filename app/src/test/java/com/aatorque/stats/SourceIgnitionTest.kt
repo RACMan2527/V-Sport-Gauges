@@ -23,6 +23,26 @@ class SourceIgnitionTest {
             assertNull(bad,SourceIgnition.decode(bad,100L))
     }
 
+    @Test fun knownPowerModesAndRpmConfirmPhysicalStateWithoutBlockingRemoteStart() {
+        val off = EngineState.State.OFF
+        val running = EngineState.State.RUNNING
+        val unknown = EngineState.State.UNKNOWN
+        for (byte in listOf(1,2,4)) {
+            val power = SourceIgnition.PowerSample(byte,1L)
+            assertEquals(true,power.expectsPids)
+            assertEquals(off,SourceIgnition.engineState(power,off,0.0))
+            assertEquals(running,SourceIgnition.engineState(power,running,650.0))
+            assertEquals(unknown,SourceIgnition.engineState(power,unknown,null))
+        }
+        val power = SourceIgnition.PowerSample(0,1L)
+        assertEquals(false,power.expectsPids)
+        assertEquals(off,SourceIgnition.engineState(power,unknown,null))
+        assertEquals(running,SourceIgnition.engineState(power,running,650.0))
+        assertEquals(EngineState.State.DISCONNECTED,SourceIgnition.engineState(power,EngineState.State.DISCONNECTED,null))
+        assertNull(SourceIgnition.PowerSample(3,1L).expectsPids)
+        assertEquals(unknown,SourceIgnition.engineState(null,unknown,null))
+    }
+
     @Test fun diagnosticIgnitionRequiresCurrentSourceConnectionFrameAndByte() {
         val active = NativeFeed.active
         val frame = NativeFeed.frame
@@ -37,7 +57,7 @@ class SourceIgnitionTest {
             assertEquals("No data", AcquisitionStatus.ignition(true, 10101L))
             NativeFeed.ignition = SourceIgnition.PowerSample(3, 10100L)
             assertEquals("0x03 · Unknown", AcquisitionStatus.ignition(true, 10100L))
-            assertEquals("Disconnected", AcquisitionStatus.ignition(false, 10100L))
+            assertEquals("—", AcquisitionStatus.ignition(false, 10100L))
             assertEquals("No data", AcquisitionStatus.ignition(true, 12101L))
             NativeFeed.active = false
             assertEquals("N/A", AcquisitionStatus.ignition(true, 10100L))
