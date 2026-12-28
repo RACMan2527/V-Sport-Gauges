@@ -45,13 +45,14 @@ class App : Application() {
                 fun asset(path: String) = assets.open(path).bufferedReader().use { it.readText() }
                 val manager = SourceCatalog.process
                 manager.qualifyDefinitions(asset(EscaladeCandidates.DATA),asset(EscaladeCandidates.CASES))
-                DiagnosticLog.event("GM_CATALOG","parkedCandidates=${manager.gmCandidates?.entries?.size}")
+                DiagnosticLog.event("GM_CATALOG","candidates=${manager.gmCandidates?.entries?.size}")
             } catch (e: Exception) {
                 DiagnosticLog.event("GM_CATALOG","disabled=${e.javaClass.simpleName}")
             }
         }
         StartupReleaseMonitor.start(this, applicationScope)
         AppStateStore.initialize(this)
+        applicationScope.launch { com.aatorque.prefs.FuelFlowUpgrade.runOnce(this@App) }
         AplRecordingStatsStore.initialize(this)
         RoadDataManager.initialize(this)
         BatterySamplingWorker.schedule(this)

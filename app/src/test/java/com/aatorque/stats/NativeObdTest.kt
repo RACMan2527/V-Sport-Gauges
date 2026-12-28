@@ -177,7 +177,7 @@ class NativeObdTest {
             else -> null
         } }
         val reader = NativeObd(link,true,{now},pause={},drive=true,preferred=7,
-            stationary={error("Ignition must not check stationary state")},trace={cmd,reply -> traces += cmd to reply}) { _,_,_ -> }
+            trace={cmd,reply -> traces += cmd to reply}) { _,_,_ -> }
         reader.initialize()
         reader.awaitEngine { _,_,_ -> }
         link.calls.clear()
@@ -262,7 +262,7 @@ class NativeObdTest {
         assertFalse("010D1" in link.calls)
     }
 
-    @Test fun onlyQualifiedDriveAcceptsMotionAndStillRejectsMissingSpeed() {
+    @Test fun bothModesAcceptMotionAndStillRejectMissingSpeed() {
         for (drive in listOf(false,true)) {
             val link = Script()
             var speed = "7E803410D20"
@@ -276,13 +276,11 @@ class NativeObdTest {
             val reader = NativeObd(link,true,{0L},pause={},drive=drive,preferred=6) { _,_,_ -> }
             reader.initialize()
             reader.awaitEngine { _,_,_ -> }
-            if (drive) assertEquals(32.0,reader.read().kph!!,0.0)
-            else try { reader.read(); fail() } catch (e: IOException) { assertEquals("Vehicle moving",e.message) }
+            assertEquals(32.0,reader.read().kph!!,0.0)
             speed = "7E803410D00"
             assertEquals(0.0,reader.read().kph!!,0.0)
             speed = "7E803410D20"
-            if (drive) assertEquals(32.0,reader.read().kph!!,0.0)
-            else try { reader.read(); fail() } catch (e: IOException) { assertEquals("Vehicle moving",e.message) }
+            assertEquals(32.0,reader.read().kph!!,0.0)
             speed = "NO DATA"
             try { reader.read(); fail() } catch (e: IOException) { assertEquals("No ECU speed reply",e.message) }
         }
@@ -335,13 +333,12 @@ class NativeObdTest {
         assertNull(NativeObd.decode(Pid.REFERENCE,"7E80441630000"))
     }
 
-    @Test fun stopOnMovementOrMissingSpeed() {
-        for (reply in listOf("7E803410D01","NO DATA")) {
-            val link = Script()
-            link.overrideReply = { reply }
-            try { NativeObd(link,true,{0L}) { _,_,_ -> }.read(); fail() } catch (_: IOException) {}
-            assertEquals(listOf("010D"),link.calls)
-        }
+    @Test fun movingFirstFrameContinuesPolling() {
+        val link = Script()
+        link.overrideReply = { if (it == "010D") "7E803410D01" else null }
+        val frame = NativeObd(link,true,{0L}) { _,_,_ -> }.read()
+        assertEquals(1.0,frame.kph!!,0.0)
+        assertNotNull(frame.rpm)
     }
 
     @Test fun missingSpeedReportsReasonBeforeStop() {
@@ -353,7 +350,7 @@ class NativeObdTest {
         assertEquals(listOf("010D NO DATA"),failures)
     }
 
-    @Test fun firstSpeedFallbackRequiresConfirmedZero() {
+    @Test fun firstSpeedFallbackAcceptsAnyValidSpeed() {
         for (second in listOf("NO DATA", "7E8 03 41 0D 01", "7E8 03 41 0D 00")) {
             val link = Script()
             var tries = 0
@@ -366,16 +363,16 @@ class NativeObdTest {
             }
             val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
             reader.initialize()
-            if (second.endsWith(" 00")) assertNotNull(reader.read().rpm)
+            if (second != "NO DATA") assertNotNull(reader.read().rpm)
             else {
                 try { reader.read(); fail() } catch (_: IOException) {}
-                assertEquals(List(if (second == "NO DATA") 6 else 2) { "010D" },link.calls.filter { it.startsWith("01") })
+                assertEquals(List(6) { "010D" },link.calls.filter { it.startsWith("01") })
             }
             assertFalse(link.calls.any { it.startsWith("ATSH") })
         }
     }
 
-    @Test fun parkedAccWaitsAndOnlyRequestsCoolant() {
+    @Test fun accWaitsAndOnlyRequestsCoolant() {
         val link = Script()
         var now = 0L
         val times = mutableListOf<Long>()
@@ -388,7 +385,7 @@ class NativeObdTest {
         }
         val reader = NativeObd(link,true,{now},pause={ now+=it }) { _,_,_ -> }
         reader.initialize()
-        assertEquals(50.0,reader.parkedCoolantC(),0.0)
+        assertEquals(50.0,reader.readCoolantC(),0.0)
         assertEquals(listOf(4000L,6000L,8000L),times)
         assertEquals(-40.0,NativeObd.decode(Pid.COOLANT,"7E803410500")!!,0.0)
         assertNull(NativeObd.decode(Pid.COOLANT,"7E803410D00"))
@@ -399,7 +396,7 @@ class NativeObdTest {
         link.overrideReply = { if (it.startsWith("AT")) "OK" else "NO DATA" }
         val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
         reader.initialize()
-        try { reader.parkedCoolantC(); fail() }
+        try { reader.readCoolantC(); fail() }
         catch (e: IOException) { assertEquals("No coolant reply",e.message) }
         assertEquals(List(6) { "0105" },link.calls.filter { it.startsWith("01") })
     }

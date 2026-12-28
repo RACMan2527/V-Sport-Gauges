@@ -205,7 +205,6 @@ internal object NativeConnection {
                 }, drive = true, plan = { SourceCatalog.process.nativePlan },
                 demand = { PidDataManager.process.activeGaugePids() },
                 gm = SourceCatalog.process.gmCandidates?.let { GmAcquisition(it, !transmissionRouteBlocked, !fuelRouteBlocked) },
-                stationary = { !task.cancelled && SharedRoadGps.rollingStationary() != false },
                 trace = { cmd,reply -> DiagnosticLog.event("NATIVE_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
                 totals[cmd] = (totals[cmd] ?: 0)+1
@@ -365,7 +364,7 @@ internal object NativeConnection {
             }
         } catch (e: Exception) {
             result = when (e.message) {
-                "ECU not responding", "Vehicle moving", "Speed unavailable", "No ECU speed reply", "No coolant reply" -> e.message.orEmpty()
+                "ECU not responding", "Speed unavailable", "No ECU speed reply", "No coolant reply" -> e.message.orEmpty()
                 else -> if (count == 0) "Check adapter" else "Read interrupted"
             }
             DiagnosticLog.event("NATIVE_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")

@@ -91,28 +91,19 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     private val pending = mutableMapOf<String,String>()
     private val retry = mutableMapOf<String,Long>()
 
-    // The L87 pressure request uses the current automatic header and can
-    // qualify across moving frames, including after an in-drive reconnect.
-    private fun canQualify(id: String, stationary: Boolean) =
-        stationary || id == "engine.oil_pressure"
-
-    private fun retainPending(demand: Set<String>, stationary: Boolean) {
-        pending.keys.removeAll { it !in demand || !canQualify(it, stationary) }
-    }
-
-    fun eligible(demand: Set<String>, stationary: Boolean, now: Long): List<String> {
-        retainPending(demand, stationary)
+    fun eligible(demand: Set<String>, now: Long): List<String> {
+        pending.keys.retainAll(demand)
         return sensors.map { it.signal }.filter {
-            it in demand && now >= (retry[it] ?: 0L) && (it in confirmed || canQualify(it, stationary))
+            it in demand && now >= (retry[it] ?: 0L)
         }
     }
 
-    fun poll(demand: Set<String>, stationary: Boolean, now: Long,
+    fun poll(demand: Set<String>, now: Long,
              exchange: (String) -> String, log: (String,String) -> Unit,
              only: String? = null,
              report: (String,Double?) -> Unit = { _,_ -> }): Map<String,Double> {
         val values = mutableMapOf<String,Double>()
-        retainPending(demand, stationary)
+        pending.keys.retainAll(demand)
         var tried = false
         for (sensor in sensors) {
             val id = sensor.signal
@@ -120,12 +111,12 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
             if (id !in demand || now < (retry[id] ?: 0L)) continue
             val known = confirmed[id]
             if (known == null) {
-                if (tried || !canQualify(id, stationary)) continue
+                if (tried) continue
                 tried = true
             }
             val trans = id == "transmission.temperature"
             val route = tcm?.route?.takeIf { trans && allowTcm &&
-                (routed || (known == null && stationary && misses >= 2)) }
+                (routed || (known == null && misses >= 2)) }
             val raw = if (route == null) exchange(sensor.request) else try {
                 route.read(7,sensor.request,exchange)
             } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) { throw e }

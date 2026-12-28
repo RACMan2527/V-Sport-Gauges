@@ -29,7 +29,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
     private val gm: GmAcquisition? = null,
-    private val stationary: () -> Boolean = { true },
     private val report: (String, Long, Double?) -> Unit) : ObdSource {
     data class Pid private constructor(val command: String, val bytes: Int) {
         companion object {
@@ -326,13 +325,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return answer
     }
 
-    private var parkedAt: Long? = null
+    private var probeFrameAt: Long? = null
     fun canProbeGm() = live && !drive && ready && protocol == 7 && !responder.isNullOrBlank()
 
-    /** Consume one recently verified zero-speed sample per request on the same worker. */
-    fun parkedProbe(candidate: EscaladeCandidates.Candidate): String {
-        val at = parkedAt
-        parkedAt = null
+    /** Consume one recent frame per request on the same worker. */
+    fun probeOnce(candidate: EscaladeCandidates.Candidate): String {
+        val at = probeFrameAt
+        probeFrameAt = null
         check(canProbeGm() && at != null && clock()-at in 0L..2000L)
         fun exchange(cmd: String): String {
             return try { send(cmd,900L) }
@@ -390,16 +389,16 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return ignitionSample?.takeIf { it.fresh(finished) }
     }
 
-    fun parkedCoolantC(): Double = first(Pid.COOLANT) ?: throw IOException("No coolant reply")
+    fun readCoolantC(): Double = first(Pid.COOLANT) ?: throw IOException("No coolant reply")
 
     override fun read(): ObdFrame {
-        parkedAt = null
+        probeFrameAt = null
         val times = mutableMapOf<String,Long>()
         val speed = first(Pid.SPEED)
         if (speed != null) times[Pid.SPEED.command] = clock()
-        if (speed == 0.0 && canProbeGm()) parkedAt = clock()
+        if (speed != null && canProbeGm()) probeFrameAt = clock()
         if (live && initialized && speed == null && noData) throw IOException("No ECU speed reply")
-        if (live && (speed == null || (speed != 0.0 && !(drive && ready)))) throw IOException(if (speed == null) "Speed unavailable" else "Vehicle moving")
+        if (live && speed == null) throw IOException("Speed unavailable")
         rounds++
         val mapped = plan()
         val graph = mapped?.calculations
@@ -468,10 +467,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val optional = (graph.remaining + fuelMethods)
                 .filter { it !in attempted && it != Pid.RUNTIME && !(gmFuel && it == directFuel) }
             val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
-            val stopped = speed == 0.0 && stationary()
             val demandGm = if (gm != null && ready && protocol == 7 && running &&
                 !responder.isNullOrBlank()) requireNotNull(mapped).gmDemand else emptySet()
-            val eligible = gm?.eligible(demandGm,stopped,clock()).orEmpty() +
+            val eligible = gm?.eligible(demandGm,clock()).orEmpty() +
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
             val runtime = Pid.RUNTIME.command
             val fuelKey = NativeFuelRate.GM_REQUEST
@@ -528,7 +526,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     schedule.record(next,result,clock(),if (result == null) 0L else 500L)
                 } else if (gm != null) {
                     var began = clock()
-                    val result = gm.poll(demandGm,stopped,clock(),{ cmd ->
+                    val result = gm.poll(demandGm,clock(),{ cmd ->
                         began = clock()
                         try { send(cmd,300L) }
                         catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {

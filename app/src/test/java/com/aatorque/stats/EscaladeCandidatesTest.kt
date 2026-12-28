@@ -12,43 +12,44 @@ class EscaladeCandidatesTest {
     private val vectors = asset(EscaladeCandidates.CASES)
     private val catalog = EscaladeCandidates.load(data,vectors)
 
-    @Test fun movingOilNeedsTwoRepliesWhileTemperaturesStillWaitForStop() {
+    @Test fun gmSensorsRequireMatchingRepliesAndRecoverAfterBackoff() {
         val acquisition = GmAcquisition(catalog)
         val ids = setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature",
             "transmission.gear","fuel.volume_rate")
         val replies = mutableMapOf("221C1B" to "18DAF11104621C1B28",
             "221154" to "18DAF111046211548C","221940" to "18DAF1180462194079")
         val calls = mutableListOf<String>()
-        fun poll(stopped: Boolean, now: Long = 0L) =
-            acquisition.poll(ids,stopped,now,{ calls.add(it); replies.getValue(it) },{ _,_ -> })
-        assertTrue(poll(false).isEmpty())
+        fun poll(now: Long = 0L) =
+            acquisition.poll(ids,now,{ calls.add(it); replies.getValue(it) },{ _,_ -> })
+        assertTrue(poll().isEmpty())
         assertEquals(listOf("221C1B"),calls)
-        assertEquals(listOf("engine.oil_pressure"),acquisition.eligible(ids,false,1L))
-        assertEquals(23.206,poll(false,1L).getValue("engine.oil_pressure"),0.0001)
+        assertEquals(setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature"),
+            acquisition.eligible(ids,1L).toSet())
+        assertEquals(23.206,poll(1L).getValue("engine.oil_pressure"),0.0001)
         assertEquals(listOf("221C1B","221C1B"),calls)
-        repeat(5) { poll(true) }
-        val result = poll(true)
+        repeat(5) { poll() }
+        val result = poll()
         assertEquals(3,result.size)
         assertEquals(23.206,result.getValue("engine.oil_pressure"),0.0001)
         assertEquals(100.0,result.getValue("engine.oil_temp"),0.0)
         assertEquals(81.0,result.getValue("transmission.temperature"),0.0)
-        assertEquals(result,poll(false))
+        assertEquals(result,poll())
         replies["221C1B"] = "18DAF11804621C1B28"
         replies["221154"] = "18DAF11104621154FF"
         replies["221940"] = "NO DATA"
-        assertTrue(poll(false).isEmpty())
+        assertTrue(poll().isEmpty())
         calls.clear()
-        assertTrue(poll(false,99).isEmpty())
+        assertTrue(poll(99).isEmpty())
         assertTrue(calls.isEmpty())
         replies["221154"] = "18DAF111046211548C"
         replies["221940"] = "18DAF1180462194079"
-        val resumed = poll(false,200)
+        val resumed = poll(200)
         assertEquals(100.0,resumed.getValue("engine.oil_temp"),0.0)
         assertEquals(81.0,resumed.getValue("transmission.temperature"),0.0)
         assertFalse(calls.contains("221C1B"))
         replies["221C1B"] = "18DAF11104621C1B28"
-        assertFalse("engine.oil_pressure" in poll(false,10000L))
-        assertEquals(23.206,poll(false,10001L).getValue("engine.oil_pressure"),0.0001)
+        assertFalse("engine.oil_pressure" in poll(10000L))
+        assertEquals(23.206,poll(10001L).getValue("engine.oil_pressure"),0.0001)
     }
 
     @Test fun movingNativeDriveDeliversQualifiedOilToExactSavedSlot() {
@@ -60,17 +61,19 @@ class EscaladeCandidatesTest {
                 command == "0100" -> "4100BE3FA813"
                 command == "ATDPN" -> "7"
                 command.startsWith("AT") -> "OK"
+                command == "010D" || command == "010D1" -> "18DAF11103410D32"
                 command == "221C1B" -> "18DAF11104621C1B28"
                 command.length > 4 -> "NO DATA"
                 else -> OfflineElm().exchange(command,timeoutMs).replace("7E8","18DAF111")
             }
         }
         val reader = NativeObd(link,true,{0L},pause={},drive=true,plan={plan},
-            gm=GmAcquisition(catalog),stationary={false}) { _,_,_ -> }
+            gm=GmAcquisition(catalog)) { _,_,_ -> }
         reader.initialize()
         reader.awaitEngine { _,_,_ -> }
         assertNull(plan.bindings.getValue(saved).read(reader.read()))
         val frame = reader.read()
+        assertEquals(50.0,frame.kph!!,0.0)
         assertEquals(23.206,plan.bindings.getValue(saved).read(frame)!!,0.0001)
         assertNull(plan.bindings.getValue("221c1b,99").read(frame))
     }
@@ -92,6 +95,7 @@ class EscaladeCandidatesTest {
                     command == "0100" -> "4100BE3FA813"
                     command == "ATDPN" -> "7"
                     command.startsWith("AT") -> "OK"
+                    command == "010D" || command == "010D1" -> "18DAF11103410D32"
                     command == "015C" -> "NO DATA"
                     command == "221154" -> "18DAF111046211548C"
                     command == "221940" -> "18DAF1180462194079"
@@ -108,6 +112,7 @@ class EscaladeCandidatesTest {
         repeat(20) {
             now += 1000L
             val frame = reader.read()
+            assertEquals(50.0,frame.kph!!,0.0)
             for (id in listOf(oil,trans)) plan.bindings.getValue(id).read(frame)?.let {
                 delivered[id] = it
             }
@@ -164,7 +169,7 @@ class EscaladeCandidatesTest {
             }
         }
         val reader = NativeObd(link,true,{now},pause={},drive=true,plan={plan},
-            gm=GmAcquisition(catalog),stationary={error("Moving gear cannot require parking")}) { _,_,_ -> }
+            gm=GmAcquisition(catalog)) { _,_,_ -> }
         reader.initialize()
         reader.awaitEngine { _,_,_ -> }
         calls.clear()
@@ -217,7 +222,7 @@ class EscaladeCandidatesTest {
         assertNull(trans.sample("18DAF1180362194079"))
     }
 
-    @Test fun oneProbePerStationaryFrameAndNeverInDrive() {
+    @Test fun oneProbePerMovingFrameOutsideDriveLoop() {
         for (drive in listOf(true,false)) {
             var queries = 0
             val link = object : ObdTransport by OfflineElm() {
@@ -225,6 +230,7 @@ class EscaladeCandidatesTest {
                     command == "0100" -> "4100BE3FA813"
                     command == "ATDPN" -> "7"
                     command.startsWith("AT") -> "OK"
+                    command == "010D" || command == "010D1" -> "18DAF11103410D32"
                     command == "221C1B" -> { queries++; "18DAF11104621C1B28" }
                     else -> OfflineElm().exchange(command,timeoutMs).replace("7E8","18DAF111")
                 }
@@ -233,10 +239,10 @@ class EscaladeCandidatesTest {
             reader.initialize()
             reader.awaitEngine { _,_,_ -> }
             val oil = catalog.entries.first()
-            try { reader.parkedProbe(oil); fail() } catch (_: IllegalStateException) {}
+            try { reader.probeOnce(oil); fail() } catch (_: IllegalStateException) {}
             reader.read()
-            if (!drive) assertNotNull(oil.sample(reader.parkedProbe(oil)))
-            try { reader.parkedProbe(oil); fail() } catch (_: IllegalStateException) {}
+            if (!drive) assertNotNull(oil.sample(reader.probeOnce(oil)))
+            try { reader.probeOnce(oil); fail() } catch (_: IllegalStateException) {}
             assertEquals(if (drive) 0 else 1,queries)
         }
     }
@@ -245,7 +251,7 @@ class EscaladeCandidatesTest {
         val gm = GmAcquisition(catalog,true)
         val id = "transmission.temperature"
         val calls = mutableListOf<String>()
-        fun read(now: Long, stopped: Boolean) = gm.poll(setOf(id),stopped,now,{ cmd ->
+        fun read(now: Long) = gm.poll(setOf(id),now,{ cmd ->
             calls += cmd
             when {
                 cmd.startsWith("AT") -> "OK"
@@ -253,14 +259,14 @@ class EscaladeCandidatesTest {
                 else -> "NO DATA"
             }
         },{ _,_ -> })[id]
-        assertNull(read(0,true))
-        assertNull(read(1000,true))
-        assertNull(read(2000,false))
+        assertNull(read(0))
+        assertNull(read(1000))
         assertFalse("ATSHDA18F1" in calls)
-        assertNull(read(2100,true))
+        assertNull(read(2000))
+        assertTrue("ATSHDA18F1" in calls)
         assertEquals("ATSHDB33F1",calls.last())
-        assertEquals(81.0,read(2200,true)!!,0.0)
-        assertEquals(81.0,read(3300,false)!!,0.0)
+        assertEquals(81.0,read(2200)!!,0.0)
+        assertEquals(81.0,read(3300)!!,0.0)
         assertEquals("ATSHDB33F1",calls.last())
     }
 }
