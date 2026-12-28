@@ -3,6 +3,21 @@ package com.aatorque.stats
 /** Picker inventory only. Building it never subscribes to a PID, changes the
  * connection or sends a request. Existing saved IDs and calculation rules stay intact. */
 internal object NativePidPicker {
+    /**
+     * Formats a Native selector row from the already-published global frame.
+     * This is a passive lookup: it never subscribes, polls, or starts the adapter.
+     */
+    fun selectorLabel(id: String, metadata: List<String>): String {
+        val base = metadata.firstOrNull().orEmpty()
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (NativeFeed.fresh(now) == null) return base
+        val value = NativeSource.batch?.values(arrayOf(id))?.firstOrNull()
+            ?.takeIf { it.isFinite() } ?: return base
+        val number = if (value == value.toLong().toDouble()) value.toLong().toString()
+            else String.format(java.util.Locale.US, "%.1f", value)
+        val unit = metadata.getOrNull(2)?.trim().orEmpty()
+        return if (unit.isEmpty()) "$base · $number" else "$base · $number $unit"
+    }
     data class Entry(val id: String, val label: String, val unit: String,
                      val min: Double?, val max: Double?, val selectable: Boolean) {
         val metadata: List<String> get() = listOf(
