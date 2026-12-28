@@ -84,7 +84,7 @@ class TorqueData(var display: Display) {
     val presentationString: String get() = lastDataStr
     val virtualRollingUnavailable: Boolean get() = display.modifierEnabled && display.modifierType == 2 && VirtualPid.find(display.pid) != null
     val presentationUnavailable: Boolean get() = !hasReceivedReading &&
-        (virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) } == true)
+        (virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) || VirtualPid.isFuelComparison(it.id) } == true)
 
     var lastData: Double = 0.0
         private set

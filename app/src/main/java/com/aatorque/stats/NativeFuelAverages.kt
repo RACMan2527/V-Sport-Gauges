@@ -29,13 +29,23 @@ internal class NativeFuelAverages {
         fun reset() { breakCoverage(); rateMillis = 0.0; coveredMs = 0L }
         fun snapshot() = Average(if (coveredMs > 0) rateMillis/coveredMs else null,coveredMs)
     }
+    private val comparison = NativeFuelComparison()
     private val ecu = Accumulator(NativeFuelRate.Source.DIRECT_015E)
     private val maf = Accumulator(NativeFuelRate.Source.ESTIMATED_MAF_0110)
     @Synchronized fun observe(direct: NativeFuelRate.Sample?, estimated: NativeFuelRate.Sample?, now: Long) {
         ecu.observe(direct,now); maf.observe(estimated,now)
+        comparison.observe(direct,estimated,now)
     }
-    @Synchronized fun breakCoverage() { ecu.breakCoverage(); maf.breakCoverage() }
-    @Synchronized fun reset() { ecu.reset(); maf.reset() }
+    @Synchronized fun breakCoverage() { ecu.breakCoverage(); maf.breakCoverage(); comparison.clear() }
+    @Synchronized fun reset() { ecu.reset(); maf.reset(); comparison.clear() }
+    @Synchronized fun comparisonValue(id: String, now: Long): Double? {
+        val reading = comparison.snapshot(now) ?: return null
+        return when (id) {
+            VirtualPid.FUEL_FLOW_AVG -> reading.average
+            VirtualPid.FUEL_FLOW_DELTA -> reading.delta
+            else -> null
+        }
+    }
     @Synchronized fun snapshot() = Snapshot(ecu.snapshot(),maf.snapshot())
     companion object { val process = NativeFuelAverages() }
 }

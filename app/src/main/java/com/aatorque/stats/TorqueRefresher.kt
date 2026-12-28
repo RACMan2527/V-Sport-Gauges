@@ -336,13 +336,18 @@ class TorqueRefresher(private val pollingOwner: String = "foreground") {
                 return
             }
             val value = when {
+                VirtualPid.isFuelComparison(virtual.id) -> {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (NativeFeed.fresh(now) != null) NativeFuelAverages.process.comparisonValue(virtual.id,now)
+                    else null
+                }
                 VirtualPid.isRollingFuel(virtual.id) -> FuelMonitor.rollingValue(virtual.id)
                 virtual.id.startsWith("VS_TRIP3_") -> FuelMonitor.trip3Value(virtual.id)
                 virtual.id.startsWith("VS_TANK_") -> FuelMonitor.tankValue(virtual.id)
                 else -> FuelMonitor.dailyValue(virtual.id)
             }
             if (value == null) {
-                if ((VirtualPid.isRollingFuel(virtual.id) || torqueData.virtualRollingUnavailable) && torqueData.invalidateGpsReading())
+                if ((VirtualPid.isFuelComparison(virtual.id) || VirtualPid.isRollingFuel(virtual.id) || torqueData.virtualRollingUnavailable) && torqueData.invalidateGpsReading())
                     handler.post { torqueData.sendNotifyUpdate() }
                 return
             }
