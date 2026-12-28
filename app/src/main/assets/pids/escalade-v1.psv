@@ -25,6 +25,6 @@ transmission.temperature|Transmission Fluid Temperature|C|UNVERIFIED|||||||SLOW|
 trip.distance|Trip Distance|provider|TORQUE|ff1204,0||||||NORMAL|
 trip.mpg|Trip MPG|mpg|TORQUE|ff1205,0||||||NORMAL|
 trip.time|Trip Time|s|TORQUE|ff1266,0||||||NORMAL|
-trip.fuel|Trip Fuel Used|provider|TORQUE|ff1271,0||||||NORMAL|
-fuel.flow|Fuel Flow|provider|TORQUE|ff125d,0||||||NORMAL|
+trip.fuel|Trip Fuel Used|L|TORQUE|ff1271,0||||||NORMAL|
+fuel.flow|Fuel Flow|L/h|TORQUE|ff125d,0||||||NORMAL|
 fuel.instant_mpg|Instant MPG|mpg|TORQUE|ff1201,0||||||NORMAL|
