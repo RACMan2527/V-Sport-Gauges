@@ -63,7 +63,11 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
             else if (speed != null || rate != null) openGap(rate?.at ?: speed?.at ?: now,
                 if (kph == null) "speed_unavailable" else "rpm_unavailable")
             gap()
-            return frame
+            // Only deliver the independent live rate. Keep trip integration suspended.
+            val live = frame.fuelRate ?: return frame
+            if (!live.fresh(now) || live.litersPerHour !in 0.0..NativeFuelRate.MAX) return frame
+            return frame.copy(trip=mapOf("fuel.flow" to live.litersPerHour),
+                sampledAt=frame.sampledAt + ("fuel.flow" to live.calculatedAt))
         }
         val prior = speed
         if (prior != null) {

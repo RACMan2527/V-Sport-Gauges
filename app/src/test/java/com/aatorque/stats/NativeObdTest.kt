@@ -262,7 +262,7 @@ class NativeObdTest {
         assertFalse("010D1" in link.calls)
     }
 
-    @Test fun bothModesAcceptMotionAndStillRejectMissingSpeed() {
+    @Test fun bothModesAcceptMotionAndIsolateMissingSpeed() {
         for (drive in listOf(false,true)) {
             val link = Script()
             var speed = "7E803410D20"
@@ -282,7 +282,11 @@ class NativeObdTest {
             speed = "7E803410D20"
             assertEquals(32.0,reader.read().kph!!,0.0)
             speed = "NO DATA"
-            try { reader.read(); fail() } catch (e: IOException) { assertEquals("No ECU speed reply",e.message) }
+            repeat(4) {
+                val frame = reader.read()
+                assertNull(frame.kph)
+                assertNotNull(frame.rpm)
+            }
         }
     }
 
@@ -341,64 +345,31 @@ class NativeObdTest {
         assertNotNull(frame.rpm)
     }
 
-    @Test fun missingSpeedReportsReasonBeforeStop() {
+    @Test fun speedMissDoesNotDelayOrCancelOtherRequests() {
         val link = Script()
-        link.overrideReply = { "NO DATA" }
-        val failures = mutableListOf<String>()
-        val reader = NativeObd(link,true,{0L},{ cmd, raw -> failures.add("$cmd $raw") }) { _,_,_ -> }
-        try { reader.read(); fail() } catch (e: IOException) { assertEquals("Speed unavailable",e.message) }
-        assertEquals(listOf("010D NO DATA"),failures)
-    }
-
-    @Test fun firstSpeedFallbackAcceptsAnyValidSpeed() {
-        for (second in listOf("NO DATA", "7E8 03 41 0D 01", "7E8 03 41 0D 00")) {
-            val link = Script()
-            var tries = 0
-            link.overrideReply = { cmd ->
-                when {
-                    cmd.startsWith("AT") -> "OK"
-                    cmd == "010D" -> if (tries++ == 0) "NO DATA" else second
-                    else -> null
-                }
-            }
-            val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
-            reader.initialize()
-            if (second != "NO DATA") assertNotNull(reader.read().rpm)
-            else {
-                try { reader.read(); fail() } catch (_: IOException) {}
-                assertEquals(List(6) { "010D" },link.calls.filter { it.startsWith("01") })
-            }
-            assertFalse(link.calls.any { it.startsWith("ATSH") })
-        }
-    }
-
-    @Test fun accWaitsAndOnlyRequestsCoolant() {
-        val link = Script()
-        var now = 0L
-        val times = mutableListOf<Long>()
+        var tries = 0
         link.overrideReply = { cmd ->
-            if (cmd.startsWith("AT")) "OK" else {
-                assertEquals("0105",cmd)
-                times.add(now)
-                if (times.size < 3) "NO DATA" else "7E8 03 41 05 5A"
+            if (cmd != "010D") null else when (++tries) {
+                1 -> "NO DATA"
+                2 -> throw AdapterTimeoutException("speed")
+                3 -> "7E803410DGG"
+                else -> "7E803410D00"
             }
         }
-        val reader = NativeObd(link,true,{now},pause={ now+=it }) { _,_,_ -> }
-        reader.initialize()
-        assertEquals(50.0,reader.readCoolantC(),0.0)
-        assertEquals(listOf(4000L,6000L,8000L),times)
+        val reader = NativeObd(link,true,{0L},pause={error("No speed retry delay")}) { _,_,_ -> }
+        repeat(3) {
+            val frame = reader.read()
+            assertNull(frame.kph)
+            assertFalse("010D" in frame.sampledAt)
+            assertNotNull(frame.rpm)
+        }
+        assertEquals(0.0,reader.read().kph!!,0.0)
+        assertEquals(4,tries)
+    }
+
+    @Test fun coolantDecodingKeepsZeroAndRejectsWrongPid() {
         assertEquals(-40.0,NativeObd.decode(Pid.COOLANT,"7E803410500")!!,0.0)
         assertNull(NativeObd.decode(Pid.COOLANT,"7E803410D00"))
-    }
-
-    @Test fun sleepingEcuEndsAfterSixCoolantRequests() {
-        val link = Script()
-        link.overrideReply = { if (it.startsWith("AT")) "OK" else "NO DATA" }
-        val reader = NativeObd(link,true,{0L},pause={}) { _,_,_ -> }
-        reader.initialize()
-        try { reader.readCoolantC(); fail() }
-        catch (e: IOException) { assertEquals("No coolant reply",e.message) }
-        assertEquals(List(6) { "0105" },link.calls.filter { it.startsWith("01") })
     }
 
     @Test fun lateEcuAndZeroRpmAreValid() {

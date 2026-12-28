@@ -252,7 +252,7 @@ internal object NativeConnection {
                     stageAt = SystemClock.elapsedRealtime()
                     status = "ECU connected"
                     detail = "$rpmNote · ${reader.route}"
-                    metrics = "Checking vehicle speed"
+                    metrics = "Reading vehicle data"
                 } }
             }
             val wallOffset = System.currentTimeMillis()-SystemClock.elapsedRealtime()
@@ -267,12 +267,13 @@ internal object NativeConnection {
             pollingAt = SystemClock.elapsedRealtime()
             windowAt = pollingAt
             var frames = 0
-            var invalid = 0
+            var silentRounds = 0
             var lastRunning = SystemClock.elapsedRealtime()
             var nextLog = 0L
             var previousPlan: DashboardAssociations? = null
             while (!task.cancelled) {
                 val began = SystemClock.elapsedRealtime()
+                val validBefore = valid
                 var frame = try { reader.read() }
                 catch (e: GmAcquisition.FuelRouteRestoreException) {
                     fuelRouteBlocked = true
@@ -282,19 +283,13 @@ internal object NativeConnection {
                     transmissionRouteBlocked = true
                     DiagnosticLog.event("NATIVE_ROUTE","Transmission route restore failed, reconnecting on Auto")
                     throw e
-                } catch (e: java.io.IOException) {
-                    if (e.message !in setOf("No ECU speed reply","Speed unavailable") || ++invalid >= 3) throw e
-                    counters.acquisitionGap(SystemClock.elapsedRealtime(),"speed_request_failure")
-                    averages.breakCoverage()
-                    DiagnosticLog.event("NATIVE_REPLY","cmd=010D response=missing")
-                    Thread.sleep(100L)
-                    continue
                 }
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
                 val now = SystemClock.elapsedRealtime()
                 if (!task.cancelled) {
-                    invalid = if (frame.rpm == null && frame.kph == null) invalid+1 else 0
-                    if (invalid >= 3) throw java.io.IOException("ECU data lost")
+                    // Count successful live replies during read(), excluding cache reuse and ignition.
+                    silentRounds = if (valid == validBefore) silentRounds + 1 else 0
+                    if (silentRounds >= 3) throw java.io.IOException("ECU data lost")
                     val plan = requireNotNull(SourceCatalog.process.nativePlan)
                     NativeSource.batchCycleMs = now-began
                     lastFrameRpm = frame.rpm
@@ -364,7 +359,7 @@ internal object NativeConnection {
             }
         } catch (e: Exception) {
             result = when (e.message) {
-                "ECU not responding", "Speed unavailable", "No ECU speed reply", "No coolant reply" -> e.message.orEmpty()
+                "ECU not responding", "ECU data lost" -> e.message.orEmpty()
                 else -> if (count == 0) "Check adapter" else "Read interrupted"
             }
             DiagnosticLog.event("NATIVE_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
@@ -409,10 +404,6 @@ internal object NativeConnection {
                     if (result == "ECU not responding" && !task.cancelled) {
                         detail = "Bluetooth OK · Adapter ready"
                         metrics = "No valid 0100 or RPM response"
-                    }
-                    if ((result == "No ECU speed reply" || result == "No coolant reply") && !task.cancelled) {
-                        detail = "ECU replied · $rpmNote"
-                        metrics = "010D · No valid speed"
                     }
                     samples.forEach { (cmd, times) ->
                         val sorted = times.sorted()

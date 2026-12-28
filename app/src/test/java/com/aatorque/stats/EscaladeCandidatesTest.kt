@@ -222,28 +222,31 @@ class EscaladeCandidatesTest {
         assertNull(trans.sample("18DAF1180362194079"))
     }
 
-    @Test fun oneProbePerMovingFrameOutsideDriveLoop() {
-        for (drive in listOf(true,false)) {
-            var queries = 0
-            val link = object : ObdTransport by OfflineElm() {
-                override fun exchange(command: String, timeoutMs: Long): String = when {
-                    command == "0100" -> "4100BE3FA813"
-                    command == "ATDPN" -> "7"
-                    command.startsWith("AT") -> "OK"
-                    command == "010D" || command == "010D1" -> "18DAF11103410D32"
-                    command == "221C1B" -> { queries++; "18DAF11104621C1B28" }
-                    else -> OfflineElm().exchange(command,timeoutMs).replace("7E8","18DAF111")
-                }
+    @Test fun oilQualifiesDuringMissingSpeedAndRpm() {
+        val saved = "221c1b,-318725782"
+        val plan = DashboardAssociations(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),
+            setOf(saved))
+        var now = 0L
+        val link = object : ObdTransport by OfflineElm() {
+            override fun exchange(command: String, timeoutMs: Long) = when {
+                command == "0100" -> "4100BE3FA813"
+                command == "ATDPN" -> "7"
+                command.startsWith("AT") -> "OK"
+                command == "221C1B" -> "18DAF11104621C1B28"
+                else -> "NO DATA"
             }
-            val reader = NativeObd(link,true,{0L},pause={},drive=drive) { _,_,_ -> }
-            reader.initialize()
-            reader.awaitEngine { _,_,_ -> }
-            val oil = catalog.entries.first()
-            try { reader.probeOnce(oil); fail() } catch (_: IllegalStateException) {}
-            reader.read()
-            if (!drive) assertNotNull(oil.sample(reader.probeOnce(oil)))
-            try { reader.probeOnce(oil); fail() } catch (_: IllegalStateException) {}
-            assertEquals(if (drive) 0 else 1,queries)
+        }
+        val reader = NativeObd(link,true,{now},pause={},drive=true,plan={plan},
+            gm=GmAcquisition(catalog)) { _,_,_ -> }
+        reader.initialize()
+        assertNull(reader.awaitEngine { _,_,_ -> })
+        assertNull(plan.bindings.getValue(saved).read(reader.read()))
+        repeat(4) {
+            now += 1000L
+            val frame = reader.read()
+            assertNull(frame.rpm)
+            assertNull(frame.kph)
+            assertEquals(23.206,plan.bindings.getValue(saved).read(frame)!!,0.0001)
         }
     }
 

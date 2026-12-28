@@ -19,6 +19,7 @@ class GmFuelRateTest {
         var auto = "18DAF1110562005E00FF"
         var routed = "142AF1110562005E0407"
         var maf = "18DAF11104411003E8"
+        var missingCore = false
         var dedicated = false
         var failRestore = false
         override fun exchange(command: String, timeoutMs: Long): String {
@@ -34,7 +35,8 @@ class GmFuelRateTest {
                         check(!dedicated) { "Mode 01 request while GM route still selected" }
                         when (val cmd = if (command.length == 5) command.dropLast(1) else command) {
                             "0100" -> "4100BE3FA813" // Initial support query is headerless (ATH0).
-                            "010D" -> "18DAF11103410D32"
+                            "010D" -> if (missingCore) "NO DATA" else "18DAF11103410D32"
+                            "010C" -> if (missingCore) "NO DATA" else elm.exchange(cmd,timeoutMs).replace("7E8","18DAF111")
                             "0110" -> maf
                             "015E" -> error("Escalade must not poll 015E")
                             else -> elm.exchange(cmd,timeoutMs).replace("7E8","18DAF111")
@@ -71,6 +73,29 @@ class GmFuelRateTest {
         assertEquals(12.75,averages.snapshot().ecu.litersPerHour!!,1e-9)
         assertEquals(3,elm.calls.count { it == "22005E" })
         assertFalse(elm.calls.any { it.startsWith("015E") || it == "ATSHDA11F1" })
+    }
+
+    @Test fun directFlowRemainsAvailableDuringCoreGapWithoutInventingTripData() {
+        val elm = Elm()
+        var now = 1000L
+        val native = reader(elm,{now})
+        val trip = NativeTrip()
+        elm.missingCore = true
+        repeat(4) {
+            now += 500L
+            val frame = trip.observe(native.read(),now,plan.rate!!.request)
+            assertNull(frame.rpm)
+            assertNull(frame.kph)
+            assertEquals(12.75,plan.bindings.getValue("ff125d,0").read(frame)!!,1e-9)
+            assertEquals(setOf("fuel.flow"),frame.trip.keys)
+            assertEquals(now,frame.sampledAt["fuel.flow"])
+        }
+        assertEquals(4,elm.calls.count { it == "22005E" })
+        elm.missingCore = false
+        now += 500L
+        val resumed = trip.observe(native.read(),now,plan.rate!!.request)
+        assertNull(resumed.trip["trip.fuel"])
+        assertEquals(0.0,resumed.trip.getValue("trip.distance"),0.0)
     }
 
     @Test fun dedicatedFallbackRestoresAutoAndKeepsRealTokenThroughMisses() {
