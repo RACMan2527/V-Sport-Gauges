@@ -28,6 +28,8 @@ class NativePidPickerTest {
         assertTrue(ids.getValue("221154,1981320").selectable)
         assertTrue(ids.getValue("5c,0").selectable)
         assertTrue(ids.getValue("221c1b,-318725782").selectable)
+        assertEquals("L/h",ids.getValue("ff125d,0").unit)
+        assertEquals("L",ids.getValue("ff1271,0").unit)
         for (row in list) {
             assertFalse(SourceIgnition.retired(row.id))
             assertNull(VirtualPid.find(row.id))
