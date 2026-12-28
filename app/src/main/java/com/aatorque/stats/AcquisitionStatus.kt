@@ -32,7 +32,7 @@ internal object AcquisitionStatus {
         val averages = NativeFuelAverages.process.snapshot()
         val label = when (effective?.source) {
             NativeFuelRate.Source.BLEND -> "Blend"
-            NativeFuelRate.Source.DIRECT_015E -> "ECU"
+            NativeFuelRate.Source.DIRECT_015E, NativeFuelRate.Source.DIRECT_22005E -> "ECU"
             NativeFuelRate.Source.ESTIMATED_MAF_0110 -> "MAF"
             null -> noFuel
         }

@@ -36,6 +36,7 @@ internal object NativeConnection {
     // Do not repeat that optional detour on subsequent automatic reconnects.
     private var ignitionProbeBlocked = false
     private var transmissionRouteBlocked = false
+    private var fuelRouteBlocked = false
     val busy get() = run != null
     val native get() = NativeFeed.active
     private var stageAt = 0L
@@ -203,7 +204,7 @@ internal object NativeConnection {
                     if (task.cancelled) throw java.io.IOException("Cancelled")
                 }, drive = true, plan = { SourceCatalog.process.nativePlan },
                 demand = { PidDataManager.process.activeGaugePids() },
-                gm = SourceCatalog.process.gmCandidates?.let { GmAcquisition(it, !transmissionRouteBlocked) },
+                gm = SourceCatalog.process.gmCandidates?.let { GmAcquisition(it, !transmissionRouteBlocked, !fuelRouteBlocked) },
                 stationary = { !task.cancelled && SharedRoadGps.rollingStationary() != false },
                 trace = { cmd,reply -> DiagnosticLog.event("NATIVE_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->
@@ -274,7 +275,11 @@ internal object NativeConnection {
             while (!task.cancelled) {
                 val began = SystemClock.elapsedRealtime()
                 var frame = try { reader.read() }
-                catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
+                catch (e: GmAcquisition.FuelRouteRestoreException) {
+                    fuelRouteBlocked = true
+                    DiagnosticLog.event("NATIVE_ROUTE","Fuel route restore failed, reconnecting on Auto")
+                    throw e
+                } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
                     transmissionRouteBlocked = true
                     DiagnosticLog.event("NATIVE_ROUTE","Transmission route restore failed, reconnecting on Auto")
                     throw e

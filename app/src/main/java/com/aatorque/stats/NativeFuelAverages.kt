@@ -13,7 +13,7 @@ internal class NativeFuelAverages {
         private var rateMillis = 0.0
         private var coveredMs = 0L
         fun observe(sample: NativeFuelRate.Sample?, now: Long) {
-            val next = sample?.takeIf { it.source == method && it.fresh(now) &&
+            val next = sample?.takeIf { (if (NativeFuelRate.isDirect(method)) NativeFuelRate.isDirect(it.source) else it.source == method) && it.fresh(now) &&
                 it.litersPerHour in 0.0..NativeFuelRate.MAX }
             if (next == null) { breakCoverage(); return }
             val old = prior

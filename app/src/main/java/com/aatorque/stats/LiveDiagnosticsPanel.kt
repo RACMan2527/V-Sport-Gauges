@@ -273,7 +273,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                     text(c,fuelNumber(current),fuelX+390f,y,21f,if(current != null) Color.WHITE else MUTED,right,bold=true)
                     text(c,fuelNumber(average),fuelX+575f,y,21f,if(average != null) Color.WHITE else MUTED,right,bold=true)
                 }
-                method("ECU · 015E",flow?.ecuCurrent,flow?.ecuAverage,309f)
+                method(if (NativeSource.protocol == 7) "ECU · 22005E" else "ECU · 015E",flow?.ecuCurrent,flow?.ecuAverage,309f)
                 method("MAF · 0110",flow?.mafCurrent,flow?.mafAverage,335f)
             } else {
                 text(c,fuelSource(d),fuelX+575f,260f,17f,MUTED,right,max=320f)

@@ -1,7 +1,8 @@
 package com.aatorque.stats
 
-/** A new instance per connection. Only a failed automatic temperature request can qualify the dedicated route. */
-internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: Boolean = false) {
+/** A new instance per connection. Dedicated routes are qualified independently of the existing automatic sensors. */
+internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: Boolean = false,
+    private val allowFuelRoute: Boolean = true) {
     private val tcm = catalog.entries.singleOrNull { it.origin == "ESC_TFT" &&
         it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION && it.request == "221940" }
     private var misses = 0
@@ -39,6 +40,52 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
         }
         log(candidate.request,"gear route=Auto value=${reading?.second ?: "Unavailable"} raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
         return reading?.second
+    }
+
+    // The published 2022 Escalade fuel-rate vectors use the dedicated ECM
+    // route. Try automatic addressing first to avoid unnecessary header churn.
+    private val fuel = catalog.entries.singleOrNull { it.origin == "ESC_FUEL_RATE_DA11" &&
+        it.route == com.aatorque.stats.obd.GmRoute.ENGINE && it.request == NativeFuelRate.GM_REQUEST }
+    private var useFuelRoute = false
+    private var lastFuelTrace: String? = null
+    class FuelRouteRestoreException(cause: Throwable) :
+        java.io.IOException("GM fuel route restore failed", cause)
+
+    val fuelPeriodMs get() = if (useFuelRoute && allowFuelRoute) 750L else 0L
+
+    fun pollFuel(clock: () -> Long, exchange: (String) -> String,
+                 log: (String,String) -> Unit): NativeFuelRate.Sample? {
+        val candidate = fuel ?: return null
+        val routed = useFuelRoute && allowFuelRoute
+        var sampledAt: Long? = null
+        var raw = ""
+        fun request(cmd: String): String = exchange(cmd).also {
+            if (cmd == candidate.request) { sampledAt = clock(); raw = it }
+        }
+        val decoded = try {
+            if (routed) {
+                candidate.sample(requireNotNull(candidate.route).read(7,candidate.request,::request))
+            } else {
+                candidate.copy(route=null).autoReading(request(candidate.request))
+                    ?.takeIf { it.first in setOf("18DAF111","142AF111") }?.second
+            }
+        } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
+            throw FuelRouteRestoreException(e)
+        } catch (e: java.io.IOException) {
+            if (!routed) throw e
+            log(candidate.request,"fuel route setup/read failed: ${e.message}")
+            null
+        }
+        val result = NativeFuelRate.direct(decoded,sampledAt,NativeFuelRate.Source.DIRECT_22005E)
+        // A failed routed read returns to Auto; each failure shares the normal
+        // scheduler backoff and cannot poison the previous valid sample.
+        if (result == null) useFuelRoute = !routed && allowFuelRoute
+        val state = "${if (routed) "GM ECM" else "Auto"}:${result != null}"
+        if (lastFuelTrace != state) {
+            log(candidate.request,"fuel route=$state value=${result?.litersPerHour ?: "Unavailable"} raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
+            lastFuelTrace = state
+        }
+        return result
     }
 
     private val pending = mutableMapOf<String,String>()
