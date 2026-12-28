@@ -59,7 +59,7 @@ object FuelMonitor {
 
     private fun updateSourcesOrClose() {
         if (backgroundSource != null || dashboardSource != null) {
-            tracker?.setTorqueSources(backgroundSource, dashboardSource)
+            tracker?.setTelemetrySources(backgroundSource, dashboardSource)
         } else {
             tracker?.close()
             tracker = null
@@ -70,14 +70,14 @@ object FuelMonitor {
         val active = tracker ?: FuelTracker(context.applicationContext,
             checkNotNull(backgroundSource ?: dashboardSource)).also {
             tracker = it
-            it.setTorqueSources(backgroundSource, dashboardSource)
+            it.setTelemetrySources(backgroundSource, dashboardSource)
             if (witnessedDisconnect) it.armRemoteStartAfterDisconnect()
             if (!suspended) {
                 witnessedDisconnect = false
                 it.start()
             }
         }
-        active.setTorqueSources(backgroundSource, dashboardSource)
+        active.setTelemetrySources(backgroundSource, dashboardSource)
         return active
     }
 }

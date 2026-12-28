@@ -720,8 +720,8 @@ class FuelTracker(context: Context, service: TelemetryService) {
         }
     }
 
-    private var backgroundTorque: TelemetryService? = null
-    private var dashboardTorque: TelemetryService? = service
+    private var backgroundTelemetry: TelemetryService? = null
+    private var dashboardTelemetry: TelemetryService? = service
     private var loggedFuelOwner: FuelSourcePolicy.Owner? = null
     private val loggedBackgroundCounters = mutableSetOf<String>()
 
@@ -908,18 +908,18 @@ class FuelTracker(context: Context, service: TelemetryService) {
                 "runningConfirmed=${result.runningConfirmed} recoveredCumulativeGallons=${result.recoveredGallons} accounting=diagnostic_only")
     }
 
-    @Synchronized fun setTorqueSources(background: TelemetryService?, dashboard: TelemetryService?) {
-        backgroundTorque = background
-        dashboardTorque = dashboard
+    @Synchronized fun setTelemetrySources(background: TelemetryService?, dashboard: TelemetryService?) {
+        backgroundTelemetry = background
+        dashboardTelemetry = dashboard
     }
 
     // Retained for callers using a standalone tracker.
-    @Synchronized fun useTorqueService(source: TelemetryService) {
-        setTorqueSources(null, source)
+    @Synchronized fun useTelemetryService(source: TelemetryService) {
+        setTelemetrySources(null, source)
     }
 
     private fun connectedApi(source: TelemetryService?): ITorqueService? {
-        val api = source?.telemetryService ?: return null
+        val api = source?.sourceApi ?: return null
         return api.takeIf { runCatching { it.isConnectedToECU }.getOrDefault(false) }
     }
 
@@ -1031,8 +1031,8 @@ class FuelTracker(context: Context, service: TelemetryService) {
         // Choose once per sample, on the sampler thread. Dashboard visibility alone
         // never transfers ownership; only loss of the background ECU connection does.
         val selection = FuelSourcePolicy.select(
-            { connectedApi(backgroundTorque) },
-            { connectedApi(dashboardTorque) }
+            { connectedApi(backgroundTelemetry) },
+            { connectedApi(dashboardTelemetry) }
         )
         if (loggedFuelOwner != selection.owner) {
             DiagnosticLog.event("FUEL_ACQUISITION_OWNER",

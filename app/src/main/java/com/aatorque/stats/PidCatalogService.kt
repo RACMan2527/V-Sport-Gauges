@@ -22,10 +22,10 @@ class PidCatalogService: Service() {
     private fun releaseTorqueBinding() {
         if (!torqueBound) return
         torqueBound = false
-        telemetryService = null
+        torqueService = null
         runCatching { unbindService(torqueConnection) }
     }
-    var telemetryService: ITorqueService? = null
+    var torqueService: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     var pids: PidInfo? = null
     private var unavailableNativePids = emptySet<String>()
@@ -118,16 +118,16 @@ class PidCatalogService: Service() {
     }
 
     fun isAvailable(): Boolean {
-        return telemetryService != null
+        return torqueService != null
     }
 
     fun addConnectCallback(func: (ITorqueService) -> Unit): PidCatalogService {
-        if (telemetryService == null) {
+        if (torqueService == null) {
             conLock.withLock {
                 onConnect.add(func)
             }
         } else {
-            func(telemetryService!!)
+            func(torqueService!!)
         }
         return this
     }
@@ -153,7 +153,7 @@ class PidCatalogService: Service() {
                 }
                 onConnect.clear()
             }
-            telemetryService = svc
+            torqueService = svc
         }
 
         /**
@@ -162,7 +162,7 @@ class PidCatalogService: Service() {
          * @param name
          */
         override fun onServiceDisconnected(name: ComponentName) {
-            telemetryService = null
+            torqueService = null
         }
     }
 

@@ -22,7 +22,7 @@ import kotlinx.coroutines.cancel
 class BackgroundFuelService : Service() {
     private val transportGuard get() = TorqueTransportCircuit.guard
     private var confirmedRunningThisSession = false
-    private val torque = TelemetryService(quietReconnectLogs = true, unexpectedDisconnect = {
+    private val telemetry = TelemetryService(quietReconnectLogs = true, unexpectedDisconnect = {
         // Explicit local unbinds do not generate this callback. Ignore intentional
         // transitions during the recovery gate or a verified package replacement.
         if (externalPower && confirmedRunningThisSession && !destroyed &&
@@ -121,13 +121,13 @@ class BackgroundFuelService : Service() {
             sleeping = true
             recoveryGeneration++
             FuelMonitor.connectionChanged(false)
-            torque.onDestroy(this)
+            telemetry.onDestroy(this)
             DiagnosticLog.event("BACKGROUND_MODE", "mode=BATTERY_MONITOR_ONLY")
         }
         return true
     }
     private val performanceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val performance by lazy { BackgroundPerformancePoller(this, torque, performanceScope) }
+    private val performance by lazy { BackgroundPerformancePoller(this, telemetry, performanceScope) }
     private val handler = Handler(Looper.getMainLooper())
     private var lastState: String? = null
     private var lastAcquisitionReport = 0L
@@ -233,9 +233,9 @@ class BackgroundFuelService : Service() {
             handler.postDelayed({
                 if (!destroyed && !TorqueRecoveryGate.paused)
                     recoveryWorker.execute {
-                        torque.refreshMetadataAfterRecovery()
+                        telemetry.refreshMetadataAfterRecovery()
                         if (!destroyed && TorqueRecoveryGate.enter()) try {
-                            torque.telemetryService?.let { logRecoveryTransport(it, phase, targets) }
+                            telemetry.sourceApi?.let { logRecoveryTransport(it, phase, targets) }
                         } finally { TorqueRecoveryGate.leave() }
                     }
             }, 200L)
@@ -272,7 +272,7 @@ class BackgroundFuelService : Service() {
                 return false
             }
             if (now >= recoveryEarliestCheck &&
-                runCatching { torque.telemetryService?.isConnectedToECU == true }.getOrDefault(false)) {
+                runCatching { telemetry.sourceApi?.isConnectedToECU == true }.getOrDefault(false)) {
                 finishRecovery("ecu_link_returned_verify_pids")
                 return false
             }
@@ -314,7 +314,7 @@ class BackgroundFuelService : Service() {
             return
         }
         val generation = recoveryGeneration
-        val api = torque.telemetryService
+        val api = telemetry.sourceApi
         if (api == null && step != TorqueRecoveryPolicy.Step.RESTART_TORQUE) {
             DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=api_unavailable")
             recoveryBusy.set(false); return
@@ -425,8 +425,8 @@ class BackgroundFuelService : Service() {
                     }
                     try {
                         kotlin.check(step == TorqueRecoveryPolicy.Step.REBIND)
-                        torque.onDestroy(this)
-                        val bound = torque.startTorque(this)
+                        telemetry.onDestroy(this)
+                        val bound = telemetry.startTelemetry(this)
                         DiagnosticLog.event("PID_RECOVERY_REBIND", "attempt=$recoveryAttemptId bindAccepted=$bound")
                         waitForReconnect(SystemClock.elapsedRealtime())
                     } catch (e: Exception) {
@@ -449,7 +449,7 @@ class BackgroundFuelService : Service() {
     }
 
     private var attemptedAt = 0L
-    private val apl by lazy { AplController(this, torque) }
+    private val apl by lazy { AplController(this, telemetry) }
     private var lastEngineDiagnostic: String? = null
     private fun monitorEngine(connected: Boolean, now: Long) {
         EngineState.connection(connected)
@@ -467,7 +467,7 @@ class BackgroundFuelService : Service() {
         fuelReadyCheckedAt = now
         if (!getSharedPreferences("background_fuel_activation", MODE_PRIVATE).getBoolean("test_dashboard_viewed", false)) return
         if (listOf("Fuel-Tracker.json", "Fuel-Up-History.csv").any { PublicDocuments.fuelAccessError(this, it) != null }) return
-        FuelMonitor.backgroundOpen(this, torque)
+        FuelMonitor.backgroundOpen(this, telemetry)
         fuelOpened = true
         DiagnosticLog.event("BACKGROUND_OP_START", "op=fuel_monitor stage=attached")
     }
@@ -633,9 +633,9 @@ class BackgroundFuelService : Service() {
             if (sleeping) {
                 sleeping = false
                 attemptedAt = now
-                torque.startTorque(this@BackgroundFuelService)
+                telemetry.startTelemetry(this@BackgroundFuelService)
             }
-            val api = torque.telemetryService
+            val api = telemetry.sourceApi
             val state = when {
                 api == null -> "TORQUE_UNAVAILABLE"
                 try { api.isConnectedToECU } catch (_: Exception) { false } -> "ECU_CONNECTED"
@@ -710,8 +710,8 @@ class BackgroundFuelService : Service() {
             if (api == null && !TorqueRecoveryGate.paused && now - attemptedAt >= 30_000L &&
                 transportGuard.allowRetry(now)) {
                 attemptedAt = now
-                if (torque.hasBound) torque.onDestroy(this@BackgroundFuelService)
-                try { torque.startTorque(this@BackgroundFuelService) }
+                if (telemetry.hasBound) telemetry.onDestroy(this@BackgroundFuelService)
+                try { telemetry.startTelemetry(this@BackgroundFuelService) }
                 catch (e: Exception) {
                     if (lastState != "TORQUE_UNAVAILABLE") DiagnosticLog.event("BACKGROUND_TORQUE_BIND_ERROR", e.javaClass.simpleName)
                 }
@@ -775,7 +775,7 @@ class BackgroundFuelService : Service() {
                 androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
             receiverRegistered = true
             attemptedAt = SystemClock.elapsedRealtime()
-            torque.startTorque(this)
+            telemetry.startTelemetry(this)
             handler.post(check)
             handler.postDelayed(batteryReport, 3_600_000L)
         } catch (e: Exception) {
@@ -819,7 +819,7 @@ class BackgroundFuelService : Service() {
         performance.stop("service_destroyed")
         performanceScope.cancel()
         if (fuelOpened) FuelMonitor.backgroundClosed()
-        torque.onDestroy(this)
+        telemetry.onDestroy(this)
         lifecyclePrefs.edit().putBoolean("running", false).commit()
         QueenUpdateShutdown.backgroundDestroyed()
         DiagnosticLog.event("BACKGROUND_MONITOR_STOP", "runId=$serviceRunId")

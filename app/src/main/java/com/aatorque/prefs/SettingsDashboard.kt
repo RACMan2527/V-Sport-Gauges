@@ -41,7 +41,7 @@ class SettingsDashboard : PreferenceFragmentCompat() {
     )
     var mBound = false
 
-    var torqueConnection = object : ServiceConnection {
+    var catalogConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             mBound = true
             val telemetryService = (service as PidCatalogService.LocalBinder).getService()
@@ -112,7 +112,7 @@ class SettingsDashboard : PreferenceFragmentCompat() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mBound = PidCatalogService.runStartIntent(requireContext(), torqueConnection)
+        mBound = PidCatalogService.runStartIntent(requireContext(), catalogConnection)
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -137,7 +137,7 @@ class SettingsDashboard : PreferenceFragmentCompat() {
         super.onDestroy()
         if (mBound) {
             try {
-                requireActivity().unbindService(torqueConnection)
+                requireActivity().unbindService(catalogConnection)
             } catch (e: IllegalArgumentException) {
                 Timber.e("Failed to unbind service", e)
             }

@@ -77,7 +77,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
 
     var telemetryService: PidCatalogService? = null
 
-    var torqueConnection = object : ServiceConnection {
+    var catalogConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             telemetryService = (service as PidCatalogService.LocalBinder).getService()
             telemetryService!!.loadPidInformation(false) {
@@ -312,7 +312,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             return@setOnPreferenceChangeListener true
         }
 
-        mBound = PidCatalogService.runStartIntent(requireContext(), torqueConnection)
+        mBound = PidCatalogService.runStartIntent(requireContext(), catalogConnection)
         showLabelPref.setOnPreferenceChangeListener { _, newValue ->
             if (!isClock) {
                 labelPref.isEnabled = (newValue as Boolean)
@@ -551,7 +551,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         super.onDestroy()
         if (mBound) {
             try {
-                requireContext().unbindService(torqueConnection)
+                requireContext().unbindService(catalogConnection)
             }catch(e: IllegalArgumentException) {
                 Timber.e("Failed to unbind service", e)
             }

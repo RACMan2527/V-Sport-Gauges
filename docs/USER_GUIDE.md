@@ -710,6 +710,8 @@ During the first ECU connection wait in each Android Auto projection, the outlin
 
 During startup, **Connecting to ECU** appears with a small cyan rotating spinner when the selected source is available but ECU communication is not yet established. The spinner and message are centered together and disappear when the existing connection state reports connected.
 
+The initial connection message identifies the selected provider. Native mode displays **Connecting to Native OBD…** on the dashboard and **Native OBD Connecting** in Live Diagnostics. Torque mode displays **Connecting to Torque…** and **Torque Connecting**.
+
 In Torque mode, the amber **Broken Link** symbol appears beside the time and direction display if the app remains in **Connecting to Torque** for five seconds. It clears immediately when Torque connects; it stays hidden during normal **Connecting to ECU** startup. After ECU connection, three consecutive unsuccessful Torque PID requests for an active gauge cause the indicator to appear; a successful response for that gauge clears its failure streak. The symbol disappears when no active gauge has a persistent request failure.
 
 The Torque-mode indicator reports detectable Torque service/PID request failures. It does not prove that Torque's adapter or ECU is connected, and valid zero readings alone do not trigger the warning. The existing **Connecting to ECU** text remains a startup-only message.

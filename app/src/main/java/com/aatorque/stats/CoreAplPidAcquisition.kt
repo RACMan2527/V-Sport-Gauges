@@ -27,7 +27,7 @@ internal object AplReadPolicy {
  * policies consume accepted PID data; no additional acquisition worker. */
 class CoreAplPidAcquisition internal constructor(
     private val manager: PidDataManager,
-    private val torque: TelemetryService,
+    private val telemetry: TelemetryService,
     private val catalogCheckpoint: () -> Unit
 ) {
     companion object {
@@ -120,14 +120,14 @@ class CoreAplPidAcquisition internal constructor(
                     if (current(session, run)) {
                         val epoch = EngineState.connectionStartedAt()
                         val recovery = TorqueRecoveryGate.generation
-                        val api = torque.telemetryService
+                        val api = telemetry.sourceApi
                         if (api != null && epoch > 0L) {
                             val engine = EngineState.state()
                             val stillCurrent = {
                                 current(session, run) && !TorqueRecoveryGate.paused &&
                                     TorqueRecoveryGate.generation == recovery &&
                                     EngineState.connectionStartedAt() == epoch &&
-                                    torque.telemetryService === api &&
+                                    telemetry.sourceApi === api &&
                                     runCatching { api.isConnectedToECU }.getOrDefault(false)
                             }
                             runtimeReader.beginCycle(session, epoch)
@@ -175,7 +175,7 @@ class CoreAplPidAcquisition internal constructor(
         val statuses = AplPidInventory.verify(wanted.toList(), if (wanted.size == info.size) info.toList() else emptyList()).filterKeys { it in keys }
         if (!current(session, run) || TorqueRecoveryGate.paused ||
             connection != EngineState.connectionStartedAt() || recovery != TorqueRecoveryGate.generation ||
-            torque.telemetryService?.asBinder() != ts.asBinder() || !ts.isConnectedToECU) return
+            telemetry.sourceApi?.asBinder() != ts.asBinder() || !ts.isConnectedToECU) return
         if (wanted.size == info.size) wanted.indices.forEach { i ->
             val fields = info[i].split(",")
             manager.data.describe(wanted[i], fields.getOrNull(0), fields.getOrNull(2))
@@ -192,7 +192,7 @@ class CoreAplPidAcquisition internal constructor(
 
     private fun cycle(session: Long, run: Long) {
         if (!current(session, run) || TorqueRecoveryGate.paused) return
-        val ts = torque.telemetryService ?: return
+        val ts = telemetry.sourceApi ?: return
         if (!ts.isConnectedToECU) return
         val now = SystemClock.elapsedRealtime()
         updateRate(now)
@@ -262,7 +262,7 @@ class CoreAplPidAcquisition internal constructor(
         val diagnosticOwner = if (requestedOperation == Operation.RESTRICTED) "core" else "apl"
         fun stillCurrent(): Boolean = current(session, run) && !TorqueRecoveryGate.paused &&
             recovery == TorqueRecoveryGate.generation && connection == EngineState.connectionStartedAt() &&
-            operation == requestedOperation && torque.telemetryService?.asBinder() == ts.asBinder() && ts.isConnectedToECU
+            operation == requestedOperation && telemetry.sourceApi?.asBinder() == ts.asBinder() && ts.isConnectedToECU
         fun record(pid: String, value: Double?, token: Long, quality: PidValidator.Quality, reason: String? = null) {
             val observed = SystemClock.elapsedRealtime()
             val sample = PidSampleCache.publish(session, pid, value, token, quality,

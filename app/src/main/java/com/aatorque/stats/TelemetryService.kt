@@ -27,12 +27,12 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
             return bound
         }
         fun restoreAfterQueenCancel(bound: List<TelemetryService>) {
-            bound.forEach { it.appContext?.let { context -> it.startTorque(context) } }
+            bound.forEach { it.appContext?.let { context -> it.startTelemetry(context) } }
         }
         @Volatile private var restarting = false
         internal fun recovering() = restarting
         internal fun boundProcesses(): List<IBinder> = synchronized(clients) {
-            clients.toList().mapNotNull { it.telemetryService?.asBinder() }.distinct()
+            clients.toList().mapNotNull { it.sourceApi?.asBinder() }.distinct()
         }
         fun suspendForRecovery() {
             restarting = true
@@ -46,7 +46,7 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
             synchronized(clients) { clients.toList() }.filter { it.recoveryDeferred }.forEach {
                 it.recoveryDeferred = false
                 it.appContext?.let { context ->
-                    runCatching { it.startTorque(context) }.onFailure { error ->
+                    runCatching { it.startTelemetry(context) }.onFailure { error ->
                         DiagnosticLog.event("PID_RECOVERY_BIND_ERROR", error.javaClass.simpleName)
                     }
                 }
@@ -54,7 +54,7 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
         }
         const val ACTION_SIMULATION_SETTING_CHANGED = "com.aatorque.stats.SIMULATION_SETTING_CHANGED"
     }
-    @Volatile var telemetryService: ITorqueService? = null
+    @Volatile var sourceApi: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     val conLock = ReentrantLock()
     var hasBound = false
@@ -73,12 +73,12 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
     }
 
     fun addConnectCallback(func: (ITorqueService) -> Unit): TelemetryService {
-        if (telemetryService == null) {
+        if (sourceApi == null) {
             conLock.withLock {
                 onConnect.add(func)
             }
         } else {
-            func(telemetryService!!)
+            func(sourceApi!!)
         }
         return this
     }
@@ -86,7 +86,7 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
     fun runIfConnected(func: (ITorqueService) -> Unit): Boolean {
         if (!TorqueRecoveryGate.enter()) return false
         try {
-            val service = telemetryService ?: return false
+            val service = sourceApi ?: return false
             func(service)
             return true
         } finally { TorqueRecoveryGate.leave() }
@@ -105,12 +105,12 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
             try {
                 if (!TorqueAccess.allowed || !hasBound) return
                 val svc = TorqueAccess.client(service) ?: return
-                telemetryService = svc
+                sourceApi = svc
                 if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECTED", "elapsedMs=${elapsedMs()} component=$arg0")
                 applySimulationSetting()
                 PidValidator.resetMetadata()
                 PidValidator.loadMetadataAsync(svc)
-                telemetryService = svc
+                sourceApi = svc
                 conLock.withLock {
                     for (funt in onConnect) {
                         funt(svc)
@@ -120,7 +120,7 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
             } catch (e: DeadObjectException) {
                 if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} reason=dead_object")
                 Timber.e("Disconnected from service", e)
-                telemetryService = null
+                sourceApi = null
                 unexpectedDisconnect?.invoke()
                 if (!TorqueTransportCircuit.guard.tripped) forceReconnect?.invoke()
             }
@@ -133,8 +133,8 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
          */
         override fun onServiceDisconnected(name: ComponentName) {
             if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} component=$name")
-            val wasConnected = telemetryService != null
-            telemetryService = null
+            val wasConnected = sourceApi != null
+            sourceApi = null
             if (wasConnected && hasBound) unexpectedDisconnect?.invoke()
         }
     }
@@ -147,13 +147,13 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
             context.getSharedPreferences(
                 "runtime_settings", Context.MODE_PRIVATE
             ).getBoolean("simulateEcuData", false)
-        telemetryService?.setDebugTestMode(simulateMetrics && telemetryService?.isConnectedToECU == false)
+        sourceApi?.setDebugTestMode(simulateMetrics && sourceApi?.isConnectedToECU == false)
         } finally { TorqueRecoveryGate.leave() }
     }
 
     fun refreshMetadataAfterRecovery() {
         runCatching { applySimulationSetting() }
-        telemetryService?.let { PidValidator.loadMetadataAsync(it) }
+        sourceApi?.let { PidValidator.loadMetadataAsync(it) }
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -165,7 +165,7 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
         simulationReceiverContext = null
         bindingContext = null
         hasBound = false
-        telemetryService = null
+        sourceApi = null
         torqueConnection.forceReconnect = null
         if (receiverOwner != null) {
             try {
@@ -189,14 +189,14 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
         TorqueAccess.send { context.sendBroadcast(Intent("org.prowl.torque.REQUEST_TORQUE_QUIT").setPackage("org.prowl.torque")) }
         Timber.i("Torque stop")
     }
-    fun startTorque(context: Context): Boolean {
+    fun startTelemetry(context: Context): Boolean {
         if (QueenUpdateShutdown.isPreparing()) return false
         appContext = context.applicationContext
         synchronized(clients) { clients.add(this) }
         if (NativeFeed.active && !restarting) {
             val local = NativeSource.client()
-            if (telemetryService !== local) {
-                telemetryService = local
+            if (sourceApi !== local) {
+                sourceApi = local
                 hasBound = true
                 recoveryDeferred = false
                 NativeConnection.attach(context)
@@ -229,7 +229,7 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
         if (!hasBound && !quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECT_FAILURE", "elapsedMs=${elapsedMs()} reason=bind_failed")
         torqueConnection.forceReconnect = {
             onDestroy(context)
-            startTorque(context)
+            startTelemetry(context)
         }
         Timber.i(
             if (hasBound) "Connected to torque service!" else "Unable to connect to Torque plugin service"

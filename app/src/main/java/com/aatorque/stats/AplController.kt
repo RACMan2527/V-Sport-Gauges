@@ -50,7 +50,7 @@ object AplStatus {
 }
 
 /** One owner per foreground service; dashboard visibility never owns APL. */
-class AplController(private val context: Context, private val torque: TelemetryService) {
+class AplController(private val context: Context, private val telemetry: TelemetryService) {
     private var generation: Long? = null
     private var acquisition: CoreAplPidAcquisition? = null
     private var recorder: AplRecorder? = null
@@ -70,7 +70,7 @@ class AplController(private val context: Context, private val torque: TelemetryS
             EngineState.connectionStartedAt()).also {
             generation = it
             PidDataManager.process.checkpointCatalog(context)
-            acquisition = PidDataManager.process.coreAplAcquisition(torque) { PidDataManager.process.checkpointCatalog(context) }.also { acquire ->
+            acquisition = PidDataManager.process.coreAplAcquisition(telemetry) { PidDataManager.process.checkpointCatalog(context) }.also { acquire ->
                 acquire.setOperation(fullOperation, false)
                 acquire.start(it)
             }

@@ -143,7 +143,7 @@ open class DashboardFragment : CarFragment() {
         val connected = currentConnectionStatus == ConnectStatus.CONNECTED
         val eligibility = headerConnection.evaluate(now, connected, engine, stopped,
             EngineState.connectionAgeMs(now),
-            currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut,
+            currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE && sourceStartupTimedOut,
             communicationFaultActive && (previewHost() != null || !RecoveryLinkStatus.indicator.streamHealthy))
         val intentionalRestart = QueenUpdateShutdown.isPreparing() || QueenPostInstallRestart.suppressesConnectionFault(now)
         val broken = eligibility.rawFault && !intentionalRestart
@@ -461,7 +461,7 @@ open class DashboardFragment : CarFragment() {
         adapterErrors = null
     }
     private fun samplePidReadSpeed(connected: Boolean) {
-        val api = if (connected) telemetryService.telemetryService else null
+        val api = if (connected) telemetryService.sourceApi else null
         if (api !== pidReadSpeedApi) {
             resetPidReadSpeed()
             pidReadSpeedApi = api
@@ -678,7 +678,7 @@ open class DashboardFragment : CarFragment() {
                 DiagnosticEngineRuntime.display(diagnosticRuntimeOwner, EngineState.connectionStartedAt(), now) else ""
             liveDiagnosticsPanel?.update(LiveDiagnosticsPanel.Data(
                 ecu = if (connected) "ECU Connected" else when (currentConnectionStatus) {
-                    ConnectStatus.CONNECTING_TORQUE -> "Torque Connecting"
+                    ConnectStatus.CONNECTING_SOURCE -> if (AcquisitionStatus.direct) "Native OBD Connecting" else "Torque Connecting"
                     ConnectStatus.CONNECTING_ECU -> "ECU Connecting"
                     ConnectStatus.SETUP_GAUGE -> "ECU Waiting"
                     else -> "ECU Disconnected"
@@ -694,7 +694,7 @@ open class DashboardFragment : CarFragment() {
                 remote = if (!connected) "—" else if (IgnitionDiagnostics.appliedEpoch > 0L &&
                     IgnitionDiagnostics.appliedEpoch == EngineState.connectionStartedAt()) "Detected" else "Unknown",
                 health = health, reads = reads, ipcMs = if (connected) AcquisitionStatus.responseTime(transport?.responseMs) else null, pollingMs = GaugeRefresher.SAMPLE_INTERVAL,
-                torquePeak = peak, roads = roads, polling = PidDataManager.process.pollingEffectiveness.latest()))
+                sourcePeakRate = peak, roads = roads, polling = PidDataManager.process.pollingEffectiveness.latest()))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
     }
@@ -704,23 +704,23 @@ open class DashboardFragment : CarFragment() {
     private var centerGaugeLarge = false
     private val logoLongPressHandler = Handler(Looper.getMainLooper())
     private var dashboardTitle: String = ""
-    private var currentConnectionStatus = ConnectStatus.CONNECTING_TORQUE
+    private var currentConnectionStatus = ConnectStatus.CONNECTING_SOURCE
     private var loggedDashboardIndex: Int? = null
     private var communicationFaultActive = false
-    private var torqueStartupTimedOut = false
+    private var sourceStartupTimedOut = false
     private val connectionLogStartMs = android.os.SystemClock.elapsedRealtime()
-    private val torqueStartupHandler = Handler(Looper.getMainLooper())
-    private val torqueStartupTimeout = object : Runnable {
+    private val sourceStartupHandler = Handler(Looper.getMainLooper())
+    private val sourceStartupTimeout = object : Runnable {
         override fun run() {
             // A preview can be inflated and destroyed without ever reaching onResume.
             // Never update a detached or non-resumed dashboard from a delayed callback.
             if (isAdded && isResumed && view != null && ::binding.isInitialized &&
-                currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE) {
+                currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE) {
                 if (QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime())) {
-                    torqueStartupHandler.postDelayed(this, 1_000L)
+                    sourceStartupHandler.postDelayed(this, 1_000L)
                     return
                 }
-                torqueStartupTimedOut = true
+                sourceStartupTimedOut = true
                 DiagnosticLog.event("TORQUE_CONNECT_TIMEOUT", "elapsedMs=${android.os.SystemClock.elapsedRealtime() - connectionLogStartMs} timeoutMs=5000")
                 updateConnectionIndicators()
             }
@@ -734,7 +734,7 @@ open class DashboardFragment : CarFragment() {
         binding.connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         binding.brokenLink = !QueenUpdateShutdown.isPreparing() &&
             !QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime()) &&
-            ((currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && torqueStartupTimedOut) ||
+            ((currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE && sourceStartupTimedOut) ||
             (currentConnectionStatus == ConnectStatus.CONNECTED && communicationFaultActive))
     }
     private var mStarted = false
@@ -758,7 +758,7 @@ open class DashboardFragment : CarFragment() {
         gaugeRefresher.initialize(context)
         // The virtual context is for drawing only; use the real phone host
         // for Android receiver and service lifecycle ownership.
-        telemetryService.startTorque(if (previewRenderContext() != null) requireActivity() else context)
+        telemetryService.startTelemetry(if (previewRenderContext() != null) requireActivity() else context)
         fuelTracker.start()
         val registerWithView = { call: suspend (Flow<UserPreference>) -> Unit ->
             lifecycleScope.launch {
@@ -855,12 +855,12 @@ open class DashboardFragment : CarFragment() {
                     if (currentConnectionStatus == ConnectStatus.CONNECTED && it != ConnectStatus.CONNECTED) DiagnosticLog.event("GAUGE_DATA_DISCONNECTED", "elapsedMs=$elapsed new=$it")
                 }
                 currentConnectionStatus = it
-                if (it != ConnectStatus.CONNECTING_TORQUE) {
-                    torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
-                    torqueStartupTimedOut = false
+                if (it != ConnectStatus.CONNECTING_SOURCE) {
+                    sourceStartupHandler.removeCallbacks(sourceStartupTimeout)
+                    sourceStartupTimedOut = false
                 }
                 binding.status = when (it) {
-                    ConnectStatus.CONNECTING_TORQUE -> R.string.status_connecting_torque
+                    ConnectStatus.CONNECTING_SOURCE -> if (AcquisitionStatus.direct) R.string.status_connecting_native else R.string.status_connecting_torque
                     ConnectStatus.CONNECTING_ECU -> R.string.status_connecting_to_ecu
                     ConnectStatus.SETUP_GAUGE -> R.string.status_setup_gauges
                     ConnectStatus.CONNECTED -> 0
@@ -890,9 +890,9 @@ open class DashboardFragment : CarFragment() {
         lastHeaderConnectionDiagnostic = null
         binding.connectingEcu = false
         binding.brokenLink = false
-        torqueStartupTimedOut = false
+        sourceStartupTimedOut = false
         // Start the timeout only onResume, never during view inflation.
-        torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
+        sourceStartupHandler.removeCallbacks(sourceStartupTimeout)
 
         settingsViewModel.typefaceLiveData.observe(viewLifecycleOwner) {
             binding.font = it
@@ -1236,9 +1236,9 @@ open class DashboardFragment : CarFragment() {
         aplIndicatorHandler.post(aplIndicatorCheck)
         tankSummaryHandler.removeCallbacks(tankSummaryCheck)
         tankSummaryHandler.post(tankSummaryCheck)
-        if (currentConnectionStatus == ConnectStatus.CONNECTING_TORQUE && !torqueStartupTimedOut) {
-            torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
-            torqueStartupHandler.postDelayed(torqueStartupTimeout, 5_000L)
+        if (currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE && !sourceStartupTimedOut) {
+            sourceStartupHandler.removeCallbacks(sourceStartupTimeout)
+            sourceStartupHandler.postDelayed(sourceStartupTimeout, 5_000L)
         }
         lifecycleScope.launch {
             if (isResumed && PerformancePollingOwnership.isForeground()) {
@@ -1277,7 +1277,7 @@ open class DashboardFragment : CarFragment() {
         tankSummaryToggle = null
         Timber.d("onPause")
         logoLongPressHandler.removeCallbacksAndMessages(null)
-        torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
+        sourceStartupHandler.removeCallbacks(sourceStartupTimeout)
         dismissAplPlayback(false)
         closeQuickControls()
         super.onPause()
@@ -1288,7 +1288,7 @@ open class DashboardFragment : CarFragment() {
     override fun onDestroyView() {
         statusIconManager?.close()
         statusIconManager = null
-        torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
+        sourceStartupHandler.removeCallbacks(sourceStartupTimeout)
         queenObserver?.cancel()
         queenObserver = null
         queenJob?.cancel()
@@ -1297,7 +1297,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     override fun onDestroy() {
-        torqueStartupHandler.removeCallbacks(torqueStartupTimeout)
+        sourceStartupHandler.removeCallbacks(sourceStartupTimeout)
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         FuelMonitor.dashboardClosed()

@@ -23,7 +23,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         val rpm: Int? = null, val engine: String = "—", val remote: String = "—",
         val runtime: String = "", val errors: Int? = null,
         val health: PidHealthMonitor.Snapshot = PidHealthMonitor.Snapshot(),
-        val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val torquePeak: Double? = null,
+        val reads: Double? = null, val ipcMs: Double? = null, val pollingMs: Long = 100L, val sourcePeakRate: Double? = null,
         val roads: RoadSourceUsage.Snapshot = RoadSourceUsage.Snapshot(), val polling: PollingEffectivenessMonitor.Snapshot = PollingEffectivenessMonitor.Snapshot(),
         val fuelRate: AcquisitionStatus.Flow? = null)
     private var data = Data()
@@ -83,7 +83,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             "ECU current ${fuelNumber(value.fuelRate?.ecuCurrent)}, session average ${fuelNumber(value.fuelRate?.ecuAverage)} US gal/h. " +
             "MAF current ${fuelNumber(value.fuelRate?.mafCurrent)}, session average ${fuelNumber(value.fuelRate?.mafAverage)} US gal/h. " +
             "$ignitionLabel. Remote start ${value.remote}. Adapter errors: ${value.errors ?: "unknown"}. Active PIDs: ${h.active}. " +
-            "V-Sport Reads: ${number(value.reads)} PID/s. ${AcquisitionStatus.peakDescription}: ${number(value.torquePeak)} PID/s. " +
+            "V-Sport Reads: ${number(value.reads)} PID/s. ${AcquisitionStatus.peakDescription}: ${number(value.sourcePeakRate)} PID/s. " +
             "Responding: ${h.responding} of ${h.active}. Faults: ${h.faults}. Session faults ${history.faults}, resolved ${history.recovered}, recovery attempts ${history.recoveryAttempts}. Configured polling: ${value.pollingMs} ms. ${AcquisitionStatus.responseDescription}: ${ms(value.ipcMs)}. " +
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
             "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${recommendation(value.polling)}. " +
@@ -231,7 +231,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 if ((d.errors ?: 0)>0) YELLOW else MUTED,right,max=208f)
             val metrics=listOf(Triple("Active PIDs",if(d.connected) h.active.toString() else "—",""),
                 Triple(AcquisitionStatus.readsLabel,number(d.reads),"PID/s"),
-                Triple(AcquisitionStatus.peakLabel,number(d.torquePeak),"PID/s"))
+                Triple(AcquisitionStatus.peakLabel,number(d.sourcePeakRate),"PID/s"))
             metrics.forEachIndexed { i,m ->
                 val x=20f+i*420f
                 rect(c,x,146f,400f,78f,BOX,8f)

@@ -18,7 +18,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 enum class ConnectStatus {
-    CONNECTING_TORQUE, CONNECTING_ECU, CONNECTED, SETUP_GAUGE
+    CONNECTING_SOURCE, CONNECTING_ECU, CONNECTED, SETUP_GAUGE
 }
 
 class GaugeRefresher(private val pollingOwner: String = "foreground") {
@@ -88,13 +88,13 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         gaugeSubscription?.replace(gaugeTargets.values.toList())
     }
     private lateinit var appContext: Context
-    private var conWatcher = MutableStateFlow(ConnectStatus.CONNECTING_TORQUE)
+    private var conWatcher = MutableStateFlow(ConnectStatus.CONNECTING_SOURCE)
     val connectStatus = conWatcher.asStateFlow()
 
     // Background monitoring already checks actual ECU connectivity every second.
     // Only complete startup here; normal disconnect and fault handling is unchanged.
     fun reconcileStartupConnection(service: TelemetryService) {
-        if (pollingEnabled && activeService === service && service.telemetryService != null &&
+        if (pollingEnabled && activeService === service && service.sourceApi != null &&
             EngineState.connectionKnown() && EngineState.state() != EngineState.State.DISCONNECTED) {
             conWatcher.compareAndSet(ConnectStatus.CONNECTING_ECU, ConnectStatus.CONNECTED)
         }
@@ -121,7 +121,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
     )
 
     private fun ecuUnavailable(service: TelemetryService): Boolean =
-        !runCatching { service.telemetryService?.isConnectedToECU == true }.getOrDefault(false)
+        !runCatching { service.sourceApi?.isConnectedToECU == true }.getOrDefault(false)
 
     private fun suspendPhysicalPolling() {
         clearPeaks("ecu_disconnected")
@@ -281,10 +281,10 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             return
         }
         if (conWatcher.value == ConnectStatus.SETUP_GAUGE) {
-            conWatcher.value = ConnectStatus.CONNECTING_TORQUE
+            conWatcher.value = ConnectStatus.CONNECTING_SOURCE
         }
         service.addConnectCallback {
-            conWatcher.compareAndSet(ConnectStatus.CONNECTING_TORQUE, ConnectStatus.CONNECTING_ECU)
+            conWatcher.compareAndSet(ConnectStatus.CONNECTING_SOURCE, ConnectStatus.CONNECTING_ECU)
         }
 
         // SAMPLE_INTERVAL is the persisted manual PID polling period.

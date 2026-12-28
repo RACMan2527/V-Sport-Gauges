@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 /** Polls only the saved first dashboard when Dashboard 1 is not visible. */
 class BackgroundPerformancePoller(
     private val context: Context,
-    private val torque: TelemetryService,
+    private val telemetry: TelemetryService,
     private val scope: CoroutineScope
 ) {
     private var refresher: GaugeRefresher? = null
@@ -52,7 +52,7 @@ class BackgroundPerformancePoller(
                 if (!PerformancePollingOwnership.shouldPollDashboardOne()) return@launch
                 refresher = polling
                 active = true
-                polling.makeExecutors(torque)
+                polling.makeExecutors(telemetry)
                 DiagnosticLog.event("BACKGROUND_PERFORMANCE_START", "reason=$reason dashboard=1 pids=${polling.data.values.count { it.pid != null }}")
             } catch (e: Exception) {
                 refresher?.closeBackground()

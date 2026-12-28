@@ -34,8 +34,8 @@ internal class PidDataManager {
     }
     val fuel = FuelPidAcquisition(this)
     fun fuelCycle(): FuelPidCycle = FuelPidCycle(this)
-    fun coreAplAcquisition(torque: TelemetryService, checkpoint: () -> Unit): CoreAplPidAcquisition =
-        CoreAplPidAcquisition(this, torque, checkpoint)
+    fun coreAplAcquisition(telemetry: TelemetryService, checkpoint: () -> Unit): CoreAplPidAcquisition =
+        CoreAplPidAcquisition(this, telemetry, checkpoint)
 
     /** Keep value/timestamp pairing in one acquisition interface. Existing caller guards
      * and instrumentation still surround the exact same three Torque transactions. */
@@ -114,13 +114,13 @@ internal class PidDataManager {
         try {
             val started = android.os.SystemClock.elapsedRealtime()
             val first = targets.firstNotNullOfOrNull { target ->
-                if (target.active) target.service.telemetryService else null
+                if (target.active) target.service.sourceApi else null
             }
             // Usually both owners resolve to the same binder. A transient
             // stale binding must not prevent the other live owner from polling.
             val firstConnected = first != null && runCatching { first.isConnectedToECU }.getOrDefault(false)
             val source = if (firstConnected) first else targets.firstNotNullOfOrNull { target ->
-                val alternate = if (target.active) target.service.telemetryService else null
+                val alternate = if (target.active) target.service.sourceApi else null
                 alternate?.takeIf { it.asBinder() != first?.asBinder() &&
                     runCatching { it.isConnectedToECU }.getOrDefault(false) }
             }
@@ -138,7 +138,7 @@ internal class PidDataManager {
             var unavailable: GaugePidDelivery? = if (stillConnected) null else delivery
             for (target in targets) {
                 if (!target.active) continue
-                val current = target.service.telemetryService
+                val current = target.service.sourceApi
                 runCatching {
                     target.deliver(if (stillConnected && binder != null && current?.asBinder() == binder)
                         delivery else unavailable ?: GaugePidDelivery(false, null, periodMs, started)
