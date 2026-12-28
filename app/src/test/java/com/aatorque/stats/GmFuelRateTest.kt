@@ -33,7 +33,7 @@ class GmFuelRateTest {
                     command.startsWith("01") -> {
                         check(!dedicated) { "Mode 01 request while GM route still selected" }
                         when (val cmd = if (command.length == 5) command.dropLast(1) else command) {
-                            "0100" -> "18DAF111064100BE3FA813"
+                            "0100" -> "4100BE3FA813" // Initial support query is headerless (ATH0).
                             "010D" -> "18DAF11103410D32"
                             "0110" -> maf
                             "015E" -> error("Escalade must not poll 015E")
