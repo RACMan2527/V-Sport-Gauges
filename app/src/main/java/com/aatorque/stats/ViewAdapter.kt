@@ -44,7 +44,7 @@ fun setConstraintTopToBottomOf(view: View, topBottom: Int?, bottomTop: Int?, rig
 
 @BindingAdapter("tickNumber")
 fun setBackground(view: ImageSpeedometer, tickNumber: Int) {
-    if (view is TorqueSpeedometer && view.usesSelectableScale) {
+    if (view is RoundGaugeView && view.usesSelectableScale) {
         val scale = view.scaleCounts
         val zero = view.minSpeed < 0f && view.maxSpeed > 0f
         // The pinned SpeedView exposes normalized custom tick/label positions.
@@ -69,7 +69,7 @@ fun setBackground(view: ImageSpeedometer, tickNumber: Int) {
 @BindingAdapter("wholeNumbers")
 fun wholeNumbers(view: ImageSpeedometer, wholeNumbers: Boolean) {
     view.speedTextListener = { speed ->
-        val actual = if (view is TorqueSpeedometer) view.actualValue(speed) else speed
+        val actual = if (view is RoundGaugeView) view.actualValue(speed) else speed
         if (wholeNumbers) actual.roundToInt().toString() else "%.1f".format(view.locale, actual)
     }
 }

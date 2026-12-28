@@ -17,11 +17,11 @@ internal class IgnitionDiagnostics {
     private fun sample(api: ITorqueService, session: Long): Reading {
         val now = SystemClock.elapsedRealtime()
         if (session != epoch || now >= scanAt || rescan.getAndSet(false)) {
-            val candidates = TorquePidSource.availablePidIds(api).orEmpty().filter {
+            val candidates = PidSource.availablePidIds(api).orEmpty().filter {
                 it.substringBefore(',').lowercase().removePrefix("0x") in codes
             }.distinct()
             val metadata = if (candidates.isEmpty()) emptyArray<String>()
-                else TorquePidSource.readMetadata(api, candidates.toTypedArray())
+                else PidSource.readMetadata(api, candidates.toTypedArray())
             val matches = mutableMapOf<Int,String>()
             reasons = names.indices.map { slot ->
                 val possible = candidates.indices.filter { i ->

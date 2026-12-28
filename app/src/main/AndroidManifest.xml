@@ -118,7 +118,7 @@
             </intent-filter>
         </service>
         <service
-            android:name=".TorqueServiceWrapper"
+            android:name=".PidCatalogService"
             android:exported="false"
             android:label="TorqueService"
             tools:ignore="ExportedService" />

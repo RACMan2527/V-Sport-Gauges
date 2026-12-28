@@ -57,7 +57,7 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
         var responseFailed = false
         val values = try { AcquisitionDiagnostics.read(api, ids, "fuel") }
             catch (_: Exception) { responseFailed = true; DoubleArray(0) }
-        val tokens = try { TorquePidSource.readUpdateTimes(api, ids) }
+        val tokens = try { PidSource.readUpdateTimes(api, ids) }
             catch (_: Exception) { LongArray(0) }
         val wall = System.currentTimeMillis()
         val observed = SystemClock.elapsedRealtime()
@@ -125,5 +125,5 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
     fun clearProjection() = projection.clear()
 
     fun metadata(api: ITorqueService, pid: String): String? =
-        TorquePidSource.readMetadata(api, arrayOf(pid)).firstOrNull()
+        PidSource.readMetadata(api, arrayOf(pid)).firstOrNull()
 }

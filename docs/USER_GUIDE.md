@@ -718,6 +718,6 @@ The Torque-mode indicator reports detectable Torque service/PID request failures
 
 ### Scope
 
-This guide covers the application's controls and features, including `DashboardFragment.kt`, `TorqueGauge.kt`, `TorqueLoadBar.kt`, `TorqueRefresher.kt`, `TorqueData.kt`, `DailyPeakStore.kt`, `AllTimePeakStore.kt`, `SettingsPIDFragment.kt` and the settings XML.
+This guide covers the application's controls and features, including `DashboardFragment.kt`, `RoundGauge.kt`, `HorizontalGauge.kt`, `GaugeRefresher.kt`, `GaugeData.kt`, `DailyPeakStore.kt`, `AllTimePeakStore.kt`, `SettingsPIDFragment.kt` and the settings XML.
 
 The original AA Torque features (themes, alarms, formulas, dashboard fields and chart views) remain available subject to their own configuration. For the history of additions, revisions and removed experiments, see the [development history](../README.md#the-development-of-v-sport-gauges).

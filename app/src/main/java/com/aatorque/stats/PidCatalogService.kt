@@ -14,7 +14,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 typealias PidInfo = List<Pair<String, List<String>>>
-class TorqueServiceWrapper: Service() {
+class PidCatalogService: Service() {
     private val binder = LocalBinder()
     var wasStartAttempted = false
     private var torqueBound = false
@@ -22,10 +22,10 @@ class TorqueServiceWrapper: Service() {
     private fun releaseTorqueBinding() {
         if (!torqueBound) return
         torqueBound = false
-        torqueService = null
+        telemetryService = null
         runCatching { unbindService(torqueConnection) }
     }
-    var torqueService: ITorqueService? = null
+    var telemetryService: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     var pids: PidInfo? = null
     private var unavailableNativePids = emptySet<String>()
@@ -62,8 +62,8 @@ class TorqueServiceWrapper: Service() {
         override fun run() {
             if (!TorqueRecoveryGate.enter()) { onDeferred(); return }
             try {
-            val pids = TorquePidSource.availablePidIds(ts)
-            val pidAttributes = TorquePidSource.readMetadata(ts, pids).map { it.split(",") }
+            val pids = PidSource.availablePidIds(ts)
+            val pidAttributes = PidSource.readMetadata(ts, pids).map { it.split(",") }
 
             onComplete(
                 pids.zip(pidAttributes).sortedBy { it.second[0] }
@@ -114,20 +114,20 @@ class TorqueServiceWrapper: Service() {
      */
     inner class LocalBinder : Binder() {
         // Return this instance of LocalService so clients can call public methods.
-        fun getService(): TorqueServiceWrapper = this@TorqueServiceWrapper
+        fun getService(): PidCatalogService = this@PidCatalogService
     }
 
     fun isAvailable(): Boolean {
-        return torqueService != null
+        return telemetryService != null
     }
 
-    fun addConnectCallback(func: (ITorqueService) -> Unit): TorqueServiceWrapper {
-        if (torqueService == null) {
+    fun addConnectCallback(func: (ITorqueService) -> Unit): PidCatalogService {
+        if (telemetryService == null) {
             conLock.withLock {
                 onConnect.add(func)
             }
         } else {
-            func(torqueService!!)
+            func(telemetryService!!)
         }
         return this
     }
@@ -153,7 +153,7 @@ class TorqueServiceWrapper: Service() {
                 }
                 onConnect.clear()
             }
-            torqueService = svc
+            telemetryService = svc
         }
 
         /**
@@ -162,7 +162,7 @@ class TorqueServiceWrapper: Service() {
          * @param name
          */
         override fun onServiceDisconnected(name: ComponentName) {
-            torqueService = null
+            telemetryService = null
         }
     }
 
@@ -182,7 +182,7 @@ class TorqueServiceWrapper: Service() {
 
     companion object {
         private val instances = java.util.Collections.newSetFromMap(
-            java.util.WeakHashMap<TorqueServiceWrapper, Boolean>()
+            java.util.WeakHashMap<PidCatalogService, Boolean>()
         )
         private var restarting = false
         fun suspendForRecovery() {
@@ -212,7 +212,7 @@ class TorqueServiceWrapper: Service() {
             }
         }
         fun runStartIntent(context: Context, conn: ServiceConnection): Boolean {
-            Intent(context, TorqueServiceWrapper::class.java).also { intent ->
+            Intent(context, PidCatalogService::class.java).also { intent ->
                 return context.bindService(intent, conn, Context.BIND_AUTO_CREATE)
             }
         }

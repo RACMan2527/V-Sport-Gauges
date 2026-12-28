@@ -71,9 +71,9 @@ class SpecializedCorePidPolicyTest {
 
     @Test fun gaugeProcessingDoesNotIssuePhysicalPidReads() {
         val root = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
-        val source = root.resolve("com/aatorque/stats/TorqueRefresher.kt").readText()
+        val source = root.resolve("com/aatorque/stats/GaugeRefresher.kt").readText()
         assertFalse(source.contains("AcquisitionDiagnostics.read("))
-        assertFalse(source.contains("TorquePidSource.read"))
+        assertFalse(source.contains("PidSource.read"))
         assertFalse(source.contains("PidSampleCache.request("))
         assertTrue(source.contains("SpecializedCoreRequest.RPM_MINIMUM"))
         assertTrue(source.contains("SpecializedCoreRequest.LIMIT_DELTA"))

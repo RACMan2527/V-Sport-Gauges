@@ -18,7 +18,7 @@ import com.aatorque.utils.AwareObserver
 import timber.log.Timber
 
 
-class TorqueDisplay : DashboardRenderFragment() {
+class ViewDisplay : DashboardRenderFragment() {
     lateinit var rootView: View
     private var unit = ""
     private var formulaFormatter: java.text.NumberFormat? = null
@@ -56,7 +56,7 @@ class TorqueDisplay : DashboardRenderFragment() {
         return binding.root
     }
     // this sets all the labels/values in an initial state, depending on the chosen options
-    fun setupElement(data: TorqueData) {
+    fun setupElement(data: GaugeData) {
         unit = data.formattedUnit
         val precision = ViewFormulaPrecision.digits(data.display.customScript)
         // Apply explicit final ROUND precision at the last display boundary,
@@ -113,7 +113,7 @@ class TorqueDisplay : DashboardRenderFragment() {
     }
 
     @SuppressLint("SetTextI18n")
-    fun onUpdate(data: TorqueData) {
+    fun onUpdate(data: GaugeData) {
         currentDisplayData = data
         val presentation = data.presentationValue
         val bounded = ViewRange.bound(presentation, data.display.minValue, data.display.maxValue)
@@ -121,11 +121,11 @@ class TorqueDisplay : DashboardRenderFragment() {
             val existing = data.presentationString
             val numeric = if (bounded != presentation) {
                 val parse = java.text.ParsePosition(0)
-                TorqueData.twoPlaces.parse(existing, parse) != null && parse.index == existing.length
+                GaugeData.twoPlaces.parse(existing, parse) != null && parse.index == existing.length
             } else false
             if (numeric) {
                 formulaFormatter?.format(bounded) ?:
-                    (if (data.display.wholeNumbers) TorqueData.intPlaces else TorqueData.twoPlaces).format(bounded)
+                    (if (data.display.wholeNumbers) GaugeData.intPlaces else GaugeData.twoPlaces).format(bounded)
             } else formulaFormatter?.format(presentation) ?: existing
         } else data.presentationString
         binding.value = if (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading)) "--" else number + unit
@@ -135,7 +135,7 @@ class TorqueDisplay : DashboardRenderFragment() {
         )
     }
 
-    private var currentDisplayData: TorqueData? = null
+    private var currentDisplayData: GaugeData? = null
 
     val alarmObserver = object : AwareObserver<Coloring>() {
         override fun onChanged(value: Coloring?) {

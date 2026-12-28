@@ -27,7 +27,7 @@ internal object AplReadPolicy {
  * policies consume accepted PID data; no additional acquisition worker. */
 class CoreAplPidAcquisition internal constructor(
     private val manager: PidDataManager,
-    private val torque: TorqueService,
+    private val torque: TelemetryService,
     private val catalogCheckpoint: () -> Unit
 ) {
     companion object {
@@ -120,14 +120,14 @@ class CoreAplPidAcquisition internal constructor(
                     if (current(session, run)) {
                         val epoch = EngineState.connectionStartedAt()
                         val recovery = TorqueRecoveryGate.generation
-                        val api = torque.torqueService
+                        val api = torque.telemetryService
                         if (api != null && epoch > 0L) {
                             val engine = EngineState.state()
                             val stillCurrent = {
                                 current(session, run) && !TorqueRecoveryGate.paused &&
                                     TorqueRecoveryGate.generation == recovery &&
                                     EngineState.connectionStartedAt() == epoch &&
-                                    torque.torqueService === api &&
+                                    torque.telemetryService === api &&
                                     runCatching { api.isConnectedToECU }.getOrDefault(false)
                             }
                             runtimeReader.beginCycle(session, epoch)
@@ -142,7 +142,7 @@ class CoreAplPidAcquisition internal constructor(
             } finally {
                 // Honor the current user setting, with a fixed delay after the
                 // previous cycle. Restricted runtime/readiness heartbeat is unchanged.
-                val period = if (operation == Operation.RESTRICTED) 100L else TorqueRefresher.SAMPLE_INTERVAL
+                val period = if (operation == Operation.RESTRICTED) 100L else GaugeRefresher.SAMPLE_INTERVAL
                 schedule(session, run, period)
             }
         }, delay, TimeUnit.MILLISECONDS)
@@ -168,14 +168,14 @@ class CoreAplPidAcquisition internal constructor(
     private fun verify(ts: ITorqueService, session: Long, run: Long, required: Set<String>, restricted: Boolean) {
         val connection = EngineState.connectionStartedAt()
         val recovery = TorqueRecoveryGate.generation
-        val ids = TorquePidSource.availablePidIds(ts)
+        val ids = PidSource.availablePidIds(ts)
         val wanted = AplPidInventory.requirements.map { it.id }.filter { it in ids && it in required }.toTypedArray()
-        val info = TorquePidSource.readMetadata(ts, wanted)
+        val info = PidSource.readMetadata(ts, wanted)
         val keys = AplPidInventory.requirements.filter { it.id in required }.map { it.key }.toSet()
         val statuses = AplPidInventory.verify(wanted.toList(), if (wanted.size == info.size) info.toList() else emptyList()).filterKeys { it in keys }
         if (!current(session, run) || TorqueRecoveryGate.paused ||
             connection != EngineState.connectionStartedAt() || recovery != TorqueRecoveryGate.generation ||
-            torque.torqueService?.asBinder() != ts.asBinder() || !ts.isConnectedToECU) return
+            torque.telemetryService?.asBinder() != ts.asBinder() || !ts.isConnectedToECU) return
         if (wanted.size == info.size) wanted.indices.forEach { i ->
             val fields = info[i].split(",")
             manager.data.describe(wanted[i], fields.getOrNull(0), fields.getOrNull(2))
@@ -192,7 +192,7 @@ class CoreAplPidAcquisition internal constructor(
 
     private fun cycle(session: Long, run: Long) {
         if (!current(session, run) || TorqueRecoveryGate.paused) return
-        val ts = torque.torqueService ?: return
+        val ts = torque.telemetryService ?: return
         if (!ts.isConnectedToECU) return
         val now = SystemClock.elapsedRealtime()
         updateRate(now)
@@ -213,7 +213,7 @@ class CoreAplPidAcquisition internal constructor(
             verify(ts, session, run, wanted, restricted)
             return
         }
-        val manualPeriod = TorqueRefresher.SAMPLE_INTERVAL
+        val manualPeriod = GaugeRefresher.SAMPLE_INTERVAL
         val interval = SupplementalPidPolicy.period(restricted, manualPeriod)
         val selected = AplPidInventory.requirements.asSequence().map { it.id }.filter { id ->
             id in wanted && id in verified &&
@@ -262,7 +262,7 @@ class CoreAplPidAcquisition internal constructor(
         val diagnosticOwner = if (requestedOperation == Operation.RESTRICTED) "core" else "apl"
         fun stillCurrent(): Boolean = current(session, run) && !TorqueRecoveryGate.paused &&
             recovery == TorqueRecoveryGate.generation && connection == EngineState.connectionStartedAt() &&
-            operation == requestedOperation && torque.torqueService?.asBinder() == ts.asBinder() && ts.isConnectedToECU
+            operation == requestedOperation && torque.telemetryService?.asBinder() == ts.asBinder() && ts.isConnectedToECU
         fun record(pid: String, value: Double?, token: Long, quality: PidValidator.Quality, reason: String? = null) {
             val observed = SystemClock.elapsedRealtime()
             val sample = PidSampleCache.publish(session, pid, value, token, quality,

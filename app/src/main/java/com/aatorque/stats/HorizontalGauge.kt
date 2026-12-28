@@ -19,7 +19,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** Configurable horizontal bar for a single Torque PID and user-defined range. */
-class TorqueLoadBar : DashboardRenderFragment() {
+class HorizontalGauge : DashboardRenderFragment() {
     private lateinit var gauge: EngineLoadBarView
     private lateinit var titleText: TextView
     private lateinit var valueText: TextView
@@ -29,7 +29,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
     private var displayUnit = ""
     private var allTimeDisplay: com.aatorque.datastore.Display? = null
     private var allTimeEnabled = false
-    private var currentGaugeData: TorqueData? = null
+    private var currentGaugeData: GaugeData? = null
     private var lastRenderedParked = false
 
     override fun onCreateView(
@@ -79,7 +79,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
         applyGaugeTypography()
     }
 
-    fun setupBar(data: TorqueData, minValue: Double, maxValue: Double, title: String, showLabel: Boolean, wholeNumbers: Boolean, showTicks: Boolean, showPeak: Boolean, unit: String) {
+    fun setupBar(data: GaugeData, minValue: Double, maxValue: Double, title: String, showLabel: Boolean, wholeNumbers: Boolean, showTicks: Boolean, showPeak: Boolean, unit: String) {
         minimum = minValue
         maximum = if (maxValue > minValue) maxValue else minValue + 1.0
         titleText.text = if (showLabel) title else ""
@@ -116,7 +116,7 @@ class TorqueLoadBar : DashboardRenderFragment() {
             val unavailable = !parked && speedLimitUnavailable(it)
             if (unavailable) gauge.clearProgress()
             else if (!parked || !wasParked) {
-                gauge.animateProgress(value.toFloat(), TorqueRefresher.REFRESH_INTERVAL)
+                gauge.animateProgress(value.toFloat(), GaugeRefresher.REFRESH_INTERVAL)
             }
             gauge.setDailyPeak(DailyPeakStore.get(requireContext(), it.display)?.toFloat())
             gauge.setDailyMinimum(DailyPeakStore.get(requireContext(), it.display, true)?.toFloat())
@@ -126,20 +126,20 @@ class TorqueLoadBar : DashboardRenderFragment() {
         }
     }
 
-    private fun speedLimitUnavailable(data: TorqueData): Boolean =
+    private fun speedLimitUnavailable(data: GaugeData): Boolean =
         data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) &&
             (!data.hasReceivedReading || SpeedLimitController.current()?.deltaMph == null))
 
     private fun unavailableReading(): String = if (displayUnit.isBlank()) "--" else "-- $displayUnit"
 
-    private fun updateModifierValueColor(data: TorqueData) {
+    private fun updateModifierValueColor(data: GaugeData) {
         valueText.setTextColor(
             if (data.currentAlarm.value != null) data.currentAlarm.value!!.color else
                 if (data.modifierWindowIncomplete) android.graphics.Color.rgb(0, 223, 255) else android.graphics.Color.WHITE
         )
     }
 
-    private fun recordAllTimePeak(data: TorqueData) {
+    private fun recordAllTimePeak(data: GaugeData) {
         val value = data.lastData
         val display = allTimeDisplay ?: return
         if (VirtualPid.isSpeedLimitDelta(display.pid)) {

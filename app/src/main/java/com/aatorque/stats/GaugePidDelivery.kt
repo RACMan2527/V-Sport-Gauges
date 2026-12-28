@@ -13,7 +13,7 @@ internal data class GaugePidDelivery(
 /** One slot's independently retireable demand and callback. */
 internal class GaugePidTarget(
     val pid: String,
-    val service: TorqueService,
+    val service: TelemetryService,
     val owner: String,
     private val callback: (GaugePidTarget, GaugePidDelivery) -> Unit
 ) {

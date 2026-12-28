@@ -22,7 +22,7 @@ import kotlinx.coroutines.cancel
 class BackgroundFuelService : Service() {
     private val transportGuard get() = TorqueTransportCircuit.guard
     private var confirmedRunningThisSession = false
-    private val torque = TorqueService(quietReconnectLogs = true, unexpectedDisconnect = {
+    private val torque = TelemetryService(quietReconnectLogs = true, unexpectedDisconnect = {
         // Explicit local unbinds do not generate this callback. Ignore intentional
         // transitions during the recovery gate or a verified package replacement.
         if (externalPower && confirmedRunningThisSession && !destroyed &&
@@ -235,7 +235,7 @@ class BackgroundFuelService : Service() {
                     recoveryWorker.execute {
                         torque.refreshMetadataAfterRecovery()
                         if (!destroyed && TorqueRecoveryGate.enter()) try {
-                            torque.torqueService?.let { logRecoveryTransport(it, phase, targets) }
+                            torque.telemetryService?.let { logRecoveryTransport(it, phase, targets) }
                         } finally { TorqueRecoveryGate.leave() }
                     }
             }, 200L)
@@ -272,7 +272,7 @@ class BackgroundFuelService : Service() {
                 return false
             }
             if (now >= recoveryEarliestCheck &&
-                runCatching { torque.torqueService?.isConnectedToECU == true }.getOrDefault(false)) {
+                runCatching { torque.telemetryService?.isConnectedToECU == true }.getOrDefault(false)) {
                 finishRecovery("ecu_link_returned_verify_pids")
                 return false
             }
@@ -297,14 +297,14 @@ class BackgroundFuelService : Service() {
      * No raw OBD commands, no added polling or timer. Binder errors remain distinguishable
      * from an empty active list. */
     private fun logRecoveryTransport(api: org.prowl.torque.remote.ITorqueService, phase: String, targets: Set<String>) {
-        val active = runCatching { TorquePidSource.activePidIds(api).toSet() }.getOrNull()
-        val tokens = runCatching { TorquePidSource.readUpdateTimes(api, targets.sorted().toTypedArray()).joinToString(";") }.getOrNull()
+        val active = runCatching { PidSource.activePidIds(api).toSet() }.getOrNull()
+        val tokens = runCatching { PidSource.readUpdateTimes(api, targets.sorted().toTypedArray()).joinToString(";") }.getOrNull()
         DiagnosticLog.event("PID_RECOVERY_TRANSPORT",
             "phase=$phase activeCount=${active?.size} activeTargets=${active?.let { targets.intersect(it).sorted().joinToString(";") }} " +
                 "targets=${targets.sorted().joinToString(";")} tokens=$tokens " +
-                "adapterErrors=${runCatching { TorquePidSource.adapterErrorCount(api) }.getOrNull()} " +
-                "adapterReadsPerSec=${runCatching { TorquePidSource.adapterReadRate(api) }.getOrNull()} " +
-                "protocol=${runCatching { TorquePidSource.protocolNumber(api) }.getOrNull()}")
+                "adapterErrors=${runCatching { PidSource.adapterErrorCount(api) }.getOrNull()} " +
+                "adapterReadsPerSec=${runCatching { PidSource.adapterReadRate(api) }.getOrNull()} " +
+                "protocol=${runCatching { PidSource.protocolNumber(api) }.getOrNull()}")
     }
 
     private fun recoverPids(step: TorqueRecoveryPolicy.Step, missing: Set<String>) {
@@ -314,7 +314,7 @@ class BackgroundFuelService : Service() {
             return
         }
         val generation = recoveryGeneration
-        val api = torque.torqueService
+        val api = torque.telemetryService
         if (api == null && step != TorqueRecoveryPolicy.Step.RESTART_TORQUE) {
             DiagnosticLog.event("PID_RECOVERY_SKIPPED", "step=$step reason=api_unavailable")
             recoveryBusy.set(false); return
@@ -374,8 +374,8 @@ class BackgroundFuelService : Service() {
                             if (generation != recoveryGeneration || !recoveryAllowedNow()) return@forEach
                             val result = runCatching {
                                 if (pid.matches(Regex("[0-9a-fA-F]{2},0")))
-                                    TorquePidSource.requestStandardPidRefresh(api, ("01" + pid.substringBefore(',')).toLong(16))
-                                else TorquePidSource.readValues(api, arrayOf(pid))
+                                    PidSource.requestStandardPidRefresh(api, ("01" + pid.substringBefore(',')).toLong(16))
+                                else PidSource.readValues(api, arrayOf(pid))
                             }
                             DiagnosticLog.event("PID_RECOVERY_REFRESH", "attempt=$recoveryAttemptId pid=$pid " +
                                 "apiReturned=${result.isSuccess} error=${result.exceptionOrNull()?.javaClass?.simpleName ?: "none"}")
@@ -532,7 +532,7 @@ class BackgroundFuelService : Service() {
         val pollingScope = pollingSession?.let {
             PollingEffectivenessMonitor.Scope(it.generation, cadenceIds, pollingGaugePids, NativeFeed.active)
         }
-        pidManager.pollingEffectiveness.observe(now, pollingScope, TorqueRefresher.SAMPLE_INTERVAL,
+        pidManager.pollingEffectiveness.observe(now, pollingScope, GaugeRefresher.SAMPLE_INTERVAL,
             full && streamHealthy && coreReady && moving && !TorqueRecoveryGate.paused &&
                 AplStatus.state() != AplRecorder.State.RECORDING &&
                 cadenceIds.isNotEmpty(),
@@ -635,7 +635,7 @@ class BackgroundFuelService : Service() {
                 attemptedAt = now
                 torque.startTorque(this@BackgroundFuelService)
             }
-            val api = torque.torqueService
+            val api = torque.telemetryService
             val state = when {
                 api == null -> "TORQUE_UNAVAILABLE"
                 try { api.isConnectedToECU } catch (_: Exception) { false } -> "ECU_CONNECTED"
@@ -663,7 +663,7 @@ class BackgroundFuelService : Service() {
                 indicator.observeStream(false)
                 transportGuard.observe(now, false)
                 QueenPostInstallRestart.observeUnavailable(now)
-                pidManager.pollingEffectiveness.observe(now, null, TorqueRefresher.SAMPLE_INTERVAL, false) { emptyMap() }
+                pidManager.pollingEffectiveness.observe(now, null, GaugeRefresher.SAMPLE_INTERVAL, false) { emptyMap() }
             }
             reconcileRecoverySession(ended = EngineState.stopReason() == "OFF_CONFIRMED" || EngineState.shutdownOriginInferred() ||
                 EngineState.accConfirmed() || (!connected && !externalPower),
@@ -696,7 +696,7 @@ class BackgroundFuelService : Service() {
                 AcquisitionDiagnostics.reportHealth(now)
                 val polling = pidManager.pollingEffectiveness.latest()
                 DiagnosticLog.event("PID_POLLING_EFFECTIVENESS",
-                    "settingMs=${TorqueRefresher.SAMPLE_INTERVAL} mode=${polling.mode} capture=${polling.capturePercent} " +
+                    "settingMs=${GaugeRefresher.SAMPLE_INTERVAL} mode=${polling.mode} capture=${polling.capturePercent} " +
                         "actualMs=${polling.actualMs} recommendedMs=${polling.recommendedMs} prior=${polling.recommendationPrior} " +
                         "sourceMs=${polling.observedSourceMs} reference=${polling.referencePid} tested=${polling.testedSettings} " +
                         "timingReference=${polling.timingReferencePid} headroomMs=${polling.timing?.headroomMs}")

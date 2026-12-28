@@ -39,13 +39,13 @@ class NativeTotalsTest {
             NativeSource.batch = batch(1000L,0.5)
             val api = NativeSource.client()
             val ids = TripSnapshot.ids
-            val values = TorquePidSource.readValues(api,ids)
+            val values = PidSource.readValues(api,ids)
             NativeSource.batch = batch(2000L,0.6)
             assertEquals(0.5,values[3],0.0)
-            assertEquals(wall+1000L,TorquePidSource.readUpdateTimes(api,ids)[3])
-            assertEquals(wall+2000L,TorquePidSource.readUpdateTimes(api,ids)[3])
-            assertEquals("L",TorquePidSource.readMetadata(api,ids)[3].split(",")[2])
-            assertEquals("L/h",TorquePidSource.readMetadata(api,ids)[4].split(",")[2])
+            assertEquals(wall+1000L,PidSource.readUpdateTimes(api,ids)[3])
+            assertEquals(wall+2000L,PidSource.readUpdateTimes(api,ids)[3])
+            assertEquals("L",PidSource.readMetadata(api,ids)[3].split(",")[2])
+            assertEquals("L/h",PidSource.readMetadata(api,ids)[4].split(",")[2])
             assertFalse(FuelTracker::class.java.declaredMethods.any { it.name.startsWith("nativeBatch") })
             NativeFeed.active = false
             assertFalse(api.isConnectedToECU)

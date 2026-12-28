@@ -6,7 +6,7 @@ import org.prowl.torque.remote.ITorqueService
 import java.io.File
 import java.lang.reflect.Proxy
 
-class TorquePidSourceTest {
+class PidSourceTest {
     private val ids = arrayOf("0c,0", "221c1b,-318725782")
     private val values = doubleArrayOf(700.0, 40.0)
     private val timestamps = longArrayOf(1000L, 1250L)
@@ -31,9 +31,9 @@ class TorquePidSourceTest {
                 else -> error("Unexpected call: $name")
             }
         }
-        assertSame(values, TorquePidSource.readValues(api, ids))
-        assertSame(timestamps, TorquePidSource.readUpdateTimes(api, ids))
-        assertSame(metadata, TorquePidSource.readMetadata(api, ids))
+        assertSame(values, PidSource.readValues(api, ids))
+        assertSame(timestamps, PidSource.readUpdateTimes(api, ids))
+        assertSame(metadata, PidSource.readMetadata(api, ids))
         assertEquals(listOf("getPIDValuesAsDouble", "getPIDUpdateTime", "getPIDInformation"), calls)
     }
 
@@ -50,11 +50,11 @@ class TorquePidSourceTest {
                 else -> error("Unexpected call: $name")
             }
         }
-        assertSame(ids, TorquePidSource.availablePidIds(api))
-        assertSame(active, TorquePidSource.activePidIds(api))
-        assertEquals(35.0, TorquePidSource.adapterReadRate(api), 0.0)
-        assertEquals(2, TorquePidSource.adapterErrorCount(api))
-        assertEquals(6, TorquePidSource.protocolNumber(api))
+        assertSame(ids, PidSource.availablePidIds(api))
+        assertSame(active, PidSource.activePidIds(api))
+        assertEquals(35.0, PidSource.adapterReadRate(api), 0.0)
+        assertEquals(2, PidSource.adapterErrorCount(api))
+        assertEquals(6, PidSource.protocolNumber(api))
         assertEquals(5, calls.size)
     }
 
@@ -65,7 +65,7 @@ class TorquePidSourceTest {
             assertEquals(true, args[1])
             700f
         }
-        assertEquals(700f, TorquePidSource.requestStandardPidRefresh(api, 0x010cL), 0f)
+        assertEquals(700f, PidSource.requestStandardPidRefresh(api, 0x010cL), 0f)
         assertEquals(listOf("getValueForPid"), calls)
     }
 
@@ -73,7 +73,7 @@ class TorquePidSourceTest {
         val failure = IllegalStateException("source unavailable")
         val api = proxy { _, _ -> throw failure }
         try {
-            TorquePidSource.readValues(api, ids)
+            PidSource.readValues(api, ids)
             fail("Expected original failure")
         } catch (e: IllegalStateException) {
             assertSame(failure, e)
@@ -81,16 +81,16 @@ class TorquePidSourceTest {
         assertEquals(listOf("getPIDValuesAsDouble"), calls)
     }
 
-    @Test fun productionPidApiCallsStayInsideTorquePidSource() {
+    @Test fun productionPidApiCallsStayInsidePidSource() {
         val source = listOf(File("src/main/java"), File("app/src/main/java"))
             .firstOrNull { it.isDirectory } ?: error("Production source directory missing")
         val forbidden = Regex("""\.\s*(getPIDValuesAsDouble|getPIDValues|getPIDUpdateTime|getUpdateTimeForPID|getValueForPid|getValueForPids|listAllPIDs|listActivePIDs|listECUSupportedPIDs|listAllPIDsIncludingDetectedPIDs|getListOfActivePids|getListOfECUSupportedPids|getListOfAllPids|getPIDInformation|getPIDRawResponse|getDataErrorCount|getPIDReadSpeed|getProtocolNumber|getProtocolName|getDescriptionForPid|getShortNameForPid|getUnitForPid|getMinValueForPid|getMaxValueForPid|getScaleForPid|getConfiguredSpeed|sendCommandGetResponse)\s*\(""")
-        val allowed = setOf("com/aatorque/stats/TorquePidSource.kt", "org/prowl/torque/remote/ITorqueService.java")
+        val allowed = setOf("com/aatorque/stats/PidSource.kt", "org/prowl/torque/remote/ITorqueService.java")
         val violations = source.walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }
             .filter { it.relativeTo(source).invariantSeparatorsPath !in allowed }
             .flatMap { file -> file.readLines().asSequence().mapIndexedNotNull { i, line ->
                 if (forbidden.containsMatchIn(line)) "${file.relativeTo(source)}:${i + 1}" else null
             } }.toList()
-        assertTrue("Direct PID API calls outside TorquePidSource: $violations", violations.isEmpty())
+        assertTrue("Direct PID API calls outside PidSource: $violations", violations.isEmpty())
     }
 }

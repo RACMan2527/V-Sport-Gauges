@@ -30,10 +30,10 @@ import java.util.Locale
 
 const val NUM_TICKS = 3
 val MIN_MAX_DEFAULT = Pair(0f, 100f)
-class TorqueGauge : DashboardRenderFragment() {
+class RoundGauge : DashboardRenderFragment() {
 
     private var rootView: View? = null
-    private val mClock: TorqueSpeedometer
+    private val mClock: RoundGaugeView
         get() {
             return binding.dial
         }
@@ -63,7 +63,7 @@ class TorqueGauge : DashboardRenderFragment() {
     private var allTimePeakKey: String? = null
     lateinit var settingsViewModel: SettingsViewModel
 
-    private var currentGaugeData: TorqueData? = null
+    private var currentGaugeData: GaugeData? = null
     private var lastRenderedParked = false
     private var rayOn = false
     private var gpsSavedIndicator: Indicator<*>? = null
@@ -269,7 +269,7 @@ class TorqueGauge : DashboardRenderFragment() {
         }
     }
 
-    fun setupClock(data: TorqueData) {
+    fun setupClock(data: GaugeData) {
         setGpsUnavailable(false)
         mClock.centerZero = !data.display.hasCenterZero() || data.display.centerZero
         mClock.scaleCounts = GaugeScaleSettings.read(data.display, round = true)
@@ -344,13 +344,13 @@ class TorqueGauge : DashboardRenderFragment() {
         }
 
         alarmObserver.bind(viewLifecycleOwner, data.currentAlarm)
-        // Register last: TorqueData invokes this callback immediately and may already hold a reading.
+        // Register last: GaugeData invokes this callback immediately and may already hold a reading.
         data.notifyUpdate = this::onUpdate
     }
 
     private fun showAllTimePeakLabel(value: Double, wholeNumbers: Boolean) {
         hidePeakLabelRunnable?.let(peakLabelHandler::removeCallbacks)
-        val formatter = if (wholeNumbers) TorqueData.intPlaces else TorqueData.twoPlaces
+        val formatter = if (wholeNumbers) GaugeData.intPlaces else GaugeData.twoPlaces
         binding.textAllTimePeak.text = "PEAK: ${formatter.format(value)}"
         binding.textAllTimePeak.visibility = View.VISIBLE
         val hideLabel = Runnable {
@@ -461,12 +461,12 @@ class TorqueGauge : DashboardRenderFragment() {
             binding.showLimitBelow = if (dailyMin == null) MaxControl.OFF else MaxControl.MIN
     }
 
-    private fun updateModifierValueColor(data: TorqueData) {
+    private fun updateModifierValueColor(data: GaugeData) {
         mClock.speedTextColor = if (data.currentAlarm.value != null) data.currentAlarm.value!!.color else
             if (data.modifierWindowIncomplete) Color.rgb(0, 223, 255) else Color.WHITE
     }
 
-    private fun onUpdate(data: TorqueData) {
+    private fun onUpdate(data: GaugeData) {
         currentGaugeData = data
         val parked = InstrumentLifecycle.isParked
         val wasParked = lastRenderedParked
@@ -494,8 +494,8 @@ class TorqueGauge : DashboardRenderFragment() {
         }
         val positionValue = mClock.scalePosition(fVal)
         if (!parked || !wasParked) {
-            mClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
-            mRayClock.speedTo(positionValue, TorqueRefresher.REFRESH_INTERVAL)
+            mClock.speedTo(positionValue, GaugeRefresher.REFRESH_INTERVAL)
+            mRayClock.speedTo(positionValue, GaugeRefresher.REFRESH_INTERVAL)
         }
         updateDailyMarkers(data.display)
         // A null prior record is the day's initial baseline, not a notification.

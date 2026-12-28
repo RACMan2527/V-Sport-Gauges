@@ -68,7 +68,7 @@ internal class RuntimePidReader(private val manager: PidDataManager) {
                 metadataReported = false
             }
             if (!metadataVerified) {
-                val fields = TorquePidSource.readMetadata(ts, ids).singleOrNull()?.split(",")
+                val fields = PidSource.readMetadata(ts, ids).singleOrNull()?.split(",")
                 if (!stillCurrent()) return null
                 val name = fields?.take(2)?.joinToString(" ")?.lowercase(Locale.US).orEmpty()
                 val unit = fields?.getOrNull(2)?.trim()?.lowercase(Locale.US).orEmpty()

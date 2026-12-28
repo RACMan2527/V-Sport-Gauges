@@ -3,7 +3,7 @@ package com.aatorque.prefs
 import android.content.Context
 import com.aatorque.datastore.Display
 import com.aatorque.stats.RoadDataSettings
-import com.aatorque.stats.TorqueRefresher
+import com.aatorque.stats.GaugeRefresher
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -35,9 +35,9 @@ internal object DashboardExport {
         if (data.horizontalBarDisplay.pid.isBlank()) {
             throw IOException("Horizontal gauge PID is not saved. Select a PID before exporting.")
         }
-        val pollingPrefs = context.getSharedPreferences(TorqueRefresher.PREFS_NAME, Context.MODE_PRIVATE)
+        val pollingPrefs = context.getSharedPreferences(GaugeRefresher.PREFS_NAME, Context.MODE_PRIVATE)
         val pollingInterval = pollingPrefs.getLong(
-            TorqueRefresher.KEY_INTERVAL_MS, TorqueRefresher.DEFAULT_SAMPLE_INTERVAL
+            GaugeRefresher.KEY_INTERVAL_MS, GaugeRefresher.DEFAULT_SAMPLE_INTERVAL
         ).coerceIn(50L, 500L)
         val exportedData = data.toBuilder()
             .setPidPollingIntervalMs(pollingInterval.toInt())

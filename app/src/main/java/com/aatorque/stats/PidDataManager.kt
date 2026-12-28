@@ -34,16 +34,16 @@ internal class PidDataManager {
     }
     val fuel = FuelPidAcquisition(this)
     fun fuelCycle(): FuelPidCycle = FuelPidCycle(this)
-    fun coreAplAcquisition(torque: TorqueService, checkpoint: () -> Unit): CoreAplPidAcquisition =
+    fun coreAplAcquisition(torque: TelemetryService, checkpoint: () -> Unit): CoreAplPidAcquisition =
         CoreAplPidAcquisition(this, torque, checkpoint)
 
     /** Keep value/timestamp pairing in one acquisition interface. Existing caller guards
      * and instrumentation still surround the exact same three Torque transactions. */
     data class AssociatedRead(val before: LongArray, val values: DoubleArray, val after: LongArray)
     fun readAssociated(api: org.prowl.torque.remote.ITorqueService, ids: Array<String>, owner: String): AssociatedRead {
-        val before = TorquePidSource.readUpdateTimes(api, ids)
+        val before = PidSource.readUpdateTimes(api, ids)
         val values = AcquisitionDiagnostics.read(api, ids, owner)
-        val after = TorquePidSource.readUpdateTimes(api, ids)
+        val after = PidSource.readUpdateTimes(api, ids)
         return AssociatedRead(before, values, after)
     }
 
@@ -114,13 +114,13 @@ internal class PidDataManager {
         try {
             val started = android.os.SystemClock.elapsedRealtime()
             val first = targets.firstNotNullOfOrNull { target ->
-                if (target.active) target.service.torqueService else null
+                if (target.active) target.service.telemetryService else null
             }
             // Usually both owners resolve to the same binder. A transient
             // stale binding must not prevent the other live owner from polling.
             val firstConnected = first != null && runCatching { first.isConnectedToECU }.getOrDefault(false)
             val source = if (firstConnected) first else targets.firstNotNullOfOrNull { target ->
-                val alternate = if (target.active) target.service.torqueService else null
+                val alternate = if (target.active) target.service.telemetryService else null
                 alternate?.takeIf { it.asBinder() != first?.asBinder() &&
                     runCatching { it.isConnectedToECU }.getOrDefault(false) }
             }
@@ -138,7 +138,7 @@ internal class PidDataManager {
             var unavailable: GaugePidDelivery? = if (stillConnected) null else delivery
             for (target in targets) {
                 if (!target.active) continue
-                val current = target.service.torqueService
+                val current = target.service.telemetryService
                 runCatching {
                     target.deliver(if (stillConnected && binder != null && current?.asBinder() == binder)
                         delivery else unavailable ?: GaugePidDelivery(false, null, periodMs, started)

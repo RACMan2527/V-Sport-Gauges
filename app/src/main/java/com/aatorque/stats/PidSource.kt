@@ -11,7 +11,7 @@ import org.prowl.torque.remote.ITorqueService
  * IPC, cache, synchronization, allocation, statistics, or retry is introduced here.
  * In particular, values and timestamps remain separate transactions.
  */
-internal object TorquePidSource {
+internal object PidSource {
     fun readValues(api: ITorqueService, ids: Array<String>) = api.getPIDValuesAsDouble(ids)
     fun readUpdateTimes(api: ITorqueService, ids: Array<String>) = api.getPIDUpdateTime(ids)
     fun readMetadata(api: ITorqueService, ids: Array<String>) = api.getPIDInformation(ids)

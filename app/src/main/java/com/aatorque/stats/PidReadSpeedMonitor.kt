@@ -3,7 +3,7 @@ package com.aatorque.stats
 /** Torque reports maximum PID reads/sec since adapter connection, not individual
  * transaction latency. Average the reported rates, then invert for equivalent ms/PID.
  * Only valid positive rates contribute; never carry samples across connections. */
-internal class TorqueReadSpeedMonitor {
+internal class PidReadSpeedMonitor {
     private data class Sample(val at: Long, val rate: Double)
     private val samples = java.util.ArrayDeque<Sample>()
     fun clear() = samples.clear()

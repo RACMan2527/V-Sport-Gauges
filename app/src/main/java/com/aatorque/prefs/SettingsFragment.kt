@@ -13,7 +13,7 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SeekBarPreference
 import com.aatorque.datastore.UserPreference
 import com.aatorque.stats.AndroidAutoDisplayController
-import com.aatorque.stats.TorqueRefresher
+import com.aatorque.stats.GaugeRefresher
 import com.aatorque.stats.R
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +82,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 "runtime_settings", android.content.Context.MODE_PRIVATE
             ).edit().putBoolean("simulateEcuData", newValue as Boolean).apply()
             requireContext().sendBroadcast(
-                Intent(com.aatorque.stats.TorqueService.ACTION_SIMULATION_SETTING_CHANGED)
+                Intent(com.aatorque.stats.TelemetryService.ACTION_SIMULATION_SETTING_CHANGED)
                     .setPackage(requireContext().packageName)
             )
             true
@@ -155,7 +155,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         syncPollingIntervalFromStorage()
         pollingIntervalPref.setOnPreferenceChangeListener { _, newValue ->
             val interval = (newValue as Int).coerceIn(50, 500)
-            TorqueRefresher.setGlobalPollingInterval(requireContext(), interval.toLong())
+            GaugeRefresher.setGlobalPollingInterval(requireContext(), interval.toLong())
             true
         }
 
@@ -173,7 +173,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
                     if (it.refreshIntervalMs == 0) 300 else it.refreshIntervalMs
                 
                 refreshIntervalPref.value = refreshInterval
-                TorqueRefresher.REFRESH_INTERVAL = refreshInterval.toLong()
+                GaugeRefresher.REFRESH_INTERVAL = refreshInterval.toLong()
 
             }
         }
@@ -207,12 +207,12 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
     fun syncPollingIntervalFromStorage() {
         val prefs = requireContext().getSharedPreferences(
-            TorqueRefresher.PREFS_NAME, android.content.Context.MODE_PRIVATE
+            GaugeRefresher.PREFS_NAME, android.content.Context.MODE_PRIVATE
         )
         val interval = if (prefs.getBoolean("manual_polling_initialized", false))
-            prefs.getLong(TorqueRefresher.KEY_INTERVAL_MS, TorqueRefresher.DEFAULT_SAMPLE_INTERVAL)
+            prefs.getLong(GaugeRefresher.KEY_INTERVAL_MS, GaugeRefresher.DEFAULT_SAMPLE_INTERVAL)
                 .toInt().coerceIn(50, 500)
-        else TorqueRefresher.DEFAULT_SAMPLE_INTERVAL.toInt()
+        else GaugeRefresher.DEFAULT_SAMPLE_INTERVAL.toInt()
         if (pollingIntervalPref.value != interval) pollingIntervalPref.value = interval
     }
 

@@ -14,7 +14,7 @@ import com.aatorque.datastore.Coloring
 import com.aatorque.utils.OpenCloseAnimator
 import com.github.anastr.speedviewlib.ImageSpeedometer
 
-class TorqueSpeedometer @JvmOverloads constructor(
+class RoundGaugeView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
@@ -173,7 +173,7 @@ class TorqueSpeedometer @JvmOverloads constructor(
 class GaugeUnitOverlay @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
-    var dial: TorqueSpeedometer? = null
+    var dial: RoundGaugeView? = null
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         dial?.drawUnitOverlay(canvas)

@@ -69,11 +69,11 @@ internal object NativeConnection {
         appContext = c.applicationContext
         if (useNative) {
             // The only quit request occurs before revoking the outgoing Torque selection.
-            runCatching { TorqueService().requestQuit(c.applicationContext) }
+            runCatching { TelemetryService().requestQuit(c.applicationContext) }
             closingTorque = true
             TorqueAccess.revoke(c)
-            TorqueServiceWrapper.suspendForRecovery()
-            TorqueService.suspendForRecovery()
+            PidCatalogService.suspendForRecovery()
+            TelemetryService.suspendForRecovery()
             waitUntil = SystemClock.elapsedRealtime()+4000L
             finishHandoff()
         } else {
@@ -90,15 +90,15 @@ internal object NativeConnection {
         val context = requireNotNull(appContext)
         TorqueAccess.persist(context,false)
         closingTorque = false
-        TorqueService.resumeAfterRecovery()
+        TelemetryService.resumeAfterRecovery()
         retry(context)
     }
     private fun resumeTorque() {
-        TorqueService.suspendForRecovery()
+        TelemetryService.suspendForRecovery()
         TorqueAccess.persist(requireNotNull(appContext),true)
         returning = false
-        TorqueService.resumeAfterRecovery()
-        TorqueServiceWrapper.resumeAfterRecovery()
+        TelemetryService.resumeAfterRecovery()
+        PidCatalogService.resumeAfterRecovery()
         status = "Torque Pro"
     }
     private fun stop(reason: String) {

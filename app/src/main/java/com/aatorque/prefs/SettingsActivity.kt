@@ -35,7 +35,7 @@ import com.aatorque.stats.App
 import com.aatorque.stats.BuildConfig
 import com.aatorque.stats.CreditsFragment
 import com.aatorque.stats.R
-import com.aatorque.stats.TorqueRefresher
+import com.aatorque.stats.GaugeRefresher
 import com.aatorque.stats.PublicDocuments
 import com.aatorque.stats.RoadDataStorage
 import com.aatorque.stats.RoadDataSettings
@@ -678,8 +678,8 @@ class SettingsActivity : AppCompatActivity(),
                     // Restore the default 200 ms for those exports.
                     val restoredInterval = importedPrefs.pidPollingIntervalMs
                         .takeIf { it in 50..500 }
-                        ?: TorqueRefresher.DEFAULT_SAMPLE_INTERVAL.toInt()
-                    TorqueRefresher.setGlobalPollingInterval(applicationContext, restoredInterval.toLong())
+                        ?: GaugeRefresher.DEFAULT_SAMPLE_INTERVAL.toInt()
+                    GaugeRefresher.setGlobalPollingInterval(applicationContext, restoredInterval.toLong())
                     (supportFragmentManager.findFragmentById(R.id.settings_fragment) as? SettingsFragment)
                         ?.syncPollingIntervalFromStorage()
                     if (importedPrefs.hasRoadDatabaseOptions()) {

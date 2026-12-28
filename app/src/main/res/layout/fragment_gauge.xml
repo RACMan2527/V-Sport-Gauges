@@ -16,7 +16,7 @@
 
         <import type="kotlin.Pair" />
 
-        <import type="com.aatorque.stats.TorqueGaugeKt" />
+        <import type="com.aatorque.stats.RoundGaugeKt" />
 
         <import type="android.graphics.drawable.Drawable" />
 
@@ -128,7 +128,7 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
-            <com.aatorque.stats.TorqueSpeedometer
+            <com.aatorque.stats.RoundGaugeView
                 android:id="@+id/dial"
                 style="@style/AppTheme.Car.Speedometer"
                 android:layout_width="0dp"
@@ -149,7 +149,7 @@
                 app:sv_unitTextSize="20sp"
                 app:minMax="@{minMax}"
                 app:textTypeface="@{font}"
-                app:tickNumber="@{ticksOn ? TorqueGaugeKt.NUM_TICKS : 0}"
+                app:tickNumber="@{ticksOn ? RoundGaugeKt.NUM_TICKS : 0}"
                 app:onPrintTickLabel="@{ tickFormatter }"
                 app:wholeNumbers="@{wholeNumbers}"
                 app:icon="@{icon}" />

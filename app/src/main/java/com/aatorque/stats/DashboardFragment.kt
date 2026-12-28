@@ -66,9 +66,9 @@ open class DashboardFragment : CarFragment() {
     lateinit var rootView: View
     lateinit var mLayoutDashboard: ConstraintLayout
 
-    val torqueRefresher = TorqueRefresher()
-    private val torqueService = TorqueService()
-    private val fuelTracker by lazy { FuelMonitor.dashboardOpen(requireContext(), torqueService) }
+    val gaugeRefresher = GaugeRefresher()
+    private val telemetryService = TelemetryService()
+    private val fuelTracker by lazy { FuelMonitor.dashboardOpen(requireContext(), telemetryService) }
     private var tankSummaryOverlay: View? = null
     private var tankSummaryOk: View? = null
     private var tankSummaryToggle: View? = null
@@ -93,7 +93,7 @@ open class DashboardFragment : CarFragment() {
     private val aplIndicatorCheck = object : Runnable {
         override fun run() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
-            torqueRefresher.reconcileStartupConnection(torqueService)
+            gaugeRefresher.reconcileStartupConnection(telemetryService)
             renderHeaderStatus()
             val settings = OverspeedSettings.read(requireContext())
             val sign = SpeedLimitController.signState(settings.assumedLimitEnabled)
@@ -396,8 +396,8 @@ open class DashboardFragment : CarFragment() {
     private lateinit var mWrapper: RelativeLayout
     lateinit var mConStatus: TextView
 
-    var guages = arrayOfNulls<TorqueGauge>(3)
-    var displays = arrayOfNulls<TorqueDisplay>(4)
+    var guages = arrayOfNulls<RoundGauge>(3)
+    var displays = arrayOfNulls<ViewDisplay>(4)
     var gaugeViews = arrayOfNulls<FragmentContainerView>(3)
 
     private var screensAnimating = false
@@ -450,34 +450,34 @@ open class DashboardFragment : CarFragment() {
     private val diagnosticRuntimeOwner = Any()
     private var liveDiagnosticsPanel: LiveDiagnosticsPanel? = null
     private var adapterErrors: Int? = null
-    private val torqueReadSpeed = TorqueReadSpeedMonitor()
-    private var torqueReadSpeedJob: Job? = null
-    private var torqueReadSpeedApi: org.prowl.torque.remote.ITorqueService? = null
-    private fun resetTorqueReadSpeed() {
-        torqueReadSpeedJob?.cancel()
-        torqueReadSpeedJob = null
-        torqueReadSpeedApi = null
-        torqueReadSpeed.clear()
+    private val pidReadSpeed = PidReadSpeedMonitor()
+    private var pidReadSpeedJob: Job? = null
+    private var pidReadSpeedApi: org.prowl.torque.remote.ITorqueService? = null
+    private fun resetPidReadSpeed() {
+        pidReadSpeedJob?.cancel()
+        pidReadSpeedJob = null
+        pidReadSpeedApi = null
+        pidReadSpeed.clear()
         adapterErrors = null
     }
-    private fun sampleTorqueReadSpeed(connected: Boolean) {
-        val api = if (connected) torqueService.torqueService else null
-        if (api !== torqueReadSpeedApi) {
-            resetTorqueReadSpeed()
-            torqueReadSpeedApi = api
+    private fun samplePidReadSpeed(connected: Boolean) {
+        val api = if (connected) telemetryService.telemetryService else null
+        if (api !== pidReadSpeedApi) {
+            resetPidReadSpeed()
+            pidReadSpeedApi = api
         }
-        if (api == null || torqueReadSpeedJob?.isActive == true) return
-        torqueReadSpeedJob = lifecycleScope.launch {
+        if (api == null || pidReadSpeedJob?.isActive == true) return
+        pidReadSpeedJob = lifecycleScope.launch {
             val (speed, errors) = withContext(Dispatchers.IO) {
                 if (!TorqueRecoveryGate.enter()) return@withContext Pair(null, null)
                 try {
-                val rate = runCatching { if (api.isConnectedToECU) TorquePidSource.adapterReadRate(api) else null }.getOrNull()
-                val count = runCatching { TorquePidSource.adapterErrorCount(api).takeIf { it >= 0 } }.getOrNull()
+                val rate = runCatching { if (api.isConnectedToECU) PidSource.adapterReadRate(api) else null }.getOrNull()
+                val count = runCatching { PidSource.adapterErrorCount(api).takeIf { it >= 0 } }.getOrNull()
                 rate to count
                 } finally { TorqueRecoveryGate.leave() }
             }
-            if (quickPage == "diagnostics" && quickOverlay != null && api === torqueReadSpeedApi) {
-                torqueReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
+            if (quickPage == "diagnostics" && quickOverlay != null && api === pidReadSpeedApi) {
+                pidReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
 
                 adapterErrors = errors
             }
@@ -665,11 +665,11 @@ open class DashboardFragment : CarFragment() {
             val now = android.os.SystemClock.elapsedRealtime()
             val connected = currentConnectionStatus == ConnectStatus.CONNECTED &&
                 (!EngineState.connectionKnown() || EngineState.state(now) != EngineState.State.DISCONNECTED)
-            sampleTorqueReadSpeed(connected)
-            val source = torqueReadSpeed.intervalMs(now)
+            samplePidReadSpeed(connected)
+            val source = pidReadSpeed.intervalMs(now)
             val peak = source?.takeIf { it > 0.0 }?.let { 1000.0 / it }
             val health = if (connected) PidDataManager.process.health.latest() else PidHealthMonitor.Snapshot()
-            val transport = if (connected) torqueRefresher.combinedRequestDiagnostics(now) else null
+            val transport = if (connected) gaugeRefresher.combinedRequestDiagnostics(now) else null
             val reads = if (connected) AcquisitionStatus.readRate(transport?.rate) else null
             val roads = SpeedLimitController.roadSourceSnapshot()
             if (isResumed && previewHost() == null) DiagnosticEngineRuntime.open(diagnosticRuntimeOwner)
@@ -693,7 +693,7 @@ open class DashboardFragment : CarFragment() {
                 },
                 remote = if (!connected) "—" else if (IgnitionDiagnostics.appliedEpoch > 0L &&
                     IgnitionDiagnostics.appliedEpoch == EngineState.connectionStartedAt()) "Detected" else "Unknown",
-                health = health, reads = reads, ipcMs = if (connected) AcquisitionStatus.responseTime(transport?.responseMs) else null, pollingMs = TorqueRefresher.SAMPLE_INTERVAL,
+                health = health, reads = reads, ipcMs = if (connected) AcquisitionStatus.responseTime(transport?.responseMs) else null, pollingMs = GaugeRefresher.SAMPLE_INTERVAL,
                 torquePeak = peak, roads = roads, polling = PidDataManager.process.pollingEffectiveness.latest()))
             diagnosticsHandler.postDelayed(this, 1_000L)
         }
@@ -739,8 +739,8 @@ open class DashboardFragment : CarFragment() {
     }
     private var mStarted = false
     lateinit var binding: FragmentDashboardBinding
-    lateinit var torqueChart: TorqueChart
-    private lateinit var loadBar: TorqueLoadBar
+    lateinit var gaugeChart: GaugeChart
+    private lateinit var loadBar: HorizontalGauge
 
     lateinit var settingsViewModel: SettingsViewModel
 
@@ -755,10 +755,10 @@ open class DashboardFragment : CarFragment() {
         super.onCreate(savedInstanceState)
         settingsViewModel = ViewModelProvider(this)[SettingsViewModel::class.java]
         val context = requireContext()
-        torqueRefresher.initialize(context)
+        gaugeRefresher.initialize(context)
         // The virtual context is for drawing only; use the real phone host
         // for Android receiver and service lifecycle ownership.
-        torqueService.startTorque(if (previewRenderContext() != null) requireActivity() else context)
+        telemetryService.startTorque(if (previewRenderContext() != null) requireActivity() else context)
         fuelTracker.start()
         val registerWithView = { call: suspend (Flow<UserPreference>) -> Unit ->
             lifecycleScope.launch {
@@ -775,7 +775,7 @@ open class DashboardFragment : CarFragment() {
         }
         registerWithView {
             data -> data.collect {
-                TorqueRefresher.REFRESH_INTERVAL = (if (it.refreshIntervalMs == 0) 300 else it.refreshIntervalMs).toLong()
+                GaugeRefresher.REFRESH_INTERVAL = (if (it.refreshIntervalMs == 0) 300 else it.refreshIntervalMs).toLong()
                 val screenIndex = abs(it.currentScreen) % it.screensCount
                 if (loggedDashboardIndex != screenIndex) {
                     DiagnosticLog.flushRecords()
@@ -792,23 +792,23 @@ open class DashboardFragment : CarFragment() {
             binding.showBtns = false
             settingsViewModel.chartVisible.value = it.showChart
                 if (it.showChart) {
-                    torqueChart.setupItems(
+                    gaugeChart.setupItems(
                         screens.gaugesList.mapIndexed { index, display ->
-                            torqueRefresher.updateIfNeeded(index, screenIndex, display)
+                            gaugeRefresher.updateIfNeeded(index, screenIndex, display)
                         }.toTypedArray()
                     )
                 } else {
                     screens.gaugesList.forEachIndexed { index, display ->
-                        if (showChartChanged || torqueRefresher.hasChanged(index, display, screenIndex)) {
-                            val clock = torqueRefresher.populateQuery(index, screenIndex, display)
+                        if (showChartChanged || gaugeRefresher.hasChanged(index, display, screenIndex)) {
+                            val clock = gaugeRefresher.populateQuery(index, screenIndex, display)
                             guages[index]?.setupClock(clock)
                         }
                     }
                 }
                 setupConfiguredBar(screenIndex, it)
                 screens.displaysList.forEachIndexed { index, display ->
-                    if (torqueRefresher.hasChanged(index + DISPLAY_OFFSET, display, screenIndex)) {
-                        val td = torqueRefresher.populateQuery(
+                    if (gaugeRefresher.hasChanged(index + DISPLAY_OFFSET, display, screenIndex)) {
+                        val td = gaugeRefresher.populateQuery(
                             index + DISPLAY_OFFSET,
                             screenIndex,
                             display
@@ -819,7 +819,7 @@ open class DashboardFragment : CarFragment() {
                 PerformancePollingOwnership.foregroundDashboardChanged(screenIndex)
                 if (isResumed) {
                     PerformancePollingOwnership.foregroundPollingStarting()
-                    torqueRefresher.makeExecutors(torqueService)
+                    gaugeRefresher.makeExecutors(telemetryService)
                 }
             }
         }
@@ -846,7 +846,7 @@ open class DashboardFragment : CarFragment() {
             )
         }
         registerWithView{
-            torqueRefresher.connectStatus.collect {
+            gaugeRefresher.connectStatus.collect {
                 if (currentConnectionStatus != it) {
                     val elapsed = android.os.SystemClock.elapsedRealtime() - connectionLogStartMs
                     DiagnosticLog.event("CONNECTION_STATE", "old=$currentConnectionStatus new=$it elapsedMs=$elapsed")
@@ -871,7 +871,7 @@ open class DashboardFragment : CarFragment() {
             }
         }
         registerWithView {
-            torqueRefresher.communicationFault.collect {
+            gaugeRefresher.communicationFault.collect {
                 communicationFaultActive = it
                 updateConnectionIndicators()
             }
@@ -923,17 +923,17 @@ open class DashboardFragment : CarFragment() {
         applyRoundGaugeScale()
         // Gauge sizes are adjusted through Quick Controls.
 
-        guages[0] = childFragmentManager.findFragmentById(R.id.gaugeLeft)!! as TorqueGauge
-        guages[1] = childFragmentManager.findFragmentById(R.id.gaugeCenter)!! as TorqueGauge
-        guages[2] = childFragmentManager.findFragmentById(R.id.gaugeRight)!! as TorqueGauge
-        displays[0] = childFragmentManager.findFragmentById(R.id.display1)!! as TorqueDisplay
-        displays[1] = childFragmentManager.findFragmentById(R.id.display2)!! as TorqueDisplay
-        displays[2] = childFragmentManager.findFragmentById(R.id.display3)!! as TorqueDisplay
-        displays[3] = childFragmentManager.findFragmentById(R.id.display4)!! as TorqueDisplay
+        guages[0] = childFragmentManager.findFragmentById(R.id.gaugeLeft)!! as RoundGauge
+        guages[1] = childFragmentManager.findFragmentById(R.id.gaugeCenter)!! as RoundGauge
+        guages[2] = childFragmentManager.findFragmentById(R.id.gaugeRight)!! as RoundGauge
+        displays[0] = childFragmentManager.findFragmentById(R.id.display1)!! as ViewDisplay
+        displays[1] = childFragmentManager.findFragmentById(R.id.display2)!! as ViewDisplay
+        displays[2] = childFragmentManager.findFragmentById(R.id.display3)!! as ViewDisplay
+        displays[3] = childFragmentManager.findFragmentById(R.id.display4)!! as ViewDisplay
         displays[2]!!.isBottomDisplay = true
         displays[3]!!.isBottomDisplay = true
-        torqueChart = childFragmentManager.findFragmentById(R.id.chartFrag)!! as TorqueChart
-        loadBar = childFragmentManager.findFragmentById(R.id.loadBar)!! as TorqueLoadBar
+        gaugeChart = childFragmentManager.findFragmentById(R.id.chartFrag)!! as GaugeChart
+        loadBar = childFragmentManager.findFragmentById(R.id.loadBar)!! as HorizontalGauge
         // Reposition the small displays whenever the measured dial geometry changes.
         val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             scheduleDisplayAlignment()
@@ -1129,17 +1129,17 @@ open class DashboardFragment : CarFragment() {
         val showBar = !barDisplay.disabled && barDisplay.pid.isNotBlank()
         loadBar.view?.visibility = if (showBar) View.VISIBLE else View.GONE
         if (!showBar) {
-            torqueRefresher.removeQuery(7)
+            gaugeRefresher.removeQuery(7)
             return
         }
         // Match the round gauges: pass the saved Display, including its exact
-        // Torque PID identifier, straight through to TorqueRefresher.
+        // Torque PID identifier, straight through to GaugeRefresher.
         // The horizontal bar changes only the renderer, not PID construction.
         val configuredDisplay = barDisplay
         val barPid = configuredDisplay.pid.removePrefix("torque_")
-        val barData = if (torqueRefresher.hasChanged(7, configuredDisplay, screenIndex)) {
-            torqueRefresher.populateQuery(7, screenIndex, configuredDisplay)
-        } else torqueRefresher.data[7]!!
+        val barData = if (gaugeRefresher.hasChanged(7, configuredDisplay, screenIndex)) {
+            gaugeRefresher.populateQuery(7, screenIndex, configuredDisplay)
+        } else gaugeRefresher.data[7]!!
         barData.allowInitialZeroUpdates = true
         loadBar.setupBar(
             barData,
@@ -1244,8 +1244,8 @@ open class DashboardFragment : CarFragment() {
             if (isResumed && PerformancePollingOwnership.isForeground()) {
                 loggedDashboardIndex?.let { PerformancePollingOwnership.foregroundDashboardChanged(it) }
                 PerformancePollingOwnership.foregroundPollingStarting()
-                torqueRefresher.makeExecutors(torqueService)
-                torqueRefresher.reconcileStartupConnection(torqueService)
+                gaugeRefresher.makeExecutors(telemetryService)
+                gaugeRefresher.reconcileStartupConnection(telemetryService)
                 binding.executePendingBindings()
             }
         }
@@ -1281,7 +1281,7 @@ open class DashboardFragment : CarFragment() {
         dismissAplPlayback(false)
         closeQuickControls()
         super.onPause()
-        torqueRefresher.stopExecutors()
+        gaugeRefresher.stopExecutors()
         PerformancePollingOwnership.foregroundClosed()
     }
 
@@ -1302,7 +1302,7 @@ open class DashboardFragment : CarFragment() {
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         FuelMonitor.dashboardClosed()
         super.onDestroy()
-        torqueService.onDestroy(requireContext())
+        telemetryService.onDestroy(requireContext())
         // Background fuel monitoring may still require Torque; do not request quit.
         DiagnosticLog.endSession()
     }
@@ -1392,7 +1392,7 @@ open class DashboardFragment : CarFragment() {
     private fun closeQuickControls() {
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         cancelAplFileRequest()
-        resetTorqueReadSpeed()
+        resetPidReadSpeed()
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
         liveDiagnosticsPanel = null
         obdProgress = null
@@ -1409,7 +1409,7 @@ open class DashboardFragment : CarFragment() {
     private fun openQuickControls(page: String = "main") {
         DiagnosticEngineRuntime.close(diagnosticRuntimeOwner)
         if (page != "aplFiles") cancelAplFileRequest()
-        resetTorqueReadSpeed()
+        resetPidReadSpeed()
         val returning = (quickOverlay != null && quickPage != "main") || quickSlider != null
         dismissQuickSlider(save = false, returnToParent = false)
         diagnosticsHandler.removeCallbacks(diagnosticsRefresh)
@@ -1685,8 +1685,8 @@ open class DashboardFragment : CarFragment() {
         if (!isAdded || quickSlider != null) return
         val context = requireContext()
         val initial = when (spec) {
-            QuickSliderSpec.POLLING -> TorqueRefresher.SAMPLE_INTERVAL.toInt()
-            QuickSliderSpec.REFRESH -> TorqueRefresher.REFRESH_INTERVAL.toInt()
+            QuickSliderSpec.POLLING -> GaugeRefresher.SAMPLE_INTERVAL.toInt()
+            QuickSliderSpec.REFRESH -> GaugeRefresher.REFRESH_INTERVAL.toInt()
             QuickSliderSpec.AMOUNT -> OverspeedSettings.read(context).amount
             QuickSliderSpec.VOLUME -> OverspeedSettings.read(context).volume
             QuickSliderSpec.TICK_OFFSET -> typographyPrefs.getInt("round_tick_offset", 0)
@@ -1702,8 +1702,8 @@ open class DashboardFragment : CarFragment() {
         val panel = QuickControlSlider(context, spec, initial, onPreview = { value ->
             quickTouch()
             when (spec) {
-                QuickSliderSpec.POLLING -> TorqueRefresher.setGlobalPollingInterval(context, value.toLong(), persist = false)
-                QuickSliderSpec.REFRESH -> TorqueRefresher.REFRESH_INTERVAL = value.toLong()
+                QuickSliderSpec.POLLING -> GaugeRefresher.setGlobalPollingInterval(context, value.toLong(), persist = false)
+                QuickSliderSpec.REFRESH -> GaugeRefresher.REFRESH_INTERVAL = value.toLong()
                 QuickSliderSpec.TICK_OFFSET -> guages.forEach { it?.applyGaugeTypography(value) }
                 else -> Unit // Amount and volume become effective only on Save.
             }
@@ -1732,9 +1732,9 @@ open class DashboardFragment : CarFragment() {
         val context = context ?: return
         when (spec) {
             QuickSliderSpec.POLLING ->
-                TorqueRefresher.setGlobalPollingInterval(context, value.toLong(), persist = save)
+                GaugeRefresher.setGlobalPollingInterval(context, value.toLong(), persist = save)
             QuickSliderSpec.REFRESH -> {
-                TorqueRefresher.REFRESH_INTERVAL = value.toLong()
+                GaugeRefresher.REFRESH_INTERVAL = value.toLong()
                 if (save) {
                     DiagnosticLog.event("REFRESH_INTERVAL", "old=${slider.original} new=$value")
                     val appContext = context.applicationContext
@@ -2031,8 +2031,8 @@ open class DashboardFragment : CarFragment() {
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
                 val value = when (i) {
-                    0 -> "${TorqueRefresher.SAMPLE_INTERVAL} ms"
-                    1 -> "${TorqueRefresher.REFRESH_INTERVAL} ms"
+                    0 -> "${GaugeRefresher.SAMPLE_INTERVAL} ms"
+                    1 -> "${GaugeRefresher.REFRESH_INTERVAL} ms"
                     else -> null
                 }
                 row(label, i == quickIndex, value = value, submenu = i < 2) { quickIndex = i; quickSelect() }

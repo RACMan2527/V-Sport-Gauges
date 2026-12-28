@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 import kotlin.properties.Delegates
 
 
-class TorqueChart: DashboardRenderFragment() {
+class GaugeChart: DashboardRenderFragment() {
 
     class LegendBinding : ViewModel() {
         var color = MutableLiveData<Int>()
@@ -37,7 +37,7 @@ class TorqueChart: DashboardRenderFragment() {
         var icon = MutableLiveData<Int>()
     }
 
-    private val series = HashMap<TorqueData, LineGraphSeries<DataPointInterface>>()
+    private val series = HashMap<GaugeData, LineGraphSeries<DataPointInterface>>()
     private lateinit var graph: GraphView
     private lateinit var binding: FragmentChartBinding
     private var startDate by Delegates.notNull<Long>()
@@ -106,12 +106,12 @@ class TorqueChart: DashboardRenderFragment() {
         })
     }
 
-    fun setupItems(torqueData: Array<TorqueData>) {
+    fun setupItems(gaugeData: Array<GaugeData>) {
         graph.series.clear()
         series.clear()
 
         val defaultColors = resources.obtainTypedArray(R.array.chartColors)
-        val colors = torqueData.mapIndexed { index, td ->
+        val colors = gaugeData.mapIndexed { index, td ->
             td.display.chartColor.let {
                 if (it == 0) {
                     defaultColors.getColor(index, Color.WHITE)
@@ -121,7 +121,7 @@ class TorqueChart: DashboardRenderFragment() {
         defaultColors.recycle()
 
         binding.labelWrap.removeAllViews()
-        legendBinding = torqueData.mapIndexed { idx, data ->
+        legendBinding = gaugeData.mapIndexed { idx, data ->
             val line = LineGraphSeries<DataPointInterface>()
             line.title = data.display.label
             line.isDrawDataPoints = false
@@ -164,7 +164,7 @@ class TorqueChart: DashboardRenderFragment() {
         graph.viewport.setMinY(0.0)
     }
 
-    fun notifyUpdate(data: TorqueData, binding: LegendBinding) {
+    fun notifyUpdate(data: GaugeData, binding: LegendBinding) {
         val line = series[data]
         val now = Date()
         val range = data.display.maxValue - data.display.minValue

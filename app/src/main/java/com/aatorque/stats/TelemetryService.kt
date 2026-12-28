@@ -14,25 +14,25 @@ import timber.log.Timber
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-class TorqueService(private val quietReconnectLogs: Boolean = false,
+class TelemetryService(private val quietReconnectLogs: Boolean = false,
                     private val unexpectedDisconnect: (() -> Unit)? = null) {
     companion object {
         private val clients = java.util.Collections.newSetFromMap(
-            java.util.WeakHashMap<TorqueService, Boolean>()
+            java.util.WeakHashMap<TelemetryService, Boolean>()
         )
         /** Snapshot active clients before releasing their bindings. */
-        fun releaseForQueenUpdate(): List<TorqueService> {
+        fun releaseForQueenUpdate(): List<TelemetryService> {
             val bound = synchronized(clients) { clients.toList().filter { it.hasBound } }
             bound.forEach { it.onDestroy(it.appContext ?: return@forEach) }
             return bound
         }
-        fun restoreAfterQueenCancel(bound: List<TorqueService>) {
+        fun restoreAfterQueenCancel(bound: List<TelemetryService>) {
             bound.forEach { it.appContext?.let { context -> it.startTorque(context) } }
         }
         @Volatile private var restarting = false
         internal fun recovering() = restarting
         internal fun boundProcesses(): List<IBinder> = synchronized(clients) {
-            clients.toList().mapNotNull { it.torqueService?.asBinder() }.distinct()
+            clients.toList().mapNotNull { it.telemetryService?.asBinder() }.distinct()
         }
         fun suspendForRecovery() {
             restarting = true
@@ -54,7 +54,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         }
         const val ACTION_SIMULATION_SETTING_CHANGED = "com.aatorque.stats.SIMULATION_SETTING_CHANGED"
     }
-    @Volatile var torqueService: ITorqueService? = null
+    @Volatile var telemetryService: ITorqueService? = null
     val onConnect = ArrayList<(ITorqueService) -> Unit>()
     val conLock = ReentrantLock()
     var hasBound = false
@@ -72,13 +72,13 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         }
     }
 
-    fun addConnectCallback(func: (ITorqueService) -> Unit): TorqueService {
-        if (torqueService == null) {
+    fun addConnectCallback(func: (ITorqueService) -> Unit): TelemetryService {
+        if (telemetryService == null) {
             conLock.withLock {
                 onConnect.add(func)
             }
         } else {
-            func(torqueService!!)
+            func(telemetryService!!)
         }
         return this
     }
@@ -86,7 +86,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
     fun runIfConnected(func: (ITorqueService) -> Unit): Boolean {
         if (!TorqueRecoveryGate.enter()) return false
         try {
-            val service = torqueService ?: return false
+            val service = telemetryService ?: return false
             func(service)
             return true
         } finally { TorqueRecoveryGate.leave() }
@@ -105,12 +105,12 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
             try {
                 if (!TorqueAccess.allowed || !hasBound) return
                 val svc = TorqueAccess.client(service) ?: return
-                torqueService = svc
+                telemetryService = svc
                 if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECTED", "elapsedMs=${elapsedMs()} component=$arg0")
                 applySimulationSetting()
                 PidValidator.resetMetadata()
                 PidValidator.loadMetadataAsync(svc)
-                torqueService = svc
+                telemetryService = svc
                 conLock.withLock {
                     for (funt in onConnect) {
                         funt(svc)
@@ -120,7 +120,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
             } catch (e: DeadObjectException) {
                 if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} reason=dead_object")
                 Timber.e("Disconnected from service", e)
-                torqueService = null
+                telemetryService = null
                 unexpectedDisconnect?.invoke()
                 if (!TorqueTransportCircuit.guard.tripped) forceReconnect?.invoke()
             }
@@ -133,8 +133,8 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
          */
         override fun onServiceDisconnected(name: ComponentName) {
             if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} component=$name")
-            val wasConnected = torqueService != null
-            torqueService = null
+            val wasConnected = telemetryService != null
+            telemetryService = null
             if (wasConnected && hasBound) unexpectedDisconnect?.invoke()
         }
     }
@@ -147,13 +147,13 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
             context.getSharedPreferences(
                 "runtime_settings", Context.MODE_PRIVATE
             ).getBoolean("simulateEcuData", false)
-        torqueService?.setDebugTestMode(simulateMetrics && torqueService?.isConnectedToECU == false)
+        telemetryService?.setDebugTestMode(simulateMetrics && telemetryService?.isConnectedToECU == false)
         } finally { TorqueRecoveryGate.leave() }
     }
 
     fun refreshMetadataAfterRecovery() {
         runCatching { applySimulationSetting() }
-        torqueService?.let { PidValidator.loadMetadataAsync(it) }
+        telemetryService?.let { PidValidator.loadMetadataAsync(it) }
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -165,7 +165,7 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         simulationReceiverContext = null
         bindingContext = null
         hasBound = false
-        torqueService = null
+        telemetryService = null
         torqueConnection.forceReconnect = null
         if (receiverOwner != null) {
             try {
@@ -195,8 +195,8 @@ class TorqueService(private val quietReconnectLogs: Boolean = false,
         synchronized(clients) { clients.add(this) }
         if (NativeFeed.active && !restarting) {
             val local = NativeSource.client()
-            if (torqueService !== local) {
-                torqueService = local
+            if (telemetryService !== local) {
+                telemetryService = local
                 hasBound = true
                 recoveryDeferred = false
                 NativeConnection.attach(context)

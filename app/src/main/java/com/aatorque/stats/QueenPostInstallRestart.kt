@@ -65,14 +65,14 @@ internal object QueenPostInstallRestart {
             DiagnosticLog.event(TAG, "state=skipped reason=recovery_gate_busy")
             return
         }
-        if (!TorqueRecoveryGate.idle() || TorqueService.recovering()) {
+        if (!TorqueRecoveryGate.idle() || TelemetryService.recovering()) {
             TorqueRecoveryGate.end()
             DiagnosticLog.event(TAG, "state=skipped reason=active_recovery_or_reads")
             return
         }
         running = true
-        TorqueServiceWrapper.suspendForRecovery()
-        TorqueService.suspendForRecovery()
+        PidCatalogService.suspendForRecovery()
+        TelemetryService.suspendForRecovery()
         var quitObserved = false
         var launchObserved = false
         var registered = false
@@ -94,7 +94,7 @@ internal object QueenPostInstallRestart {
         } catch (e: Exception) {
             DiagnosticLog.event(TAG, "state=lifecycle_unavailable type=${e.javaClass.simpleName}")
         }
-        val result = runCatching { TorqueService().requestQuit(app) }
+        val result = runCatching { TelemetryService().requestQuit(app) }
         DiagnosticLog.event(TAG, "state=quit_requested version=$installed installedAt=$updated sent=${result.isSuccess}")
         handler.postDelayed({
             // Resume the normal, deferred clients only after the quit delay.
@@ -102,8 +102,8 @@ internal object QueenPostInstallRestart {
             delivery = QueenPostInstallDelivery()
             graceUntil = evidenceStarted + QueenPostInstallPolicy.STARTUP_GRACE_MS
             TorqueRecoveryGate.end()
-            TorqueService.resumeAfterRecovery()
-            TorqueServiceWrapper.resumeAfterRecovery()
+            TelemetryService.resumeAfterRecovery()
+            PidCatalogService.resumeAfterRecovery()
 
             // A package-replaced broadcast can start this process before AA or
             // phone UI exists. One transient, read-free bind ensures Torque is

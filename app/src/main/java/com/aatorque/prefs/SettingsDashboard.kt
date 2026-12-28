@@ -12,7 +12,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import com.aatorque.stats.R
-import com.aatorque.stats.TorqueServiceWrapper
+import com.aatorque.stats.PidCatalogService
 import com.aatorque.stats.VirtualPid
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -44,8 +44,8 @@ class SettingsDashboard : PreferenceFragmentCompat() {
     var torqueConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             mBound = true
-            val torqueService = (service as TorqueServiceWrapper.LocalBinder).getService()
-            torqueService.loadPidInformation(false) { pids ->
+            val telemetryService = (service as PidCatalogService.LocalBinder).getService()
+            telemetryService.loadPidInformation(false) { pids ->
                 activity?.let {
                     it.runOnUiThread {
                         mainCat.title = null
@@ -112,7 +112,7 @@ class SettingsDashboard : PreferenceFragmentCompat() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mBound = TorqueServiceWrapper.runStartIntent(requireContext(), torqueConnection)
+        mBound = PidCatalogService.runStartIntent(requireContext(), torqueConnection)
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {

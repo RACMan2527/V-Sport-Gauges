@@ -34,10 +34,10 @@ object FuelMonitor {
     @Synchronized fun trip3Value(id: String): Double? = tracker?.trip3Value(id)
     @Synchronized fun tankValue(id: String): Double? = tracker?.tankValue(id)
     @Synchronized fun resetTrip3() { tracker?.resetTrip3() }
-    private var dashboardSource: TorqueService? = null
-    private var backgroundSource: TorqueService? = null
+    private var dashboardSource: TelemetryService? = null
+    private var backgroundSource: TelemetryService? = null
 
-    @Synchronized fun dashboardOpen(context: Context, source: TorqueService): FuelTracker {
+    @Synchronized fun dashboardOpen(context: Context, source: TelemetryService): FuelTracker {
         dashboardSource = source
         return ensure(context)
     }
@@ -47,7 +47,7 @@ object FuelMonitor {
         updateSourcesOrClose()
     }
 
-    @Synchronized fun backgroundOpen(context: Context, source: TorqueService) {
+    @Synchronized fun backgroundOpen(context: Context, source: TelemetryService) {
         backgroundSource = source
         ensure(context)
     }

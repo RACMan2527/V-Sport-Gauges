@@ -27,7 +27,7 @@ import com.aatorque.stats.PidInfo
 import com.aatorque.stats.TorqueAccess
 import com.aatorque.stats.GaugeScaleSettings
 import com.aatorque.stats.AllTimePeakStore
-import com.aatorque.stats.TorqueServiceWrapper
+import com.aatorque.stats.PidCatalogService
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -75,12 +75,12 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
     lateinit var highVisActivePref: CheckBoxPreference
     lateinit var colorPref: ColorPreference
 
-    var torqueService: TorqueServiceWrapper? = null
+    var telemetryService: PidCatalogService? = null
 
     var torqueConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
-            torqueService = (service as TorqueServiceWrapper.LocalBinder).getService()
-            torqueService!!.loadPidInformation(false) {
+            telemetryService = (service as PidCatalogService.LocalBinder).getService()
+            telemetryService!!.loadPidInformation(false) {
                 pids ->
                 requireActivity().runOnUiThread {
                     updatePidPicker(pids)
@@ -91,7 +91,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }
 
         override fun onServiceDisconnected(arg0: ComponentName) {
-            torqueService = null
+            telemetryService = null
         }
     }
 
@@ -217,7 +217,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         pidPref.setOnPreferenceClickListener {
             // Refresh the visible Native rows from the existing global frame immediately
             // before opening the list. No PID is subscribed or requested here.
-            if (!TorqueAccess.allowed) torqueService?.pids?.let(::updatePidPicker)
+            if (!TorqueAccess.allowed) telemetryService?.pids?.let(::updatePidPicker)
             false
         }
         imagePref.setSummaryProvider {
@@ -263,7 +263,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }
         pidPref.setOnPreferenceChangeListener { _, newValue ->
             val selectedId = (newValue as String).removePrefix("torque_")
-            if (torqueService?.canSelectPid(selectedId) == false) {
+            if (telemetryService?.canSelectPid(selectedId) == false) {
                 android.widget.Toast.makeText(requireContext(),
                     "This PID is unavailable from the selected source.", android.widget.Toast.LENGTH_SHORT).show()
                 return@setOnPreferenceChangeListener false
@@ -288,7 +288,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                     unitPref.text = native.unit
                 }
                 val pidOnly = selected.removePrefix("torque_")
-                torqueService?.pids?.firstOrNull {
+                telemetryService?.pids?.firstOrNull {
                     it.first == pidOnly
                 }?.let {entryVal ->
                     // Torque getPIDInformation CSV: name, short name, unit, MAX, MIN, scale.
@@ -312,7 +312,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             return@setOnPreferenceChangeListener true
         }
 
-        mBound = TorqueServiceWrapper.runStartIntent(requireContext(), torqueConnection)
+        mBound = PidCatalogService.runStartIntent(requireContext(), torqueConnection)
         showLabelPref.setOnPreferenceChangeListener { _, newValue ->
             if (!isClock) {
                 labelPref.isEnabled = (newValue as Boolean)

@@ -9,7 +9,7 @@ import kotlinx.coroutines.delay
 object QueenUpdateShutdown {
     @Volatile private var preparing = false
     @Volatile private var backgroundGone = false
-    private var previousBindings: List<TorqueService> = emptyList()
+    private var previousBindings: List<TelemetryService> = emptyList()
     internal fun torqueSelected(context: Context): Boolean {
         val settings = context.getSharedPreferences("runtime_settings", Context.MODE_PRIVATE)
         return QueenPostInstallPolicy.restartAllowed(
@@ -30,7 +30,7 @@ object QueenUpdateShutdown {
         preparing = true
         backgroundGone = false
         DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=stop_polling")
-        val owners = TorqueRefresher.pauseAllForQueenUpdate()
+        val owners = GaugeRefresher.pauseAllForQueenUpdate()
         if (!torqueSelected(context)) {
             backgroundGone = true
             DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",
@@ -41,10 +41,10 @@ object QueenUpdateShutdown {
         if (!stopped) backgroundGone = true
         // Cancellation stops future schedules, but not a Binder call already in progress.
         repeat(100) {
-            if (backgroundGone && TorqueRecoveryGate.idle() && TorqueRefresher.allQueenWorkersIdle() &&
+            if (backgroundGone && TorqueRecoveryGate.idle() && GaugeRefresher.allQueenWorkersIdle() &&
                 CoreAplPidAcquisition.allQueenWorkersStopped()) {
-                val wrapperBindings = TorqueServiceWrapper.releaseAllForQueenUpdate()
-                previousBindings = TorqueService.releaseForQueenUpdate()
+                val wrapperBindings = PidCatalogService.releaseAllForQueenUpdate()
+                previousBindings = TelemetryService.releaseForQueenUpdate()
                 DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",
                     "stage=confirmed owners=$owners bindings=${previousBindings.size} wrapperBindings=$wrapperBindings backgroundStopped=$backgroundGone")
                 return true
@@ -59,9 +59,9 @@ object QueenUpdateShutdown {
     fun restore(context: Context) {
         if (!preparing) return
         preparing = false
-        TorqueService.restoreAfterQueenCancel(previousBindings)
-        TorqueServiceWrapper.restoreAfterQueenCancel()
-        TorqueRefresher.restoreAfterQueenCancel()
+        TelemetryService.restoreAfterQueenCancel(previousBindings)
+        PidCatalogService.restoreAfterQueenCancel()
+        GaugeRefresher.restoreAfterQueenCancel()
         previousBindings = emptyList()
         DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=restore")
         try {

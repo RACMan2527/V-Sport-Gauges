@@ -20,7 +20,7 @@ import java.time.ZoneId
  * 012F fuel level is used solely for refill detection; no 010D or 015E.
  * Cached Torque trip values are read without requesting extra ECU polls.
  */
-class FuelTracker(context: Context, service: TorqueService) {
+class FuelTracker(context: Context, service: TelemetryService) {
     data class Summary(val id: Long, val miles: Double, val gallons: Double?,
                        val seconds: Long, val mpg: Double?)
     private val app = context.applicationContext
@@ -720,8 +720,8 @@ class FuelTracker(context: Context, service: TorqueService) {
         }
     }
 
-    private var backgroundTorque: TorqueService? = null
-    private var dashboardTorque: TorqueService? = service
+    private var backgroundTorque: TelemetryService? = null
+    private var dashboardTorque: TelemetryService? = service
     private var loggedFuelOwner: FuelSourcePolicy.Owner? = null
     private val loggedBackgroundCounters = mutableSetOf<String>()
 
@@ -908,18 +908,18 @@ class FuelTracker(context: Context, service: TorqueService) {
                 "runningConfirmed=${result.runningConfirmed} recoveredCumulativeGallons=${result.recoveredGallons} accounting=diagnostic_only")
     }
 
-    @Synchronized fun setTorqueSources(background: TorqueService?, dashboard: TorqueService?) {
+    @Synchronized fun setTorqueSources(background: TelemetryService?, dashboard: TelemetryService?) {
         backgroundTorque = background
         dashboardTorque = dashboard
     }
 
     // Retained for callers using a standalone tracker.
-    @Synchronized fun useTorqueService(source: TorqueService) {
+    @Synchronized fun useTorqueService(source: TelemetryService) {
         setTorqueSources(null, source)
     }
 
-    private fun connectedApi(source: TorqueService?): ITorqueService? {
-        val api = source?.torqueService ?: return null
+    private fun connectedApi(source: TelemetryService?): ITorqueService? {
+        val api = source?.telemetryService ?: return null
         return api.takeIf { runCatching { it.isConnectedToECU }.getOrDefault(false) }
     }
 
@@ -1280,7 +1280,7 @@ class FuelTracker(context: Context, service: TorqueService) {
 
         // Only an observed engine-off -> running transition grants the immediate
         // post-start refill path. App/AA reconnects never count as engine starts.
-        val rpmObservation = pidManager.readFuelScalar(ts, CorePidInventory.RPM, TorqueRefresher.SAMPLE_INTERVAL)
+        val rpmObservation = pidManager.readFuelScalar(ts, CorePidInventory.RPM, GaugeRefresher.SAMPLE_INTERVAL)
         val rpm = rpmObservation?.value?.takeIf { it.isFinite() && it in 0.0..7000.0 }
         if (rpm != null && rpmObservation != null) {
             val rpmQuality = rpmCursor.consume(rpmObservation.quality, rpmObservation.generation)
@@ -1299,7 +1299,7 @@ class FuelTracker(context: Context, service: TorqueService) {
             }
         }
         // Level availability gates only refill detection, not any trip totals.
-        val levelObservation = pidManager.readFuelScalar(ts, FuelPidAcquisition.LEVEL, TorqueRefresher.SAMPLE_INTERVAL)
+        val levelObservation = pidManager.readFuelScalar(ts, FuelPidAcquisition.LEVEL, GaugeRefresher.SAMPLE_INTERVAL)
         val level = levelObservation?.value?.takeIf { it.isFinite() && it in 0.0..100.0 }
             ?: run {
                 if (now - lastPersistMs > 30_000L) {

@@ -13,7 +13,7 @@ internal object AcquisitionDiagnostics {
         val start = System.nanoTime()
         var responses = 0
         try {
-            val values = TorquePidSource.readValues(ts, ids)
+            val values = PidSource.readValues(ts, ids)
             if (values.size == ids.size) responses = ids.size
             return values
         } finally {

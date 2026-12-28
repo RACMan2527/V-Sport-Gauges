@@ -50,7 +50,7 @@ object AplStatus {
 }
 
 /** One owner per foreground service; dashboard visibility never owns APL. */
-class AplController(private val context: Context, private val torque: TorqueService) {
+class AplController(private val context: Context, private val torque: TelemetryService) {
     private var generation: Long? = null
     private var acquisition: CoreAplPidAcquisition? = null
     private var recorder: AplRecorder? = null
