@@ -2,7 +2,7 @@
 
 # V-Sport Gauges — User Guide
 
-**For V-Sport Gauges 3.27.4** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
+**V-Sport Gauges — Native OBD and Torque Pro** · [Back to README](../README.md) · [Development history](../README.md#the-development-of-v-sport-gauges)
 
 <!-- Keep guide-* anchors permanent when renaming or moving headings. README and guide navigation use these IDs. -->
 
@@ -11,6 +11,7 @@ This guide covers the **features and controls added to the original AA Torque ap
 
 | Getting started | Driving and monitoring |
 | --- | --- |
+| [OBD interface and data source](#guide-obd-interface-and-data-source) | [Connection indicators](#guide-connection-indicators) |
 | [Installation and file recovery](#guide-first-time-setup-and-documents-folder-access) | [Quick Controls](#guide-quick-controls) |
 | [QueenInstaller updates](#guide-queeninstaller-updating-the-application) | [Live Diagnostics](#guide-live-diagnostics-display) |
 | [Appearance and global settings](#guide-global-settings-and-appearance) | [Road awareness](#guide-posted-speed-limit-and-limit-delta) |
@@ -23,7 +24,30 @@ This guide covers the **features and controls added to the original AA Torque ap
 
 ## 1. First-time setup and Documents folder access
 
-V-Sport Gauges builds on AA Torque. Install and configure **Torque Pro** and a compatible OBD-II adapter first, then install V-Sport Gauges on the host Android phone. This guide covers the controls and features added by V-Sport Gauges, rather than repeating the original AA Torque setup instructions.
+V-Sport Gauges has an integrated **Native OBD** interface that reads the vehicle directly through a compatible Bluetooth Classic OBD-II adapter. Install V-Sport Gauges on the host Android phone; Torque Pro is optional.
+
+<a name="guide-obd-interface-and-data-source"></a>
+
+### OBD interface and data source
+
+| Source | When to use it |
+| --- | --- |
+| **Native OBD (default)** | V-Sport Gauges connects directly to the vehicle using its built-in adapter interface and PID library. Torque Pro does not need to be installed or running. |
+| **Torque Pro** | Use the original Torque-based data source and its configured PID definitions. Torque Pro must be installed, configured and connected to the adapter. |
+
+#### Connect using Native OBD
+
+1. Pair the Bluetooth Classic OBD-II adapter in the phone's Android Bluetooth settings.
+2. Open V-Sport Gauges on the phone. In the settings menu, select **OBD Interface**.
+3. Turn on **Use Native OBD** and select **Choose paired adapter**. Choose the adapter paired in Android settings (for example, the vLinker BM).
+4. Grant the Bluetooth/Nearby devices permission if Android requests it. If Torque Pro is still holding the adapter, close Torque Pro.
+5. Use **Reconnect adapter** if necessary. With the ECU available, open the dashboard and check that values arrive.
+
+#### Switch or reconnect from Android Auto
+
+Open **Quick Controls → OBD Interface**. **Use Native OBD** selects Native when on and Torque Pro when off. In Native mode, **Reconnect adapter** reconnects the selected adapter; change the paired-adapter selection from the phone. The screen displays connection progress. The source selection is retained when reopening the application.
+
+Only one source is selected at a time. Native mode does not require Torque Pro for data acquisition, PID definitions or adapter communication. Supported existing dashboard selections keep their original identifiers; it is not necessary to recreate those gauges. Some vehicle-specific or Torque-only PIDs may not be available in Native mode. In the PID selector, entries marked **unavailable in Native** cannot be assigned until a reader is available. Use [Live Diagnostics](#guide-live-diagnostics-display) to check the active source and delivery.
 
 <a name="guide-authorize-the-documents-folder"></a>
 
@@ -133,7 +157,7 @@ Switching to another Android Auto app afterward does not cause repeated automati
 
 <img src="images/polling-refresh.svg" alt="C.02 — Polling versus refresh" width="1400" height="740" style="max-width:100%;height:auto;">
 
-The phone settings group **Gauge refresh interval (ms)** and **PID polling interval (ms)** together under **Performance**, in that order. **PID Polling** controls the configured Torque request interval (50–500 ms; default 200 ms). **Screen Refresh** controls gauge animation timing (50–500 ms; default 300 ms), not the PID request rate. Both can also be adjusted through Quick Controls.
+The phone settings group **Gauge refresh interval (ms)** and **PID polling interval (ms)** together under **Performance**, in that order. In Torque mode, **PID Polling** controls the configured request interval (50–500 ms; default 200 ms). **Screen Refresh** controls gauge animation timing (50–500 ms; default 300 ms), not the PID request rate. Both can also be adjusted through Quick Controls.
 
 The dashboard export/import feature preserves configured polling and refresh settings. Exported dashboards are stored under **Documents/V-Sport Gauges/Exports**; import uses Android's document picker. These settings are not duplicated in **AppState.json**.
 
@@ -168,7 +192,7 @@ These instructions cover the gauge settings and indicators added to the original
 
 <img src="images/round-gauge-anatomy.svg" alt="B.02 — Round gauge anatomy" width="1400" height="740" style="max-width:100%;height:auto;">
 
-A round gauge displays its configured Torque Pro PID, label, units, scale, live numeric value and animated needle. The Cadillac V-Sport round gauge uses programmatically drawn selectable ticks. Other round themes retain their existing artwork and scale behavior.
+A round gauge displays its configured PID from the selected data source, label, units, scale, live numeric value and animated needle. The Cadillac V-Sport round gauge uses programmatically drawn selectable ticks. Other round themes retain their existing artwork and scale behavior.
 
 **Example:** the illustration shows a torque gauge with separate current, daily, and all-time readings. Marker positions follow the configured gauge scale; the example values are illustrative, not live vehicle measurements.
 
@@ -200,7 +224,7 @@ The **High/low markers** selector is also available for the horizontal gauge. It
 
 #### Saved all-time peak and the `PEAK:` label
 
-- All-time values are saved against the complete Torque PID identifier and can be shared by gauges using that PID.
+- All-time values are saved against the complete saved PID identifier and can be shared by gauges using that PID.
 - **Show all-time peak marker** controls visibility of the **white triangle**, not whether the app records a peak.
 - **All-time peak value** displays the saved value for the PID and lets you **manually enter a replacement**. Entering **0** stores a zero-valued peak (it does **not** delete the saved record). A subsequent higher valid reading can then establish a new maximum.
 - When a saved peak is loaded, **`PEAK: <value>`** appears for approximately **15 seconds**.
@@ -305,9 +329,9 @@ The precise vehicle rotary mappings can vary by Android Auto receiver; the list 
 
 #### Clock, travel direction, and startup
 
-- The **clock** comes from the phone, not a Torque Pro PID.
+- The **clock** comes from the phone, not an ECU PID.
 - **Travel direction** is derived from phone GPS movement; when a fresh direction is unavailable, the last known direction is retained.
-- Engine data requires **Torque Pro**, a working OBD connection, and the requested PID. The gauges may wait for ECU data while the header remains visible.
+- Engine data requires the selected [OBD data source](#guide-obd-interface-and-data-source), a working OBD connection, and an available PID. The gauges may wait for ECU data while the header remains visible.
 - The app considers the ECU **connected** after receiving a qualifying nonzero reading; a zero-only stream may still display as waiting. That status rule does not mean every legitimate zero value is invalid.
 
 For automatic dashboard startup, see [Automatic Android Auto Launch](#guide-automatic-android-auto-launch). Manual dashboard selection remains available.
@@ -407,6 +431,8 @@ For FolderSync, optionally exclude `road-cache.gz`, `road-cache-DE.db`, `road-ca
 
 Press the rotary controller to open Quick Controls, rotate clockwise to move down or counterclockwise to move up in every Quick Controls menu and submenu, and press to select. Entering a menu starts at its first selectable option; returning to the Quick Controls main menu highlights Close Menu at the bottom for immediate exit. Dashboard rotation and slider adjustment retain their existing direction. In the test screen, hold the clock for three seconds to open the same menu, then tap items. The previous logo and round-gauge long holds are no longer assigned.
 
+To choose Native OBD or Torque Pro, open **OBD Interface** in Quick Controls. See [OBD interface and data source](#guide-obd-interface-and-data-source) for the phone-side adapter selection.
+
 <img src="images/quick-controls-submenus.svg" alt="C.01a — Quick Controls configuration submenus" width="1400" height="900" style="max-width:100%;height:auto;">
 
 <a name="guide-polling-refresh-controls"></a>
@@ -455,14 +481,14 @@ Settings export includes the manually selected **PID Polling Interval** as well 
 
 <img src="images/live-diagnostics-illustrated.svg" alt="C.03 — Live Diagnostics" width="1400" height="740" style="max-width:100%;height:auto;">
 
-Select **Live Diagnostics** from Quick Controls. The centered panel leaves the surrounding dashboard visible, with a boxed status-card layout and source-specific Native OBD or Torque indicators. Its values refresh approximately once per second while the panel is open.
+Select **Live Diagnostics** from Quick Controls. The centered panel leaves the surrounding dashboard visible, with a boxed status-card layout and source-specific Native OBD or Torque indicators. Its values refresh approximately once per second while the panel is open. The illustration shows the Torque source. When Native is selected, the top card is labeled **NATIVE PID ACQUISITION** instead of **TORQUE ACQUISITION**.
 
 | Display | What it reports |
 | --- | --- |
 | **ECU status / Engine Run Time / Adapter Errors** | Current connection state, the Native OBD or Torque engine-runtime reading when available, and reported adapter errors. Native OBD shows adapter response metrics instead of Torque-only errors. A blank runtime means no usable runtime evidence; it is not an estimated running time. |
 | **Active PIDs** | Number of distinct PIDs requested within the health measurement window. |
 | **V-Sport Reads (PID/s)** | Rate of PID values returned by the selected source across V-Sport acquisition owners over the recent ten-second window. In Native OBD mode this is the adapter-read stream; in Torque mode it is the Torque API stream. Returned cached or invalid values can contribute; failed or incomplete batches do not. It is not a measure of fresh ECU updates. |
-| **Torque Peak Rate (PID/s)** | Mean of Torque's reported maximum PID read rates over the recent ten-second measurement window. It is not the V-Sport read rate or individual request latency. |
+| **Torque Peak Rate (PID/s)** | In Torque mode, mean of Torque's reported maximum PID read rates over the recent ten-second measurement window. It is not the V-Sport read rate or individual request latency. |
 | **PID response status / Avg Torque IPC** | Responding PIDs out of active PIDs, with average request response time. The label changes to Avg Adapter Response in Native OBD mode. |
 | **Fuel Flow** | The current Native OBD fuel flow in US gallons/hour and liters/hour, with its source (ECU-reported or MAF-estimated). A dash means no fresh rate is available. |
 | **Polling Effectiveness** | Timing balance is available after one qualified measurement window: ice blue is the overlapping request/source interval, green is spare timing headroom, yellow is request interval over the observed source interval. Comparative capture and Learning/Optimal/Too fast/Too slow are separate. |
@@ -480,13 +506,13 @@ The app version appears in the Quick Controls footer rather than on this diagnos
 
 <a name="guide-torque-session-trips-and-v-sport-daily-statistics"></a>
 
-### Torque session trips and V-Sport daily statistics
+### Session trips and V-Sport daily statistics
 
 <img src="images/trip-fuel-accounting.svg" alt="E.01 — Shared trip and fuel accounting" width="1400" height="740" style="max-width:100%;height:auto;">
 
-The existing **Torque Pro Trip Distance, Trip Time, and Trip MPG** PIDs continue to represent Torque's own trip session. To show totals accumulated throughout the local calendar day, configure another dashboard with the **V-Sport daily** PIDs from the same gauge PID selector. These are app-generated readings, not additional ECU requests.
+The existing **Trip Distance, Trip Time, and Trip MPG** gauge selections display session data from the selected source. In Torque mode, these represent Torque's own trip session; Native mode uses V-Sport's own session readings. To show totals accumulated throughout the local calendar day, configure another dashboard with the **V-Sport daily** PIDs from the same gauge PID selector. These are app-generated readings, not additional ECU requests.
 
-Daily Distance and Daily Drive Time accumulate accepted trip-distance and trip-time changes across sessions in Torque's original units: kilometers (km) and seconds (s). To display miles or minutes, use the same gauge conversion formulas as for Torque's original trip PIDs (distance: `a * 0.621371192`; time: `a / 60`). Daily Fuel Used accumulates accepted fuel increments, preferably from verified cumulative fuel PID `FF1271` (liters converted to US gallons). Daily MPG divides fuel-paired distance by accepted gallons, not an average of individual trip MPG readings. Distance without defensible fuel allocation does not inflate MPG. The daily counters reset at midnight according to the phone's local date. They are separate from the tank totals and do not reset when a refill is detected. Both daily and tank totals are saved in `Fuel-Tracker.json`.
+Daily Distance and Daily Drive Time accumulate accepted trip-distance and trip-time changes across sessions in the original gauge units: kilometers (km) and seconds (s). To display miles or minutes, use the same gauge conversion formulas as for Torque's original trip PIDs (distance: `a * 0.621371192`; time: `a / 60`). Daily Fuel Used accumulates accepted fuel increments, in Torque mode preferably from verified cumulative fuel PID `FF1271` (liters converted to US gallons). Daily MPG divides fuel-paired distance by accepted gallons, not an average of individual trip MPG readings. Distance without defensible fuel allocation does not inflate MPG. The daily counters reset at midnight according to the phone's local date. They are separate from the tank totals and do not reset when a refill is detected. Both daily and tank totals are saved in `Fuel-Tracker.json`.
 
 <a name="guide-trip-3-manually-resettable-trip-totals"></a>
 
@@ -494,7 +520,7 @@ Daily Distance and Daily Drive Time accumulate accepted trip-distance and trip-t
 
 <img src="images/trip-3-dashboard.svg" alt="E.02 — Example Trip 3 dashboard" width="1400" height="740" style="max-width:100%;height:auto;">
 
-Trip 3 is separate from Torque Pro's session trip readings and V-Sport's midnight-reset daily totals. Select **Trip 3 Distance (km)**, **Trip 3 Drive Time (s)**, **Trip 3 MPG**, **Trip 3 Fuel Used (gal)**, or **Trip 3 Average Speed (mph)** in a gauge's PID selector. Trip 3 retains its accumulated totals across driving sessions and midnight boundaries. The fuel-used reading comes from the existing Trip 3 gallons total in `Fuel-Tracker.json`; Trip 3 MPG is calculated from accumulated paired distance and fuel used. To show miles or minutes, use the gauge conversions `a * 0.621371192` and `a / 60`, respectively.
+Trip 3 is separate from the selected source's session trip readings and V-Sport's midnight-reset daily totals. Select **Trip 3 Distance (km)**, **Trip 3 Drive Time (s)**, **Trip 3 MPG**, **Trip 3 Fuel Used (gal)**, or **Trip 3 Average Speed (mph)** in a gauge's PID selector. Trip 3 retains its accumulated totals across driving sessions and midnight boundaries. The fuel-used reading comes from the existing Trip 3 gallons total in `Fuel-Tracker.json`; Trip 3 MPG is calculated from accumulated paired distance and fuel used. To show miles or minutes, use the gauge conversions `a * 0.621371192` and `a / 60`, respectively.
 
 To reset Trip 3, open **Quick Controls → Reset Records → Reset TRIP 3** and choose **CONFIRM** to clear the totals or **CANCEL** to keep them. The previous three-second hold on a Trip 3 numeric display is no longer assigned. Reset clears Trip 3 distance, driving time, fuel used, and MPG and records a new start time. This reset is independent of the daily MIN/MAX reset in Quick Controls.
 
@@ -522,9 +548,9 @@ Average speeds are already in MPH; do not apply the kilometers-to-miles conversi
 
 <img src="images/refill-detection.svg" alt="E.03 — Refill detection" width="1400" height="740" style="max-width:100%;height:auto;">
 
-V-Sport Gauges accumulates tank information from **Torque Pro trip distance (FF1204), trip time (FF1266), and verified cumulative fuel (FF1271)**. Until the direct source is established, the tracker may use the legacy distance/MPG method (FF1205); after establishment, missing direct fuel does not silently switch back. Session MPG remains Torque-owned. The comparison is logged approximately every 60 seconds. Fuel level (012F) gates refill detection only.
+Tank tracking uses accepted distance, drive time and fuel information from the selected source. In Torque mode, the app uses **trip distance (FF1204), trip time (FF1266), and verified cumulative fuel (FF1271)**. Until the direct counter is established, the tracker may use the legacy distance/MPG method (FF1205); after establishment, missing direct fuel does not silently switch back. In Native mode, V-Sport obtains the session readings through its own OBD interface. Fuel level (012F) gates refill detection only.
 
-Valid trip information is accumulated across driving sessions. Background monitoring can continue when Android Auto is not showing the gauges. While the vehicle is parked and the ECU is disconnected, the service can remain ready; new driving information requires available Torque and ECU data.
+Valid trip information is accumulated across driving sessions. Background monitoring can continue when Android Auto is not showing the gauges. While the vehicle is parked and the ECU is disconnected, the service can remain ready; new driving information requires an available selected source and ECU data.
 
 After a confirmed refill, the completed tank is retained in the history and a **LAST TANK** summary can appear with accumulated miles, driving time, and MPG. Select **OK** to dismiss it. For an interim view of the current tank, use **Quick Controls → Fuel Summary Preview**. Previewing does not complete or reset a tank.
 
@@ -546,7 +572,7 @@ The refill detector requires a rise of at least 25 percentage points above the p
 
 **Dashboard 1** is the source for background performance monitoring. The app uses the PIDs configured in its three round gauges, four smaller displays, and horizontal gauge, where enabled. It does not switch background monitoring to whichever dashboard was last viewed.
 
-When V-Sport Gauges is not visible—for example, while Android Auto shows Maps, or when the gauge screen was never opened during the drive—the existing background service can poll those Dashboard 1 PIDs when Torque Pro is available and the ECU is connected. Opening the gauge dashboard gives normal foreground polling priority; leaving it allows background performance polling to resume. Performance PID polling stops while the ECU is disconnected, while the existing connection checks remain active.
+When V-Sport Gauges is not visible—for example, while Android Auto shows Maps, or when the gauge screen was never opened during the drive—the existing background service can poll those Dashboard 1 PIDs when the selected OBD source is available and the ECU is connected. Opening the gauge dashboard gives normal foreground polling priority; leaving it allows background performance polling to resume. Performance PID polling stops while the ECU is disconnected, while the existing connection checks remain active.
 
 Accepted readings can update **daily MAX**, **daily MIN** (subject to the existing five-second RPM validation), and **all-time PEAK** records. All-time PEAK recording does not require the white peak marker to be visible. The saved records are available when the gauges are displayed again. The usual PID configuration, validity checks, and local-day record rules still apply.
 
@@ -596,7 +622,7 @@ APL is enabled by default. After a real event is successfully saved, its green h
 
 <img src="images/apl-live-pids.svg" alt="D.02 — Live PID values" width="1400" height="740" style="max-width:100%;height:auto;">
 
-**Live PID Diagnostics** shows the fixed ten-PID inventory: horsepower, torque, RPM, OBD vehicle speed, gear, accelerator pedal, throttle, engine load, timing advance and oil pressure. Values are raw Torque readings; consult the PID definition for units. Quality, source age and observed cadence help distinguish current values from cached, missing, expired or suspect data. The recorder's 5 Hz target does not imply that all ten ECU values update at 5 Hz.
+**Live PID Diagnostics** shows the fixed ten-PID inventory: horsepower, torque, RPM, OBD vehicle speed, gear, accelerator pedal, throttle, engine load, timing advance and oil pressure. Values use the selected data source; consult the PID definition for units. Quality, source age and observed cadence help distinguish current values from cached, missing, expired or suspect data. The recorder's 5 Hz target does not imply that all ten ECU values update at 5 Hz.
 
 <a name="guide-apl-event-timeline"></a>
 
@@ -628,10 +654,10 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 
 ### Data quality and calculated power
 
-- PID validation uses Torque metadata bounds when available (one native unit tolerance), timestamps and finite-value checks. A separate display-level filter also rejects certain shutdown sentinels and implausible readings associated with the configured maximum. These are distinct checks.
+- PID validation uses the selected source's PID metadata bounds when available (one native unit tolerance), timestamps and finite-value checks. A separate display-level filter also rejects certain shutdown sentinels and implausible readings associated with the configured maximum. These are distinct checks.
 - Negative readings are **allowed** for PIDs that legitimately produce them. The visual gauge may clamp a reading to the dial minimum without changing the underlying value.
 - This is a **plausibility filter**, not a guarantee that every ECU/adapter error is detected.
-- Custom Torque Pro PIDs and formulas can supply calculated **horsepower and torque**. These are **ECU-based estimates**, not dynamometer measurements. Verify the PID definition, units and formula for your vehicle.
+- The Native PID library and custom Torque Pro definitions can supply calculated **horsepower and torque**. These are **ECU-based estimates**, not dynamometer measurements. Verify the PID definition, units and formula for your vehicle.
 
 <a name="guide-troubleshooting"></a>
 
@@ -642,7 +668,9 @@ Logs capture connection events, PID issues, daily MIN/MAX and all-time PEAK chan
 | Symptom | Check |
 | --- | --- |
 | Test Screen proportions differ from the vehicle | Connect to Android Auto and open V-Sport Gauges to capture the vehicle's display characteristics, then reopen the scaled Test Screen |
-| Gauge stays empty or waiting | Torque Pro connection, adapter, ECU status, PID availability and whether any nonzero value has arrived |
+| Gauge stays empty or waiting | Selected OBD source, adapter connection, ECU status, and PID availability |
+| Native adapter does not connect | Confirm Bluetooth pairing and Nearby devices permission, close Torque Pro if it holds the adapter, choose the paired adapter in **OBD Interface**, then select **Reconnect adapter** |
+| PID marked unavailable in Native | Select a supported Native PID, or use Torque Pro with the appropriate configured PID |
 | White peak triangle missing | The gauge's **Show all-time peak marker** option and whether a saved value exists |
 | `PEAK:` number disappears after startup | Expected: a loaded all-time peak is shown for approximately three seconds |
 | Red/cyan marker absent | Round-gauge **High/low markers** mode; daily record may not yet exist |
@@ -680,11 +708,11 @@ The header uses one shared status icon slot. Road database acquisition or its br
 
 During the first ECU connection wait in each Android Auto projection, the outline-only phone battery icon pulses on the existing 1.6-second cycle. Green indicates the last qualified off-time discharge rate is at or below 0.50%/hour; red indicates it exceeds 0.50%/hour; gray means no valid qualified measurement. It is independent of APL and current charge level. After the ECU connects and the icon has been visible for at least 1.6 seconds, or when the displayed icon is left behind as Gauges closes or goes to the background, it cannot return until a new projection session. If the ECU has already connected before Gauges opens, the battery status is still shown for one 1.6-second pulse cycle; the connection message is not artificially delayed. The phone Test Screen and standard preview use the same battery outline and colors, with a separate startup session for each opening; they neither require nor consume an Android Auto projection session.
 
-During startup, **Connecting to ECU** appears with a small cyan rotating spinner when Torque is available but ECU communication is not yet established. The spinner and message are centered together and disappear when the existing connection state reports connected.
+During startup, **Connecting to ECU** appears with a small cyan rotating spinner when the selected source is available but ECU communication is not yet established. The spinner and message are centered together and disappear when the existing connection state reports connected.
 
-The amber **Broken Link** symbol appears beside the time and direction display if the app remains in **Connecting to Torque** for five seconds. It clears immediately when Torque connects; it stays hidden during normal **Connecting to ECU** startup. After ECU connection, three consecutive unsuccessful Torque PID requests for an active gauge cause the indicator to appear; a successful response for that gauge clears its failure streak. The symbol disappears when no active gauge has a persistent request failure.
+In Torque mode, the amber **Broken Link** symbol appears beside the time and direction display if the app remains in **Connecting to Torque** for five seconds. It clears immediately when Torque connects; it stays hidden during normal **Connecting to ECU** startup. After ECU connection, three consecutive unsuccessful Torque PID requests for an active gauge cause the indicator to appear; a successful response for that gauge clears its failure streak. The symbol disappears when no active gauge has a persistent request failure.
 
-The indicator reports detectable Torque service/PID request failures. It does not prove that Torque's adapter or ECU is connected, and valid zero readings alone do not trigger the warning. The existing **Connecting to ECU** text remains a startup-only message.
+The Torque-mode indicator reports detectable Torque service/PID request failures. It does not prove that Torque's adapter or ECU is connected, and valid zero readings alone do not trigger the warning. The existing **Connecting to ECU** text remains a startup-only message.
 
 <a name="guide-scope"></a>
 

@@ -16,9 +16,9 @@ V-Sport Gauges is my personal evolution of the open-source AA Torque application
 
 The project has evolved through repeated experimentation, real-world testing, and collaboration with ChatGPT. I established the requirements, made the initial code changes, tested the application in my vehicle, and directed subsequent development as ChatGPT increasingly assisted with implementation, debugging, and GitHub builds.
 
-The result is an Android Auto instrumentation application designed to complement the vehicle's factory display while retaining the flexibility of Torque Pro.
+The result is an Android Auto instrumentation application designed to complement the vehicle's factory display. **V-Sport Gauges now communicates directly with a Bluetooth OBD-II adapter through its built-in Native OBD interface. Torque Pro is optional**, and remains available as an alternative data source.
 
-## Current release — 3.27.3
+## Current release
 
 **[Download V-Sport Gauges](https://github.com/RACMan2527/V-Sport-Gauges/releases/latest)** · **[Illustrated User Guide](docs/USER_GUIDE.md)**
 
@@ -26,6 +26,7 @@ The dashboard combines configurable Cadillac-inspired instrumentation with persi
 
 | Feature | Details in the User Guide |
 |---|---|
+| **Native OBD — direct vehicle diagnostics without Torque Pro** | [OBD interface and data source](docs/USER_GUIDE.md#guide-obd-interface-and-data-source) |
 | Cadillac-style instruments, scales and configurable dashboard fields | [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration) |
 | Quick Controls and compact version footer | [Quick Controls](docs/USER_GUIDE.md#guide-quick-controls) |
 | **QueenInstaller** — in-app updates, current-version reinstall and optional hands-free confirmation | [QueenInstaller](docs/USER_GUIDE.md#guide-queeninstaller-updating-the-application) |
@@ -58,6 +59,7 @@ Android Auto starts normally; V-Sport requests its dashboard without an intentio
 | Getting started and controls | Monitoring and records |
 |---|---|
 | [Automatic Android Auto launch](docs/USER_GUIDE.md#guide-automatic-android-auto-launch) | [Startup and dashboard operation](docs/USER_GUIDE.md#guide-dashboard-navigation-and-startup) |
+| [OBD interface and data source](docs/USER_GUIDE.md#guide-obd-interface-and-data-source) | [Live Diagnostics](docs/USER_GUIDE.md#guide-live-diagnostics-display) |
 | [First-time setup and file recovery](docs/USER_GUIDE.md#guide-first-time-setup-and-documents-folder-access) | [Trip 3](docs/USER_GUIDE.md#guide-trip-3-manually-resettable-trip-totals) |
 | [Dashboard 1 overview](docs/USER_GUIDE.md#guide-dashboard-navigation-and-startup) | [Fuel tank tracking](docs/USER_GUIDE.md#guide-trip-and-fuel-tank-tracking) |
 | [Appearance and gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration) | [Background monitoring](docs/USER_GUIDE.md#guide-background-performance-recording) |
@@ -734,6 +736,21 @@ The final experience is intentionally compact. Rather than adding another perman
 QueenInstaller represents a significant progression in the project: V-Sport Gauges is no longer just the application being updated. It also manages its own update workflow, from release discovery through validated handoff to Android, while retaining explicit user choice. It is a practical improvement born from persistent real-world use and the decision to solve the complete problem rather than assemble another bridge.
 ---
 
+## Phase 32 — Native OBD: Making V-Sport Gauges a Standalone Diagnostic Application
+### December 2026 | Versions 3.32–3.34
+
+**Illustrated User Guide:** [OBD interface and data source](docs/USER_GUIDE.md#guide-obd-interface-and-data-source) · [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration).
+
+The most significant architectural evolution since the project's beginnings was bringing vehicle diagnostics into V-Sport Gauges itself. The original application relied on Torque Pro to communicate with the vehicle. With the integrated **Native OBD interface**, V-Sport Gauges connects directly to the paired Bluetooth OBD-II adapter, reads vehicle diagnostic parameters and supplies the Android Auto instrumentation.
+
+The transition introduced a vehicle-specific PID library for my Cadillac Escalade, including standard OBD-II and GM-enhanced definitions. The same configurable gauges, views and saved dashboard selections can display supported Native readings. The application has its own PID selector when operating in Native mode, rather than depending on Torque Pro for its list of parameters.
+
+Beginning with version 3.34.0, Native OBD became the default source. The **OBD Interface** control provides explicit selection between Native OBD and Torque Pro, so the original Torque-based configuration remains available. Only the selected provider supplies vehicle data.
+
+In my Escalade, this represents a change from a companion display for another diagnostic application to an integrated vehicle instrumentation application that communicates with the vehicle itself.
+
+---
+
 # My Development and Testing Environment
 
 **User Guide:** [Setup and troubleshooting](docs/USER_GUIDE.md#guide-troubleshooting).
@@ -746,7 +763,7 @@ QueenInstaller represents a significant progression in the project: V-Sport Gaug
 | Android phone | Samsung Galaxy S10 |
 | Operating system | Android 12 |
 | Projection interface | Android Auto |
-| Diagnostic application | Torque Pro |
+| Diagnostic application | V-Sport Gauges Native OBD; optional Torque Pro |
 | OBD-II adapter | Vgate vLinker BM Bluetooth |
 | Development repository | RACMan2527/V-Sport-Gauges |
 
@@ -756,14 +773,16 @@ The application may work with other vehicles and configurations, although indivi
 
 # Installation and Configuration
 
-V-Sport Gauges builds upon AA Torque and requires Torque Pro and a compatible OBD-II interface for live diagnostic data.
+V-Sport Gauges requires a compatible Bluetooth OBD-II interface for live vehicle data. **Torque Pro is not required when using Native OBD**, the default data source.
 
-1. Install and configure [Torque Pro](https://play.google.com/store/apps/details?id=org.prowl.torque).
-2. Pair a compatible Bluetooth OBD-II adapter and verify communication with the vehicle.
-3. Download the appropriate APK from [V-Sport Gauges Releases](https://github.com/RACMan2527/V-Sport-Gauges/releases).
-4. Install the application and configure Android Auto permissions as required by the device.
-5. Configure the desired dashboards, gauges, PIDs, and display settings.
+1. Pair a compatible Bluetooth Classic OBD-II adapter in Android Settings.
+2. Download the appropriate APK from [V-Sport Gauges Releases](https://github.com/RACMan2527/V-Sport-Gauges/releases).
+3. Install V-Sport Gauges and grant the required Android Bluetooth and Android Auto permissions.
+4. On the phone, open the V-Sport Gauges settings menu → **OBD Interface**, enable **Use Native OBD** and select **Choose paired adapter**. Close Torque Pro if it is holding the adapter.
+5. Configure the desired dashboards, gauges, PIDs, and display settings. Check supported PID availability for your vehicle.
 6. Verify the displayed data against known vehicle readings before relying on calculated parameters.
+
+If you prefer the original Torque-based source, install and configure [Torque Pro](https://play.google.com/store/apps/details?id=org.prowl.torque) and turn off **Use Native OBD**. See [OBD interface and data source](docs/USER_GUIDE.md#guide-obd-interface-and-data-source) for switching and reconnection.
 
 For current setup steps, including folder authorization and file recovery, see [First-time setup and Documents folder access](docs/USER_GUIDE.md#guide-first-time-setup-and-documents-folder-access). For configuring instruments, see [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration).
 
@@ -798,6 +817,8 @@ The development continues through a collaboration in which I define and evaluate
 **Original software foundation:** [Kevin Agronick — AA Torque](https://github.com/agronick/aa-torque)
 
 **Earlier development lineage:** [Chillout / jilleb — Performance Monitor](https://github.com/jilleb/mqb-pm), based on Martoreto's aa-stats.
+
+**Native OBD transport:** [zakwakian — obd2-reader](https://github.com/zakwakian/obd2-reader) (MIT); adapted vehicle signal definitions from [OBDb — Cadillac Escalade](https://github.com/OBDb/Cadillac-Escalade) (CC BY-SA 4.0).
 
 **V-Sport Gauges customization:** RACMan2527, with development assistance from ChatGPT.
 

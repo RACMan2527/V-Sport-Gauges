@@ -7,24 +7,28 @@
 <rect x="445" y="117" width="510" height="465" rx="12" fill="#20252C"/>
 <text x="700.0" y="152" font-size="26" fill="#8DBCE8" text-anchor="middle" font-weight="bold">QUICK CONTROLS</text>
 <line x1="461" y1="162" x2="939" y2="162" stroke="#8DBCE8" stroke-width="1.5"/>
-<rect x="459" y="174" width="482" height="39" rx="5" fill="#395573"/>
-<text x="472" y="200.5" font-size="20" fill="#F6F8FA" text-anchor="start">Reset Records</text>
-<rect x="459" y="220" width="482" height="39" rx="5" fill="#282E36"/>
-<text x="472" y="246.5" font-size="20" fill="#F6F8FA" text-anchor="start">Gauge Sizes</text>
-<rect x="459" y="266" width="482" height="39" rx="5" fill="#282E36"/>
-<text x="472" y="292.5" font-size="20" fill="#F6F8FA" text-anchor="start">Polling &amp; Refresh</text>
-<rect x="459" y="312" width="482" height="39" rx="5" fill="#282E36"/>
-<text x="472" y="338.5" font-size="20" fill="#F6F8FA" text-anchor="start">Live Diagnostics</text>
-<rect x="459" y="358" width="482" height="39" rx="5" fill="#282E36"/>
-<text x="472" y="384.5" font-size="20" fill="#F6F8FA" text-anchor="start">Battery Stats</text>
-<rect x="459" y="404" width="482" height="39" rx="5" fill="#282E36"/>
-<text x="472" y="430.5" font-size="20" fill="#F6F8FA" text-anchor="start">Fuel Summary Preview</text>
-<rect x="459" y="450" width="482" height="39" rx="5" fill="#282E36"/>
-<text x="472" y="476.5" font-size="20" fill="#F6F8FA" text-anchor="start">APL: ON</text>
-<rect x="459" y="496" width="191" height="39" rx="5" fill="#282E36"/>
-<text x="554.5" y="522.5" font-size="20" fill="#F6F8FA" text-anchor="middle">Close Menu</text>
-<rect x="654" y="496" width="287" height="39" rx="5" fill="#282E36"/>
-<text x="797.5" y="522.5" font-size="20" fill="#8DBCE8" text-anchor="middle">Ver 3.27.3</text>
+<rect x="459" y="174" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="198" font-size="20" fill="#F6F8FA" text-anchor="start">Reset Records</text>
+<rect x="459" y="214" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="238" font-size="20" fill="#F6F8FA" text-anchor="start">Fuel Summary Preview</text>
+<rect x="459" y="254" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="278" font-size="20" fill="#F6F8FA" text-anchor="start">APL</text>
+<rect x="459" y="294" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="318" font-size="20" fill="#F6F8FA" text-anchor="start">Speed Limit</text>
+<rect x="459" y="334" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="358" font-size="20" fill="#F6F8FA" text-anchor="start">Gauge Sizes</text>
+<rect x="459" y="374" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="398" font-size="20" fill="#F6F8FA" text-anchor="start">Polling &amp; Refresh</text>
+<rect x="459" y="414" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="438" font-size="20" fill="#F6F8FA" text-anchor="start">Battery Stats</text>
+<rect x="459" y="454" width="482" height="35" rx="5" fill="#395573"/>
+<text x="472" y="478" font-size="20" fill="#F6F8FA" text-anchor="start">OBD Interface</text>
+<rect x="459" y="494" width="482" height="35" rx="5" fill="#282E36"/>
+<text x="472" y="518" font-size="20" fill="#F6F8FA" text-anchor="start">Live Diagnostics</text>
+<rect x="459" y="535" width="191" height="35" rx="5" fill="#282E36"/>
+<text x="554.5" y="559" font-size="20" fill="#F6F8FA" text-anchor="middle">Close Menu</text>
+<rect x="654" y="535" width="287" height="35" rx="5" fill="#282E36"/>
+<text x="797.5" y="559" font-size="20" fill="#8DBCE8" text-anchor="middle">Ver 3.34.0</text>
 <text x="48" y="180" font-size="22" fill="#8DBCE8" text-anchor="start" font-weight="bold">Rotary controller</text>
 <text x="48" y="212" font-size="19" fill="#F6F8FA" text-anchor="start">Press to open or select.</text>
 <text x="48" y="240" font-size="19" fill="#F6F8FA" text-anchor="start">Clockwise moves down.</text>
@@ -37,7 +41,7 @@
 <text x="990" y="400" font-size="19" fill="#F6F8FA" text-anchor="start">Green: newer release.</text>
 <text x="990" y="428" font-size="19" fill="#F6F8FA" text-anchor="start">Choose to check or install.</text>
 <rect x="990" y="455" width="342" height="39" rx="5" fill="#282E36"/>
-<text x="1161.0" y="481.5" font-size="20" fill="#54D879" text-anchor="middle">Ver 3.27.4 Available</text>
+<text x="1161.0" y="481.5" font-size="20" fill="#54D879" text-anchor="middle">Ver 3.34.1 Available</text>
 <text x="700" y="643" font-size="21" fill="#B9C8D5" text-anchor="middle">Both footer buttons are independently selectable.</text>
 <text x="48" y="720" font-size="15" fill="#B9C8D5" text-anchor="start">Explanatory reconstruction • illustrative values, not live vehicle data</text>
 </svg>
