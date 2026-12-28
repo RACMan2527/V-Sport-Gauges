@@ -91,11 +91,19 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     private val pending = mutableMapOf<String,String>()
     private val retry = mutableMapOf<String,Long>()
 
+    // The L87 pressure request uses the current automatic header and can
+    // qualify across moving frames, including after an in-drive reconnect.
+    private fun canQualify(id: String, stationary: Boolean) =
+        stationary || id == "engine.oil_pressure"
+
+    private fun retainPending(demand: Set<String>, stationary: Boolean) {
+        pending.keys.removeAll { it !in demand || !canQualify(it, stationary) }
+    }
+
     fun eligible(demand: Set<String>, stationary: Boolean, now: Long): List<String> {
-        if (!stationary) pending.clear()
-        pending.keys.retainAll(demand)
+        retainPending(demand, stationary)
         return sensors.map { it.signal }.filter {
-            it in demand && now >= (retry[it] ?: 0L) && (stationary || it in confirmed)
+            it in demand && now >= (retry[it] ?: 0L) && (it in confirmed || canQualify(it, stationary))
         }
     }
 
@@ -104,8 +112,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
              only: String? = null,
              report: (String,Double?) -> Unit = { _,_ -> }): Map<String,Double> {
         val values = mutableMapOf<String,Double>()
-        if (!stationary) pending.clear()
-        pending.keys.retainAll(demand)
+        retainPending(demand, stationary)
         var tried = false
         for (sensor in sensors) {
             val id = sensor.signal
@@ -113,7 +120,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
             if (id !in demand || now < (retry[id] ?: 0L)) continue
             val known = confirmed[id]
             if (known == null) {
-                if (!stationary || tried) continue
+                if (tried || !canQualify(id, stationary)) continue
                 tried = true
             }
             val trans = id == "transmission.temperature"

@@ -12,7 +12,7 @@ class EscaladeCandidatesTest {
     private val vectors = asset(EscaladeCandidates.CASES)
     private val catalog = EscaladeCandidates.load(data,vectors)
 
-    @Test fun autoDriveNeedsTwoStationaryRepliesAndDropsFailedSamples() {
+    @Test fun movingOilNeedsTwoRepliesWhileTemperaturesStillWaitForStop() {
         val acquisition = GmAcquisition(catalog)
         val ids = setOf("engine.oil_pressure","engine.oil_temp","transmission.temperature",
             "transmission.gear","fuel.volume_rate")
@@ -22,10 +22,10 @@ class EscaladeCandidatesTest {
         fun poll(stopped: Boolean, now: Long = 0L) =
             acquisition.poll(ids,stopped,now,{ calls.add(it); replies.getValue(it) },{ _,_ -> })
         assertTrue(poll(false).isEmpty())
-        assertTrue(calls.isEmpty())
-        assertTrue(poll(true).isEmpty())
         assertEquals(listOf("221C1B"),calls)
-        assertTrue(poll(false).isEmpty())
+        assertEquals(listOf("engine.oil_pressure"),acquisition.eligible(ids,false,1L))
+        assertEquals(23.206,poll(false,1L).getValue("engine.oil_pressure"),0.0001)
+        assertEquals(listOf("221C1B","221C1B"),calls)
         repeat(5) { poll(true) }
         val result = poll(true)
         assertEquals(3,result.size)
@@ -46,9 +46,12 @@ class EscaladeCandidatesTest {
         assertEquals(100.0,resumed.getValue("engine.oil_temp"),0.0)
         assertEquals(81.0,resumed.getValue("transmission.temperature"),0.0)
         assertFalse(calls.contains("221C1B"))
+        replies["221C1B"] = "18DAF11104621C1B28"
+        assertFalse("engine.oil_pressure" in poll(false,10000L))
+        assertEquals(23.206,poll(false,10001L).getValue("engine.oil_pressure"),0.0001)
     }
 
-    @Test fun nativeDriveDeliversQualifiedOilToExactSavedSlot() {
+    @Test fun movingNativeDriveDeliversQualifiedOilToExactSavedSlot() {
         val saved = "221c1b,-318725782"
         val plan = DashboardAssociations(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),
             setOf(saved,"221c1b,99"))
@@ -63,7 +66,7 @@ class EscaladeCandidatesTest {
             }
         }
         val reader = NativeObd(link,true,{0L},pause={},drive=true,plan={plan},
-            gm=GmAcquisition(catalog)) { _,_,_ -> }
+            gm=GmAcquisition(catalog),stationary={false}) { _,_,_ -> }
         reader.initialize()
         reader.awaitEngine { _,_,_ -> }
         assertNull(plan.bindings.getValue(saved).read(reader.read()))
