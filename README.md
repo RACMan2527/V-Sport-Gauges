@@ -26,7 +26,7 @@ The dashboard combines configurable Cadillac-inspired instrumentation with persi
 
 | Feature | Details in the User Guide |
 |---|---|
-| **Native OBD — direct vehicle diagnostics without Torque Pro** | [OBD interface and data source](docs/USER_GUIDE.md#guide-obd-interface-and-data-source) |
+| **Native OBD — live vehicle telemetry and engine data without Torque Pro** | [OBD interface and data source](docs/USER_GUIDE.md#guide-obd-interface-and-data-source) |
 | Cadillac-style instruments, scales and configurable dashboard fields | [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration) |
 | Quick Controls and compact version footer | [Quick Controls](docs/USER_GUIDE.md#guide-quick-controls) |
 | **QueenInstaller** — in-app updates, current-version reinstall and optional hands-free confirmation | [QueenInstaller](docs/USER_GUIDE.md#guide-queeninstaller-updating-the-application) |
@@ -734,32 +734,35 @@ The persistence behind the development mattered. Each iteration had to address n
 The final experience is intentionally compact. Rather than adding another permanent menu entry, the bottom of Quick Controls is divided into **Close Menu** and a version selector. The selector displays the current version or highlights an available update; selecting it checks for updates and can offer installation or reinstallation. Centered ice-blue headings and thin separators distinguish titles from choices across the Quick Controls family.
 
 QueenInstaller represents a significant progression in the project: V-Sport Gauges is no longer just the application being updated. It also manages its own update workflow, from release discovery through validated handoff to Android, while retaining explicit user choice. It is a practical improvement born from persistent real-world use and the decision to solve the complete problem rather than assemble another bridge.
+
 ---
 
-## Phase 32 — Native OBD: Making V-Sport Gauges a Standalone Diagnostic Application
+<a name="phase-32--native-obd-making-v-sport-gauges-a-standalone-diagnostic-application"></a>
+
+## Phase 32 — Native OBD: Making V-Sport Gauges a Standalone Vehicle Telemetry Application
 ### December 2026 | Versions 3.32–3.34
 
 **Illustrated User Guide:** [OBD interface and data source](docs/USER_GUIDE.md#guide-obd-interface-and-data-source) · [Gauge configuration](docs/USER_GUIDE.md#guide-gauge-configuration).
 
-### Christmas 2026 — The loss of a dependable diagnostic foundation
+### Christmas 2026 — The loss of a dependable source of vehicle telemetry
 
-For many years, Torque Pro had been a remarkably capable and dependable vehicle diagnostic application. It had provided the underlying OBD-II communication, custom PID definitions and calculated engine parameters on which my original Android Auto instrumentation was built. Its flexibility was one of the reasons V-Sport Gauges was possible in the first place.
+For many years, Torque Pro had been a remarkably capable and dependable source of live vehicle telemetry and engine data. It had provided the underlying OBD-II communication, custom PID definitions and calculated engine parameters on which my original Android Auto instrumentation was built. Its flexibility was one of the reasons V-Sport Gauges was possible in the first place.
 
-That changed over Christmas 2026, when Torque Pro users began [reporting that the application had disappeared from Google Play and that existing paid installations were failing their license checks](https://www.reddit.com/r/Cartalk/comments/1ys4tbg/torque_pro_delisted/). On Christmas Day, my own installation on the dedicated Galaxy S10 would start normally, then close after approximately 30 seconds and return me to the Play Store. The Gauges application remained installed and functional, but the diagnostic application supplying its vehicle data was no longer dependable.
+That changed over Christmas 2026, when Torque Pro users began [reporting that the application had disappeared from Google Play and that existing paid installations were failing their license checks](https://www.reddit.com/r/Cartalk/comments/1ys4tbg/torque_pro_delisted/). On Christmas Day, my own installation on the dedicated Galaxy S10 would start normally, then close after approximately 30 seconds and return me to the Play Store. The Gauges application remained installed and functional, but the external application supplying its live engine and vehicle data was no longer dependable.
 
 Temporary workarounds, including disabling the Google Play Store or temporarily disconnecting the phone from the internet, could allow Torque Pro to operate for limited periods. They did not provide a sustainable solution for a dedicated automotive installation designed to connect automatically, monitor the vehicle in the background and operate without driver intervention. An unexpected restart or another licensing failure could again leave the dashboard without live vehicle data.
 
-For my Escalade installation, this effectively marked the **end of Torque Pro's useful life as a dependable external dependency**. I did not want the future of V-Sport Gauges to depend on the availability or licensing of another application, nor did I want to build a permanent operating procedure around temporary workarounds. The decision was to integrate the diagnostic functionality directly into V-Sport Gauges.
+## For my Escalade installation, this effectively marked the **end of Torque Pro's useful life as a dependable external dependency**. I did not want the future of V-Sport Gauges to depend on the availability or licensing of another application, nor did I want to build a permanent operating procedure around temporary workarounds. The decision was to integrate vehicle telemetry and engine data acquisition directly into V-Sport Gauges.
 
-### From a companion application to integrated vehicle diagnostics
+### From a companion application to integrated vehicle telemetry
 
-The most significant architectural evolution since the project's beginnings was therefore bringing vehicle diagnostics into V-Sport Gauges itself. With the integrated **Native OBD interface**, V-Sport Gauges connects directly to the paired Bluetooth OBD-II adapter, reads vehicle diagnostic parameters and supplies the Android Auto instrumentation without requiring Torque Pro.
+The most significant architectural evolution since the project's beginnings was therefore bringing live vehicle telemetry and engine data into V-Sport Gauges itself. With the integrated **Native OBD interface**, V-Sport Gauges connects directly to the paired Bluetooth OBD-II adapter, acquires real-time vehicle and engine parameters, and supplies the Android Auto instrumentation without requiring Torque Pro. The focus remains on performance instrumentation: engine speed, vehicle speed, engine load, oil pressure, temperatures, and calculated horsepower and torque.
 
 The transition introduced a vehicle-specific PID library for my Cadillac Escalade, including standard OBD-II and GM-enhanced definitions. The same configurable gauges, views and saved dashboard selections can display supported Native readings. The application has its own PID selector when operating in Native mode, rather than depending on Torque Pro for its list of parameters.
 
 Beginning with version 3.34.0, Native OBD became the default source. The **OBD Interface** control provides explicit selection between Native OBD and Torque Pro, so the original Torque-based configuration remains available. Only the selected provider supplies vehicle data.
 
-In my Escalade, this represents a change from a companion display for another diagnostic application to an integrated vehicle instrumentation application that communicates with the vehicle itself.
+In my Escalade, this represents a change from a companion display for another application to a self-contained vehicle telemetry and performance instrumentation application that communicates with the vehicle itself.
 
 ---
 
