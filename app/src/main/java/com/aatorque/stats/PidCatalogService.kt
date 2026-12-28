@@ -84,7 +84,7 @@ class PidCatalogService: Service() {
             }.getOrNull()
             val entries = NativePidPicker.entries(catalog,candidates)
             unavailableNativePids = entries.filterNot { it.selectable }.map { it.id }.toSet()
-            pids = entries.map { it.id to it.metadata }
+            pids = NativePidPicker.selectableEntries(entries).map { it.id to it.metadata }
             nativePidList = true
             onComplete?.invoke(requireNotNull(pids))
             return

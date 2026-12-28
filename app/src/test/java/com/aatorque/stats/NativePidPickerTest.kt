@@ -37,6 +37,16 @@ class NativePidPickerTest {
         assertFalse(ids.containsKey("22F085"))
     }
 
+    @Test fun selectorListExcludesUnavailableNativeRows() {
+        val all = NativePidPicker.entries(catalog,gm)
+        val selector = NativePidPicker.selectableEntries(all)
+        assertEquals(29,selector.size)
+        assertTrue(selector.all { it.selectable })
+        assertFalse(selector.any { it.id in setOf("engine.oil_life","fuel.volume_rate",
+            "fuel.mass_rate","vehicle.odometer","transmission.filtered_temperature",
+            "engine.desired_oil_pressure") })
+    }
+
     @Test fun researchOnlyMeasurementsNeverBecomeUsableGaugeBindings() {
         val list = NativePidPicker.entries(catalog,gm)
         val unavailable = list.filterNot { it.selectable }

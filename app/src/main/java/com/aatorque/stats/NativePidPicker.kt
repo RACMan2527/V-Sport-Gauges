@@ -35,6 +35,8 @@ internal object NativePidPicker {
         "engine.desired_oil_pressure" to "GM Desired Oil Pressure"
     )
 
+    fun selectableEntries(entries: List<Entry>): List<Entry> = entries.filter { it.selectable }
+
     fun entries(catalog: UniversalPidCatalog, gm: EscaladeCandidates?): List<Entry> {
         val candidates = gm?.entries.orEmpty()
         // Existing automatic acquisition definitions and the dedicated gear
