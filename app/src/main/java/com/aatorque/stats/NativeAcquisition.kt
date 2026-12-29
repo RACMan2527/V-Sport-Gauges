@@ -69,6 +69,15 @@ internal class NativeRates(private val rules: AcquisitionRules) {
     private var last = 0L
     var pressure = false
         private set
+    fun resume(now: Long) {
+        samples.clear()
+        pending.clear()
+        groups.keys.forEach { groupStart[it] = now }
+        start=now; last=now; next=now+1000; fresh=0
+        bad=0; good=0; pressure=false; alert=false
+        latest = Snapshot(achieved=latest.achieved)
+    }
+
     fun configure(ids: Set<String>, now: Long) {
         val active = ids.filter { (rules.entries[it]?.period ?: 0L)>0L }
             .groupBy { rules.entries.getValue(it).group }.mapValues { it.value.toSet() }

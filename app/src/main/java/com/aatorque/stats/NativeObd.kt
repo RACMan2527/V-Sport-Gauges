@@ -183,10 +183,30 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         else -> "Standard"
     }
 
+    // Count failed physical attempts before data fans out to consumers. Keep
+    // them provisional until the round's ignition/RPM evidence is available.
+    var invalidReplies = 0
+        private set
+    var missingReplies = 0
+        private set
+    private var lastReply: String? = null
+    private fun recordAttempt(command: String, elapsed: Long, value: Double?) {
+        if (value == null) {
+            val raw = lastReply.orEmpty().trim().uppercase().replace(" ","")
+            if (raw.isEmpty() || raw == "NODATA" || raw == "TIMEOUT" || raw == "STOPPED" ||
+                raw == "UNABLETOCONNECT" || raw == "CANERROR") missingReplies++ else invalidReplies++
+        }
+        lastReply = null
+        report(command,elapsed,value)
+    }
+
     private fun send(cmd: String, wait: Long = 2000L, traceSetup: Boolean = true): String {
+        val dataCommand = !cmd.startsWith("AT")
+        if (dataCommand) lastReply = null
         val sent = clock()
         val reply = try { link.exchange(cmd,wait) }
         catch (e: IOException) { trace(cmd,e.javaClass.simpleName); throw e }
+        if (dataCommand) lastReply = reply
         val elapsed = (clock()-sent).toDouble()
         val key = if (cmd.startsWith("01") && cmd.length%2==1 && cmd.endsWith("1")) cmd.dropLast(1) else cmd
         costs[key] = costs[key]?.let { it*0.8 + elapsed*0.2 } ?: elapsed
@@ -223,7 +243,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val reply = try { send(command,wait) }
         catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
         val decoded = decode(pid,reply,id,signal) ?: if (id == "") decode(pid,reply,null,signal) else null
-        report(command,clock()-started,decoded)
+        recordAttempt(command,clock()-started,decoded)
         return reply to decoded
     }
 
@@ -309,7 +329,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         val start = clock()
         val reply = try { send(cmd,wait) } catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
-            report(cmd,clock()-start,null)
+            recordAttempt(cmd,clock()-start,null)
             throw e
         }
         val result = if (extendedPending) {
@@ -325,7 +345,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             cmd !in disabled && reply.trim().lines().size == 1) learned.add(cmd)
         if (live && rounds <= 1 && result == null)
             rejected(pid.command,reply.take(96).replace('\r',' ').replace('\n',' '))
-        report(pid.command,clock()-start,result)
+        recordAttempt(pid.command,clock()-start,result)
         return result
     }
     private var qualified = false
@@ -340,7 +360,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val values = reply.lineSequence().mapNotNull { line ->
                 payload(line,size,responder)?.let { NativePackets.decode(ids,it,graph) }
             }.distinct().toList().singleOrNull()
-            report(cmd,clock()-start,values?.values?.firstOrNull())
+            recordAttempt(cmd,clock()-start,values?.values?.firstOrNull())
             if (!counted && live && drive && values != null && cmd !in disabled &&
                 reply.trim().lines().size == 1) learned.add(cmd)
             return values
@@ -364,13 +384,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var ignitionSample: SourceIgnition.PowerSample? = null
 
     /** BCM has its own route. Read before the first frame and then on the existing schedule. */
-    fun sampleIgnition(): SourceIgnition.PowerSample? {
+    fun sampleIgnition(force: Boolean = false): SourceIgnition.PowerSample? {
         val now = clock()
         if (!live || !drive || !ready || !gmHeadersReady) {
             ignitionSample = null
             return null
         }
-        if (now < ignitionNextAt) return ignitionSample?.takeIf { it.fresh(now) }
+        if (!force && now < ignitionNextAt) return ignitionSample?.takeIf { it.fresh(now) }
         ignitionNextAt = now + 30000L
         val raw = try {
             com.aatorque.stats.obd.GmRoute.BODY.read(protocol,SourceIgnition.REQUEST) { cmd ->
@@ -404,7 +424,31 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return ignitionSample?.takeIf { it.fresh(finished) }
     }
 
+    // A wake probe is independent of learned request shortcuts, diagnostics,
+    // trip integration and the normal acquisition schedule.
+    fun wakeRpm(): Double? {
+        val reply = try { send(Pid.RPM.command,300L,traceSetup=false) }
+            catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { return null }
+        val rpm = if (extendedPending) engineReply(Pid.RPM,reply)?.second
+            else decode(Pid.RPM,reply,responder)
+        return rpm?.takeIf { it in 0.0..7000.0 }
+    }
+
+    fun resumeAfterOff() {
+        sessionCatalog = null
+        qualified = false
+        learned.clear()
+        disabled.clear()
+        failedPackets.clear()
+        previousRound = 0L
+        lastPerformance = 0L
+        rates?.resume(clock())
+    }
+
     override fun read(): ObdFrame {
+        invalidReplies = 0
+        missingReplies = 0
+        lastReply = null
         val roundStart = clock()
         val times = mutableMapOf<String,Long>()
         // Speed is one sample, never a prerequisite for the rest of the round.
@@ -573,7 +617,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 // Keep MAF adjacent to GM mass flow, even when a crank set is due.
                 val began = clock()
                 val mass = gm.pollMass(clock,::ecmExchange,trace)
-                report(massKey,clock()-began,mass?.value)
+                recordAttempt(massKey,clock()-began,mass?.value)
                 schedule.record(massKey,mass?.value,mass?.at ?: clock(),0L)
                 if (mass != null) {
                     extra[massKey] = mass.value
@@ -585,7 +629,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 checkpoint(costs[fuelKey]?.toLong() ?: 65L)
                 val began = clock()
                 val sample = gm.pollFuel(clock,::ecmExchange,trace)
-                report(fuelKey,clock()-began,sample?.litersPerHour)
+                recordAttempt(fuelKey,clock()-began,sample?.litersPerHour)
                 if (sample!=null) rates?.accept(listOf(NativeTrip.rateId),sample.at)
                 schedule.record(fuelKey,sample?.litersPerHour,sample?.at ?: clock(),gm.fuelPeriodMs)
             }
@@ -646,7 +690,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                         try { send(cmd,300L) }
                         catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "TIMEOUT" }
                     },trace)
-                    report("22199A",clock()-began,result)
+                    recordAttempt("22199A",clock()-began,result)
                     observed(next,next,result,clock())
                     schedule.record(next,result,clock(),if (result == null) 0L else 500L)
                 } else if (gm != null) {
@@ -658,7 +702,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                             if (cmd.startsWith("AT")) throw e
                             "TIMEOUT"
                         }
-                    },trace,only=next) { cmd,v -> report(cmd,clock()-began,v) }
+                    },trace,only=next) { cmd,v -> recordAttempt(cmd,clock()-began,v) }
                     val period = when {
                         result[next] == null -> 0L
                         next == "engine.oil_pressure" -> 0L

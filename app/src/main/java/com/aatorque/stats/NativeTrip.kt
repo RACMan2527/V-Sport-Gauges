@@ -49,6 +49,11 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
         gap()
     }
 
+    fun parked(now: Long) {
+        closeGap(now,"engine_stopped")
+        gap()
+    }
+
     fun gap() {
         accounting?.gap()
         speed = null

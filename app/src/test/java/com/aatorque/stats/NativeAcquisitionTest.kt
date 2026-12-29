@@ -12,6 +12,18 @@ class NativeAcquisitionTest {
     private val rules = AcquisitionRules(asset("pids/acquisition.psv"))
     private val plan = DashboardAssociations(catalog,setOf("engine.crank_horsepower","engine.crank_torque","engine.rpm","vehicle.speed"))
 
+    @Test fun wallClockAdjustmentDoesNotRetimestampCachedSamples() {
+        val speed=arrayOf("vehicle.speed")
+        val sample=ObdFrame(600.0,40.0,sampledAt=mapOf("010D" to 90L))
+        val old=SourceBatch(plan,NativeFeed.Frame(sample,100L,1100L))
+        val cached=SourceBatch(plan,NativeFeed.Frame(sample,200L,1170L),old,false)
+        assertEquals(1090L,cached.times(speed).single())
+        val fresh=SourceBatch(plan,NativeFeed.Frame(sample.copy(sampledAt=mapOf("010D" to 299L)),300L,1270L),cached,false)
+        assertEquals(1269L,fresh.times(speed).single())
+        val off=SourceBatch(plan,NativeFeed.Frame(ObdFrame(null,null),400L,1370L),fresh,false)
+        assertFalse(off.hasSample(speed.single()))
+    }
+
     @Test fun onlyDemandedInputsAndOneFramePayloads() {
         val graph = plan.calculations
         assertEquals(setOf(Pid.ACTUAL,Pid.FRICTION,Pid.RPM),graph.group)

@@ -42,6 +42,7 @@ internal object NativeFeed {
         return if (value.isFinite()) NativeSchedule.Sample(value,minOf(ta,tb)) else null
     }
 
+    @Volatile var standby = false
     @Volatile var frame: Frame? = null
     @Volatile var ignition: SourceIgnition.PowerSample? = null
     @Volatile var epoch = 0L

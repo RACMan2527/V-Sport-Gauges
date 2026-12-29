@@ -142,6 +142,46 @@ class NativeObdTest {
         assertTrue(runCatching { UniversalPidCatalog.parse(source.replace("/5252","/5252)")) }.isFailure)
     }
 
+    @Test fun standbyRequiresFreshOffAndNeverBlocksRunningRpm() {
+        val off = SourceIgnition.PowerSample(0,100L)
+        assertTrue(SourceIgnition.standby(off,101L,null,null))
+        assertTrue(SourceIgnition.standby(off,101L,0.0,0.0))
+        assertFalse(SourceIgnition.standby(null,101L,null,null))
+        assertFalse(SourceIgnition.standby(off,10101L,null,null))
+        assertFalse(SourceIgnition.standby(off.copy(byte=1),101L,null,null))
+        assertFalse(SourceIgnition.standby(off,101L,null,1.0))
+        val link = Script()
+        var reports = 0
+        val reader = NativeObd(link,false,{101L}) { _,_,_ -> reports++ }
+        link.overrideReply = { "NO DATA" }
+        assertNull(reader.wakeRpm())
+        link.overrideReply = { "7E804410C0C80" }
+        val rpm = reader.wakeRpm()
+        assertEquals(800.0,rpm!!,0.0)
+        assertFalse(SourceIgnition.standby(off,101L,rpm,null))
+        assertEquals(listOf("010C","010C"),link.calls)
+        assertEquals(0,reports)
+        assertEquals(0,reader.invalidReplies+reader.missingReplies)
+    }
+
+    @Test fun failedSpeedReadIsCountedOncePerRoundByReplyType() {
+        val link = Script()
+        val failed = mutableListOf<String>()
+        val reader = NativeObd(link,false,{0L}) { cmd,_,v -> if(v==null) failed.add(cmd) }
+        var reply = "NO DATA"
+        link.overrideReply = { if (it == "010D") reply else null }
+        reader.read()
+        assertEquals(1,failed.count { it=="010D" })
+        assertEquals(failed.size,reader.invalidReplies+reader.missingReplies)
+        assertTrue(reader.missingReplies >= 1)
+        failed.clear()
+        reply = "7E802410D"
+        reader.read()
+        assertEquals(1,failed.count { it=="010D" })
+        assertEquals(failed.size,reader.invalidReplies+reader.missingReplies)
+        assertTrue(reader.invalidReplies >= 1)
+    }
+
     private class Script : ObdTransport by OfflineElm() {
         val calls = mutableListOf<String>()
         var overrideReply: (String) -> String? = { null }

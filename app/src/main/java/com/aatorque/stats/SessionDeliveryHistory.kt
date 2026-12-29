@@ -5,12 +5,29 @@ package com.aatorque.stats
  * active health, recovery admission or gauge/fuel consumers. */
 internal class SessionDeliveryHistory(private val event: (String) -> Unit = {}) {
     data class Snapshot(val faults: Long = 0L, val recovered: Long = 0L,
-        val recoveryAttempts: Long = 0L, val open: Int = 0)
+        val recoveryAttempts: Long = 0L, val open: Int = 0,
+        val invalid: Long = 0L, val missing: Long = 0L)
     private data class Fault(val began: Long, val cause: String)
     private val active = mutableMapOf<String,Fault>()
     private var faults = 0L
     private var recovered = 0L
     private var attempts = 0L
+    private var invalid = 0L
+    private var missing = 0L
+    private val rejected = mutableMapOf<String,Long>()
+
+    // Physical attempts are recorded once by the adapter. Tokenless cache
+    // placeholders must never produce another failed acquisition.
+    @Synchronized fun acquisition(invalidReplies: Int, missingReplies: Int) {
+        invalid += invalidReplies
+        missing += missingReplies
+    }
+
+    @Synchronized fun rejectedSample(pid: String, token: Long) {
+        if (token <= 0L || rejected[pid] == token) return
+        rejected[pid] = token
+        invalid++
+    }
 
     @Synchronized fun observe(now: Long, health: PidHealthMonitor.Snapshot) {
         if (!health.running) return
@@ -43,10 +60,11 @@ internal class SessionDeliveryHistory(private val event: (String) -> Unit = {}) 
         event("state=recovery_attempt source=$source reason=$reason count=$attempts")
     }
 
-    @Synchronized fun snapshot() = Snapshot(faults,recovered,attempts,active.size)
+    @Synchronized fun snapshot() = Snapshot(faults,recovered,attempts,active.size,invalid,missing)
 
     @Synchronized fun reset(reason: String) {
-        event("state=reset reason=$reason faults=$faults recovered=$recovered recoveryAttempts=$attempts open=${active.size}")
+        event("state=reset reason=$reason faults=$faults recovered=$recovered recoveryAttempts=$attempts open=${active.size} invalid=$invalid missing=$missing")
+        rejected.clear(); invalid=0L; missing=0L
         active.clear(); faults=0L; recovered=0L; attempts=0L
     }
 

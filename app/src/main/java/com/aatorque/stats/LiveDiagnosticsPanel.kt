@@ -133,7 +133,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         if (native) {
             val summary = NativeRates.latest
             content.contentDescription = "Native OBD. $engineLabel. $ignitionLabel. " +
-                "${h.responding} of ${h.active} responding. " +
+                "Session invalid ${history.invalid}, missing replies ${history.missing}, faults ${history.faults}, recovered ${history.recovered}. " +
+                if (NativeFeed.standby) "Standby. Monitoring ignition and RPM." else "${h.responding} of ${h.active} responding. " +
                 summary.rows.joinToString(". ") { it.name+" "+number(it.hz)+" per second" }
         }
         content.invalidate()
@@ -272,7 +273,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 if(w>limit) p.textSize*=limit/w
                 c.drawText(v,x.toFloat(),y-(p.ascent()+p.descent())/2,p)
             }
-            fun value(v:Double?)=if(d.connected) number(v) else "—"
+            val parked = NativeFeed.standby && d.connected
+            fun value(v:Double?)=if(d.connected && !parked) number(v) else "—"
             box(0,0,1280,555,BG,0)
             val tabX=if(acquisition) 350 else 164
             val tabW=if(acquisition) 205 else 176
@@ -291,7 +293,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 listOf("Active group","Target/s","Fresh/s","Avg interval","Status").forEachIndexed { i,v ->
                     label(cols[i],182,v,if(i==0) 300 else 186,24,ICE,true,i>0)
                 }
-                if (!d.connected || rates.rows.isEmpty()) label(36,245,"Waiting for acquisition",600,27,MUTED)
+                if (parked) label(36,245,"Standby · Monitoring ignition and RPM",900,27,MUTED)
+                else if (!d.connected || rates.rows.isEmpty()) label(36,245,"Waiting for acquisition",600,27,MUTED)
                 else rates.rows.forEachIndexed { i,row ->
                     val y=230+i*48
                     box(16,y-23,1248,46,if(i==0) BOX else if(i%2==1) Color.rgb(16,27,38) else Color.rgb(23,37,50),5)
@@ -320,10 +323,10 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 label(36,216,ignitionLabel,345)
                 label(614,216,"Remote start  "+d.remote,225,24,Color.WHITE,false,true)
                 label(666,106,"ACQUISITION",255,24,ICE,true)
-                label(1244,106,"Automatic",200,24,MUTED,false,true)
+                label(1244,106,if(parked) "Standby" else "Automatic",200,24,MUTED,false,true)
                 listOf(value(perf?.hz),value(rates.fresh),d.errors?.toString() ?: "—").forEachIndexed { i,v ->
                     val x=828+196*i
-                    label(x,158,v,162,43,if(i==2 && (d.errors ?: 0)>0) RED else if(i==0) active else GREEN,true,true)
+                    label(x,158,v,162,43,if(parked) MUTED else if(i==2 && (d.errors ?: 0)>0) RED else if(i==0) active else GREEN,true,true)
                     label(x,215,listOf("Perf. sets/s","Fresh PIDs/s","Errors")[i],175,24,MUTED,false,true)
                 }
                 val f=d.fuelRate
@@ -340,15 +343,24 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 }
                 fuel(385,if(NativeSource.protocol==7) "ECU · 22005E" else "ECU · 015E",f?.ecuCurrent,f?.ecuAverage)
                 fuel(432,"MAF · 0110",f?.mafCurrent,f?.mafAverage)
-                label(666,287,"PID HEALTH",200,24,ICE,true)
-                label(1244,287,if(d.connected) "${h.responding} / ${h.active} responding" else "—",365,27,if(h.faults>0) RED else GREEN,true,true)
-                box(666,315,578,10,TRACK)
-                if(h.active>0) box(666,315,578*h.responding/h.active,10,GREEN)
-                val counts=listOf(h.count(PidHealthEvidence.Status.WAITING),h.count(PidHealthEvidence.Status.INVALID),h.count(PidHealthEvidence.Status.MISSING))
-                counts.forEachIndexed { i,count ->
-                    label(666+196*i,363,listOf("Awaiting","Invalid","Missing")[i]+"   "+count,185,24,if(i>0 && count>0) RED else Color.WHITE)
+                label(666,281,"PID HEALTH",200,24,ICE,true)
+                if(parked) {
+                    label(1244,281,"Standby",365,27,MUTED,true,true)
+                    label(666,329,"Monitoring ignition and RPM",578,25,MUTED)
+                } else {
+                    label(1244,281,if(d.connected) "${h.responding} / ${h.active} responding" else "—",365,27,if(h.faults>0) RED else GREEN,true,true)
+                    box(666,303,578,8,TRACK)
+                    if(h.active>0) box(666,303,578*h.responding/h.active,8,GREEN)
+                    val waiting=h.count(PidHealthEvidence.Status.WAITING)
+                    val invalid=h.count(PidHealthEvidence.Status.INVALID)
+                    val missing=(h.active-h.responding-waiting-invalid).coerceAtLeast(0)
+                    listOf(waiting,invalid,missing).forEachIndexed { i,count ->
+                        label(666+196*i,334,listOf("Awaiting","Invalid","Missing")[i]+"   "+count,185,24,if(i>0 && count>0) RED else Color.WHITE)
+                    }
                 }
-                box(666,392,578,1,TRACK)
+                box(666,356,578,1,TRACK)
+                label(666,382,"Session invalid   "+history.invalid,284,25)
+                label(1244,382,"Missing replies   "+history.missing,280,25,Color.WHITE,false,true)
                 label(666,427,"Session faults   "+history.faults,284,25)
                 label(1244,427,"Recovered   "+history.recovered,280,25,Color.WHITE,false,true)
                 box(16,473,1248,68)

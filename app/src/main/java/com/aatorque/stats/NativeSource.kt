@@ -54,8 +54,10 @@ internal class SourceCatalog(private val manager: PidDataManager) {
 }
 
 /** A single value batch and its timestamps must describe the same completed ECU round. */
-internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame, previous: SourceBatch? = null) {
-    private val readings: Map<String,Pair<Double,Long>> = plan.bindings.mapValues { (id,binding) ->
+internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame, previous: SourceBatch? = null, partial: Boolean = previous != null) {
+    private data class Reading(val value: Double, val token: Long, val elapsed: Long?)
+    private val absent = Reading(Double.NaN,0L,null)
+    private val readings: Map<String,Reading> = plan.bindings.mapValues { (id,binding) ->
         val signal = binding.signal?.id
         val sample = frame.sample
         val value = binding.read(sample)
@@ -64,13 +66,18 @@ internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame,
             "fuel.flow" -> sample.fuelRate?.calculatedAt
             else -> binding.sampledAt(sample) ?: binding.request?.let { sample.sessionAt[it.command] }
         }
-        if (previous != null && (at==null || value==null)) return@mapValues previous.readings[id] ?: (Double.NaN to 0L)
-        if (value == null) Double.NaN to 0L else value to frame.sourceToken(at)
+        val old = previous?.readings?.get(id)
+        if (partial && (at == null || value == null)) return@mapValues old ?: absent
+        if (value == null) return@mapValues absent
+        // Re-project newly acquired samples only. A cached value must retain its
+        // original token even when the phone's wall clock adjusts between frames.
+        val token = if (at != null && old != null && old.elapsed == at) old.token else frame.sourceToken(at)
+        Reading(value,token,at)
     }
-    fun hasSample(id: String) = (readings[id]?.second ?: 0L) != 0L
-    fun changes(old: SourceBatch?) = readings.filter { (id,reading) -> old?.readings?.get(id)?.second != reading.second }.keys
-    fun values(ids: Array<out String>) = DoubleArray(ids.size) { readings[ids[it]]?.first ?: Double.NaN }
-    fun times(ids: Array<out String>) = LongArray(ids.size) { readings[ids[it]]?.second ?: 0L }
+    fun hasSample(id: String) = (readings[id]?.token ?: 0L) != 0L
+    fun changes(old: SourceBatch?) = readings.filter { (id,reading) -> old?.readings?.get(id)?.token != reading.token }.keys
+    fun values(ids: Array<out String>) = DoubleArray(ids.size) { readings[ids[it]]?.value ?: Double.NaN }
+    fun times(ids: Array<out String>) = LongArray(ids.size) { readings[ids[it]]?.token ?: 0L }
 }
 
 internal class NativeSource(private val epoch: Long) : ITorqueService.Default() {

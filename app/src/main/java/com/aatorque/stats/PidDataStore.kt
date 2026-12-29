@@ -122,6 +122,8 @@ internal class PidDataStore {
         entry.requestedAt = requestedAtMs
         entry.observedAt = observedAtMs
         if (result != Outcome.UNRESPONSIVE) entry.lastResponse = observedAtMs
+        if (result == Outcome.INVALID && sourceToken > 0L && NativeFeed.active && !NativeFeed.standby)
+            SessionDeliveryHistory.process.rejectedSample(pid,sourceToken)
         entry.outcome = result
         entry.reason = if (result == Outcome.VALID) null else detail
 

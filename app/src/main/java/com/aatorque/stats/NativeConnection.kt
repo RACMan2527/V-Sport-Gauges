@@ -163,6 +163,7 @@ internal object NativeConnection {
     }
     private fun launch(link: ObdTransport) {
         NativeFeed.ignition = null
+        NativeFeed.standby = false
         val task = Run(link)
         run = task
         handler.removeCallbacks(timeout)
@@ -231,7 +232,6 @@ internal object NativeConnection {
                 if (pollingAt > 0L) {
                     val now = SystemClock.elapsedRealtime()
                     val values = if (value == null) 0 else if (cmd.startsWith("01") && cmd.length%2==0) cmd.length/2-1 else 1
-                    if (value == null) NativeSource.errors++
                     received += values
                     windowValues += values
                     requests++
@@ -248,10 +248,10 @@ internal object NativeConnection {
                     DiagnosticLog.event("NATIVE_PID","mode=$mode cmd=$cmd ms=$elapsed value=$value")
             }
             if (task.cancelled) return
-            fun updateIgnition(frame: ObdFrame?) {
+            fun updateIgnition(frame: ObdFrame?, force: Boolean = false) {
                 if (!task.cancelled && !ignitionProbeBlocked) {
                     try {
-                        val power = reader.sampleIgnition()
+                        val power = reader.sampleIgnition(force)
                         if (!task.cancelled) {
                             NativeFeed.ignition = power
                             if (frame == null) return
@@ -295,7 +295,11 @@ internal object NativeConnection {
                     metrics = "Reading vehicle data"
                 } }
             }
-            val wallOffset = System.currentTimeMillis()-SystemClock.elapsedRealtime()
+            // Pair the two clocks at publication, not once at Bluetooth connect.
+            fun stamped(sample: ObdFrame): NativeFeed.Frame {
+                val elapsed = SystemClock.elapsedRealtime()
+                return NativeFeed.Frame(sample,elapsed,System.currentTimeMillis())
+            }
             val rules = AcquisitionRules(requireNotNull(appContext).assets.open("pids/acquisition.psv").bufferedReader().use { it.readText() })
             val rates = NativeRates(rules)
             NativeRates.reset()
@@ -304,13 +308,13 @@ internal object NativeConnection {
             fun deliver(plan: DashboardAssociations, completed: NativeFeed.Frame, partial: Boolean) {
                 val old = NativeSource.batch
                 if (task.cancelled || (partial && old == null)) return
-                val updated = SourceBatch(plan,completed,if (partial) old else null)
+                val updated = SourceBatch(plan,completed,old,partial)
                 NativeSource.batch = updated
                 PidDataManager.process.nativePublished(updated.changes(old))
             }
             reader.publish = { plan, sample ->
                 if (!task.cancelled && plan === SourceCatalog.process.nativePlan) {
-                    deliver(plan, NativeFeed.Frame(sample,SystemClock.elapsedRealtime(),System.currentTimeMillis(),wallOffset),true)
+                    deliver(plan, stamped(sample),true)
                 }
             }
             val counters = trip
@@ -328,7 +332,46 @@ internal object NativeConnection {
             var lastRunning = SystemClock.elapsedRealtime()
             var nextLog = 0L
             var previousPlan: DashboardAssociations? = null
+            var standbyAt = 0L
+            fun parkedFrame(rpm: Double?, at: Long = SystemClock.elapsedRealtime()) {
+                val sample = ObdFrame(rpm,null,sampledAt=if (rpm == null) emptyMap()
+                    else mapOf("010C" to at))
+                val parked = stamped(sample)
+                NativeFeed.frame = parked
+                deliver(requireNotNull(SourceCatalog.process.nativePlan),parked,false)
+            }
+            fun keepAlive() {
+                handler.post { if (run === task && !task.cancelled) {
+                    handler.removeCallbacks(timeout)
+                    handler.postDelayed(timeout,180000L)
+                } }
+            }
             while (!task.cancelled) {
+                if (NativeFeed.standby) {
+                    Thread.sleep(1000L)
+                    if (task.cancelled) break
+                    updateIgnition(null)
+                    val rpm = reader.wakeRpm()
+                    if (task.cancelled) break
+                    val wakeAt = SystemClock.elapsedRealtime()
+                    if (SourceIgnition.standby(NativeFeed.ignition,wakeAt,rpm,null)) {
+                        parkedFrame(rpm)
+                        if (wakeAt-lastRunning > 300000L) {
+                            result = "Engine idle timeout"
+                            break
+                        }
+                        if (wakeAt >= nextLog) { keepAlive(); nextLog = wakeAt + 5000L }
+                        continue
+                    }
+                    NativeFeed.standby = false
+                    reader.resumeAfterOff()
+                    pollingAt += wakeAt-standbyAt
+                    windowAt = wakeAt
+                    windowValues = 0
+                    lastRunning = wakeAt
+                    silentRounds = 0
+                    DiagnosticLog.event("NATIVE_STANDBY","state=resumed rpm=$rpm ignition=${NativeFeed.ignition?.byte}")
+                }
                 val began = SystemClock.elapsedRealtime()
                 val validBefore = valid
                 var frame = try { reader.read() }
@@ -344,6 +387,27 @@ internal object NativeConnection {
                 fun n(d: Double?) = d?.let { String.format(Locale.US,"%.0f",it) } ?: "—"
                 val now = SystemClock.elapsedRealtime()
                 if (!task.cancelled) {
+                    // Check the BCM promptly on loss of RPM. Do not let shutdown
+                    // responses become driving faults before the scheduled BCM read.
+                    val stopped = (frame.rpm ?: 0.0) == 0.0 && (frame.kph ?: 0.0) == 0.0
+                    if (stopped) updateIgnition(frame, (lastFrameRpm ?: 0.0) > 0.0)
+                    if (task.cancelled) break
+                    if (SourceIgnition.standby(NativeFeed.ignition,SystemClock.elapsedRealtime(),frame.rpm,frame.kph)) {
+                        NativeFeed.standby = true
+                        standbyAt = now
+                        lastFrameRpm = frame.rpm
+                        counters.parked(now)
+                        averages.breakCoverage()
+                        parkedFrame(frame.rpm,frame.sampledAt["010C"] ?: now)
+                        keepAlive()
+                        DiagnosticLog.event("NATIVE_STANDBY","state=off rpm=${frame.rpm} errors=${NativeSource.errors} excluded=${reader.invalidReplies+reader.missingReplies}")
+                        continue
+                    }
+                    val failuresThisRound = reader.invalidReplies + reader.missingReplies
+                    if (failuresThisRound > 0) {
+                        NativeSource.errors += failuresThisRound
+                        SessionDeliveryHistory.process.acquisition(reader.invalidReplies,reader.missingReplies)
+                    }
                     // Count successful live replies during read(), excluding cache reuse and ignition.
                     silentRounds = if (valid == validBefore) silentRounds + 1 else 0
                     if (silentRounds >= 3) throw java.io.IOException("ECU data lost")
@@ -354,13 +418,13 @@ internal object NativeConnection {
                     if ((frame.rpm ?: 0.0) in 301.0..7000.0)
                         averages.observe(frame.ecuFuelRate,frame.mafFuelRate,now)
                     else averages.breakCoverage()
-                    val completed = NativeFeed.Frame(frame,now,System.currentTimeMillis(),wallOffset)
+                    val completed = stamped(frame)
                     NativeFeed.frame = completed
                     deliver(plan,completed,false)
                     rates.tick(now,(frame.rpm ?: 0.0)>300.0)
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
                     // Key-on/ACC/propulsion still expects PID delivery, even at zero RPM.
-                    if (now - lastRunning > 300000L && NativeFeed.freshIgnition(now)?.expectsPids != true) {
+                    if (now - lastRunning > 300000L && NativeFeed.freshIgnition(SystemClock.elapsedRealtime())?.expectsPids != true) {
                         result = "Engine idle timeout"
                         break
                     }
@@ -375,13 +439,10 @@ internal object NativeConnection {
                     DiagnosticLog.event("NATIVE_ASSOCIATIONS",plan.summary+" "+plan.report)
                 }
                 if (now >= nextLog) {
-                    handler.post { if (run === task && !task.cancelled) {
-                        handler.removeCallbacks(timeout)
-                        handler.postDelayed(timeout, 180000L)
-                    } }
+                    keepAlive()
                     DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames valid=$valid requests=$count errors=${NativeSource.errors} frame=$frame")
                     DiagnosticLog.event("NATIVE_TRIP",counters.summary)
-                    DiagnosticLog.event("NATIVE_ACQUISITION",NativeRates.latest.toString())
+                    DiagnosticLog.event("NATIVE_ACQUISITION","${NativeRates.latest} history=${SessionDeliveryHistory.process.snapshot()}")
                     nextLog = now + 5000L
                 }
                 val line = "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load"
@@ -395,7 +456,7 @@ internal object NativeConnection {
                         metrics = "P${reader.protocol} · ${plan?.summary ?: reader.speedMode} · GM ${frame.enhanced.size}/${plan?.gmDemand?.size ?: 0}"
                     }
                 }
-                updateIgnition(frame)
+                if ((frame.rpm ?: 0.0) > 0.0 || (frame.kph ?: 0.0) > 0.0) updateIgnition(frame)
 
             }
         } catch (e: Exception) {
@@ -408,8 +469,9 @@ internal object NativeConnection {
             val endedAt = SystemClock.elapsedRealtime()
             averages.breakCoverage()
             NativeSource.pollingHealth = null
-            val expectedOff = NativeFeed.ignition?.let { it.fresh(endedAt) && it.expectsPids == false } == true &&
-                lastFrameRpm == 0.0
+            val expectedOff = NativeFeed.standby || (NativeFeed.ignition?.let { it.fresh(endedAt) && it.expectsPids == false } == true &&
+                lastFrameRpm == 0.0)
+            NativeFeed.standby = false
             if (!expectedOff) trip.acquisitionGap(endedAt,"connection_ended:$result") else trip.gap()
             NativeRates.reset()
             NativeSource.batch = null
