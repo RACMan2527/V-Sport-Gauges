@@ -230,7 +230,7 @@ internal object NativeConnection {
                 if (value != null) valid++
                 if (pollingAt > 0L) {
                     val now = SystemClock.elapsedRealtime()
-                    val values = if (value == null) 0 else if (cmd == "01628E") 2 else 1
+                    val values = if (value == null) 0 else if (cmd.startsWith("01") && cmd.length%2==0) cmd.length/2-1 else 1
                     if (value == null) NativeSource.errors++
                     received += values
                     windowValues += values
@@ -296,6 +296,23 @@ internal object NativeConnection {
                 } }
             }
             val wallOffset = System.currentTimeMillis()-SystemClock.elapsedRealtime()
+            val rules = AcquisitionRules(requireNotNull(appContext).assets.open("pids/acquisition.psv").bufferedReader().use { it.readText() })
+            val rates = NativeRates(rules)
+            NativeRates.reset()
+            reader.rules = rules
+            reader.rates = rates
+            fun deliver(plan: DashboardAssociations, completed: NativeFeed.Frame, partial: Boolean) {
+                val old = NativeSource.batch
+                if (task.cancelled || (partial && old == null)) return
+                val updated = SourceBatch(plan,completed,if (partial) old else null)
+                NativeSource.batch = updated
+                PidDataManager.process.nativePublished(updated.changes(old))
+            }
+            reader.publish = { plan, sample ->
+                if (!task.cancelled && plan === SourceCatalog.process.nativePlan) {
+                    deliver(plan, NativeFeed.Frame(sample,SystemClock.elapsedRealtime(),System.currentTimeMillis(),wallOffset),true)
+                }
+            }
             val counters = trip
             counters.gap()
             NativeSource.protocol = reader.protocol
@@ -339,7 +356,8 @@ internal object NativeConnection {
                     else averages.breakCoverage()
                     val completed = NativeFeed.Frame(frame,began,System.currentTimeMillis(),wallOffset)
                     NativeFeed.frame = completed
-                    NativeSource.batch = SourceBatch(plan,completed)
+                    deliver(plan,completed,false)
+                    rates.tick(now,(frame.rpm ?: 0.0)>300.0)
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
                     // Key-on/ACC/propulsion still expects PID delivery, even at zero RPM.
                     if (now - lastRunning > 300000L && NativeFeed.freshIgnition(now)?.expectsPids != true) {
@@ -363,6 +381,7 @@ internal object NativeConnection {
                     } }
                     DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames frame=$frame valid=$valid requests=$count")
                     DiagnosticLog.event("NATIVE_TRIP",counters.summary)
+                    DiagnosticLog.event("NATIVE_ACQUISITION",NativeRates.latest.toString())
                     nextLog = now + 5000L
                 }
                 val line = "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load"
@@ -377,7 +396,7 @@ internal object NativeConnection {
                     }
                 }
                 updateIgnition(frame)
-                Thread.sleep((100L - (SystemClock.elapsedRealtime()-began)).coerceAtLeast(5L))
+
             }
         } catch (e: Exception) {
             result = when (e.message) {
@@ -392,6 +411,7 @@ internal object NativeConnection {
             val expectedOff = NativeFeed.ignition?.let { it.fresh(endedAt) && it.expectsPids == false } == true &&
                 lastFrameRpm == 0.0
             if (!expectedOff) trip.acquisitionGap(endedAt,"connection_ended:$result") else trip.gap()
+            NativeRates.reset()
             NativeSource.batch = null
             NativeSource.batchCycleMs = null
             if (initialized && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }

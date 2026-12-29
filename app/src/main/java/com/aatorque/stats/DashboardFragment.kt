@@ -250,6 +250,9 @@ open class DashboardFragment : CarFragment() {
         health("Gauge PID delivery", R.drawable.pid_delivery_status, attention.delivery,
             snapshot.mode, snapshot.changedAt,
             snapshot.recovered)
+        if (healthAllowed && NativeFeed.active && NativeRates.latest.alert)
+            candidates.add(StatusIconManager.Item("Native acquisition",R.drawable.native_acquisition,
+                Color.rgb(141,188,232),1f,"Performance below five sets per second"))
         binding.connectionIndicatorSeparator.visibility = View.GONE
         val manager = statusIconManager ?: StatusIconManager(binding.connectionIndicatorSlot,
             listOf(binding.statusIndicator, binding.statusIndicatorSecond, binding.statusIndicatorThird)).also {
@@ -1447,6 +1450,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     private fun quickRotate(direction: Int) {
+        if (quickPage=="diagnostics" && liveDiagnosticsPanel?.rotate(direction)==true) return
         quickTouch()
         quickSlider?.let { it.rotate(direction); return }
         val count = when (quickPage) {
@@ -1525,7 +1529,7 @@ open class DashboardFragment : CarFragment() {
                 renderQuickControls()
             }
             "timing" -> when (quickIndex) {
-                0 -> openQuickSlider(QuickSliderSpec.POLLING)
+                0 -> if (!NativeFeed.active) openQuickSlider(QuickSliderSpec.POLLING) else Unit
                 1 -> openQuickSlider(QuickSliderSpec.REFRESH)
                 else -> openQuickControls()
             }
@@ -2031,11 +2035,11 @@ open class DashboardFragment : CarFragment() {
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
                 val value = when (i) {
-                    0 -> "${GaugeRefresher.SAMPLE_INTERVAL} ms"
+                    0 -> if (NativeFeed.active) "Automatic" else "${GaugeRefresher.SAMPLE_INTERVAL} ms"
                     1 -> "${GaugeRefresher.REFRESH_INTERVAL} ms"
                     else -> null
                 }
-                row(label, i == quickIndex, value = value, submenu = i < 2) { quickIndex = i; quickSelect() }
+                row(label, i == quickIndex, value = value, submenu = i < 2 && !(i==0 && NativeFeed.active)) { quickIndex = i; quickSelect() }
             }
             "sizes" -> quickSizes.forEachIndexed { i, label ->
                 val value = when (i) {

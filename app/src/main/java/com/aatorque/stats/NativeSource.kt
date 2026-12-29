@@ -50,8 +50,8 @@ internal class SourceCatalog(private val manager: PidDataManager) {
 }
 
 /** A single value batch and its timestamps must describe the same completed ECU round. */
-internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame) {
-    private val readings = plan.bindings.mapValues { (_,binding) ->
+internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame, previous: SourceBatch? = null) {
+    private val readings: Map<String,Pair<Double,Long>> = plan.bindings.mapValues { (id,binding) ->
         val signal = binding.signal?.id
         val sample = frame.sample
         val value = binding.read(sample)
@@ -60,8 +60,10 @@ internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame)
             "fuel.flow" -> sample.fuelRate?.calculatedAt
             else -> binding.sampledAt(sample) ?: binding.request?.let { sample.sessionAt[it.command] }
         }
+        if (previous != null && (at==null || value==null)) return@mapValues previous.readings[id] ?: (Double.NaN to 0L)
         if (value == null) Double.NaN to 0L else value to frame.sourceToken(at)
     }
+    fun changes(old: SourceBatch?) = readings.filter { (id,reading) -> old?.readings?.get(id)?.second != reading.second }.keys
     fun values(ids: Array<out String>) = DoubleArray(ids.size) { readings[ids[it]]?.first ?: Double.NaN }
     fun times(ids: Array<out String>) = LongArray(ids.size) { readings[ids[it]]?.second ?: 0L }
 }

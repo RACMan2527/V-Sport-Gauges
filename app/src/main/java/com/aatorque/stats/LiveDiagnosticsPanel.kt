@@ -30,7 +30,30 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     private var ignitionLabel = ""
     private var engineLabel = "—"
     private var history = SessionDeliveryHistory.Snapshot()
+    private val native = AcquisitionStatus.direct
+    private var acquisition = false
+    private fun tab(label: String, detail: Boolean) = TextView(context).apply {
+        text = label
+        gravity = Gravity.CENTER
+        isFocusable = true
+        setTypeface(Typeface.DEFAULT_BOLD)
+        setTextColor(Color.WHITE)
+        setOnClickListener { select(detail) }
+    }
+    private val overviewTab = tab("Overview",false)
+    private val acquisitionTab = tab("Acquisition",true)
     private val content = Content(context)
+    private fun select(detail: Boolean) {
+        acquisition = detail
+        overviewTab.isSelected = !detail
+        acquisitionTab.isSelected = detail
+        content.invalidate()
+    }
+    fun rotate(direction: Int): Boolean {
+        if (!native) return false
+        select(direction>0)
+        return true
+    }
     private val backView = TextView(context).apply {
         text = "Back"
         gravity = Gravity.CENTER
@@ -47,11 +70,29 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.isClickable = true
         addView(content, LayoutParams(1,1))
         addView(backView, LayoutParams(1,1))
+        if (native) { addView(overviewTab); addView(acquisitionTab); select(false) }
     }
     private fun scale(w: Int,h: Int) = minOf(w/(1280f*WIDTH_FRACTION),h/DESIGN_HEIGHT).coerceAtLeast(0f)
     override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
+        if (native) {
+            val k = minOf(w/1280f,h/555f)
+            fun place(view: View,x: Int,y: Int,width: Int,height: Int) {
+                val lp = view.layoutParams as LayoutParams
+                lp.leftMargin = ((w-1280*k)/2+x*k).roundToInt()
+                lp.topMargin = ((h-555*k)/2+y*k).roundToInt()
+                lp.width = (width*k).roundToInt()
+                lp.height = (height*k).roundToInt()
+                if (view is TextView) view.setTextSize(TypedValue.COMPLEX_UNIT_PX,26*k)
+            }
+            place(content,0,0,1280,555)
+            place(backView,16,10,125,54)
+            place(overviewTab,164,10,176,54)
+            place(acquisitionTab,350,10,205,54)
+            super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+            return
+        }
         val k = scale(w,h)
         val kx = k*WIDTH_FRACTION
         val left = (w-1280*kx)/2
@@ -88,6 +129,12 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             "Polling effectiveness: ${timingLabel(value.polling.timing)}. ${pollingLabel(value.polling)}. " +
             "Actual average request interval: ${ms(value.polling.actualMs)}. Recommended polling: ${recommendation(value.polling)}. " +
             "Observed timing reference source interval: ${ms(value.polling.observedSourceMs)}. Road data: sources agree ${value.roads.agreed}, OSM used ${value.roads.osm}, state database used ${value.roads.state}, assumed ${value.roads.assumed}. Agreement share ${percent(value.roads.agreementPercent)}."
+        if (native) {
+            val summary = NativeRates.latest
+            content.contentDescription = "Native OBD. $engineLabel. $ignitionLabel. " +
+                "${h.responding} of ${h.active} responding. " +
+                summary.rows.joinToString(". ") { it.name+" "+number(it.hz)+" per second" }
+        }
         content.invalidate()
     }
     private fun number(x: Double?) = x?.takeIf { it.isFinite() }?.let { String.format(Locale.US,"%.1f",it) } ?: "—"
@@ -201,8 +248,124 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             }
             c.restoreToCount(saved)
         }
+        private fun nativePanel(c: Canvas) {
+            val d=data
+            val h=d.health
+            val rates=NativeRates.latest
+            val perf=rates.rows.firstOrNull { it.name=="Performance" }
+            val active=if (rates.alert) ICE else GREEN
+            val k=minOf(width/1280f,height/555f)
+            if(k<=0f) return
+            c.save()
+            c.scale(k,k)
+            fun box(x:Int,y:Int,w:Int,h:Int,color:Int=BOX,r:Int=8) {
+                p.color=color; p.style=Paint.Style.FILL
+                c.drawRoundRect(RectF(x.toFloat(),y.toFloat(),(x+w).toFloat(),(y+h).toFloat()),r.toFloat(),r.toFloat(),p)
+            }
+            fun label(x:Int,y:Int,v:String,limit:Int,size:Int=24,color:Int=Color.WHITE,bold:Boolean=false,right:Boolean=false) {
+                p.textScaleX=1f; p.textSize=size.toFloat(); p.color=color
+                p.style=Paint.Style.FILL
+                p.textAlign=if(right) Paint.Align.RIGHT else Paint.Align.LEFT
+                p.typeface=if(bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                val w=p.measureText(v)
+                if(w>limit) p.textSize*=limit/w
+                c.drawText(v,x.toFloat(),y-(p.ascent()+p.descent())/2,p)
+            }
+            fun value(v:Double?)=if(d.connected) number(v) else "—"
+            box(0,0,1280,555,BG,0)
+            val tabX=if(acquisition) 350 else 164
+            val tabW=if(acquisition) 205 else 176
+            box(tabX,10,tabW,54)
+            box(tabX+12,60,tabW-24,4,ICE)
+            label(728,37,"Native OBD",163,26,ICE,true)
+            label(915,37,if(d.connected) "● Bluetooth" else "Bluetooth —",152,24,if(d.connected) GREEN else MUTED)
+            label(1080,37,if(d.connected) "● ECU online" else "ECU offline",182,24,if(d.connected) GREEN else MUTED)
+            if(acquisition) {
+                box(16,77,1248,73)
+                label(36,114,"PERFORMANCE",215,24,ICE,true)
+                label(261,114,value(perf?.hz)+" sets/s",204,33,active,true)
+                label(471,114,"Minimum  5/s",195,25,MUTED)
+                label(1243,114,"Target met   "+percent(rates.achieved)+" of session",550,26,Color.WHITE,true,true)
+                val cols=listOf(36,488,690,916,1240)
+                listOf("Active group","Target/s","Fresh/s","Avg interval","Status").forEachIndexed { i,v ->
+                    label(cols[i],182,v,if(i==0) 300 else 186,24,ICE,true,i>0)
+                }
+                if (!d.connected || rates.rows.isEmpty()) label(36,245,"Waiting for acquisition",600,27,MUTED)
+                else rates.rows.forEachIndexed { i,row ->
+                    val y=230+i*48
+                    box(16,y-23,1248,46,if(i==0) BOX else if(i%2==1) Color.rgb(16,27,38) else Color.rgb(23,37,50),5)
+                    val low=(row.hz ?: 0.0)<row.target
+                    val color=if(low || row.adaptive) ICE else GREEN
+                    val status=when {
+                        row.hz==null -> "Measuring"
+                        low -> "Below target"
+                        row.adaptive -> "Adaptive"
+                        row.name=="Performance" && row.hz>row.target -> "Above target"
+                        else -> "On target"
+                    }
+                    label(36,y,row.name,290,26,Color.WHITE,i==0)
+                    label(488,y,number(row.target),155,26,Color.WHITE,i==0,true)
+                    label(690,y,value(row.hz),170,26,color,true,true)
+                    label(916,y,row.interval?.let { it.roundToInt().toString()+" ms" } ?: "—",205,26,Color.WHITE,i==0,true)
+                    label(1240,y,status,290,24,color,i==0,true)
+                }
+            } else {
+                for(x in listOf(16,646)) { box(x,77,618,169); box(x,257,618,204) }
+                label(36,106,"ENGINE",175,24,ICE,true)
+                label(614,106,engineLabel,362,26,if(d.connected) GREEN else MUTED,true,true)
+                label(36,156,(d.rpm?.toString() ?: "—")+" RPM",280,40,Color.WHITE,true)
+                label(614,156,"Runtime  "+d.runtime.ifBlank { "—" },303,30,Color.WHITE,true,true)
+                box(36,188,578,1,TRACK)
+                label(36,216,ignitionLabel,345)
+                label(614,216,"Remote start  "+d.remote,225,24,Color.WHITE,false,true)
+                label(666,106,"ACQUISITION",255,24,ICE,true)
+                label(1244,106,"Automatic",200,24,MUTED,false,true)
+                listOf(value(perf?.hz),value(rates.fresh),d.errors?.toString() ?: "—").forEachIndexed { i,v ->
+                    val x=828+196*i
+                    label(x,158,v,162,43,if(i==2 && (d.errors ?: 0)>0) RED else if(i==0) active else GREEN,true,true)
+                    label(x,215,listOf("Perf. sets/s","Fresh PIDs/s","Errors")[i],175,24,MUTED,false,true)
+                }
+                val f=d.fuelRate
+                label(36,287,"FUEL FLOW",160,24,ICE,true)
+                label(613,287,fuelSource(d)+"  "+fuelNumber(f?.gallonsPerHour)+" gal/h · "+fuelNumber(f?.litersPerHour)+" L/h",406,24,Color.WHITE,true,true)
+                label(36,336,"US gal/h",180,24,MUTED)
+                label(396,336,"Current",140,24,MUTED,false,true)
+                label(612,336,"Session avg",190,24,MUTED,false,true)
+                box(36,357,576,1,TRACK)
+                fun fuel(y:Int,name:String,current:Double?,average:Double?) {
+                    label(36,y,name,214,26)
+                    label(396,y,fuelNumber(current),135,27,Color.WHITE,true,true)
+                    label(612,y,fuelNumber(average),170,27,Color.WHITE,true,true)
+                }
+                fuel(385,if(NativeSource.protocol==7) "ECU · 22005E" else "ECU · 015E",f?.ecuCurrent,f?.ecuAverage)
+                fuel(432,"MAF · 0110",f?.mafCurrent,f?.mafAverage)
+                label(666,287,"PID HEALTH",200,24,ICE,true)
+                label(1244,287,if(d.connected) "${h.responding} / ${h.active} responding" else "—",365,27,if(h.faults>0) RED else GREEN,true,true)
+                box(666,315,578,10,TRACK)
+                if(h.active>0) box(666,315,578*h.responding/h.active,10,GREEN)
+                val counts=listOf(h.count(PidHealthEvidence.Status.WAITING),h.count(PidHealthEvidence.Status.INVALID),h.count(PidHealthEvidence.Status.MISSING))
+                counts.forEachIndexed { i,count ->
+                    label(666+196*i,363,listOf("Awaiting","Invalid","Missing")[i]+"   "+count,185,24,if(i>0 && count>0) RED else Color.WHITE)
+                }
+                box(666,392,578,1,TRACK)
+                label(666,427,"Session faults   "+history.faults,284,25)
+                label(1244,427,"Recovered   "+history.recovered,280,25,Color.WHITE,false,true)
+                box(16,473,1248,68)
+                label(36,507,"ROAD DATA",156,24,ICE,true)
+                val colors=listOf(RoadSourcePalette.AGREED,RoadSourcePalette.OSM,RoadSourcePalette.STATE,RoadSourcePalette.ASSUMED)
+                listOf("Agree","OSM","State","Assumed").forEachIndexed { i,v ->
+                    val x=listOf(209,337,456,569)[i]
+                    box(x-6,501,12,12,colors[i])
+                    label(x+15,507,v,120,23)
+                }
+                roadBar(c,717f,498f,407f,18f,d.roads)
+                label(1244,507,percent(d.roads.agreementPercent),114,30,GREEN,true,true)
+            }
+            c.restore()
+        }
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
+            if (native) return nativePanel(c)
             // Content is already measured to the compressed panel bounds.
             val k=minOf(width/(1280f*WIDTH_FRACTION),height/DESIGN_HEIGHT)
             if (k<=0f) return

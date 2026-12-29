@@ -55,7 +55,9 @@ internal class PidDataManager {
     private val gaugeScheduler = GaugePidScheduler<GaugePidTarget>(
         onError = { timber.log.Timber.w(it, "PID scheduler cycle failed") },
         poll = ::pollGauge
-    )
+    ).apply { pushActive = { NativeFeed.active && NativeSource.batch != null } }
+
+    internal fun nativePublished(ids: Set<String>) { gaugeScheduler.publish(ids) }
 
     /** A regular manager producer already owns this PID, even for a repeated or
      * invalid source token. Do not ask Torque again solely because it has not changed. */

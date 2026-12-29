@@ -152,6 +152,36 @@ class NativeObdTest {
         }
     }
 
+    @Test fun liveInterleavingPublishesCompletePowerBeforeRoundEnd() {
+        val link=Script()
+        val elm=OfflineElm()
+        var now=10000L
+        link.overrideReply={ cmd ->
+            now+=40L
+            when {
+                cmd=="ATDPN" -> "6"
+                cmd.startsWith("AT") -> "OK"
+                cmd=="01628E" -> "7E8054162A58E87"
+                cmd.length==5 && cmd.endsWith("1") -> elm.exchange(cmd.dropLast(1),1000L)
+                else -> null
+            }
+        }
+        val reader=NativeObd(link,true,{now},pause={},drive=true,preferred=6,plan={diagnostic}) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        val pulses=mutableListOf<ObdFrame>()
+        reader.rules=AcquisitionRules(listOf("src/main/assets/","app/src/main/assets/")
+            .map { java.io.File(it+"pids/acquisition.psv") }.first { it.isFile }.readText())
+        reader.publish={ _,frame -> if(frame.hp!=null) pulses.add(frame) }
+        repeat(4) { now+=600; reader.read() }
+        assertTrue(pulses.size>4)
+        assertTrue(pulses.all { it.rpm!=null && it.torque!=null && it.trip.isEmpty() })
+        assertTrue(pulses.zipWithNext().all { (a,b) ->
+            a.sampledAt.getValue("engine.crank_horsepower")<b.sampledAt.getValue("engine.crank_horsepower")
+        })
+        assertEquals(1,link.calls.count { it=="0163" })
+    }
+
     @Test fun retiredIgnitionCommandsAreNeverAttemptedDuringLiveDrive() {
         val link = Script()
         var now = 0L

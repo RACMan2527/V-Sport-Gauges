@@ -20,6 +20,7 @@ internal class GaugePidScheduler<T>(
     private class Job<T>(val pid: String) {
         @Volatile var targets: List<T> = emptyList()
         val running = AtomicBoolean(false)
+        val dirty = AtomicBoolean(false)
         var future: ScheduledFuture<*>? = null
     }
 
@@ -74,6 +75,35 @@ internal class GaugePidScheduler<T>(
 
     fun idle(): Boolean = executor.activeCount == 0
 
+    // Wake the existing per-PID delivery worker. At most one pending wake
+    // per PID, with a final recheck when a sample arrives during delivery.
+    @Volatile var pushActive: () -> Boolean = { false }
+    fun publish(ids: Set<String>) = synchronized(lock) {
+        if (closed) return@synchronized
+        for (pid in ids) {
+            val job = jobs[pid] ?: continue
+            job.dirty.set(true)
+            wake(job)
+        }
+    }
+    private fun wake(job: Job<T>) {
+        if (closed || !job.running.compareAndSet(false,true)) return
+        executor.execute {
+            try {
+                while (job.dirty.getAndSet(false) && pushActive()) {
+                    val recipients = job.targets
+                    if (recipients.isNotEmpty()) poll(job.pid,recipients,1L)
+                }
+            } catch (e: Exception) { onError(e) }
+            finally {
+                job.running.set(false)
+                synchronized(lock) {
+                    if (job.dirty.get() && jobs[job.pid] === job) wake(job)
+                }
+            }
+        }
+    }
+
     private fun reconcile() {
         val grouped = LinkedHashMap<String, MutableList<T>>()
         owners.values.forEach { requests ->
@@ -99,7 +129,7 @@ internal class GaugePidScheduler<T>(
                 val period = periodMs
                 val offset = period * index / grouped.size
                 job.future = executor.scheduleWithFixedDelay({
-                    if (job.running.compareAndSet(false, true)) {
+                    if (!pushActive() && job.running.compareAndSet(false, true)) {
                         try {
                             val recipients = job.targets
                             if (recipients.isNotEmpty()) poll(pid, recipients, period)
@@ -107,6 +137,7 @@ internal class GaugePidScheduler<T>(
                             runCatching { onError(e) }
                         } finally {
                             job.running.set(false)
+                            if (job.dirty.get()) synchronized(lock) { wake(job) }
                             // A removed PID may have been in flight during cancellation.
                             // Retain its guard until it finishes; retire only if still idle.
                             if (job.targets.isEmpty()) synchronized(lock) {

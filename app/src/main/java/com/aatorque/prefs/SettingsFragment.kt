@@ -206,6 +206,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
     }
 
     fun syncPollingIntervalFromStorage() {
+        pollingIntervalPref.isVisible = !com.aatorque.stats.NativeFeed.active
         val prefs = requireContext().getSharedPreferences(
             GaugeRefresher.PREFS_NAME, android.content.Context.MODE_PRIVATE
         )

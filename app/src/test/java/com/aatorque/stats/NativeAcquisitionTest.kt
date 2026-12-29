@@ -1,0 +1,74 @@
+package com.aatorque.stats
+
+import com.aatorque.stats.NativeObd.Pid
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+class NativeAcquisitionTest {
+    private fun asset(name: String) = listOf("src/main/assets/","app/src/main/assets/")
+        .map { File(it+name) }.first { it.isFile }.readText()
+    private val catalog = UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
+    private val rules = AcquisitionRules(asset("pids/acquisition.psv"))
+    private val plan = DashboardAssociations(catalog,setOf("engine.crank_horsepower","engine.crank_torque","engine.rpm","vehicle.speed"))
+
+    @Test fun onlyDemandedInputsAndOneFramePayloads() {
+        val graph = plan.calculations
+        assertEquals(setOf(Pid.ACTUAL,Pid.FRICTION,Pid.RPM),graph.group)
+        assertEquals(setOf(Pid.REFERENCE),graph.session)
+        val pair = rules.packets(graph,graph.group.sortedBy { it.command }).single()
+        assertEquals("01628E",NativePackets.command(pair))
+        val values = NativePackets.decode(pair,"41628B8E8A",graph)!!
+        assertEquals(14.0,values.getValue(Pid.ACTUAL),0.0)
+        assertEquals(13.0,values.getValue(Pid.FRICTION),0.0)
+        assertNull(NativePackets.decode(pair,"418E8A628B",graph))
+        assertNull(NativePackets.decode(pair,"41628B8E",graph))
+        assertNull(NativePackets.decode(pair,"4162FF8E8A",graph))
+        assertTrue(rules.packets(graph,listOf(Pid.LOAD,Pid.COOLANT)).isEmpty())
+        assertEquals(setOf(Pid.LOAD,Pid.THROTTLE),rules.packets(graph,
+            listOf(Pid.THROTTLE,Pid.LOAD,Pid.SPEED)).single().toSet())
+    }
+
+    @Test fun incrementalPowerDoesNotRetimestampSpeedOrRepublishAtRoundEnd() {
+        val first=SourceBatch(plan,NativeFeed.Frame(ObdFrame(600.0,40.0,
+            sampledAt=mapOf("010C" to 90L,"010D" to 80L)),100L,1100L))
+        val pulse=ObdFrame(700.0,null,torque=40.0,hp=5.33,
+            sampledAt=mapOf("010C" to 180L,"engine.crank_torque" to 180L,"engine.crank_horsepower" to 180L))
+        val next=SourceBatch(plan,NativeFeed.Frame(pulse,200L,1200L),first)
+        assertEquals(1080L,next.times(arrayOf("vehicle.speed")).single())
+        assertEquals(1180L,next.times(arrayOf("engine.crank_horsepower")).single())
+        assertFalse("vehicle.speed" in next.changes(first))
+        val end=SourceBatch(plan,NativeFeed.Frame(pulse.copy(kph=40.0,
+            sampledAt=pulse.sampledAt+("010D" to 80L)),300L,1300L))
+        assertTrue(end.changes(next).isEmpty())
+    }
+
+    @Test fun slowSensorProtectionRespectsBackoffAndValidity() {
+        val queue=NativeSchedule()
+        queue.record("temp",60.0,0L,1250L)
+        assertTrue(queue.protect(listOf("temp"),700L,1100L).isEmpty())
+        assertEquals(listOf("temp"),queue.protect(listOf("temp"),950L,1100L))
+        queue.record("temp",null,960L,1250L)
+        assertTrue(queue.protect(listOf("temp"),1050L,1100L).isEmpty())
+        assertNull(queue.sample("temp",2001L))
+    }
+
+    @Test fun rateCountsSetsNotIndividualResponsesAndResetsOnRecovery() {
+        val monitor=NativeRates(rules)
+        val inputs=setOf("engine.rpm","engine.actual_torque_percent","engine.friction_torque_percent")
+        monitor.configure(inputs,0L)
+        for (second in 1..10) {
+            monitor.accept(inputs,second*1000L)
+            monitor.tick(second*1000L,true)
+        }
+        assertTrue(NativeRates.latest.alert)
+        assertEquals(1.0,NativeRates.latest.rows.single().hz!!,0.0)
+        for (second in 11..15) {
+            for (i in 1..5) monitor.accept(inputs,(second-1)*1000L+i*200L)
+            monitor.tick(second*1000L,true)
+        }
+        assertFalse(NativeRates.latest.alert)
+        assertFalse(monitor.pressure)
+        NativeRates.reset()
+    }
+}

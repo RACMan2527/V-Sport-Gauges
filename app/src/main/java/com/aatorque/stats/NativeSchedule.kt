@@ -36,6 +36,18 @@ internal class NativeSchedule {
         return waiting.sortedBy { last[it]?.at ?: Long.MIN_VALUE }.take(slots)
     }
 
+    // Interleaving can lengthen a complete round. Pull forward any previously
+    // delivered slow sensor that would risk crossing the two-second validity limit.
+    fun protect(keys: Collection<String>, now: Long, horizon: Long): List<String> {
+        val normal = slowReads(keys,now)
+        val urgent = keys.distinct().filter { key ->
+            val stamp = last[key]?.at ?: return@filter false
+            key !in misses && now-stamp >= 2000L-horizon.coerceIn(0L,1100L)
+        }
+        for (key in urgent) due[key]=now
+        return (urgent+normal).distinct()
+    }
+
     fun record(key: String, value: Double?, at: Long, period: Long, priority: Boolean = false) {
         if (value == null) {
             // A failed acquisition does not invalidate an already valid source token.

@@ -7,6 +7,23 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class GaugePidSchedulerTest {
+    @Test fun nativePublicationWakesOnlyDemandedRecipientsAndBypassesPolling() {
+        val hits = AtomicInteger()
+        val pushed = CountDownLatch(1)
+        val scheduler = GaugePidScheduler<String>(50L) { pid, targets, _ ->
+            hits.incrementAndGet()
+            if (pid=="rpm" && targets.size==2) pushed.countDown()
+        }
+        try {
+            scheduler.pushActive = { true }
+            scheduler.replace("screen",listOf(request("rpm","dial"),request("rpm","view"),request("speed","speed")))
+            scheduler.publish(setOf("rpm","unsubscribed"))
+            assertTrue(pushed.await(2,TimeUnit.SECONDS))
+            Thread.sleep(130)
+            assertEquals(1,hits.get())
+        } finally { scheduler.close() }
+    }
+
     private fun request(pid: String, owner: String) = GaugePidScheduler.Request(pid, owner)
 
     @Test fun duplicateDashboardPidsUseOneJobWithBothConsumers() {
