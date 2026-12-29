@@ -42,6 +42,10 @@ internal class GaugePidAcquisition(
                 EngineState.connectionStartedAt() == connection
             if (!current()) return@acquire null
             val shared = if (fromTrip) TripSnapshot.read(api, pid) ?: return@acquire null else null
+            // A new Native slot has no sample during ECU qualification. Keep it waiting.
+            // The existing watchdog still covers a missing or stopped source.
+            if (api is NativeSource && shared == null &&
+                (NativeSource.batch?.times(arrayOf(pid))?.firstOrNull() ?: 0L) == 0L) return@acquire null
             if (shared == null) PidSampleCache.request(generation, pid, producer, started)
             var responseMs: Long? = null
             try {

@@ -5,6 +5,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RemoteStartFuelEstimateTest {
+    @Test fun propulsionAtFirstContactExcludesObservedNormalLaunchDelay() {
+        assertEquals(false, RemoteStartFuelEstimate.permitsStartup(4, 1798565501846L - 1798565476570L))
+        assertEquals(false, RemoteStartFuelEstimate.permitsStartup(4, null))
+        assertEquals(false, RemoteStartFuelEstimate.permitsStartup(4, 59999L))
+        assertEquals(true, RemoteStartFuelEstimate.permitsStartup(4, 60000L))
+        assertEquals(true, RemoteStartFuelEstimate.permitsStartup(4, 239206L))
+        assertEquals(true, RemoteStartFuelEstimate.permitsStartup(0, 25276L))
+        assertEquals(true, RemoteStartFuelEstimate.permitsStartup(null, 25276L))
+    }
+
     @Test fun accRejectsProvisionalEstimate() {
         val e = RemoteStartFuelEstimate()
         e.disconnected(0)

@@ -39,9 +39,13 @@ internal class SourceCatalog(private val manager: PidDataManager) {
         val demand = manager.demandSnapshot()
         if (revision == demand.revision) return
         val gauges = manager.activeGaugePids()
-        slots = DashboardAssociations(catalog,gauges,aliases,trackTrip=true)
-        current = DashboardAssociations(catalog,demand.activePidIds.toSet() + gauges +
-            CorePidInventory.ids + TripSnapshot.ids.toList() + setOf("1f,0","2f,0"),aliases,trackTrip=true)
+        // A second subscriber for an already active input must not invalidate an in-flight publish.
+        if (revision < 0 || slots?.bindings?.keys != gauges)
+            slots = DashboardAssociations(catalog,gauges,aliases,trackTrip=true)
+        val ids = demand.activePidIds.toSet() + gauges + CorePidInventory.ids +
+            TripSnapshot.ids.toList() + setOf("1f,0","2f,0")
+        if (revision < 0 || current?.bindings?.keys != ids)
+            current = DashboardAssociations(catalog,ids,aliases,trackTrip=true)
         revision = demand.revision
     }
     val nativePlan get() = synchronized(this) { refresh(); current }

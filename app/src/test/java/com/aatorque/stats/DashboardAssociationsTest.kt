@@ -118,6 +118,18 @@ class DashboardAssociationsTest {
         sub.close()
     }
 
+    @Test fun redundantOwnersKeepInFlightPlan() {
+        val manager = PidDataManager()
+        val source = SourceCatalog(manager)
+        source.loadDefinitions(raw)
+        val original = requireNotNull(source.nativePlan)
+        val owner = manager.subscribe("extra",listOf("1f,0"))
+        assertSame(original,source.nativePlan)
+        owner.replacePids(listOf("05,0"))
+        assertNotSame(original,source.nativePlan)
+        owner.close()
+    }
+
     @Test fun nativeCoreAndRecordingDoNotAlterDashboardDemand() {
         val manager = PidDataManager()
         val source = SourceCatalog(manager)

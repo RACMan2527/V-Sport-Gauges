@@ -354,7 +354,7 @@ internal object NativeConnection {
                     if ((frame.rpm ?: 0.0) in 301.0..7000.0)
                         averages.observe(frame.ecuFuelRate,frame.mafFuelRate,now)
                     else averages.breakCoverage()
-                    val completed = NativeFeed.Frame(frame,began,System.currentTimeMillis(),wallOffset)
+                    val completed = NativeFeed.Frame(frame,now,System.currentTimeMillis(),wallOffset)
                     NativeFeed.frame = completed
                     deliver(plan,completed,false)
                     rates.tick(now,(frame.rpm ?: 0.0)>300.0)
@@ -379,7 +379,7 @@ internal object NativeConnection {
                         handler.removeCallbacks(timeout)
                         handler.postDelayed(timeout, 180000L)
                     } }
-                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames frame=$frame valid=$valid requests=$count")
+                    DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames valid=$valid requests=$count errors=${NativeSource.errors} frame=$frame")
                     DiagnosticLog.event("NATIVE_TRIP",counters.summary)
                     DiagnosticLog.event("NATIVE_ACQUISITION",NativeRates.latest.toString())
                     nextLog = now + 5000L

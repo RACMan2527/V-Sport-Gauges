@@ -732,6 +732,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
     private val remoteStartEstimate = RemoteStartFuelEstimate()
     private var remoteEpoch = 0L
     private var remotePrior = EngineSessionHistory.Checkpoint()
+    private var firstPowerMode: Int? = null
     private var remoteRuntimeStart = 0L
     private var remoteSawOff = false
     private var remoteRuntimeRejected = false
@@ -775,6 +776,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
         savedEvidence = false
         runtimeMotionQualified = false
         remotePrior = EngineSessionHistory.beforeConnection(epoch)
+        firstPowerMode = NativeFeed.freshIgnition(SystemClock.elapsedRealtime())?.byte
         remoteRuntimeStart = 0L
         remoteSawOff = false
         remoteRuntimeRejected = false
@@ -820,6 +822,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
         remoteTripBase = p.optDouble("trip",remoteTripBase)
         runtimeStartupMotion.reset()
         runtimeStartupMotion.observe(p.optBoolean("stationary"),false,true)
+        if (p.has("firstMode")) firstPowerMode = p.optInt("firstMode")
         originalEpoch = p.optLong("epoch")
         DiagnosticLog.event("REMOTE_START_RESUMED","epoch=$remoteEpoch original=$originalEpoch fuel=$fuel")
     }
@@ -834,6 +837,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
             .put("stationary",runtimeStartupMotion.stationaryAtFuel).put("day",remoteDay)
             .put("tankCut",remoteTankCutoff).put("tripCut",remoteTripCutoff)
             .put("tank",remoteTankBase).put("daily",remoteDailyBase).put("trip",remoteTripBase)
+        firstPowerMode?.let { p.put("firstMode",it) }
         startupPrefs.edit().putString("pending",p.toString()).apply()
         savedEvidence = true
     }
@@ -845,7 +849,8 @@ class FuelTracker(context: Context, service: TelemetryService) {
         remoteCandidate = null
         if (result == null) return
         val priorStop = remotePrior.qualifiedStop
-        if (remoteSawOff || remoteRuntimeRejected || (!runtimeConfirmed && !remoteStationarySeen) ||
+        if ((!runtimeConfirmed && !RemoteStartFuelEstimate.permitsStartup(firstPowerMode,null)) ||
+            remoteSawOff || remoteRuntimeRejected || (!runtimeConfirmed && !remoteStationarySeen) ||
             (!runtimeConfirmed && (priorStop == null || remoteRuntimeStart != 0L || runtimeFuelReportedToken != 0L)) ||
             !remotePrior.canCompensate(epoch, state.optLong("remoteStartLastAppliedStopWall"),
                 remoteRuntimeStart, state.optLong("remoteStartLastAppliedStartWall"))) {
@@ -1070,6 +1075,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
         }
         val epoch = EngineState.connectionStartedAt()
         if (epoch > 0L && epoch != remoteEpoch) beginRemote(epoch)
+        if (firstPowerMode == null && epoch > 0L) firstPowerMode = NativeFeed.freshIgnition(now)?.byte
         val ids = TripSnapshot.ids
         val batch = pidManager.fuel.readBatch(ts, tripCounterFreshnessMs) { pid ->
             observedCounters[pid]?.reading?.let { TripSnapshot.Reading(it.value, it.token) }
@@ -1231,7 +1237,8 @@ class FuelTracker(context: Context, service: TelemetryService) {
                 beforeConnection <= RemoteStartFuelEstimate.MAX_DURATION_MS
             val proposed = if (eligibleWindow) gap / 60_000.0 * RemoteStartFuelEstimate.GALLONS_PER_MINUTE else null
             val qualification = remotePrior.runtimeReason(runtime.startWall)
-            if (eligibleWindow && qualification == "new_engine_session" &&
+            val startupAllowed = RemoteStartFuelEstimate.permitsStartup(firstPowerMode,beforeConnection)
+            if (startupAllowed && eligibleWindow && qualification == "new_engine_session" &&
                 connectionEpoch > state.optLong("remoteStartLastAppliedEpoch")) preserveEvidence(runtime.startWall)
             runtimeMotionQualified = runtimeStartupMotion.permits(beforeConnection, engine == EngineState.State.RUNNING)
             // The first fresh sample is diagnostic only. A second advancing
@@ -1240,7 +1247,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
             if (runtime.increasing &&
                 (qualification != "new_engine_session" || runtime.startWall > connectionEpoch + 2_000L))
                 remoteRuntimeRejected = true
-            val confirmed = if (runtime.increasing && qualification == "new_engine_session" &&
+            val confirmed = if (startupAllowed && runtime.increasing && qualification == "new_engine_session" &&
                 !remoteSawOff && !remoteRuntimeRejected &&
                 remotePrior.canCompensate(connectionEpoch, state.optLong("remoteStartLastAppliedStopWall"),
                     runtime.startWall, state.optLong("remoteStartLastAppliedStartWall"))) RemoteStartFuelEstimate.fromRuntime(runtime.startWall, originalEpoch,
@@ -1249,7 +1256,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
                 currentFuel) else null
             DiagnosticLog.event("REMOTE_START_RUNTIME_COMPARISON",
                 "epoch=$connectionEpoch runtimeSeconds=${runtime.seconds} startWall=${runtime.startWall} " +
-                    "firstFuelToken=$runtimeFuelToken beforeConnectionMs=$beforeConnection gapMs=$gap " +
+                    "firstMode=$firstPowerMode startupAllowed=$startupAllowed firstFuelToken=$runtimeFuelToken beforeConnectionMs=$beforeConnection gapMs=$gap " +
                     "motion=${runtimeStartupMotion.motion} motionQualified=$runtimeMotionQualified stationary=$stationary stationaryAtFuel=${runtimeStartupMotion.stationaryAtFuel} corroborated=${runtime.increasing} eligibleWindow=$eligibleWindow provisionalGallons=$proposed qualification=$qualification priorRunningAt=${remotePrior.runningAt} priorStoppedAt=${remotePrior.stoppedAt} sawOff=$remoteSawOff confirmed=${confirmed != null}")
             if (confirmed != null && connectionEpoch == remoteEpoch &&
                 connectionEpoch > state.optLong("remoteStartLastAppliedEpoch")) {

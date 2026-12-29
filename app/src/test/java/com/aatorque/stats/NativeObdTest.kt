@@ -161,7 +161,7 @@ class NativeObdTest {
             when {
                 cmd=="ATDPN" -> "6"
                 cmd.startsWith("AT") -> "OK"
-                cmd=="01628E" -> "7E8054162A58E87"
+                cmd=="01628E" || cmd=="01628E1" -> "7E8054162A58E87"
                 cmd.length==5 && cmd.endsWith("1") -> elm.exchange(cmd.dropLast(1),1000L)
                 else -> null
             }
@@ -174,6 +174,7 @@ class NativeObdTest {
             .map { java.io.File(it+"pids/acquisition.psv") }.first { it.isFile }.readText())
         reader.publish={ _,frame -> if(frame.hp!=null) pulses.add(frame) }
         repeat(4) { now+=600; reader.read() }
+        assertTrue("01628E1" in link.calls)
         assertTrue(pulses.size>4)
         assertTrue(pulses.all { it.rpm!=null && it.torque!=null && it.trip.isEmpty() })
         assertTrue(pulses.zipWithNext().all { (a,b) ->
@@ -191,6 +192,7 @@ class NativeObdTest {
         link.overrideReply = { cmd -> when {
             cmd == "ATDPN" -> "6"
             cmd.startsWith("AT") -> "OK"
+            cmd == "01628E1" -> "NO DATA"
             cmd == "01628E" -> "7E8054162A58E87"
             cmd.startsWith("01") && cmd.length == 5 && cmd.endsWith("1") ->
                 counted.exchange(cmd.dropLast(1),1000L)
@@ -205,6 +207,8 @@ class NativeObdTest {
             assertNotNull(sample.rpm)
             assertNotNull(sample.seconds)
         }
+        assertEquals(1,link.calls.count { it == "01628E1" })
+        assertTrue(link.calls.count { it == "01628E" } > 2)
         assertFalse(link.calls.any { SourceIgnition.retired(it) })
         assertTrue(link.calls.contains("011F"))
     }

@@ -188,7 +188,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val reply = try { link.exchange(cmd,wait) }
         catch (e: IOException) { trace(cmd,e.javaClass.simpleName); throw e }
         val elapsed = (clock()-sent).toDouble()
-        val key = if (cmd.length==5 && cmd.endsWith("1")) cmd.dropLast(1) else cmd
+        val key = if (cmd.startsWith("01") && cmd.length%2==1 && cmd.endsWith("1")) cmd.dropLast(1) else cmd
         costs[key] = costs[key]?.let { it*0.8 + elapsed*0.2 } ?: elapsed
         if ((cmd.startsWith("AT") && (traceSetup || reply.trim() != "OK")) || !ready || rounds <= 2)
             trace(cmd,reply.take(192).replace('\r',' ').replace('\n',' '))
@@ -332,14 +332,25 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private fun packet(graph: CalculationPlan, ids: List<Pid>): Map<Pid,Double>? {
         val cmd = NativePackets.command(ids)
         if (!qualified || cmd in failedPackets) return null
-        val start = clock()
-        val reply = try { send(cmd,300L) }
-            catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
         val size = 1 + ids.sumOf { it.bytes + 1 }
-        val answer = reply.lineSequence().mapNotNull { line ->
-            payload(line,size,responder)?.let { NativePackets.decode(ids,it,graph) }
-        }.distinct().toList().singleOrNull()
-        report(cmd,clock()-start,answer?.values?.firstOrNull())
+        fun request(counted: Boolean): Map<Pid,Double>? {
+            val start = clock()
+            val reply = try { send(if (counted) cmd+"1" else cmd,300L) }
+                catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
+            val values = reply.lineSequence().mapNotNull { line ->
+                payload(line,size,responder)?.let { NativePackets.decode(ids,it,graph) }
+            }.distinct().toList().singleOrNull()
+            report(cmd,clock()-start,values?.values?.firstOrNull())
+            if (!counted && live && drive && values != null && cmd !in disabled &&
+                reply.trim().lines().size == 1) learned.add(cmd)
+            return values
+        }
+        val answer = if (cmd !in learned) request(false) else request(true) ?: run {
+            learned.remove(cmd)
+            disabled.add(cmd)
+            trace(cmd,"Counted packet rejected, retrying normal packet")
+            request(false)
+        }
         val separate = ids.mapNotNull { costs[it.command] }
         if (answer == null || (separate.size == ids.size && (costs[cmd] ?: 0.0)>separate.sum()*1.15)) {
             failedPackets.add(cmd)
@@ -470,7 +481,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val stamp = (group + Pid.RPM).mapNotNull { times[it.command] }.minOrNull() ?: start
             result.keys.forEach { times[it] = stamp }
             lastPerformance = end
-            budget = (165L - (end-start)).coerceIn(25L,95L)
+            // Reserve the measured cost of the next crank set inside the 200 ms goal.
+            budget = (185L - (end-start)).coerceIn(25L,175L)
             if (result.isNotEmpty() && qualified && graph!=null && graph.group.isNotEmpty()) {
                 rates?.accept((group + Pid.RPM).mapNotNull { graph.signals[it]?.id },end)
                 rates?.tick(end,(raw[Pid.RPM] ?: 0.0)>300.0)
@@ -535,7 +547,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             var freshMaf = false
             fun scheduled(pid: Pid, period: Long) {
                 if (!schedule.ready(pid.command,clock())) return
-                checkpoint(costs[pid.command]?.toLong() ?: 45L)
+                val pairCost = if (pid == Pid.MAF && massDemand && schedule.ready(massKey,clock()))
+                    costs[massKey]?.toLong() ?: 65L else 0L
+                checkpoint((costs[pid.command]?.toLong() ?: 45L) + pairCost)
                 val sample = try { value(pid,300L,graph.signals[pid]) }
                     catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
                 val at = clock()
@@ -556,7 +570,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 if (pid in optional) scheduled(pid,0L)
             }
             if (massDemand && freshMaf && gm != null && schedule.ready(massKey,clock())) {
-                checkpoint(65L)
+                // Keep MAF adjacent to GM mass flow, even when a crank set is due.
                 val began = clock()
                 val mass = gm.pollMass(clock,::ecmExchange,trace)
                 report(massKey,clock()-began,mass?.value)
@@ -568,7 +582,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 }
             }
             if (gmFuel && gm != null && schedule.ready(fuelKey,clock())) {
-                checkpoint(65L)
+                checkpoint(costs[fuelKey]?.toLong() ?: 65L)
                 val began = clock()
                 val sample = gm.pollFuel(clock,::ecmExchange,trace)
                 report(fuelKey,clock()-began,sample?.litersPerHour)
@@ -579,7 +593,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (lateGroup && policy!=null && qualified) {
                 val fastInputs = optional.filter { it !in fuelMethods && graph.signals[it]?.priority == UniversalPidCatalog.Priority.FAST && schedule.ready(it.command,clock()) } + Pid.LOAD
                 for (ids in policy.packets(graph,fastInputs)) {
-                    checkpoint(60L)
+                    checkpoint(costs[NativePackets.command(ids)]?.toLong() ?: 60L)
                     val reply = packet(graph,ids) ?: continue
                     val at = clock()
                     for ((p,v) in reply) {

@@ -11,6 +11,11 @@ internal class RemoteStartFuelEstimate {
         const val GALLONS_PER_MINUTE = 0.014
         const val MAX_DURATION_MS = 900_000L
 
+        // Propulsion at first contact can be normal Android Auto / adapter startup latency.
+        // Use pre-connection runtime only. Waiting for the first fuel reading adds no evidence.
+        fun permitsStartup(firstMode: Int?, beforeConnectionMs: Long?): Boolean =
+            firstMode != 4 || (beforeConnectionMs != null && beforeConnectionMs >= 60_000L)
+
         // Runtime is evidence of a missed stationary startup, not proof of the key mode.
         // Require a material lead over ECU connection or first confirmed RPM after UNKNOWN.
         fun fromRuntime(startWall: Long, epoch: Long, fuelToken: Long, firstRunningWall: Long,

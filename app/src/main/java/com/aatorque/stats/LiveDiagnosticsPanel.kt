@@ -51,7 +51,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     }
     fun rotate(direction: Int): Boolean {
         if (!native) return false
-        select(direction>0)
+        // The rotary event delivered here is negative for a right turn.
+        if (direction != 0) select(direction < 0)
         return true
     }
     private val backView = TextView(context).apply {

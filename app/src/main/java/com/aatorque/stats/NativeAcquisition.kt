@@ -56,6 +56,7 @@ internal class NativeRates(private val rules: AcquisitionRules) {
     }
     private val samples = mutableMapOf<String,java.util.ArrayDeque<Long>>()
     private val pending = mutableSetOf<String>()
+    private val groupStart = mutableMapOf<String,Long>()
     private var groups = emptyMap<String,Set<String>>()
     private var next = 0L
     private var met = 0
@@ -72,11 +73,20 @@ internal class NativeRates(private val rules: AcquisitionRules) {
         val active = ids.filter { (rules.entries[it]?.period ?: 0L)>0L }
             .groupBy { rules.entries.getValue(it).group }.mapValues { it.value.toSet() }
         if (active == groups) return
-        reset()
+        // Changing a dashboard's temperatures must not erase performance history.
+        val unchanged = active.keys.filterTo(mutableSetOf()) { active[it] == groups[it] }
+        samples.keys.retainAll(unchanged)
+        pending.retainAll(unchanged.flatMap { active.getValue(it) }.toSet())
+        groupStart.keys.retainAll(unchanged)
+        active.keys.forEach { groupStart.putIfAbsent(it,now) }
+        if (groups.isEmpty()) {
+            reset()
+            last=now; next=now+1000; fresh=0
+        }
+        if ("Performance" !in unchanged) {
+            start=now; bad=0; good=0; alert=false; pressure=false
+        }
         groups = active
-        pending.clear()
-        samples.clear()
-        start=now; last=now; next=now+1000; fresh=0; bad=0; good=0; alert=false; pressure=false
     }
     fun accept(ids: Collection<String>, now: Long) {
         fresh += ids.size
@@ -97,7 +107,8 @@ internal class NativeRates(private val rules: AcquisitionRules) {
             val base = ids.maxOf { rules.entries.getValue(it).period }
             val adaptive = pressure && base>=1000L
             val target = if (name=="Performance") 5.0 else 1000.0/(if (adaptive) 1250L else base)
-            Row(name,target,if(now-start>=1000L) q.size*1000.0/minOf(10000L,now-start) else null,avg,adaptive)
+            val age = now-groupStart.getValue(name)
+            Row(name,target,if(age>=1000L) q.size*1000.0/minOf(10000L,age) else null,avg,adaptive)
         }.sortedBy { if(it.name=="Performance") 0 else 1 }
         if (running && groups.containsKey("Performance") && now-start>=1000L) {
             total++

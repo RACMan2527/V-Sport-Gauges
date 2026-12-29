@@ -505,14 +505,16 @@ class BackgroundFuelService : Service() {
         if (fuelOpened && connected) FuelMonitor.ensureWorkerRunning()
         val gaugePids = if (full) pidManager.activeGaugePids() else emptySet()
         val demand = pidManager.demandSnapshot()
-        val required = if (connected) demand.activePidIds.toSet() + CorePidInventory.ids else emptySet()
+        // Virtual formulas request dependencies, but never produce a physical IPC sample.
+        val physicalOwners = if (connected) demand.ownersByPid.filterKeys { VirtualPid.find(it) == null } else emptyMap()
+        val required = if (connected) physicalOwners.keys + CorePidInventory.ids else emptySet()
         val targets = RecoveryLinkStatus.indicator.attempt?.baseline?.keys.orEmpty()
         val evidence = pidManager.evidence(required + targets + recoveryBaseline.keys, now, wall, connectionEpoch)
         QueenPostInstallRestart.observeDelivery(now, connected && engine == EngineState.State.RUNNING,
             missing, gaugePids, evidence)
         val previousHealth = pidManager.health.latest()
         val health = pidManager.health.update(pidManager.data.activeSession()?.generation, evidence,
-            if (connected) demand.ownersByPid else emptyMap(), gaugePids, connected && engine == EngineState.State.RUNNING)
+            physicalOwners, gaugePids, connected && engine == EngineState.State.RUNNING)
         SessionDeliveryHistory.process.observe(now,health)
         if (previousHealth.mode != health.mode) {
             val responsible = health.rows.filter { it.alertTracked && it.faultForMs >= 2000L }

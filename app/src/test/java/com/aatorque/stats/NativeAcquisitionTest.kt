@@ -53,6 +53,19 @@ class NativeAcquisitionTest {
         assertNull(queue.sample("temp",2001L))
     }
 
+    @Test fun addingTemperaturesKeepsCrankWindow() {
+        val monitor = NativeRates(rules)
+        val inputs = setOf("engine.rpm","engine.actual_torque_percent","engine.friction_torque_percent")
+        monitor.configure(inputs,0L)
+        for (i in 1..5) monitor.accept(inputs,i*200L)
+        monitor.configure(inputs + "engine.coolant",1050L)
+        monitor.tick(1100L,true)
+        val rows = NativeRates.latest.rows.associateBy { it.name }
+        assertEquals(5000.0/1100.0,rows.getValue("Performance").hz!!,0.001)
+        assertNull(rows.getValue("Thermal").hz)
+        NativeRates.reset()
+    }
+
     @Test fun rateCountsSetsNotIndividualResponsesAndResetsOnRecovery() {
         val monitor=NativeRates(rules)
         val inputs=setOf("engine.rpm","engine.actual_torque_percent","engine.friction_torque_percent")
