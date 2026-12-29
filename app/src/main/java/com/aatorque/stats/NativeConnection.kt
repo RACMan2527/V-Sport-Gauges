@@ -232,6 +232,28 @@ internal object NativeConnection {
                     DiagnosticLog.event("NATIVE_PID","mode=$mode cmd=$cmd ms=$elapsed value=$value")
             }
             if (task.cancelled) return
+            fun updateIgnition(frame: ObdFrame?) {
+                if (!task.cancelled && !ignitionProbeBlocked) {
+                    try {
+                        val power = reader.sampleIgnition()
+                        if (!task.cancelled) {
+                            NativeFeed.ignition = power
+                            if (frame == null) return
+                            val rpmState = frame.rpm?.let { if (it > 300.0) "running" else if (it == 0.0) "zero" else "cranking" } ?: "missing"
+                            val identity = "${power?.display ?: "Unavailable"}:$rpmState"
+                            if (identity != lastIgnitionTrace) {
+                                DiagnosticLog.event("NATIVE_IGNITION_TRANSITION",
+                                    "ignition=${power?.display ?: "Unavailable"} rpm=${frame.rpm} runtime=${frame.seconds} powerToken=${power?.at} rpmToken=${frame.sampledAt["010C"]}")
+                                lastIgnitionTrace = identity
+                            }
+                        }
+                    } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
+                        ignitionProbeBlocked = true
+                        NativeFeed.ignition = null
+                        throw e
+                    }
+                } else NativeFeed.ignition = null
+            }
             reader.initialize()
             initialized = true
             kotlin.run {
@@ -246,6 +268,8 @@ internal object NativeConnection {
                         metrics = "$header · 0100 / RPM · 90 s limit"
                     } }
                 }
+                // The dedicated BCM route does not depend on a Mode 01 responder.
+                updateIgnition(null)
                 rpmNote = rpm?.let { "Native RPM ${it.toInt()}" } ?: "RPM unavailable"
                 DiagnosticLog.event("OBD_ECU_READY","route=${reader.route} rpm=$rpm waitMs=${SystemClock.elapsedRealtime()-waitAt}")
                 handler.post { if (run === task && !task.cancelled) {
@@ -336,25 +360,7 @@ internal object NativeConnection {
                         metrics = "P${reader.protocol} · ${plan?.summary ?: reader.speedMode} · GM ${frame.enhanced.size}/${plan?.gmDemand?.size ?: 0}"
                     }
                 }
-                if (!task.cancelled && !ignitionProbeBlocked) {
-                    try {
-                        val power = reader.sampleIgnition()
-                        if (!task.cancelled) {
-                            NativeFeed.ignition = power
-                            val rpmState = frame.rpm?.let { if (it > 300.0) "running" else if (it == 0.0) "zero" else "cranking" } ?: "missing"
-                            val identity = "${power?.display ?: "Unavailable"}:$rpmState"
-                            if (identity != lastIgnitionTrace) {
-                                DiagnosticLog.event("NATIVE_IGNITION_TRANSITION",
-                                    "ignition=${power?.display ?: "Unavailable"} rpm=${frame.rpm} runtime=${frame.seconds} powerToken=${power?.at} rpmToken=${frame.sampledAt["010C"]}")
-                                lastIgnitionTrace = identity
-                            }
-                        }
-                    } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
-                        ignitionProbeBlocked = true
-                        NativeFeed.ignition = null
-                        throw e
-                    }
-                } else NativeFeed.ignition = null
+                updateIgnition(frame)
                 Thread.sleep((100L - (SystemClock.elapsedRealtime()-began)).coerceAtLeast(5L))
             }
         } catch (e: Exception) {

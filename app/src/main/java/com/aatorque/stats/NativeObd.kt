@@ -149,6 +149,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     var protocol = 0
         private set
     private var responder: String? = null
+    // Header mode can be ready before the engine ECU wakes up.
+    private var extendedPending = false
+    private val gmHeadersReady get() = protocol == 7 && (extendedPending || !responder.isNullOrBlank())
     private var ready = false
     private var firstPage: Long? = null
 
@@ -213,6 +216,14 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return reply to decoded
     }
 
+    // Learn the engine source only from a matching, decodable Mode 01 frame.
+    // Never select a BCM/TCM or choose between conflicting engine replies.
+    private fun engineReply(pid: Pid, raw: String, signal: UniversalPidCatalog.Signal? = null): Pair<String,Double>? {
+        val ids = raw.lineSequence().map { it.replace(" ","").trim().uppercase().take(8) }
+            .filter { it == "18DAF110" || it == "18DAF111" }.distinct()
+        return ids.mapNotNull { id -> decode(pid,raw,id,signal)?.let { id to it } }.singleOrNull()
+    }
+
     // Follow the reader's search order, preserving automatic addressing on every attempt.
     fun awaitEngine(progress: (String, Long, Double?) -> Unit): Double? {
         check(initialized)
@@ -238,22 +249,30 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                         val description = info("ATDP")
                         protocol = code?.takeIf { it in 1..9 } ?: p
                         responder = ""
+                        extendedPending = false
                         var verifiedRpm = rpm
                         if (protocol in 6..9 && ok("ATH1")) {
                             val raw = probe(Pid.RPM,minOf(remaining(),2500L),null).first
-                            val ids = raw.lineSequence().map { it.replace(" ","").trim().uppercase() }
-                                .filter { it.startsWith("18DAF1") && it.length >= 8 }
-                                .map { it.take(8) }.filter { decode(Pid.RPM,raw,it) != null }.distinct().toList()
-                            val id = when {
-                                protocol == 6 || protocol == 8 -> "7E8"
-                                "18DAF110" in ids -> "18DAF110"
-                                else -> ids.singleOrNull() ?: "18DAF110"
+                            if (protocol == 7) {
+                                val engine = engineReply(Pid.RPM,raw)
+                                responder = engine?.first
+                                extendedPending = engine == null
+                                verifiedRpm = engine?.second ?: rpm
+                            } else {
+                                val ids = raw.lineSequence().map { it.replace(" ","").trim().uppercase() }
+                                    .filter { it.startsWith("18DAF1") && it.length >= 8 }
+                                    .map { it.take(8) }.filter { decode(Pid.RPM,raw,it) != null }.distinct().toList()
+                                val id = when {
+                                    protocol == 6 || protocol == 8 -> "7E8"
+                                    "18DAF110" in ids -> "18DAF110"
+                                    else -> ids.singleOrNull() ?: "18DAF110"
+                                }
+                                responder = id
+                                verifiedRpm = decode(Pid.RPM,raw,id) ?: rpm
                             }
-                            responder = id
-                            verifiedRpm = decode(Pid.RPM,raw,id) ?: rpm
                         }
-                        route = "P$protocol · "+responder.orEmpty().ifEmpty { "Auto" }
-                        trace("VERIFIED","$route $description rpm=$verifiedRpm")
+                        route = if (extendedPending) "P7 · Pending" else "P$protocol · "+responder.orEmpty().ifEmpty { "Auto" }
+                        trace(if (extendedPending) "PENDING" else "VERIFIED","$route $description rpm=$verifiedRpm")
                         firstPage = SupportedPages.bitmap(0,initial.first)
                         ready = true
                         return verifiedRpm
@@ -282,7 +301,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             report(cmd,clock()-start,null)
             throw e
         }
-        val result = decode(pid,reply,responder,signal)
+        val result = if (extendedPending) {
+            engineReply(pid,reply,signal)?.let { (id,reading) ->
+                responder = id
+                extendedPending = false
+                route = "P7 · $id"
+                trace("VERIFIED","$route request=$cmd")
+                reading
+            }
+        } else decode(pid,reply,responder,signal)
         if (ready && !responder.isNullOrEmpty() && result != null && pid != Pid.SPEED &&
             cmd !in disabled && reply.trim().lines().size == 1) learned.add(cmd)
         if (live && rounds <= 1 && result == null)
@@ -314,11 +341,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var ignitionMisses = 0
     private var ignitionSample: SourceIgnition.PowerSample? = null
 
-    /** Ignition reads on the existing worker, after publishing
-     * the regular frame. No dependency on speed, RPM, parking or GPS state. */
+    /** BCM has its own route. Read before the first frame and then on the existing schedule. */
     fun sampleIgnition(): SourceIgnition.PowerSample? {
         val now = clock()
-        if (!live || !drive || !ready || protocol != 7 || responder.isNullOrBlank()) {
+        if (!live || !drive || !ready || !gmHeadersReady) {
             ignitionSample = null
             return null
         }
@@ -430,8 +456,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val optional = (graph.remaining + fuelMethods)
                 .filter { it !in attempted && it != Pid.RUNTIME && !(gmFuel && it == directFuel) }
             val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
-            val demandGm = if (gm != null && ready && protocol == 7 &&
-                !responder.isNullOrBlank()) requireNotNull(mapped).gmDemand else emptySet()
+            val demandGm = if (gm != null && ready && gmHeadersReady) requireNotNull(mapped).gmDemand else emptySet()
             val eligible = gm?.eligible(demandGm,clock()).orEmpty() +
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
             val runtime = Pid.RUNTIME.command

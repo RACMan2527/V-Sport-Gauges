@@ -164,6 +164,65 @@ class NativeObdTest {
         assertTrue(link.calls.contains("011F"))
     }
 
+    @Test fun bcmWorksBeforeEngineResponderAndDelayedZeroSpeedIdentifiesEscalade() {
+        val link = Script()
+        var speed = "NO DATA"
+        var rpm = "NO DATA"
+        var now = 1000L
+        link.overrideReply = { cmd -> when {
+            cmd == "ATDPN" -> "7"
+            cmd.startsWith("AT") -> "OK"
+            cmd == "0100" -> "410080000001"
+            cmd == "010C" || cmd == "010C1" -> rpm
+            cmd == "010D" -> speed
+            cmd == "22F085" -> "142AF1400462F08501"
+            else -> "NO DATA"
+        } }
+        val reader = NativeObd(link,true,{now},pause={},drive=true,preferred=7) { _,_,_ -> }
+        reader.initialize()
+        assertNull(reader.awaitEngine { _,_,_ -> })
+        assertEquals("P7 · Pending",reader.route)
+        assertEquals(1,reader.sampleIgnition()?.byte)
+        assertFalse("010D" in link.calls)
+        assertEquals("ATSHDB33F1",link.calls.last())
+        assertNull(reader.read().kph)
+        now += 500L
+        speed = "18DAF11103410D00"
+        assertEquals(0.0,reader.read().kph!!,0.0)
+        assertEquals("P7 · 18DAF111",reader.route)
+        rpm = "18DAF11104410C144F"
+        assertEquals(1299.75,reader.read().rpm!!,0.0)
+        assertEquals(1,reader.sampleIgnition()?.byte)
+        assertEquals(1,link.calls.count { it == "22F085" })
+        speed = "18DAF11003410D20"
+        assertNull(reader.read().kph)
+        assertEquals("P7 · 18DAF111",reader.route)
+    }
+
+    @Test fun pendingEngineIgnoresUnrelatedMalformedAndAmbiguousReplies() {
+        val link = Script()
+        var reply = "NO DATA"
+        link.overrideReply = { cmd -> when {
+            cmd == "ATDPN" -> "7"
+            cmd.startsWith("AT") -> "OK"
+            cmd == "0100" -> "410080000001"
+            cmd == "010C" -> reply
+            else -> "NO DATA"
+        } }
+        val reader = NativeObd(link,true,{1000L},pause={},drive=true,preferred=7) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        for (bad in listOf("18DAF11804410C0908","18DAF11104410C09","18DAF11103410D00",
+                "18DAF11004410C0908\r18DAF11104410C0908")) {
+            reply = bad
+            assertNull(reader.read().rpm)
+            assertEquals("P7 · Pending",reader.route)
+        }
+        reply = "18 DA F1 10 04 41 0C 09 08"
+        assertEquals(578.0,reader.read().rpm!!,0.0)
+        assertEquals("P7 · 18DAF110",reader.route)
+    }
+
     @Test fun bcmIgnitionReplacesOldQueriesWithoutDependingOnMotion() {
         val link = Script()
         var now = 1000L
