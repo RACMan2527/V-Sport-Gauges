@@ -66,17 +66,24 @@ internal class DashboardAssociations(
         }
         Binding(saved,s,state,request)
     }
+    private val locals = bindings.values.mapNotNull { it.signal?.alias }.toSet()
+    val needsAfr = VirtualPid.PREFIX + VirtualPid.AFR in locals
+    val needsBoost = VirtualPid.PREFIX + VirtualPid.BOOST in locals
+    private val localInputs = buildList {
+        if (needsAfr) add("engine.maf")
+        if (needsBoost) { add("engine.map"); add("vehicle.baro") }
+    }
     val gmDemand = bindings.values.mapNotNull { it.signal?.id }.toSet().intersect(gmIds)
     private val needsRate = trackTrip || bindings.values.any { it.state == State.TRIP }
     val rate = catalog.resolve(NativeTrip.rateId)?.takeIf {
         needsRate && it.unit == "L/h" && NativeObd.Pid.from(it) != null
     }
     val calculations = CalculationPlan(catalog,bindings.values.filter { it.available }
-        .mapNotNull { it.signal?.id } + listOfNotNull(rate?.id))
+        .mapNotNull { it.signal?.id } + listOfNotNull(rate?.id) + localInputs)
     val additional = calculations.requests - listOfNotNull(rate?.let { NativeObd.Pid.from(it) }).toSet() - setOf(NativeObd.Pid.RPM,NativeObd.Pid.SPEED,
             NativeObd.Pid.LOAD,NativeObd.Pid.RUNTIME,NativeObd.Pid.ACTUAL,
             NativeObd.Pid.FRICTION,NativeObd.Pid.REFERENCE)
-    val summary = "${bindings.values.count { it.available || it.state == State.TRIP }}/${bindings.size} mapped"
+    val summary = "${bindings.values.count { it.available || it.state == State.TRIP || it.state == State.LOCAL }}/${bindings.size} mapped"
     val report = bindings.values.joinToString(" ") {
         "${it.saved}=${it.signal?.id ?: "-"}(${it.state})"
     }

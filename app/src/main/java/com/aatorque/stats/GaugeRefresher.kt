@@ -52,6 +52,8 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
     @Volatile private var pollingEnabled = false
     @Volatile private var activeService: TelemetryService? = null
     private var gaugeSubscription: PidDataManager.GaugeOwner? = null
+    private var localDemand: PidDataManager.Subscription? = null
+    private val nativeSlots = mutableMapOf<Int,String>()
     private val gaugeTargets = HashMap<Int, GaugePidTarget>()
     private val gaugeTargetData = HashMap<Int, GaugeData>()
 
@@ -61,11 +63,16 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         if (!pollingEnabled) return
         val owner = gaugeSubscription ?: PidDataManager.process.registerGaugeOwner(pollingOwner)
             .also { gaugeSubscription = it }
+        nativeSlots.clear()
         val desired = HashMap<Int, GaugePidTarget>()
         val desiredData = HashMap<Int, GaugeData>()
         for ((slot, gauge) in data) {
             val pid = gauge.pid ?: continue
-            if (VirtualPid.find(gauge.display.pid) != null) continue
+            val local = VirtualPid.find(gauge.display.pid)
+            if (local != null) {
+                if (!gauge.display.disabled && VirtualPid.nativeOnly(local.id)) nativeSlots[slot] = gauge.display.pid
+                continue
+            }
             val existing = gaugeTargets[slot]
             val target = if (existing != null && existing.active && existing.pid == pid &&
                 existing.service === service && gaugeTargetData[slot] === gauge) existing
@@ -75,6 +82,9 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             desired[slot] = target
             desiredData[slot] = gauge
         }
+        if (nativeSlots.isNotEmpty() && localDemand == null)
+            localDemand = PidDataManager.process.subscribe("native_virtual:$pollingOwner")
+        localDemand?.replacePids(nativeSlots.values.toList())
         owner.replace(desired.values.toList())
         gaugeTargets.clear()
         gaugeTargets.putAll(desired)
@@ -83,6 +93,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
     }
 
     private fun retireGaugeTarget(slot: Int) {
+        if (nativeSlots.remove(slot) != null) localDemand?.replacePids(nativeSlots.values.toList())
         gaugeTargets.remove(slot)?.retire()
         gaugeTargetData.remove(slot)
         gaugeSubscription?.replace(gaugeTargets.values.toList())
@@ -260,7 +271,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         cache.getOrPut(screen) {
             HashMap()
         }[pos] = gaugeData
-        if (VirtualPid.isSpeedLimitDelta(query.pid)) gaugeData.invalidateGpsReading()
+        if (VirtualPid.isSpeedLimitDelta(query.pid) || VirtualPid.find(query.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) gaugeData.invalidateGpsReading()
         // Cached gauges retain their statistical samples until a fresh source update.
         data[pos] = gaugeData
         slotScreens[pos] = screen
@@ -333,6 +344,31 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         if (virtual != null) {
             if (virtual.id == VirtualPid.SPEED_LIMIT_DELTA) {
                 refreshSpeedLimitDelta(service, gaugeData, timing)
+                return
+            }
+            if (VirtualPid.nativeOnly(virtual.id)) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val pair = NativeFeed.fresh(now)?.let { NativeFeed.calculated(virtual.id,it.sample,now) }
+                if (pair == null || gaugeData.display.disabled) {
+                    if (gaugeData.invalidateGpsReading()) handler.post { gaugeData.sendNotifyUpdate() }
+                    return
+                }
+                if (pair.at == gaugeData.lastNativePairAt) return
+                gaugeData.lastNativePairAt = pair.at
+                if (!gaugeData.updateReading(pair.value)) return
+                gaugeData.hasReceivedReading = true
+                gaugeData.hasReceivedNonZero = gaugeData.hasReceivedNonZero || pair.value != 0.0
+                if (!gaugeData.modifierWindowIncomplete) {
+                    val display = gaugeData.display
+                    val horizontal = data[7] === gaugeData
+                    val mode = display.maxMarksActive
+                    if (mode == MaxControl.MAX || mode == MaxControl.BOTH || (horizontal && mode == MaxControl.OFF &&
+                        (!display.hasHorizontalDailyMaxEnabled() || display.horizontalDailyMaxEnabled)))
+                        DailyPeakStore.recordMaximum(appContext, display, gaugeData.lastData, horizontalBar = horizontal)
+                    if (mode == MaxControl.MIN || mode == MaxControl.BOTH)
+                        validateMinimumIfNeeded(service, gaugeData, gaugeData.lastData)
+                }
+                handler.post { gaugeData.sendNotifyUpdate() }
                 return
             }
             val value = when {
@@ -764,6 +800,9 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
 
     fun stopExecutors() {
         pollingEnabled = false
+        localDemand?.close()
+        localDemand = null
+        nativeSlots.clear()
         gaugeSubscription?.close()
         gaugeSubscription = null
         gaugeTargets.clear()
@@ -779,7 +818,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         Timber.i("Telling Torque refreshers to stop")
         for (td in data.values) {
             td.pauseModifierHistory()
-            if (VirtualPid.isSpeedLimitDelta(td.display.pid)) td.invalidateGpsReading()
+            if (VirtualPid.isSpeedLimitDelta(td.display.pid) || VirtualPid.find(td.display.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) td.invalidateGpsReading()
             td.stopRefreshing()
         }
     }

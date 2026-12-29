@@ -141,6 +141,11 @@
             android:summary="Center zero on negative-to-positive scales"
             android:defaultValue="true"
             android:persistent="false" />
+        <EditTextPreference
+            android:key="centerValue"
+            android:title="Center on Value"
+            android:dialogMessage="Enter a value between the scale limits. Clear it to use the Center Zero setting."
+            android:persistent="false" />
         <ListPreference
             android:key="scaleLabelCount"
             android:title="Numeric label count"

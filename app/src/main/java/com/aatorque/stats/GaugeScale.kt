@@ -49,16 +49,18 @@ internal object GaugeScale {
     fun labelFractions(ticks: Int, labels: Int, crossesZero: Boolean = false): List<Double> =
         labelIndices(ticks, labels, crossesZero).map { it.toDouble() / (ticks - 1) }
 
-    /** Use whole numbers normally; add only the precision necessary for small
-     *  intervals or fractional endpoints. Formatting never changes geometry. */
-    fun labelPrecision(minimum: Double, maximum: Double, labels: Int, centerZero: Boolean = true): Int {
-        val step = if (centerZero && minimum < 0.0 && maximum > 0.0)
-            minOf(-minimum, maximum) / ((labels - 1) / 2.0)
+    fun centered(minimum: Double, maximum: Double, enabled: Boolean, center: Double): Boolean =
+        enabled && minimum < center && center < maximum
+
+    /** Preserve fractional limits and the exact configured center label. */
+    fun labelPrecision(minimum: Double, maximum: Double, labels: Int, centerZero: Boolean = true, center: Double = 0.0): Int {
+        val step = if (centered(minimum, maximum, centerZero, center))
+            minOf(center - minimum, maximum - center) / ((labels - 1) / 2.0)
         else (maximum - minimum) / (labels - 1)
         var precision = 0
         while (precision < 6 && step * Math.pow(10.0, precision.toDouble()) < 1.0 - 1e-9) precision++
         // Fractional configured endpoints should not be misleadingly rounded away.
-        for (endpoint in listOf(minimum, maximum)) {
+        for (endpoint in listOfNotNull(minimum, maximum, center.takeIf { centered(minimum, maximum, centerZero, it) })) {
             var digits = 0
             while (digits < 6) {
                 val scaled = endpoint * Math.pow(10.0, digits.toDouble())
@@ -82,30 +84,30 @@ internal object GaugeScale {
     }
 
     // Retain the native range for the library, but remap asymmetric crossing
-    // values so that zero corresponds to its angular midpoint.
-    fun positionValue(value: Float, minimum: Float, maximum: Float): Float =
-        if (value.isFinite() && minimum < 0f && maximum > 0f)
-            (minimum + fraction(value.toDouble(), minimum.toDouble(), maximum.toDouble()) * (maximum - minimum)).toFloat()
+    // values so that the chosen value corresponds to its angular midpoint.
+    fun positionValue(value: Float, minimum: Float, maximum: Float, center: Double = 0.0): Float =
+        if (value.isFinite() && centered(minimum.toDouble(), maximum.toDouble(), true, center))
+            (minimum + fraction(value.toDouble(), minimum.toDouble(), maximum.toDouble(), center = center) * (maximum - minimum)).toFloat()
         else value
 
-    fun actualValue(position: Float, minimum: Float, maximum: Float): Float =
-        if (position.isFinite() && minimum < 0f && maximum > 0f)
-            valueAt((position.toDouble() - minimum) / (maximum - minimum), minimum.toDouble(), maximum.toDouble()).toFloat()
+    fun actualValue(position: Float, minimum: Float, maximum: Float, center: Double = 0.0): Float =
+        if (position.isFinite() && centered(minimum.toDouble(), maximum.toDouble(), true, center))
+            valueAt((position.toDouble() - minimum) / (maximum - minimum), minimum.toDouble(), maximum.toDouble(), center = center).toFloat()
         else position
 
-    fun fraction(value: Double, minimum: Double, maximum: Double, centerZero: Boolean = true): Double {
+    fun fraction(value: Double, minimum: Double, maximum: Double, centerZero: Boolean = true, center: Double = 0.0): Double {
         require(minimum.isFinite() && maximum.isFinite() && minimum < maximum && value.isFinite())
         val v = value.coerceIn(minimum, maximum)
-        return if (centerZero && minimum < 0 && maximum > 0) {
-            if (v <= 0) 0.5 * (v - minimum) / -minimum else 0.5 + 0.5 * v / maximum
+        return if (centered(minimum, maximum, centerZero, center)) {
+            if (v <= center) 0.5 * (v - minimum) / (center - minimum) else 0.5 + 0.5 * (v - center) / (maximum - center)
         } else (v - minimum) / (maximum - minimum)
     }
 
-    fun valueAt(fraction: Double, minimum: Double, maximum: Double, centerZero: Boolean = true): Double {
+    fun valueAt(fraction: Double, minimum: Double, maximum: Double, centerZero: Boolean = true, center: Double = 0.0): Double {
         require(minimum.isFinite() && maximum.isFinite() && minimum < maximum && fraction.isFinite())
         val f = fraction.coerceIn(0.0, 1.0)
-        return if (centerZero && minimum < 0 && maximum > 0) {
-            if (f <= 0.5) minimum * (1 - 2 * f) else maximum * (2 * f - 1)
+        return if (centered(minimum, maximum, centerZero, center)) {
+            if (f <= 0.5) minimum * (1 - 2 * f) + center * (2 * f) else center + (maximum - center) * (2 * f - 1)
         } else minimum + (maximum - minimum) * f
     }
 }

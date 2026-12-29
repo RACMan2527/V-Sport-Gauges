@@ -11,6 +11,9 @@ transmission.gear|Vehicle|500|no
 engine.runtime|Vehicle|500|no
 engine.timing|Driver input|300|yes
 engine.oil_pressure|Oil pressure|300|no
+engine.map|Driver input|300|yes
+vehicle.baro|Driver input|300|yes
+fuel.mass_rate|Fuel|500|no
 engine.maf|Fuel|500|no
 fuel.engine_rate|Fuel|500|no
 fuel.level|Fuel level|1000|no

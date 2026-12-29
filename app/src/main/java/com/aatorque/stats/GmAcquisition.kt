@@ -47,6 +47,11 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     // route. Try automatic addressing first to avoid unnecessary header churn.
     private val fuel = catalog.entries.singleOrNull { it.origin == "ESC_FUEL_RATE_DA11" &&
         it.route == com.aatorque.stats.obd.GmRoute.ENGINE && it.request == NativeFuelRate.GM_REQUEST }
+    private val mass = catalog.entries.singleOrNull { it.signal == "fuel.mass_rate" &&
+        it.route == com.aatorque.stats.obd.GmRoute.ENGINE && it.request == "22009D" &&
+        it.width == 4 && it.unit == "g/s" }
+    private var useMassRoute = false
+    private var lastMassTrace: String? = null
     private var useFuelRoute = false
     private var lastFuelTrace: String? = null
     class FuelRouteRestoreException(cause: Throwable) :
@@ -58,6 +63,37 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
                  log: (String,String) -> Unit): NativeFuelRate.Sample? {
         val candidate = fuel ?: return null
         val routed = useFuelRoute && allowFuelRoute
+        val reading = readEcm(candidate,routed,clock,exchange,log)
+        val result = NativeFuelRate.direct(reading.value,reading.at,NativeFuelRate.Source.DIRECT_22005E)
+        if (result == null) useFuelRoute = !routed && allowFuelRoute
+        val state = "${if (routed) "GM ECM" else "Auto"}:${result != null}"
+        if (lastFuelTrace != state) {
+            log(candidate.request,"fuel route=$state value=${result?.litersPerHour ?: "Unavailable"} raw=${reading.raw}")
+            lastFuelTrace = state
+        }
+        return result
+    }
+
+    // Separate routing state and units. Mass flow must never enter trip accounting.
+    fun pollMass(clock: () -> Long, exchange: (String) -> String,
+                 log: (String,String) -> Unit): NativeSchedule.Sample? {
+        val candidate = mass ?: return null
+        val routed = useMassRoute && allowFuelRoute
+        val reading = readEcm(candidate,routed,clock,exchange,log)
+        val value = reading.value?.takeIf { it < candidate.max }
+        if (value == null) useMassRoute = !routed && allowFuelRoute
+        val state = "${if (routed) "GM ECM" else "Auto"}:${value != null}"
+        if (lastMassTrace != state) {
+            log(candidate.request,"fuel.mass_rate route=$state g/s=${value ?: "Unavailable"} raw=${reading.raw}")
+            lastMassTrace = state
+        }
+        return if (value != null && reading.at != null) NativeSchedule.Sample(value,reading.at) else null
+    }
+
+    private data class EcmReading(val value: Double?, val at: Long?, val raw: String)
+    private fun readEcm(candidate: EscaladeCandidates.Candidate, routed: Boolean,
+                        clock: () -> Long, exchange: (String) -> String,
+                        log: (String,String) -> Unit): EcmReading {
         var sampledAt: Long? = null
         var raw = ""
         fun request(cmd: String): String = exchange(cmd).also {
@@ -77,16 +113,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
             log(candidate.request,"fuel route setup/read failed: ${e.message}")
             null
         }
-        val result = NativeFuelRate.direct(decoded,sampledAt,NativeFuelRate.Source.DIRECT_22005E)
-        // A failed routed read returns to Auto; each failure shares the normal
-        // scheduler backoff and cannot poison the previous valid sample.
-        if (result == null) useFuelRoute = !routed && allowFuelRoute
-        val state = "${if (routed) "GM ECM" else "Auto"}:${result != null}"
-        if (lastFuelTrace != state) {
-            log(candidate.request,"fuel route=$state value=${result?.litersPerHour ?: "Unavailable"} raw=${raw.take(128).replace('\r',' ').replace('\n',' ')}")
-            lastFuelTrace = state
-        }
-        return result
+        return EcmReading(decoded,sampledAt,raw.take(128).replace('\r',' ').replace('\n',' '))
     }
 
     private val pending = mutableMapOf<String,String>()

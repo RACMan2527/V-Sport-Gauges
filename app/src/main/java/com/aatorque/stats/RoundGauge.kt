@@ -92,6 +92,7 @@ class RoundGauge : DashboardRenderFragment() {
         super.onSaveInstanceState(outState)
         if (!::binding.isInitialized) return
         outState.putBoolean("ticksOn", binding.ticksOn == true)
+        outState.putDouble("scaleCenter", mClock.scaleCenter)
         outState.putBoolean("centerZero", mClock.centerZero)
         outState.putInt("scaleTicks", mClock.scaleCounts.ticks)
         outState.putInt("scaleLabels", mClock.scaleCounts.labels)
@@ -150,10 +151,11 @@ class RoundGauge : DashboardRenderFragment() {
             state ->
             val savedMin = state.getFloat("torqueMin", MIN_MAX_DEFAULT.first).toInt()
             val savedMax = state.getFloat("torqueMax", MIN_MAX_DEFAULT.second).toInt()
+            mClock.scaleCenter = state.getDouble("scaleCenter", 0.0)
             mClock.centerZero = state.getBoolean("centerZero", true)
             mClock.scaleCounts = GaugeScaleSettings.normalize(
                 state.getInt("scaleTicks", 11), state.getInt("scaleLabels", 3), round = true,
-                crossesZero = mClock.centerZero && minOf(savedMin, savedMax) < 0 && maxOf(savedMin, savedMax) > 0
+                crossesZero = mClock.centerZero && minOf(savedMin, savedMax) < mClock.scaleCenter && maxOf(savedMin, savedMax) > mClock.scaleCenter
             )
             setMinMax(savedMin, savedMax)
             binding.executePendingBindings()
@@ -271,7 +273,9 @@ class RoundGauge : DashboardRenderFragment() {
 
     fun setupClock(data: GaugeData) {
         setGpsUnavailable(false)
-        mClock.centerZero = !data.display.hasCenterZero() || data.display.centerZero
+        val customCenter = GaugeScaleSettings.center(data.display, true)
+        mClock.scaleCenter = customCenter ?: 0.0
+        mClock.centerZero = customCenter != null || !data.display.hasCenterZero() || data.display.centerZero
         mClock.scaleCounts = GaugeScaleSettings.read(data.display, round = true)
         binding.visible = data.pid != null
 
@@ -435,13 +439,13 @@ class RoundGauge : DashboardRenderFragment() {
         binding.tickFormatter = { _, speed ->
             if (mClock.usesSelectableScale) {
                 val scale = mClock.scaleCounts
-                val zero = mClock.centerZero && minLimit < 0f && maxLimit > 0f
+                val zero = mClock.centerZero && minLimit < mClock.scaleCenter && maxLimit > mClock.scaleCenter
                 val labels = scale.labelsFor(zero)
-                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels, mClock.centerZero)
+                val precision = GaugeScale.labelPrecision(minLimit.toDouble(), maxLimit.toDouble(), labels, mClock.centerZero, mClock.scaleCenter)
                 // Use the actual angular position supplied by SpeedView, not
                 // a callback index that may refer to a previous tick list.
                 val position = ((speed.toDouble() - minLimit) / (maxLimit - minLimit)).coerceIn(0.0, 1.0)
-                val actual = GaugeScale.valueAt(position, minLimit.toDouble(), maxLimit.toDouble(), mClock.centerZero)
+                val actual = GaugeScale.valueAt(position, minLimit.toDouble(), maxLimit.toDouble(), mClock.centerZero, mClock.scaleCenter)
                 GaugeScale.formatLabel(actual, locale, precision)
             }
             else format.format(locale, speed)

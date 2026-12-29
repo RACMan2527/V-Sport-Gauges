@@ -53,6 +53,7 @@ class GaugeData(var display: Display) {
     var refreshTimer: ScheduledFuture<*>? = null
     var hasReceivedNonZero = false
     var hasReceivedReading = false
+    var lastNativePairAt = -1L
     var lastGpsFixMs = -1L
     private val gaugeCursor = GaugePidCursor()
     internal fun consumeGaugeQuality(quality: PidValidator.Result, generation: Long?): PidValidator.Result =
@@ -66,6 +67,7 @@ class GaugeData(var display: Display) {
             lastDataStr = "--"
             currentAlarm.postValue(null)
         }
+        lastNativePairAt = -1L
         lastGpsFixMs = -1L
         return changed
     }
@@ -84,7 +86,7 @@ class GaugeData(var display: Display) {
     val presentationString: String get() = lastDataStr
     val virtualRollingUnavailable: Boolean get() = display.modifierEnabled && display.modifierType == 2 && VirtualPid.find(display.pid) != null
     val presentationUnavailable: Boolean get() = !hasReceivedReading &&
-        (virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) || VirtualPid.isFuelComparison(it.id) } == true)
+        (virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) || VirtualPid.isFuelComparison(it.id) || VirtualPid.nativeOnly(it.id) } == true)
 
     var lastData: Double = 0.0
         private set

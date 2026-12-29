@@ -13,9 +13,9 @@ class NativePidPickerTest {
     @Test fun completeInventoryPreservesAllExistingSelectionsAndExposesKnownGmAliases() {
         val list = NativePidPicker.entries(catalog,gm)
         val ids = list.associateBy { it.id }
-        assertEquals(35,list.size)
+        assertEquals(37,list.size)
         assertEquals(list.size,ids.size)
-        assertEquals(29,list.count { it.selectable })
+        assertEquals(31,list.count { it.selectable })
         assertEquals(6,list.count { !it.selectable })
         assertEquals(list.map { it.label }.sorted(),list.map { it.label })
         for (s in catalog.signals.filter { it.kind != UniversalPidCatalog.Kind.LOCAL && it.alias.isNotEmpty() }) {
@@ -40,7 +40,7 @@ class NativePidPickerTest {
     @Test fun selectorListExcludesUnavailableNativeRows() {
         val all = NativePidPicker.entries(catalog,gm)
         val selector = NativePidPicker.selectableEntries(all)
-        assertEquals(29,selector.size)
+        assertEquals(31,selector.size)
         assertTrue(selector.all { it.selectable })
         assertFalse(selector.any { it.id in setOf("engine.oil_life","fuel.volume_rate",
             "fuel.mass_rate","vehicle.odometer","transmission.filtered_temperature",

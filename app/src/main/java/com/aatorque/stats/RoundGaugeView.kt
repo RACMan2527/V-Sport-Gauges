@@ -20,6 +20,7 @@ class RoundGaugeView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : ImageSpeedometer(context, attrs, defStyleAttr) {
 
+    internal var scaleCenter = 0.0
     internal var centerZero = true
     internal var scaleCounts = GaugeScaleSettings.Counts(11, 3)
 
@@ -32,10 +33,10 @@ class RoundGaugeView @JvmOverloads constructor(
     // SpeedView's native angular mapping is linear. Translate actual values into
     // its existing numeric domain, and invert the mapping for the animated text.
     internal fun scalePosition(value: Float): Float =
-        if (usesSelectableScale && centerZero) GaugeScale.positionValue(value, minSpeed, maxSpeed) else value
+        if (usesSelectableScale && centerZero) GaugeScale.positionValue(value, minSpeed, maxSpeed, scaleCenter) else value
 
     internal fun actualValue(position: Float): Float =
-        if (usesSelectableScale && centerZero) GaugeScale.actualValue(position, minSpeed, maxSpeed) else position
+        if (usesSelectableScale && centerZero) GaugeScale.actualValue(position, minSpeed, maxSpeed, scaleCenter) else position
 
     // SpeedView's unitSpeedInterval is private; mirror the effective 5dp XML setting.
     private val unitOverlayInterval = dpTOpx(5f)

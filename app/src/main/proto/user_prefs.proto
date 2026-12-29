@@ -57,6 +57,7 @@ message Display {
   int32 modifierWindowSeconds = 33; // 0 in legacy files means 30 seconds
   int32 scaleTickCount = 34; // 0 in legacy files means 11
   reserved 37; // retired separate smoothing setting
+  optional double centerValue = 38; // overrides Center Zero inside the scale
   optional bool centerZero = 36; // absent means enabled
   int32 scaleLabelCount = 35; // 0 means 3 round / 6 horizontal, normalized for the range
 }

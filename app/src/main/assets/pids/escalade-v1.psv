@@ -7,6 +7,8 @@ engine.runtime|Engine Runtime|s|STANDARD|1f,0|011F|2|256*A+B|0|65535|NORMAL|
 engine.timing|Timing Advance|deg|STANDARD|0e,0|010E|1|A/2-64|-64|63.5|NORMAL|
 engine.pedal_d|Accelerator Pedal D|%|STANDARD|49,0|0149|1|A*100/255|0|100|FAST|
 engine.throttle|Throttle Position|%|STANDARD|11,0|0111|1|A*100/255|0|100|FAST|
+engine.map|Manifold Absolute Pressure|kPa|STANDARD|0b,0|010B|1|A|1|255|FAST|
+vehicle.baro|Barometric Pressure|kPa|STANDARD|33,0|0133|1|A|1|255|FAST|
 engine.maf|Mass Air Flow|g/s|STANDARD|10,0|0110|2|(256*A+B)/100|0|655.35|NORMAL|
 fuel.engine_rate|Engine Fuel Rate|L/h|STANDARD|5e,0|015E|2|(256*A+B)/20|0|302.83294272|NORMAL|
 fuel.level|Fuel Level|%|STANDARD|2f,0|012F|1|A*100/255|0|100|SLOW|

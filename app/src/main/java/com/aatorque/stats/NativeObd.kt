@@ -406,6 +406,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val policy = rules
         if (graph != null && mapped != null && policy != null) {
             val ids = (graph.requests + Pid.RUNTIME + Pid.SPEED + Pid.LOAD).mapNotNull { graph.signals[it]?.id }.toSet() + mapped.gmDemand +
+                (if (mapped.needsAfr) setOf("fuel.mass_rate") else emptySet()) +
                 if (NativeTrip.rateId in graph.requests.map { graph.signals[it]?.id }) setOf("engine.maf") else emptySet()
             rates?.configure(ids.filterTo(linkedSetOf()) {
                 policy.entries[it]?.group!="Performance" || graph.group.any { p -> graph.signals[p]?.id==it }
@@ -516,7 +517,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             // on the Escalade protocol. GM acquisition has its own schedule key.
             val gmFuel = directFuel != null && ready && protocol == 7
             val fuelMethods = listOfNotNull(directFuel?.takeUnless { gmFuel },
-                Pid.MAF.takeIf { directFuel != null && it in graph.signals }).toSet()
+                Pid.MAF.takeIf { (directFuel != null || mapped?.needsAfr == true) && it in graph.signals }).toSet()
             val optional = (graph.remaining + fuelMethods)
                 .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
                     !(gmFuel && it == directFuel) }
@@ -525,17 +526,28 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
             val runtime = Pid.RUNTIME.command
             val fuelKey = NativeFuelRate.GM_REQUEST
+            val massKey = "22009D"
+            val massDemand = gmHeadersReady && ready && mapped?.needsAfr == true
             schedule.retain(optional.map { it.command }.toSet() + demandGm + runtime +
+                (if (massDemand) setOf(massKey) else emptySet()) +
                 if (gmFuel) setOf(fuelKey) else emptySet())
 
+            var freshMaf = false
             fun scheduled(pid: Pid, period: Long) {
                 if (!schedule.ready(pid.command,clock())) return
                 checkpoint(costs[pid.command]?.toLong() ?: 45L)
                 val sample = try { value(pid,300L,graph.signals[pid]) }
                     catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
                 val at = clock()
+                if (pid == Pid.MAF) freshMaf = sample != null
                 schedule.record(pid.command,sample,at,if(period==1000L && rates?.pressure==true) 1250L else period)
                 graph.signals[pid]?.let { observed(it.id,pid.command,sample,at) }
+            }
+            fun ecmExchange(cmd: String): String = try {
+                send(cmd,if (cmd.startsWith("AT")) 150L else 400L,traceSetup=false)
+            } catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
+                if (cmd.startsWith("AT")) throw e
+                "TIMEOUT"
             }
             // Both methods bypass the optional slow queue. Successful methods run
             // every round on Auto; dedicated GM routing is bounded to one read
@@ -543,16 +555,22 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             listOfNotNull(Pid.MAF.takeIf { it in fuelMethods },directFuel?.takeUnless { gmFuel }).forEach { pid ->
                 if (pid in optional) scheduled(pid,0L)
             }
+            if (massDemand && freshMaf && gm != null && schedule.ready(massKey,clock())) {
+                checkpoint(65L)
+                val began = clock()
+                val mass = gm.pollMass(clock,::ecmExchange,trace)
+                report(massKey,clock()-began,mass?.value)
+                schedule.record(massKey,mass?.value,mass?.at ?: clock(),0L)
+                if (mass != null) {
+                    extra[massKey] = mass.value
+                    times[massKey] = mass.at
+                    rates?.accept(listOf("fuel.mass_rate"),mass.at)
+                }
+            }
             if (gmFuel && gm != null && schedule.ready(fuelKey,clock())) {
                 checkpoint(65L)
                 val began = clock()
-                val sample = gm.pollFuel(clock,{ cmd ->
-                    try { send(cmd,if (cmd.startsWith("AT")) 150L else 400L,traceSetup=false) }
-                    catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
-                        if (cmd.startsWith("AT")) throw e
-                        "TIMEOUT"
-                    }
-                },trace)
+                val sample = gm.pollFuel(clock,::ecmExchange,trace)
                 report(fuelKey,clock()-began,sample?.litersPerHour)
                 if (sample!=null) rates?.accept(listOf(NativeTrip.rateId),sample.at)
                 schedule.record(fuelKey,sample?.litersPerHour,sample?.at ?: clock(),gm.fuelPeriodMs)

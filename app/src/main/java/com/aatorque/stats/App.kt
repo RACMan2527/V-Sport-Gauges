@@ -52,7 +52,7 @@ class App : Application() {
         }
         StartupReleaseMonitor.start(this, applicationScope)
         AppStateStore.initialize(this)
-        applicationScope.launch { com.aatorque.prefs.FuelFlowUpgrade.runOnce(this@App) }
+        applicationScope.launch { com.aatorque.prefs.AfrDashboardUpgrade.runOnce(this@App) }
         AplRecordingStatsStore.initialize(this)
         RoadDataManager.initialize(this)
         BatterySamplingWorker.schedule(this)

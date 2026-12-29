@@ -19,10 +19,16 @@ internal object GaugeScaleSettings {
         return Counts(validTicks, GaugeScale.compatibleLabels(validTicks, requested))
     }
 
+    fun center(display: Display, round: Boolean): Double? {
+        val lo = if (!round && display.hasHorizontalMinValue()) display.horizontalMinValue else display.minValue.toDouble()
+        val hi = if (!round && display.hasHorizontalMaxValue()) display.horizontalMaxValue else display.maxValue.toDouble()
+        return display.centerValue.takeIf { display.hasCenterValue() && minOf(lo,hi) < it && it < maxOf(lo,hi) }
+    }
+
     fun read(display: Display, round: Boolean): Counts {
         val minimum = if (!round && display.hasHorizontalMinValue()) display.horizontalMinValue else display.minValue.toDouble()
         val maximum = if (!round && display.hasHorizontalMaxValue()) display.horizontalMaxValue else display.maxValue.toDouble()
-        val crossesZero = (!display.hasCenterZero() || display.centerZero) && minOf(minimum, maximum) < 0.0 && maxOf(minimum, maximum) > 0.0
+        val crossesZero = center(display,round) != null || (!display.hasCenterZero() || display.centerZero) && minOf(minimum, maximum) < 0.0 && maxOf(minimum, maximum) > 0.0
         return normalize(display.scaleTickCount, display.scaleLabelCount, round, crossesZero)
     }
 }

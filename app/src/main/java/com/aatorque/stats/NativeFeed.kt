@@ -25,6 +25,23 @@ internal object NativeFeed {
             else -> sample.extra[id]
         }?.takeIf { it.isFinite() }
     }
+    /** Pair physical timestamps, never the time of a gauge refresh or a blended fuel estimate. */
+    fun calculated(id: String, sample: ObdFrame, now: Long): NativeSchedule.Sample? {
+        val (first,second) = when (id) {
+            VirtualPid.AFR -> "0110" to "22009D"
+            VirtualPid.BOOST -> "010B" to "0133"
+            else -> return null
+        }
+        val a = sample.extra[first] ?: return null
+        val b = sample.extra[second] ?: return null
+        val ta = sample.sampledAt[first] ?: return null
+        val tb = sample.sampledAt[second] ?: return null
+        if (now-ta !in 0L..2000L || now-tb !in 0L..2000L || kotlin.math.abs(ta-tb) > 200L) return null
+        if (!a.isFinite() || !b.isFinite() || a <= 0 || b <= 0) return null
+        val value = if (id == VirtualPid.AFR) a/b else (a-b)*0.1450377377
+        return if (value.isFinite()) NativeSchedule.Sample(value,minOf(ta,tb)) else null
+    }
+
     @Volatile var frame: Frame? = null
     @Volatile var ignition: SourceIgnition.PowerSample? = null
     @Volatile var epoch = 0L

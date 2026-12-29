@@ -86,7 +86,8 @@ class HorizontalGauge : DashboardRenderFragment() {
         useWholeNumbers = wholeNumbers
         displayUnit = data.formattedUnit
         gauge.showTicks = showTicks
-        gauge.centerZero = !data.display.hasCenterZero() || data.display.centerZero
+        gauge.scaleCenter = GaugeScaleSettings.center(data.display, false)
+        gauge.centerZero = gauge.scaleCenter != null || !data.display.hasCenterZero() || data.display.centerZero
         gauge.setScale(GaugeScaleSettings.read(data.display, round = false))
         allTimeDisplay = data.display
         allTimeEnabled = showPeak
@@ -161,7 +162,7 @@ class HorizontalGauge : DashboardRenderFragment() {
     }
 }
 
-/** Fixed-thickness bar with six tick labels spanning the configured min/max range. */
+/** Fixed-thickness bar with configurable tick labels spanning the configured min/max range. */
 class EngineLoadBarView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -237,6 +238,7 @@ class EngineLoadBarView @JvmOverloads constructor(
     private val cornerRadius = 2f * density
     private val maxMarkerWidth = 13f * density
     private val maxMarkerHeight = 10f * density
+    internal var scaleCenter: Double? = null
     internal var centerZero = true
     private var scale = GaugeScaleSettings.Counts(11, 6)
     internal fun setScale(counts: GaugeScaleSettings.Counts) {
@@ -318,7 +320,7 @@ class EngineLoadBarView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun scaleFraction(value: Float): Float = GaugeScale.fraction(value.toDouble(), minimum.toDouble(), maximum.toDouble(), centerZero).toFloat()
+    private fun scaleFraction(value: Float): Float = GaugeScale.fraction(value.toDouble(), minimum.toDouble(), maximum.toDouble(), centerZero, scaleCenter ?: 0.0).toFloat()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -333,17 +335,16 @@ class EngineLoadBarView @JvmOverloads constructor(
         val track = RectF(horizontalInset, 0f, w - horizontalInset, h)
         canvas.drawRoundRect(track, cornerRadius, cornerRadius, trackPaint)
 
-        // For ranges strictly crossing zero, fill outward
-        // from zero in either direction. Other ranges retain minimum-origin fill.
+        // Keep the original zero origin unless the user specified a center.
         val fraction = scaleFraction(reading)
         if (!readingAvailable) {
             // Leave track and historical markers visible, but no live fill.
-        } else if (minimum < 0f && maximum > 0f) {
-            val zeroFraction = scaleFraction(0f)
-            val zeroX = horizontalInset + usableWidth * zeroFraction
+        } else if (scaleCenter != null || (minimum < 0f && maximum > 0f)) {
+            val originFraction = if (scaleCenter != null) 0.5f else scaleFraction(0f)
+            val originX = horizontalInset + usableWidth * originFraction
             val readingX = horizontalInset + usableWidth * fraction
-            val left = minOf(zeroX, readingX)
-            val right = maxOf(zeroX, readingX)
+            val left = minOf(originX, readingX)
+            val right = maxOf(originX, readingX)
             if (right > left) {
                 canvas.save()
                 val trackPath = Path().apply {
@@ -415,10 +416,10 @@ class EngineLoadBarView @JvmOverloads constructor(
         val labelY = minOf(h - 2f * density, h * 0.94f)
         val minorTickTop = h * 0.28f
         val minorTickBottom = h * (if (horizontalAccentColor != null) 0.46f else 0.58f)
-        val crossesZero = centerZero && minimum < 0f && maximum > 0f
+        val crossesZero = scaleCenter != null || centerZero && minimum < 0f && maximum > 0f
         val labels = scale.labelsFor(crossesZero)
         val labelIndices = GaugeScale.labelIndices(scale.ticks, labels, crossesZero).toSet()
-        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels, centerZero)
+        val precision = GaugeScale.labelPrecision(minimum.toDouble(), maximum.toDouble(), labels, centerZero, scaleCenter ?: 0.0)
         for (index in 0 until scale.ticks) {
             val f = index.toDouble() / (scale.ticks - 1)
             val x = horizontalInset + usableWidth * f.toFloat()
@@ -426,7 +427,7 @@ class EngineLoadBarView @JvmOverloads constructor(
             if (major) {
                 canvas.drawLine(x, tickTop, x, tickBottom, tickPaint)
                 if (showTicks) {
-                    val value = GaugeScale.valueAt(f, minimum.toDouble(), maximum.toDouble(), centerZero)
+                    val value = GaugeScale.valueAt(f, minimum.toDouble(), maximum.toDouble(), centerZero, scaleCenter ?: 0.0)
                     canvas.drawText(GaugeScale.formatLabel(value, java.util.Locale.getDefault(), precision), x, labelY, labelPaint)
                 }
             } else {

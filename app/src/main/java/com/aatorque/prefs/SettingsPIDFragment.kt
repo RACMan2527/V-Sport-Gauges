@@ -66,6 +66,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
     lateinit var ticksActivePref: CheckBoxPreference
     private lateinit var scaleTicksPref: ListPreference
     private lateinit var scaleLabelsPref: ListPreference
+    private lateinit var centerValuePref: EditTextPreference
     private lateinit var centerZeroPref: CheckBoxPreference
     lateinit var maxValuesActivePref: ListPreference
     lateinit var maxMarksActivePref: ListPreference
@@ -101,10 +102,11 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             if (TorqueAccess.allowed) entry.second[0]
             else NativePidPicker.selectorLabel(entry.first, entry.second)
         }.toTypedArray()
+        val available = VirtualPid.definitions.filterNot { TorqueAccess.allowed && VirtualPid.nativeOnly(it.id) }
         pidPref.entryValues = arrayOf("") + valuesQuery +
-            VirtualPid.definitions.map { VirtualPid.PREFIX + it.id }.toTypedArray()
+            available.map { VirtualPid.PREFIX + it.id }.toTypedArray()
         pidPref.entries = arrayOf(getString(R.string.element_none)) + names +
-            VirtualPid.definitions.map { "V-Sport — " + it.name }.toTypedArray()
+            available.map { "V-Sport — " + it.name }.toTypedArray()
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -166,6 +168,26 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         scaleLabelsPref = findPreference("scaleLabelCount")!!
         centerZeroPref = findPreference("centerZero")!!
         centerZeroPref.isVisible = isClock
+        centerValuePref = findPreference("centerValue")!!
+        centerValuePref.isVisible = isClock
+        centerValuePref.summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+        centerValuePref.setOnBindEditTextListener {
+            it.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        centerValuePref.setOnPreferenceChangeListener { _, input ->
+            val raw = input.toString().trim().replace(',', '.')
+            val number = raw.toDoubleOrNull()
+            val keep = isHorizontal && ::display.isInitialized && pidPref.value == display.pid
+            val lo = if (keep && display.hasHorizontalMinValue()) display.horizontalMinValue else minValuePref.text?.toDoubleOrNull() ?: 0.0
+            val hi = if (keep && display.hasHorizontalMaxValue()) display.horizontalMaxValue else maxValuePref.text?.toDoubleOrNull() ?: 100.0
+            if (raw.isNotEmpty() && (number == null || !number.isFinite() || number <= minOf(lo,hi) || number >= maxOf(lo,hi))) {
+                android.widget.Toast.makeText(requireContext(), "Center must be inside the scale", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                centerValuePref.text = raw
+                refreshScaleChoices()
+            }
+            false
+        }
         centerZeroPref.setOnPreferenceChangeListener { _, value ->
             centerZeroPref.isChecked = value as Boolean
             refreshScaleChoices()
@@ -269,6 +291,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 return@setOnPreferenceChangeListener false
             }
             if (newValue != pidPref.value) {
+                centerValuePref.text = ""
                 // A different PID must never inherit an active modifier or its duration.
                 modifierEnabledPref.isChecked = false
                 modifierTypePref.value = "1"
@@ -342,6 +365,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 runcustomScriptPref.isChecked = display.enableScript
                 wholeNumberPref.isChecked = display.wholeNumbers
                 ticksActivePref.isChecked = display.ticksActive
+                centerValuePref.text = if (display.hasCenterValue()) display.centerValue.toString() else ""
                 centerZeroPref.isChecked = !display.hasCenterZero() || display.centerZero
                 refreshScaleChoices(display.scaleTickCount, display.scaleLabelCount)
                 maxValuesActivePref.value = display.maxValuesActive.number.toString()
@@ -384,7 +408,9 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         val keepOverrides = isHorizontal && ::display.isInitialized && selectedPid == display.pid
         val effectiveMin = if (keepOverrides && display.hasHorizontalMinValue()) display.horizontalMinValue else minimum
         val effectiveMax = if (keepOverrides && display.hasHorizontalMaxValue()) display.horizontalMaxValue else maximum
-        val crossesZero = centerZeroPref.isChecked && minOf(effectiveMin, effectiveMax) < 0.0 && maxOf(effectiveMin, effectiveMax) > 0.0
+        val custom = centerValuePref.text?.toDoubleOrNull()?.takeIf { minOf(effectiveMin,effectiveMax) < it && it < maxOf(effectiveMin,effectiveMax) }
+        centerZeroPref.isEnabled = custom == null
+        val crossesZero = custom != null || centerZeroPref.isChecked && minOf(effectiveMin, effectiveMax) < 0.0 && maxOf(effectiveMin, effectiveMax) > 0.0
         val scale = GaugeScaleSettings.normalize(ticks, labels, !isHorizontal, crossesZero)
         val tickOptions = if (crossesZero) GaugeScale.crossingTicksForLabels(scale.labels)
             else GaugeScale.tickCounts
@@ -404,7 +430,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }.toTypedArray()
         scaleLabelsPref.entryValues = labelOptions.map(Int::toString).toTypedArray()
         scaleLabelsPref.value = scale.labels.toString()
-        scaleLabelsPref.summary = scale.labels.toString() + if (crossesZero) " (equally spaced, zero centered)" else ""
+        scaleLabelsPref.summary = scale.labels.toString() + if (crossesZero) " (centered at ${custom ?: 0.0})" else ""
     }
 
     private fun refreshAllTimePeakPreference(pid: String, legacyDisplay: Display? = null) {
@@ -500,6 +526,8 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         )
         if (isClock) {
             display.setCenterZero(centerZeroPref.isChecked)
+            display.clearCenterValue()
+            centerValuePref.text?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { display.setCenterValue(it) }
             display.setScaleTickCount(scaleTicksPref.value?.toIntOrNull() ?: 11)
                 .setScaleLabelCount(scaleLabelsPref.value?.toIntOrNull() ?: 0)
         }
@@ -514,6 +542,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         if (isClock) {
             // Normalize against the final persisted range, including any
             // retained or cleared horizontal overrides.
+            if (GaugeScaleSettings.center(display.build(), !isHorizontal) == null) display.clearCenterValue()
             val scale = GaugeScaleSettings.read(display.build(), round = !isHorizontal)
             display.setScaleTickCount(scale.ticks).setScaleLabelCount(scale.labels)
         }
