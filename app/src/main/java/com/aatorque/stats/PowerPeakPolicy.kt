@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 internal object PowerPeakPolicy {
-    const val PERCENT = 5
+    const val PERCENT = 25
     fun applies(pid: String) = when (pid) {
         "torque_e15b07,-2138499810", "torque_e17181,-2138499810",
         "torque_e1a236,1880094478", "torque_e6d079,1880094478" -> true

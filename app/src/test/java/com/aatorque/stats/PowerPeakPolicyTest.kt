@@ -12,13 +12,14 @@ class PowerPeakPolicyTest {
         assertEquals(510.0, PowerPeakPolicy.confirmedValue(500.0, 510.0, 10L, 11L, 93L)!!, 0.0)
     }
 
-    @Test fun fivePercentAndTwoSecondsAreInclusive() {
+    @Test fun twentyFivePercentAndTwoSecondsAreInclusive() {
         fun check(second: Double, token: Long = 11L, age: Long = 2000L) =
             PowerPeakPolicy.confirmedValue(500.0, second, 10L, token, age)
-        assertEquals(500.0, check(475.0)!!, 0.0)
-        assertEquals(525.0, check(525.0)!!, 0.0)
-        assertNull(check(474.99))
-        assertNull(check(525.01))
+        assertEquals(500.0, check(375.0)!!, 0.0)
+        assertEquals(625.0, check(625.0)!!, 0.0)
+        assertEquals(500.0, check(400.0)!!, 0.0)
+        assertNull(check(374.99))
+        assertNull(check(625.01))
         assertNull(check(500.0, 10L))
         assertNull(check(500.0, 9L))
         assertNull(check(500.0, age = 2001L))
