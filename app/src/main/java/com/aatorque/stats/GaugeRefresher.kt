@@ -424,7 +424,12 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             data.entries.any { it.key in 0..2 && it.value === gaugeData }) {
             val display = gaugeData.display
             val previous = AllTimePeakStore.get(appContext, display)
-            if (display.pid.isNotBlank() && (previous == null || gaugeData.lastData > previous)) {
+            val powerPeak = !modifierEnabled && PowerPeakPolicy.applies(display.pid)
+            val above = previous == null || gaugeData.lastData > previous
+            val candidate = pendingPeaks[gaugeData]
+            if (powerPeak && (quality.updateTime <= 0L || PidValidator.sourceExpired(pid, quality.updateTime))) {
+                clearPeak(gaugeData, "source_not_fresh")
+            } else if (display.pid.isNotBlank() && (above || (powerPeak && candidate != null))) {
                 val bounds = PidValidator.bounds(display.pid)
                 val context = "recordedAt=${java.time.ZonedDateTime.now()} " +
                     "raw=$value nativeUnit=${bounds?.unit ?: "unknown"} " +
@@ -433,8 +438,32 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
                     "dashboard=${activeScreen ?: "unknown"} " +
                     "mode=unspecified"
                 val now = android.os.SystemClock.elapsedRealtime()
-                val candidate = pendingPeaks[gaugeData]
-                if (candidate != null && quality.updateTime > candidate.token &&
+                if (powerPeak) {
+                    val sample = gaugeData.lastData
+                    val token = quality.updateTime
+                    val details = "$context peakTolerancePct=${PowerPeakPolicy.PERCENT}"
+                    val confirmed = candidate?.let {
+                        PowerPeakPolicy.confirmedValue(it.value, sample, it.token, token, now - it.elapsedMs)
+                    }
+                    if (candidate != null && confirmed != null) {
+                        pendingPeaks.remove(gaugeData)
+                        synchronized(AllTimePeakStore) {
+                            val latest = AllTimePeakStore.get(appContext, display)
+                            if (latest == null || confirmed > latest) {
+                                AllTimePeakStore.set(appContext, display, confirmed, display.label,
+                                    "$details candidate=${candidate.value} candidateToken=${candidate.token} corroborated=$sample")
+                            }
+                        }
+                    } else if (candidate == null || token > candidate.token) {
+                        val reason = if (candidate != null && now - candidate.elapsedMs > 2_000L)
+                            "expired" else "outside_tolerance"
+                        clearPeak(gaugeData, "$reason next=$sample nextToken=$token peakTolerancePct=${PowerPeakPolicy.PERCENT}")
+                        if (above) {
+                            pendingPeaks[gaugeData] = PeakCandidate(sample, token, now)
+                            DiagnosticLog.event("PEAK_CANDIDATE", "${diagnosticPid(gaugeData)} value=$sample $details")
+                        }
+                    }
+                } else if (candidate != null && quality.updateTime > candidate.token &&
                     now - candidate.elapsedMs <= 2_000L) {
                     // Commit the lower of two corroborating readings, not an isolated spike.
                     val confirmed = minOf(candidate.value, gaugeData.lastData)
