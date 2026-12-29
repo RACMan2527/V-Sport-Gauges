@@ -1476,6 +1476,7 @@ open class DashboardFragment : CarFragment() {
 
     private fun quickSelect() {
         quickTouch()
+        if (quickPage=="diagnostics" && liveDiagnosticsPanel?.activate()==true) return
         when (quickPage) {
             "main" -> when (quickMain.getOrNull(quickIndex)) {
                 QuickMenuNavigation.MainItem.RESET -> openQuickControls("reset")
@@ -1828,7 +1829,7 @@ open class DashboardFragment : CarFragment() {
             setOnClickListener { quickBack() }
         }
         if (quickPage == "diagnostics") {
-            val screen = LiveDiagnosticsPanel(context) { quickSelect() }
+            val screen = LiveDiagnosticsPanel(context) { quickBack() }
             liveDiagnosticsPanel = screen
             overlay.addView(screen, FrameLayout.LayoutParams(-1, -1))
             mLayoutDashboard.addView(overlay, ConstraintLayout.LayoutParams(-1, -1).apply {

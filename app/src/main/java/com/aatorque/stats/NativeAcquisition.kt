@@ -49,10 +49,23 @@ internal class AcquisitionRules(source: String) {
 internal class NativeRates(private val rules: AcquisitionRules) {
     data class Row(val name: String, val target: Double, val hz: Double?, val interval: Double?, val adaptive: Boolean)
     data class Snapshot(val rows: List<Row> = emptyList(), val fresh: Double? = null,
-        val achieved: Double? = null, val alert: Boolean = false)
+        val achieved: Double? = null, val alert: Boolean = false,
+        val physical: List<ReplyMeter.Row> = emptyList())
     companion object {
         @Volatile var latest = Snapshot()
         fun reset() { latest = Snapshot() }
+    }
+    val meter = ReplyMeter()
+    private var binStart: Long? = null
+    private var binCount = 0
+    private fun score(time: Long) {
+        val startAt=binStart ?: return
+        val bins=(time-startAt)/1000L
+        if (bins<=0L) return
+        total+=bins.toInt()
+        if (binCount>=5) met++
+        binCount=0
+        binStart=startAt+bins*1000L
     }
     private val samples = mutableMapOf<String,java.util.ArrayDeque<Long>>()
     private val pending = mutableSetOf<String>()
@@ -70,6 +83,8 @@ internal class NativeRates(private val rules: AcquisitionRules) {
     var pressure = false
         private set
     fun resume(now: Long) {
+        meter.clear()
+        binStart=null
         samples.clear()
         pending.clear()
         groups.keys.forEach { groupStart[it] = now }
@@ -94,6 +109,7 @@ internal class NativeRates(private val rules: AcquisitionRules) {
         }
         if ("Performance" !in unchanged) {
             start=now; bad=0; good=0; alert=false; pressure=false
+            binStart=null
         }
         groups = active
     }
@@ -104,11 +120,19 @@ internal class NativeRates(private val rules: AcquisitionRules) {
             if (!pending.containsAll(members)) continue
             pending.removeAll(members)
             val q=samples.getOrPut(name) { java.util.ArrayDeque<Long>() }
-            if (q.peekLast()!=now) q.addLast(now)
+            if (q.peekLast()!=now) {
+                q.addLast(now)
+                if (name=="Performance") {
+                    if (binStart==null) { binStart=now; binCount=0 }
+                    score(now)
+                    binCount++
+                }
+            }
             while (q.size>1 && q.peekFirst() < now-10000L) q.removeFirst()
         }
     }
     fun tick(now: Long, running: Boolean) {
+        if (running) score(now) else binStart=null
         if (now<next) return
         val rows = groups.map { (name,ids) ->
             val q = samples[name]?.filter { it>now-10000L }.orEmpty()
@@ -117,18 +141,23 @@ internal class NativeRates(private val rules: AcquisitionRules) {
             val adaptive = pressure && base>=1000L
             val target = if (name=="Performance") 5.0 else 1000.0/(if (adaptive) 1250L else base)
             val age = now-groupStart.getValue(name)
-            Row(name,target,if(age>=1000L) q.size*1000.0/minOf(10000L,age) else null,avg,adaptive)
+            val hz=when {
+                age<1000L -> null
+                q.isEmpty() -> 0.0
+                avg==null || avg<=0.0 -> null
+                else -> 1000.0/avg
+            }
+            Row(name,target,hz,avg,adaptive)
         }.sortedBy { if(it.name=="Performance") 0 else 1 }
         if (running && groups.containsKey("Performance") && now-start>=1000L) {
-            total++
             val ok = (samples["Performance"]?.count { it>now-1000L } ?: 0)>=5
-            if (ok) { met++; good++; bad=0 } else { bad++; good=0 }
+            if (ok) { good++; bad=0 } else { bad++; good=0 }
             if (bad>=3) pressure=true
             if (bad>=10) alert=true
             if (good>=5) { alert=false; pressure=false }
         } else { bad=0; good=0; alert=false; pressure=false }
         latest=Snapshot(rows,fresh*1000.0/(now-last).coerceAtLeast(1L),
-            if(total>0) met*100.0/total else null,alert)
+            if(total>0) met*100.0/total else null,alert,meter.rows(now))
         fresh=0; last=now; next=now+1000L
     }
 }

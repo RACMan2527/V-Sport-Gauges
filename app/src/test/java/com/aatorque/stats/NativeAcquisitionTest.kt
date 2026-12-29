@@ -55,6 +55,62 @@ class NativeAcquisitionTest {
         assertTrue(end.changes(next).isEmpty())
     }
 
+    @Test fun exactCadenceAndBatchCreditAreIndependentOfTimingAdvance() {
+        val p=DashboardAssociations(catalog,setOf("engine.load","engine.throttle","engine.pedal_d","engine.timing"))
+        val targets=ProbeTarget.plan(p,rules,null,false)
+        val batch=targets.single { it.standard.size==3 }
+        assertEquals(setOf(Pid.LOAD,Pid.THROTTLE,Pid.PEDAL),batch.standard.toSet())
+        assertFalse(targets.any { it.command=="22009D" || it.command=="0162" })
+        val meter=ReplyMeter()
+        meter.configure(targets)
+        for (i in 0..40) meter.attempt(batch.command,i*300L,40L,null)
+        for(now in listOf(10000L,11000L,12000L)) {
+            val rows=meter.rows(now)
+            for (pid in batch.standard) {
+                val row=rows.single { it.command==pid.command }
+                assertEquals("Responding",row.status)
+                assertEquals(300.0,row.interval!!,0.01)
+                assertEquals(1000.0/300,row.hz!!,0.0001)
+                assertEquals(40L,row.response!!)
+            }
+            assertEquals("Awaiting",rows.single { it.command=="010E" }.status)
+        }
+        meter.attempt("010E1",12010L,300L,"Missing")
+        assertEquals("Missing",meter.rows(12010L).single { it.command=="010E" }.status)
+        assertEquals("No requests",meter.rows(23000L).single { it.command=="0104" }.status)
+    }
+
+    @Test fun fixedPerformanceSecondsIncludeSkippedEvaluationWindows() {
+        val m=NativeRates(rules)
+        val ids=setOf("engine.rpm","engine.actual_torque_percent","engine.friction_torque_percent")
+        m.configure(ids,0L)
+        repeat(5) { m.accept(ids,it*200L) }
+        m.tick(3000L,true)
+        assertEquals(100.0/3,NativeRates.latest.achieved!!,0.001)
+        NativeRates.reset()
+    }
+
+    @Test fun movingTestCountsConstantRepliesButOnlyDistinctValueTransitions() {
+        val target=ProbeTarget("0104",listOf("Load"),listOf(Pid.LOAD))
+        PidPerformance.start()
+        try {
+            val job=PidPerformance.run!!
+            assertNull(job.next(listOf(target),false,0L))
+            assertEquals(target,job.next(listOf(target),true,1000L))
+            val rows=listOf(5.0,5.0,6.0,6.0,7.0).mapIndexed { i,v ->
+                PidPerformance.Reading(1000L+i*50L,45L,listOf(v))
+            }
+            job.finish(rows,false) { fail() }
+            repeat(3) { job.finish(rows,true) {} }
+            val result=PidPerformance.screen.results.single()
+            assertEquals(15,result.ok)
+            assertEquals(6,result.changes)
+            assertEquals(50L,result.interval!!)
+            assertEquals(100L,result.changeInterval!!)
+            assertFalse(PidPerformance.screen.active)
+        } finally { PidPerformance.stop("cleanup") }
+    }
+
     @Test fun slowSensorProtectionRespectsBackoffAndValidity() {
         val queue=NativeSchedule()
         queue.record("temp",60.0,0L,1250L)
@@ -73,7 +129,7 @@ class NativeAcquisitionTest {
         monitor.configure(inputs + "engine.coolant",1050L)
         monitor.tick(1100L,true)
         val rows = NativeRates.latest.rows.associateBy { it.name }
-        assertEquals(5000.0/1100.0,rows.getValue("Performance").hz!!,0.001)
+        assertEquals(5.0,rows.getValue("Performance").hz!!,0.001)
         assertNull(rows.getValue("Thermal").hz)
         NativeRates.reset()
     }

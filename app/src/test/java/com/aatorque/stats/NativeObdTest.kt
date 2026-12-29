@@ -192,6 +192,52 @@ class NativeObdTest {
         }
     }
 
+    @Test fun movingBenchmarkIsolatesRequestsRetainsFuelAndRestoresNormalPolling() {
+        val link=Script()
+        val elm=OfflineElm()
+        var now=10000L
+        var moving=false
+        val plan=DashboardAssociations(catalog,setOf("engine.crank_horsepower"),trackTrip=true)
+        link.overrideReply={ cmd ->
+            now+=40L
+            when {
+                cmd=="ATDPN" -> "6"
+                cmd.startsWith("AT") -> "OK"
+                cmd=="010D" -> if(moving) "7E803410D20" else "7E803410D00"
+                cmd=="01628E" || cmd=="01628E1" -> "7E8054162A58E87"
+                cmd.length==5 && cmd.endsWith("1") -> elm.exchange(cmd.dropLast(1),1000L)
+                else -> null
+            }
+        }
+        val reader=NativeObd(link,true,{now},pause={},drive=true,preferred=6,plan={plan}) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        reader.rules=AcquisitionRules(listOf("src/main/assets/","app/src/main/assets/")
+            .map { java.io.File(it+"pids/acquisition.psv") }.first { it.isFile }.readText())
+        reader.publish={ _,_-> }
+        reader.read()
+        PidPerformance.start()
+        try {
+            reader.read()
+            assertFalse(reader.testing)
+            assertTrue(PidPerformance.screen.results.isEmpty())
+            moving=true
+            var passes=0
+            while(PidPerformance.screen.active && passes++<70) {
+                val sample=reader.read()
+                assertTrue(reader.testing)
+                assertNotNull(sample.fuelRate)
+                assertNotNull(sample.rpm)
+                assertNull(sample.hp)
+            }
+            assertEquals("Complete",PidPerformance.screen.message)
+            assertTrue(PidPerformance.screen.results.any { it.command=="01628E" && it.ok>0 })
+            assertTrue(PidPerformance.screen.results.any { it.command=="0163" && it.changes==0 })
+            assertNotNull(reader.read().hp)
+            assertFalse(reader.testing)
+        } finally { PidPerformance.stop("cleanup") }
+    }
+
     @Test fun liveInterleavingPublishesCompletePowerBeforeRoundEnd() {
         val link=Script()
         val elm=OfflineElm()

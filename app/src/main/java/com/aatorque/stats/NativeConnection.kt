@@ -303,6 +303,9 @@ internal object NativeConnection {
             val rules = AcquisitionRules(requireNotNull(appContext).assets.open("pids/acquisition.psv").bufferedReader().use { it.readText() })
             val rates = NativeRates(rules)
             NativeRates.reset()
+            reader.cancelled = { task.cancelled }
+            reader.ignitionAllowed = { !ignitionProbeBlocked }
+            reader.ignitionFailed = { ignitionProbeBlocked=true }
             reader.rules = rules
             reader.rates = rates
             fun deliver(plan: DashboardAssociations, completed: NativeFeed.Frame, partial: Boolean) {
@@ -348,6 +351,7 @@ internal object NativeConnection {
             }
             while (!task.cancelled) {
                 if (NativeFeed.standby) {
+                    PidPerformance.stop("Engine off")
                     Thread.sleep(1000L)
                     if (task.cancelled) break
                     updateIgnition(null)
@@ -373,6 +377,7 @@ internal object NativeConnection {
                     DiagnosticLog.event("NATIVE_STANDBY","state=resumed rpm=$rpm ignition=${NativeFeed.ignition?.byte}")
                 }
                 val began = SystemClock.elapsedRealtime()
+                if (PidPerformance.run!=null && AplStatus.state()==AplRecorder.State.RECORDING) PidPerformance.stop("APL recording")
                 val validBefore = valid
                 var frame = try { reader.read() }
                 catch (e: GmAcquisition.FuelRouteRestoreException) {
@@ -420,8 +425,8 @@ internal object NativeConnection {
                     else averages.breakCoverage()
                     val completed = stamped(frame)
                     NativeFeed.frame = completed
-                    deliver(plan,completed,false)
-                    rates.tick(now,(frame.rpm ?: 0.0)>300.0)
+                    deliver(plan,completed,reader.testing)
+                    if (!reader.testing) rates.tick(now,(frame.rpm ?: 0.0)>300.0)
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
                     // Key-on/ACC/propulsion still expects PID delivery, even at zero RPM.
                     if (now - lastRunning > 300000L && NativeFeed.freshIgnition(SystemClock.elapsedRealtime())?.expectsPids != true) {
@@ -442,7 +447,13 @@ internal object NativeConnection {
                     keepAlive()
                     DiagnosticLog.event("OBD_DRIVE","route=${reader.route} polling=${reader.speedMode} cycleMs=${now-began} ${reader.pollingStats} frames=$frames valid=$valid requests=$count errors=${NativeSource.errors} frame=$frame")
                     DiagnosticLog.event("NATIVE_TRIP",counters.summary)
-                    DiagnosticLog.event("NATIVE_ACQUISITION","${NativeRates.latest} history=${SessionDeliveryHistory.process.snapshot()}")
+                    val measured=NativeRates.latest
+                    DiagnosticLog.event("NATIVE_ACQUISITION","${measured.copy(physical=emptyList())} history=${SessionDeliveryHistory.process.snapshot()} testing=${reader.testing}")
+                    if (!reader.testing) measured.physical.chunked(5).forEach { rows ->
+                        DiagnosticLog.event("NATIVE_DELIVERY",rows.joinToString(" ") { row ->
+                            "${row.command}(${row.name}) ok=${row.replies} failed=${row.failures} intervalMs=${row.interval} medianReplyMs=${row.response} ageMs=${row.age}"
+                        })
+                    }
                     nextLog = now + 5000L
                 }
                 val line = "${n(frame.rpm)} RPM · ${n(frame.kph?.times(0.621371))} mph · ${n(frame.load)}% load"
@@ -466,6 +477,7 @@ internal object NativeConnection {
             }
             DiagnosticLog.event("NATIVE_ERROR","mode=$mode type=${e.javaClass.simpleName} count=$count")
         } finally {
+            PidPerformance.stop("Disconnected")
             val endedAt = SystemClock.elapsedRealtime()
             averages.breakCoverage()
             NativeSource.pollingHealth = null

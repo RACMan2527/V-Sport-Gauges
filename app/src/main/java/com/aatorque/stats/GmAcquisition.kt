@@ -3,6 +3,8 @@ package com.aatorque.stats
 /** A new instance per connection. Dedicated routes are qualified independently of the existing automatic sensors. */
 internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: Boolean = false,
     private val allowFuelRoute: Boolean = true) {
+    private val sourceCatalog = catalog
+    fun isolatedReader() = GmAcquisition(sourceCatalog,allowTcm,allowFuelRoute)
     private val tcm = catalog.entries.singleOrNull { it.origin == "ESC_TFT" &&
         it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION && it.request == "221940" }
     private val frameSeparator = Regex(" (?=(?:18DAF1|142AF1)[0-9A-F]{2}04)", RegexOption.IGNORE_CASE)
@@ -17,6 +19,12 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     private val gear = catalog.entries.singleOrNull {
         it.origin == "Torque" && it.signal == "transmission.gear" &&
             it.route == null && it.request == "22199A"
+    }
+    fun commandFor(id: String): String? = when (id) {
+        NativeTrip.rateId -> fuel?.request
+        "fuel.mass_rate" -> mass?.request
+        "transmission.gear" -> gear?.request
+        else -> sensors.firstOrNull { it.signal == id }?.request
     }
     private var gearRetryAt = 0L
     private var gearResponder: String? = null

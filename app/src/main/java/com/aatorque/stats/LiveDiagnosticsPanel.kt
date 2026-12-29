@@ -31,29 +31,68 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     private var engineLabel = "—"
     private var history = SessionDeliveryHistory.Snapshot()
     private val native = AcquisitionStatus.direct
-    private var acquisition = false
-    private fun tab(label: String, detail: Boolean) = TextView(context).apply {
-        text = label
-        gravity = Gravity.CENTER
-        isFocusable = true
+    private var page = 0
+    private var offset = 0
+    private var notice = ""
+    private fun tab(label: String, action: () -> Unit) = TextView(context).apply {
+        text=label
+        gravity=Gravity.CENTER
+        isFocusable=true
         setTypeface(Typeface.DEFAULT_BOLD)
         setTextColor(Color.WHITE)
-        setOnClickListener { select(detail) }
+        setOnClickListener { action() }
     }
-    private val overviewTab = tab("Overview",false)
-    private val acquisitionTab = tab("Acquisition",true)
-    private val content = Content(context)
-    private fun select(detail: Boolean) {
-        acquisition = detail
-        overviewTab.isSelected = !detail
-        acquisitionTab.isSelected = detail
+    private val overviewTab=tab("Overview") { select(0) }
+    private val acquisitionTab=tab("Acquisition") { select(1) }
+    private val testTab=tab("PID Performance Test") { select(2) }
+    private val content=Content(context)
+    private val testButton=tab("Start test") { activate() }
+    private val nextButton=tab("Next") { advance() }
+    private fun pages(): Int {
+        val count=if(page==2) PidPerformance.screen.results.size else NativeRates.latest.physical.size
+        return ((count+4)/5).coerceAtLeast(1)
+    }
+    private fun controls() {
+        val test=PidPerformance.screen
+        val pages=pages()
+        offset=if(page==2 && test.active) pages-1 else offset.coerceIn(0,pages-1)
+        testButton.visibility=if(page==2) View.VISIBLE else View.GONE
+        testButton.text=if(test.active) "Stop test" else if(test.results.isEmpty()) "Start test" else "Run again"
+        nextButton.visibility=if(page!=0 && pages>1 && !test.active) View.VISIBLE else View.GONE
+        nextButton.text="Next  ${offset+1}/$pages"
         content.invalidate()
+    }
+    private fun advance() { offset=(offset+1)%pages(); controls() }
+    private fun select(index: Int) {
+        if(page==2 && index!=2) PidPerformance.stop("Stopped")
+        page=index; offset=0; notice=""
+        overviewTab.isSelected=index==0
+        acquisitionTab.isSelected=index==1
+        testTab.isSelected=index==2
+        controls()
     }
     fun rotate(direction: Int): Boolean {
         if (!native) return false
-        // The rotary event delivered here is negative for a right turn.
-        if (direction != 0) select(direction < 0)
+        if (direction<0 && page==2 && !PidPerformance.screen.active && pages()>1) advance()
+        else if(direction!=0) select((page + (if(direction<0) 1 else -1)).coerceIn(0,2))
         return true
+    }
+    fun activate(): Boolean {
+        if (!native || page==0) return false
+        if (page==1) { advance(); return true }
+        notice=""
+        when {
+            PidPerformance.screen.active -> PidPerformance.stop("Stopped")
+            !data.connected || NativeFeed.standby -> notice="Waiting for ECU"
+            AplStatus.state()==AplRecorder.State.RECORDING -> notice="APL recording · Try later"
+            else -> { offset=0; PidPerformance.start() }
+        }
+        controls()
+        return true
+    }
+    override fun onDetachedFromWindow() {
+        if(page==2) PidPerformance.stop("Stopped")
+        super.onDetachedFromWindow()
     }
     private val backView = TextView(context).apply {
         text = "Back"
@@ -71,7 +110,14 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         content.isClickable = true
         addView(content, LayoutParams(1,1))
         addView(backView, LayoutParams(1,1))
-        if (native) { addView(overviewTab); addView(acquisitionTab); select(false) }
+        if (native) {
+            addView(overviewTab); addView(acquisitionTab); addView(testTab)
+            for(button in listOf(testButton,nextButton)) {
+                button.background=QuickControlsTheme.surface(context,QuickControlsTheme.SELECTED,6)
+                addView(button,LayoutParams(1,1))
+            }
+            select(0)
+        }
     }
     private fun scale(w: Int,h: Int) = minOf(w/(1280f*WIDTH_FRACTION),h/DESIGN_HEIGHT).coerceAtLeast(0f)
     override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
@@ -91,6 +137,9 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             place(backView,16,10,125,54)
             place(overviewTab,164,10,176,54)
             place(acquisitionTab,350,10,205,54)
+            place(testTab,565,10,300,54)
+            place(testButton,1020,83,225,60)
+            place(nextButton,1050,485,205,60)
             super.onMeasure(widthMeasureSpec,heightMeasureSpec)
             return
         }
@@ -135,7 +184,10 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             content.contentDescription = "Native OBD. $engineLabel. $ignitionLabel. " +
                 "Session invalid ${history.invalid}, missing replies ${history.missing}, faults ${history.faults}, recovered ${history.recovered}. " +
                 if (NativeFeed.standby) "Standby. Monitoring ignition and RPM." else "${h.responding} of ${h.active} responding. " +
-                summary.rows.joinToString(". ") { it.name+" "+number(it.hz)+" per second" }
+                if(page==2) PidPerformance.screen.message else summary.physical.joinToString(". ") {
+                    it.name+" "+number(it.hz)+" per second "+it.status
+                }
+            controls()
         }
         content.invalidate()
     }
@@ -276,43 +328,70 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val parked = NativeFeed.standby && d.connected
             fun value(v:Double?)=if(d.connected && !parked) number(v) else "—"
             box(0,0,1280,555,BG,0)
-            val tabX=if(acquisition) 350 else 164
-            val tabW=if(acquisition) 205 else 176
+            val tabX=listOf(164,350,565)[page]
+            val tabW=listOf(176,205,300)[page]
             box(tabX,10,tabW,54)
             box(tabX+12,60,tabW-24,4,ICE)
-            label(728,37,"Native OBD",163,26,ICE,true)
-            label(915,37,if(d.connected) "● Bluetooth" else "Bluetooth —",152,24,if(d.connected) GREEN else MUTED)
+            label(885,37,"Native",100,24,ICE,true)
+            label(988,37,if(d.connected) "● BT" else "BT —",85,24,if(d.connected) GREEN else MUTED)
             label(1080,37,if(d.connected) "● ECU online" else "ECU offline",182,24,if(d.connected) GREEN else MUTED)
-            if(acquisition) {
+            if(page==2) {
+                val t=PidPerformance.screen
                 box(16,77,1248,73)
-                label(36,114,"PERFORMANCE",215,24,ICE,true)
-                label(261,114,value(perf?.hz)+" sets/s",204,33,active,true)
-                label(471,114,"Minimum  5/s",195,25,MUTED)
-                label(1243,114,"Target met   "+percent(rates.achieved)+" of session",550,26,Color.WHITE,true,true)
-                val cols=listOf(36,488,690,916,1240)
-                listOf("Active group","Target/s","Fresh/s","Avg interval","Status").forEachIndexed { i,v ->
-                    label(cols[i],182,v,if(i==0) 300 else 186,24,ICE,true,i>0)
-                }
-                if (parked) label(36,245,"Standby · Monitoring ignition and RPM",900,27,MUTED)
-                else if (!d.connected || rates.rows.isEmpty()) label(36,245,"Waiting for acquisition",600,27,MUTED)
-                else rates.rows.forEachIndexed { i,row ->
-                    val y=230+i*48
-                    box(16,y-23,1248,46,if(i==0) BOX else if(i%2==1) Color.rgb(16,27,38) else Color.rgb(23,37,50),5)
-                    val low=(row.hz ?: 0.0)<row.target
-                    val color=if(low || row.adaptive) ICE else GREEN
-                    val status=when {
-                        row.hz==null -> "Measuring"
-                        low -> "Below target"
-                        row.adaptive -> "Adaptive"
-                        row.name=="Performance" && row.hz>row.target -> "Above target"
-                        else -> "On target"
+                label(36,113,notice.ifEmpty { t.message },720,30,ICE,true)
+                if(t.count>0) label(982,113,"${t.index} / ${t.count}",200,27,Color.WHITE,true,true)
+                if(t.results.isEmpty()) {
+                    label(36,208,"Moving samples only · Stops pause the test",1180,31,Color.WHITE,true)
+                    label(36,272,"Tests each active physical PID, then compatible batches.",1180,26)
+                    label(36,326,"Speed, RPM, ignition and fuel continue. Other gauges and APL may miss data.",1190,25,MUTED)
+                    label(36,380,"A new reply can contain the same value. ECU sample time is unknown.",1190,25,MUTED)
+                    label(36,442,"Leaving this tab stops the run. Results are logged automatically.",1190,25,ICE)
+                } else {
+                    val cols=listOf(35,441,604,758,916,1080,1242)
+                    listOf("PID / request","OK / tries","Normal","Test","Reply","Changes","Δ value").forEachIndexed { i,v ->
+                        label(cols[i],183,v,if(i==0) 268 else 143,24,ICE,true,i>0)
                     }
-                    label(36,y,row.name,290,26,Color.WHITE,i==0)
-                    label(488,y,number(row.target),155,26,Color.WHITE,i==0,true)
-                    label(690,y,value(row.hz),170,26,color,true,true)
-                    label(916,y,row.interval?.let { it.roundToInt().toString()+" ms" } ?: "—",205,26,Color.WHITE,i==0,true)
-                    label(1240,y,status,290,24,color,i==0,true)
+                    t.results.drop(5*offset).take(5).forEachIndexed { i,row ->
+                        val y=226+i*55
+                        box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
+                        label(35,y-10,row.name,268,23,Color.WHITE,true)
+                        label(35,y+13,row.command,268,20,ICE)
+                        listOf("${row.ok} / ${row.attempts}",row.normal?.toString(),row.interval?.toString(),
+                            row.median?.toString(),row.changes.toString(),row.changeInterval?.toString()).forEachIndexed { j,v ->
+                            label(cols[j+1],y,v ?: "—",142,26,if(j==0 && row.ok<row.attempts) YELLOW else Color.WHITE,false,true)
+                        }
+                    }
+                    label(35,515,"ms · Normal / test spacing · Median reply · Δ value = mean time between changes",980,23,MUTED)
                 }
+            } else if(page==1) {
+                box(16,77,1248,73)
+                label(36,114,"PERFORMANCE",214,24,ICE,true)
+                label(261,114,value(perf?.hz)+" sets/s",198,32,active,true)
+                label(471,114,"Minimum  5/s",193,25,MUTED)
+                label(1243,114,"5+ sets in "+percent(rates.achieved)+" of measured seconds",550,25,Color.WHITE,true,true)
+                val cols=listOf(35,464,651,815,981,1240)
+                listOf("Physical PID","Replies/s","Interval","Reply","Age","Last request").forEachIndexed { i,v ->
+                    label(cols[i],182,v,if(i==0) 274 else 155,24,ICE,true,i>0)
+                }
+                if(parked) label(36,245,"Standby · Monitoring ignition and RPM",900,27,MUTED)
+                else if(!d.connected || rates.physical.isEmpty()) label(36,245,"Waiting for acquisition",700,27,MUTED)
+                else rates.physical.drop(5*offset).take(5).forEachIndexed { i,row ->
+                    val y=226+i*55
+                    box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
+                    label(35,y-10,row.name,275,23,Color.WHITE,true)
+                    label(35,y+13,row.command,275,20,ICE)
+                    label(464,y,number(row.hz),134,26,Color.WHITE,false,true)
+                    label(651,y,row.interval?.roundToInt()?.toString() ?: "—",154,26,Color.WHITE,false,true)
+                    label(815,y,row.response?.toString() ?: "—",138,26,Color.WHITE,false,true)
+                    label(981,y,row.age?.toString() ?: "—",140,26,Color.WHITE,false,true)
+                    val color=when(row.status) { "Responding" -> GREEN; "Missing","Invalid" -> RED; else -> MUTED }
+                    label(1240,y,row.status,230,25,color,true,true)
+                }
+                val apl=AplStatus.recorderStats()
+                val readiness=if(AplStatus.state()==AplRecorder.State.RECORDING) "Recording"
+                    else if(apl?.triggerReady==true) "Ready" else apl?.reason ?: "Inactive"
+                label(35,499,"ms · Mean interval · Median reply · Age at last update · 10 s window",975,22,MUTED)
+                label(35,531,"APL trigger · $readiness",975,23,ICE)
             } else {
                 for(x in listOf(16,646)) { box(x,77,618,169); box(x,257,618,204) }
                 label(36,106,"ENGINE",175,24,ICE,true)

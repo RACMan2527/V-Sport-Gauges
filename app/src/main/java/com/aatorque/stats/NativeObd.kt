@@ -173,6 +173,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     var rules: AcquisitionRules? = null
     var publish: ((DashboardAssociations,ObdFrame) -> Unit)? = null
     var rates: NativeRates? = null
+    private var measuredPlan: DashboardAssociations? = null
+    private var targets = emptyList<ProbeTarget>()
+    var testing = false
+        private set
+    var cancelled: () -> Boolean = { false }
+    var ignitionAllowed: () -> Boolean = { true }
+    var ignitionFailed: () -> Unit = {}
     private var lastPerformance = 0L
     private var budget = 80L
     private var previousRound = 500L
@@ -191,11 +198,17 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         private set
     private var lastReply: String? = null
     private fun recordAttempt(command: String, elapsed: Long, value: Double?) {
+        val missingBefore = missingReplies
         if (value == null) {
             val raw = lastReply.orEmpty().trim().uppercase().replace(" ","")
             if (raw.isEmpty() || raw == "NODATA" || raw == "TIMEOUT" || raw == "STOPPED" ||
                 raw == "UNABLETOCONNECT" || raw == "CANERROR") missingReplies++ else invalidReplies++
         }
+        if (!testing) rates?.meter?.attempt(command,clock(),elapsed,when {
+            value!=null -> null
+            missingReplies>missingBefore -> "Missing"
+            else -> "Invalid"
+        })
         lastReply = null
         report(command,elapsed,value)
     }
@@ -352,6 +365,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private fun packet(graph: CalculationPlan, ids: List<Pid>): Map<Pid,Double>? {
         val cmd = NativePackets.command(ids)
         if (!qualified || cmd in failedPackets) return null
+        rates?.meter?.packet(ids)
         val size = 1 + ids.sumOf { it.bytes + 1 }
         fun request(counted: Boolean): Map<Pid,Double>? {
             val start = clock()
@@ -445,20 +459,143 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         rates?.resume(clock())
     }
 
+    private var previousTest: PidPerformance.Run? = null
+    private var testGm: GmAcquisition? = null
+
+    // Test traffic uses the existing serial worker. Do not teach production packet
+    // fallback, response costs or peak/trigger consumers from experimental reads.
+    private fun benchmark(run: PidPerformance.Run, target: ProbeTarget,
+                          mapped: DashboardAssociations): ObdFrame {
+        val graph=mapped.calculations
+        if (previousTest!==run) {
+            previousTest=run
+            testGm=gm?.isolatedReader()
+        }
+        fun exchange(cmd: String): String = try {
+            link.exchange(cmd,if(cmd.startsWith("AT")) 150L else 300L)
+        } catch(e: com.aatorque.stats.obd.AdapterTimeoutException) {
+            if(cmd.startsWith("AT")) throw e
+            "TIMEOUT"
+        }
+        fun readOne(): List<Double>? {
+            val ids=target.standard
+            if (ids.isNotEmpty()) {
+                val cmd=target.command
+                val reply=exchange(if(cmd in learned) cmd+"1" else cmd)
+                if (ids.size==1) {
+                    val p=ids.first()
+                    return decode(p,reply,responder,graph.signals[p])?.let { listOf(it) }
+                }
+                val size=1+ids.sumOf { it.bytes+1 }
+                return reply.lineSequence().mapNotNull { line ->
+                    payload(line,size,responder)?.let { NativePackets.decode(ids,it,graph) }
+                }.distinct().toList().singleOrNull()?.let { values -> ids.map { values.getValue(it) } }
+            }
+            val id=target.enhanced ?: return null
+            if (id=="ignition") {
+                val prior=ignitionSample
+                val power=try { sampleIgnition(true) }
+                    catch(e: com.aatorque.stats.obd.GmRoute.RestoreException) {
+                        ignitionFailed()
+                        throw IOException("Test ignition route restore failed",e)
+                    }
+                if (power==null || power===prior) return null
+                NativeFeed.ignition=power
+                return listOf(power.byte.toDouble())
+            }
+            val reader=testGm ?: return null
+            val quiet: (String,String)->Unit={ _,_-> }
+            val v=when(id) {
+                NativeTrip.rateId -> reader.pollFuel(clock,::exchange,quiet)?.litersPerHour
+                "fuel.mass_rate" -> reader.pollMass(clock,::exchange,quiet)?.value
+                "transmission.gear" -> reader.pollGear(clock(),::exchange,quiet)
+                else -> {
+                    var decoded: Double?=null
+                    reader.poll(mapped.gmDemand,clock(),::exchange,quiet,only=id) { _,value -> decoded=value }
+                    decoded
+                }
+            }
+            return v?.let { listOf(it) }
+        }
+
+        val times=mutableMapOf<String,Long>()
+        fun support(p: Pid): Double? {
+            val result=try { value(p,300L,graph.signals[p]) }
+                catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
+            if(result!=null) times[p.command]=clock()
+            return result
+        }
+        val rpm=support(Pid.RPM)
+        val maf=if(mapped.rate!=null) support(Pid.MAF) else null
+        val estimated=if((rpm ?: 0.0)>300.0) NativeFuelRate.estimate(maf,times["0110"]) else null
+        val direct=when {
+            mapped.rate==null -> null
+            protocol==7 -> gm?.pollFuel(clock,::exchange,trace)
+            else -> graph.requests.firstOrNull { it.command=="015E" }?.let {
+                NativeFuelRate.direct(support(it),times[it.command])
+            }
+        }
+        val firstSpeed=support(Pid.SPEED)
+        val rows=mutableListOf<PidPerformance.Reading>()
+        val start=clock()
+        var stopped=false
+        if ((firstSpeed ?: 0.0)>0 && (rpm ?: 0.0)>300) {
+            while (!cancelled() && PidPerformance.run===run && rows.size<32 && clock()-start<450L) {
+                val before=clock()
+                val result=readOne()
+                val end=clock()
+                rows.add(PidPerformance.Reading(end,end-before,result))
+                if (target.command=="010D" && (result?.firstOrNull() ?: 0.0)<=0) stopped=true
+                if (stopped || result==null || target.enhanced=="ignition") break
+            }
+        }
+        val speed=if(rows.isEmpty() || cancelled()) firstSpeed else support(Pid.SPEED)
+        run.finish(rows,!stopped && (speed ?: 0.0)>0 && !cancelled()) {
+            DiagnosticLog.event("PID_PERFORMANCE",it)
+        }
+        val flow=fuelSelector.select(direct,estimated,clock())
+        return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf),
+            sampledAt=times,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
+    }
+
     override fun read(): ObdFrame {
         invalidReplies = 0
         missingReplies = 0
         lastReply = null
         val roundStart = clock()
+        val mapped = plan()
+        val graph = mapped?.calculations
+        val policy = rules
+        val run = PidPerformance.run
+        if (mapped!=null && policy!=null && measuredPlan!==mapped) {
+            targets=ProbeTarget.plan(mapped,policy,gm,protocol==7)
+            rates?.meter?.configure(targets)
+            measuredPlan=mapped
+        }
+        val wasTesting=testing
+        testing=false
+        if (wasTesting && run==null) {
+            rates?.resume(roundStart)
+            previousTest=null
+            testGm=null
+        }
         val times = mutableMapOf<String,Long>()
         // Speed is one sample, never a prerequisite for the rest of the round.
         val speed = try { value(Pid.SPEED) }
             catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
         if (speed != null) times[Pid.SPEED.command] = clock()
+        if (run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending) {
+            val list=if (gmHeadersReady && ignitionAllowed()) targets +
+                ProbeTarget("22F085",listOf("Ignition"),enhanced="ignition") else targets
+            val target=run.next(list,(speed ?: 0.0)>0.0,clock())
+            if (target!=null && PidPerformance.run===run) {
+                testing=true
+                if (!wasTesting) rates?.resume(clock())
+                return benchmark(run,target,mapped)
+            }
+        }
+        if (wasTesting && run!=null) rates?.resume(clock())
         rounds++
-        val mapped = plan()
-        val graph = mapped?.calculations
-        val policy = rules
         if (graph != null && mapped != null && policy != null) {
             val ids = (graph.requests + Pid.RUNTIME + Pid.SPEED + Pid.LOAD).mapNotNull { graph.signals[it]?.id }.toSet() + mapped.gmDemand +
                 (if (mapped.needsAfr) setOf("fuel.mass_rate") else emptySet()) +
