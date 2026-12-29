@@ -23,10 +23,17 @@ internal class NativeSchedule {
 
     fun ready(key: String, now: Long) = now >= (due[key] ?: Long.MIN_VALUE)
 
-    fun next(keys: Collection<String>, now: Long): String? {
-        val waiting = keys.filter { ready(it,now) }
-        if (waiting.size > 1) deferred += waiting.size - 1
-        return waiting.minByOrNull { due[it] ?: Long.MIN_VALUE }
+    fun next(keys: Collection<String>, now: Long): String? = dueReads(keys,now,1).firstOrNull()
+
+    // Target a sweep in two frames at the measured ~0.5 s/frame. Never issue an
+    // early request, change retry backoff, or extend the validity of a sample.
+    fun slowReads(keys: Collection<String>, now: Long): List<String> =
+        dueReads(keys,now,((keys.size + 1) / 2).coerceIn(1,4))
+
+    private fun dueReads(keys: Collection<String>, now: Long, slots: Int): List<String> {
+        val waiting = keys.distinct().filter { ready(it,now) }
+        deferred += (waiting.size - slots).coerceAtLeast(0)
+        return waiting.sortedBy { last[it]?.at ?: Long.MIN_VALUE }.take(slots)
     }
 
     fun record(key: String, value: Double?, at: Long, period: Long, priority: Boolean = false) {

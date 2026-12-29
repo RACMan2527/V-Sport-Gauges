@@ -25,6 +25,22 @@ internal object NativeConnection {
     private var reconnect = false
     private var returning = false
     private var retryAt = 0L
+    private var batteryOnly = false
+
+    // Same main looper as BackgroundFuelService and the automatic retry callback.
+    fun batteryMonitorOnly(idle: Boolean) {
+        if (batteryOnly == idle) return
+        batteryOnly = idle
+        if (!native) return
+        if (idle) {
+            reconnect = false
+            handler.removeCallbacks(timeout)
+            stop("Battery monitor only")
+        } else {
+            retryAt = 0L
+            if (run?.cancelled == true && !returning) reconnect = true
+        }
+    }
     private var waitUntil = 0L
     private var appContext: Context? = null
     private var trip = newTrip()
@@ -121,7 +137,7 @@ internal object NativeConnection {
     }
     @android.annotation.SuppressLint("MissingPermission")
     fun restoreSource(c: Context) {
-        if (!native || returning || busy || QueenUpdateShutdown.isPreparing() ||
+        if (!native || batteryOnly || returning || busy || QueenUpdateShutdown.isPreparing() ||
             SourceCatalog.process.definitions == null || SourceCatalog.process.gmCandidates == null ||
             SystemClock.elapsedRealtime() < retryAt) return
         retryAt = SystemClock.elapsedRealtime()+30000L
@@ -389,6 +405,12 @@ internal object NativeConnection {
                     val factory = reopen
                     handler.removeCallbacks(timeout)
                     if (returning) { resumeTorque(); return@post }
+                    if (batteryOnly) {
+                        reconnect = false
+                        retryAt = 0L
+                        status = "Battery monitor only"
+                        return@post
+                    }
                     if (reconnect) {
                         reconnect = false
                         retry(requireNotNull(appContext))

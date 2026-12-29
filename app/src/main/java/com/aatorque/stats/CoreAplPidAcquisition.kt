@@ -20,6 +20,9 @@ internal object AplReadPolicy {
             (pid != CorePidInventory.OBD_SPEED || value in 0.0..255.0) &&
             (pid != "49,0" && pid != "11,0" && pid != "04,0" || value in 0.0..100.0)
 
+    fun nativeGap(native: Boolean, token: Long, value: Double): Boolean =
+        native && token == 0L && value.isNaN()
+
     fun stable(before: Long, after: Long): Boolean = before > 0L && before == after
 }
 
@@ -315,7 +318,12 @@ class CoreAplPidAcquisition internal constructor(
             fun acceptable(i: Int): Boolean = valueAcceptable(i) &&
                 (!AplReadPolicy.stable(before[i], tokens[i]) ||
                     !PidSampleCache.conflictingValue(session, ids[i], values[i], tokens[i]))
-            if (batch && ids.indices.any { before[it] <= 0L || !acceptable(it) }) {
+            // NativeSource maps values by PID from an immutable frame. An absent
+            // entry (NaN and zero token) cannot shift another PID's position.
+            fun nativeGap(i: Int) = AplReadPolicy.nativeGap(ts is NativeSource,tokens[i],values[i])
+            if (batch && ids.indices.any {
+                    !nativeGap(it) && ((before[it] <= 0L && ts !is NativeSource) || !acceptable(it))
+                }) {
                 reject("untrusted_batch", values, before, tokens)
                 return results
             }
@@ -323,6 +331,12 @@ class CoreAplPidAcquisition internal constructor(
                 val pid = ids[i]
                 val value = values[i]
                 val token = tokens[i]
+                if (batch && nativeGap(i)) {
+                    logRejected("missing_timestamp", arrayOf(pid), doubleArrayOf(value),
+                        longArrayOf(before[i]),longArrayOf(token),SystemClock.elapsedRealtime())
+                    record(pid,null,token,PidValidator.Quality.SUSPECT,"missing_timestamp")
+                    continue
+                }
                 if (token <= 0L) {
                     reject("missing_timestamp", values, before, tokens)
                     return results

@@ -119,6 +119,7 @@ class BackgroundFuelService : Service() {
         reconcileRoadGps(false, now)
         if (!sleeping) {
             sleeping = true
+            NativeConnection.batteryMonitorOnly(true)
             recoveryGeneration++
             FuelMonitor.connectionChanged(false)
             telemetry.onDestroy(this)
@@ -632,6 +633,7 @@ class BackgroundFuelService : Service() {
             if (sleepIfIdle(now)) return
             if (sleeping) {
                 sleeping = false
+                NativeConnection.batteryMonitorOnly(false)
                 attemptedAt = now
                 telemetry.startTelemetry(this@BackgroundFuelService)
             }
@@ -699,7 +701,7 @@ class BackgroundFuelService : Service() {
                     "settingMs=${GaugeRefresher.SAMPLE_INTERVAL} mode=${polling.mode} capture=${polling.capturePercent} " +
                         "actualMs=${polling.actualMs} recommendedMs=${polling.recommendedMs} prior=${polling.recommendationPrior} " +
                         "sourceMs=${polling.observedSourceMs} reference=${polling.referencePid} tested=${polling.testedSettings} " +
-                        "timingReference=${polling.timingReferencePid} headroomMs=${polling.timing?.headroomMs}")
+                        "comparison=${if (polling.testedSettings < 2) "needs_two_settings" else "available"} timingReference=${polling.timingReferencePid} headroomMs=${polling.timing?.headroomMs}")
             }
             BatteryStats.sample(this@BackgroundFuelService, monitoring = true,
                 ecuDisconnected = state != "ECU_CONNECTED")
@@ -760,6 +762,7 @@ class BackgroundFuelService : Service() {
         lifecyclePrefs.edit().putBoolean("running", true).putString("run_id", serviceRunId).commit()
         try {
             externalPower = readExternalPower()
+            NativeConnection.batteryMonitorOnly(false)
             wakeUntil = SystemClock.elapsedRealtime() + 5_000L
             FuelMonitor.connectionChanged(false)
             val filter = android.content.IntentFilter().apply {

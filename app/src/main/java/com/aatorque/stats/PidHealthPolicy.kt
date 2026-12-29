@@ -83,7 +83,7 @@ internal class PidHealthEvidence(
     fun describe(ids: Set<String>): String = ids.sorted().joinToString(";") { pid ->
         val s = states[pid]
         val r = s?.lastUsable
-        "$pid:status=${status(pid)},token=${r?.sourceToken},observedAgeMs=${s?.let { now - it.lastObservedAtMs }},sourceAgeMs=${r?.sourceAgeMs(now)},heldMs=${r?.tokenHeldForMs(now)},reason=${s?.reason}"
+        "$pid:status=${status(pid)},token=${r?.sourceToken},observedAgeMs=${s?.let { (now - it.lastObservedAtMs).coerceAtLeast(0L) }},sourceAgeMs=${r?.sourceAgeMs(now)},heldMs=${r?.tokenHeldForMs(now)},reason=${s?.reason}"
     }
 }
 
@@ -135,7 +135,7 @@ internal class PidHealthMonitor {
             val forMs = if (fault) evidence.now - faultSince.getOrPut(pid) { evidence.now }
                 else { faultSince.remove(pid); 0L }
             Row(pid, effective, state?.lastUsable?.sourceToken,
-                state?.lastResponseAtMs?.let { evidence.now - it }, state?.lastUsable?.sourceAgeMs(evidence.now),
+                state?.lastResponseAtMs?.let { (evidence.now - it).coerceAtLeast(0L) }, state?.lastUsable?.sourceAgeMs(evidence.now),
                 state?.lastUsable?.tokenHeldForMs(evidence.now), state?.reason, owners[pid].orEmpty(), tracked, forMs)
         }
         val mode = when {

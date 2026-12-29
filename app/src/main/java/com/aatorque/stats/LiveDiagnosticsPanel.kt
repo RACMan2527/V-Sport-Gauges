@@ -105,7 +105,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     private fun recommendation(s: PollingEffectivenessMonitor.Snapshot) =
         s.recommendedMs?.let { "$it ms" + if (s.recommendationPrior) " (prior)" else "" } ?: "—"
     private fun pollingModeLabel(s: PollingEffectivenessMonitor.Snapshot) = when (s.mode) {
-        PollingEffectivenessMonitor.Mode.LEARNING -> if (s.testedSettings == 1) "Learning · 1 setting" else "Learning"
+        PollingEffectivenessMonitor.Mode.LEARNING -> if (s.testedSettings == 1 && s.actualMs != null) "1 setting measured" else "Learning"
         PollingEffectivenessMonitor.Mode.OPTIMAL -> "Good capture"
         PollingEffectivenessMonitor.Mode.TOO_FAST -> "Too fast"
         PollingEffectivenessMonitor.Mode.TOO_SLOW -> "Too slow"

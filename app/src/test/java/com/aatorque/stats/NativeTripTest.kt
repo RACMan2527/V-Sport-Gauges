@@ -213,6 +213,16 @@ class NativeTripTest {
         assertNull(NativeFuelRate.estimate(10.0,null))
     }
 
+    @Test fun tinyFlowBoundsOnlyTheInstantReading() {
+        val trip = NativeTrip()
+        trip.observe(frame(0,0.02),0,command)
+        val sample = trip.observe(frame(1000,0.02),1000,command).trip
+        assertEquals(99.0,sample.getValue("fuel.instant_mpg"),0.0)
+        assertEquals(0.02,sample.getValue("fuel.flow"),0.0)
+        assertEquals(0.02/3600.0,sample.getValue("trip.fuel"),1e-12)
+        assertTrue(sample.getValue("trip.mpg") > 99.0)
+    }
+
     @Test fun idleBurnAndFuelCut() {
         val trip = NativeTrip()
         trip.observe(frame(0,3.6,0.0),0,command)

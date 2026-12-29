@@ -152,7 +152,8 @@ class AplRecorder(private val writer: AplLogWriter, private val triggerVerified:
             DiagnosticLog.event("APL_TELEMETRY_STATE",
                 "qualified=$telemetryReady rows=$qualifiedRows/${AplRecordingTiming.BUFFER_ROWS} triggerReady=$ready" +
                     " incomplete=${AplWindowQuality.incompletePids(ring).joinToString(";")}" +
-                    " currentMissing=${AplPidInventory.requirements.filterNot { AplWindowQuality.usable(row, it.id) }.joinToString(";") { it.key }}")
+                    " currentMissing=${AplPidInventory.requirements.filterNot { AplWindowQuality.usable(row, it.id) }.joinToString(";") { it.key }}" +
+                    " rpmAgeMs=${row.samples[AplPidInventory.RPM]?.ageMs(now)} rpmLimitMs=${row.samples[AplPidInventory.RPM]?.freshnessLimitMs} rpmQuality=${row.samples[AplPidInventory.RPM]?.quality}")
             lastTelemetryReady = telemetryReady
         }
         if (telemetryReady) {

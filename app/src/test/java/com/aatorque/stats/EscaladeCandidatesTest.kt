@@ -250,6 +250,22 @@ class EscaladeCandidatesTest {
         }
     }
 
+    @Test fun transmissionUsesOnlyIdentifiableTcmRepliesInEitherOrder() {
+        val gm = GmAcquisition(catalog,true)
+        val id = "transmission.temperature"
+        val tcm = "18DAF1180462194057"
+        val ecm = "18DAF1110462194056"
+        fun read(at: Long,raw: String) = gm.poll(setOf(id),at,{ cmd ->
+            assertEquals("221940",cmd)
+            raw
+        },{ _,_ -> })[id]
+        assertNull(read(0,"$tcm $ecm"))
+        assertEquals(47.0,read(500,"$ecm\r$tcm")!!,0.0)
+        assertNull(read(1500,"$tcm\r18DAF1180462194058"))
+        assertNull(read(2500,ecm))
+        assertNull(read(3500,"18DAF11804621940FF"))
+    }
+
     @Test fun temperatureFallbackRequiresTwoMatchingTcmRepliesAndRestoresHeader() {
         val gm = GmAcquisition(catalog,true)
         val id = "transmission.temperature"

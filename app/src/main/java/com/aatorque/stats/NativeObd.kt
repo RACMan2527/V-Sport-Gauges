@@ -423,23 +423,29 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
             sessionValues[pid]?.let { raw[pid] = it }
         }
-        val start = clock()
-        collect(Pid.RPM)
-        val group = graph?.group.orEmpty()
-        if (Pid.ACTUAL in group && Pid.FRICTION in group) {
-            torquePair(requireNotNull(graph))?.let {
-                times[Pid.ACTUAL.command] = clock()
-                times[Pid.FRICTION.command] = clock()
-                raw[Pid.ACTUAL] = it.first
-                raw[Pid.FRICTION] = it.second
-                attempted.addAll(listOf(Pid.ACTUAL,Pid.FRICTION))
-            }
-        } else batch = false
-        group.forEach(::collect)
-        qualified = ready && !responder.isNullOrEmpty() && Pid.ACTUAL in raw &&
-            Pid.FRICTION in raw && Pid.RPM in raw
-        val calculated = graph?.evaluate(raw,clock()-start).orEmpty()
-        val extra = calculated.toMutableMap()
+        // Commit the trigger inputs close to publication. Keep the torque/HP
+        // group contiguous, preserving its own acquisition timer and source stamps.
+        fun readGroup(): Map<String,Double> {
+            val start = clock()
+            collect(Pid.RPM)
+            val group = graph?.group.orEmpty()
+            if (Pid.ACTUAL in group && Pid.FRICTION in group) {
+                torquePair(requireNotNull(graph))?.let {
+                    times[Pid.ACTUAL.command] = clock()
+                    times[Pid.FRICTION.command] = clock()
+                    raw[Pid.ACTUAL] = it.first
+                    raw[Pid.FRICTION] = it.second
+                    attempted.addAll(listOf(Pid.ACTUAL,Pid.FRICTION))
+                }
+            } else batch = false
+            group.forEach(::collect)
+            qualified = ready && !responder.isNullOrEmpty() && Pid.ACTUAL in raw &&
+                Pid.FRICTION in raw && Pid.RPM in raw
+            return graph?.evaluate(raw,clock()-start).orEmpty()
+        }
+        val lateGroup = drive && live && ready && graph != null && !extendedPending
+        var calculated = if (lateGroup) emptyMap<String,Double>() else readGroup()
+        val extra = mutableMapOf<String,Double>()
         val enhanced = mutableMapOf<String,Double>()
         val directFuel = graph?.requests?.firstOrNull { it.command == "015E" }
         var fuelRate: NativeFuelRate.Sample? = null
@@ -447,15 +453,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         var ecuFuelRate: NativeFuelRate.Sample? = null
         var mafFuelRate: NativeFuelRate.Sample? = null
         if (drive && live && graph != null) {
-            collect(Pid.LOAD)
+            if (!lateGroup) collect(Pid.LOAD)
             // Keep the existing standard binding/consumer ID, but do not poll 015E
             // on the Escalade protocol. GM acquisition has its own schedule key.
             val gmFuel = directFuel != null && ready && protocol == 7
             val fuelMethods = listOfNotNull(directFuel?.takeUnless { gmFuel },
                 Pid.MAF.takeIf { directFuel != null && it in graph.signals }).toSet()
             val optional = (graph.remaining + fuelMethods)
-                .filter { it !in attempted && it != Pid.RUNTIME && !(gmFuel && it == directFuel) }
-            val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
+                .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
+                    !(gmFuel && it == directFuel) }
             val demandGm = if (gm != null && ready && gmHeadersReady) requireNotNull(mapped).gmDemand else emptySet()
             val eligible = gm?.eligible(demandGm,clock()).orEmpty() +
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
@@ -490,7 +496,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
             val slower = mutableMapOf<String,Pid>()
             for (pid in optional) {
-                if (pid in fuelMethods) continue
+                if (pid in fuelMethods || (lateGroup && pid == Pid.PEDAL)) continue
                 if (graph.signals[pid]?.priority == UniversalPidCatalog.Priority.FAST)
                     scheduled(pid,0L)
                 else slower[pid.command] = pid
@@ -498,8 +504,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (Pid.RUNTIME !in attempted) scheduled(Pid.RUNTIME,500L)
             val pressure = "engine.oil_pressure"
             val fast = pressure.takeIf { it in eligible && schedule.ready(it,clock()) }
-            val slowKey = schedule.next(eligible.filterNot { it == pressure } + slower.keys,clock())
-            for (next in listOfNotNull(fast,slowKey)) {
+            val slowKeys = schedule.slowReads(eligible.filterNot { it == pressure } + slower.keys,clock())
+            for (next in listOfNotNull(fast) + slowKeys) {
                 val pid = slower[next]
                 if (pid != null) {
                     val slow = graph.signals[pid]?.priority == UniversalPidCatalog.Priority.SLOW
@@ -530,6 +536,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     schedule.record(next,result[next],clock(),period)
                 }
             }
+            if (lateGroup) {
+                calculated = readGroup()
+                collect(Pid.LOAD)
+                if (Pid.PEDAL in optional) scheduled(Pid.PEDAL,0L)
+            }
+            val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
             val now = clock()
             for (pid in optional + Pid.RUNTIME) {
                 if (pid in attempted) continue
@@ -561,6 +573,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             collect(Pid.LOAD)
             graph?.remaining?.forEach(::collect)
         }
+        extra.putAll(calculated)
         if (graph != null) {
             for (pid in graph.requests) raw[pid]?.let { extra[pid.command] = it }
         } else if (drive) {

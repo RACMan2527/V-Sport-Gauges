@@ -5,6 +5,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     private val allowFuelRoute: Boolean = true) {
     private val tcm = catalog.entries.singleOrNull { it.origin == "ESC_TFT" &&
         it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION && it.request == "221940" }
+    private val frameSeparator = Regex(" (?=(?:18DAF1|142AF1)[0-9A-F]{2}04)", RegexOption.IGNORE_CASE)
     private var misses = 0
     private var routed = false
     private val sensors = catalog.entries.filter {
@@ -121,7 +122,16 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
                 route.read(7,sensor.request,exchange)
             } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) { throw e }
             catch (_: java.io.IOException) { "TIMEOUT" }
-            val sample = if (route == null) sensor.autoReading(raw) else {
+            // The ECM can also reply to 221940. Only the TCM's Auto reply
+            // belongs to this gauge. Keep the decoder's duplicate/conflict checks.
+            val addressed = if (trans && route == null && sensor.request == "221940") {
+                raw.replace(frameSeparator, "\n")
+                    .lineSequence().filter {
+                        val id = it.replace(" ","").trim().uppercase().take(8)
+                        id == "18DAF118" || id == "142AF118"
+                    }.joinToString("\n")
+            } else raw
+            val sample = if (route == null) sensor.autoReading(addressed) else {
                 route.data(sensor.request,raw,1)?.singleOrNull()?.takeIf { it != 255 }
                     ?.let { tcm?.sample(raw) }?.let { route.reply to it }
             }

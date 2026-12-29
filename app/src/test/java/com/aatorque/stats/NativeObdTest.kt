@@ -66,6 +66,21 @@ class NativeObdTest {
         assertNull(queue.sample("a",2300))
     }
 
+    @Test fun temperatureDashboardSweepsSixDemandedSignalsBeforeExpiry() {
+        val q = NativeSchedule()
+        val keys = listOf("engine.oil_temp","transmission.temperature","transmission.gear","0105","010E","012F")
+        repeat(100) { frame ->
+            val now = frame * 600L
+            val due = q.slowReads(keys,now)
+            assertTrue(due.size <= 3)
+            for (id in due) q.record(id,1.0,now,if (id == "010E") 300L else 1000L)
+            if (frame > 0) for (id in keys) assertNotNull(q.sample(id,now))
+        }
+        assertEquals(0L,q.expired)
+        assertTrue(q.slowReads(keys.take(2),70000L).size == 1)
+        assertNull(q.sample("0105",70000L))
+    }
+
     @Test fun liveScheduleSharesSlowSlotsWithoutSlowingCoreDemand() {
         var now = 0L
         val link = Script()

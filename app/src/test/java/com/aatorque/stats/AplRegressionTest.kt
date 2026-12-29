@@ -9,6 +9,14 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class AplRegressionTest {
+    @Test fun isolateOnlyTheNativeMissingSlotSentinel() {
+        assertTrue(AplReadPolicy.nativeGap(true,0L,Double.NaN))
+        assertFalse(AplReadPolicy.nativeGap(false,0L,Double.NaN))
+        assertFalse(AplReadPolicy.nativeGap(true,123L,Double.NaN))
+        assertFalse(AplReadPolicy.nativeGap(true,0L,0.0))
+        assertFalse(AplReadPolicy.nativeGap(true,0L,Double.POSITIVE_INFINITY))
+    }
+
     private fun high(t: Long) = AplEventDetector.Input(3000.0, 80.0, 90.0, t, t, t)
     private fun low(t: Long) = AplEventDetector.Input(1500.0, 10.0, 20.0, t, t, t)
     private val none = AplEventDetector.Action.NONE

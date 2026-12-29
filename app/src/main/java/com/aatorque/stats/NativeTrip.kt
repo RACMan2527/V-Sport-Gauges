@@ -113,7 +113,11 @@ internal class NativeTrip(private val accounting: NativeAccounting? = null,
         }
         out["fuel.flow"] = flow
         if (kph == 0.0) out["fuel.instant_mpg"] = 0.0
-        else if (flow > 0.0) out["fuel.instant_mpg"] = kph * MPG / flow
+        else if (flow > 0.0) {
+            // Bound only the instantaneous display. Tiny positive flow can
+            // otherwise produce thousands of MPG and invalidate the gauge.
+            out["fuel.instant_mpg"] = (kph * MPG / flow).coerceAtMost(99.0)
+        }
         if (coveredMs > 0) out["trip.fuel"] = liters
         if (liters > 0.0) out["trip.mpg"] = coveredKm * MPG / liters
         accounting?.observe(NativeAccounting.Counters(now,km,ms/1000.0,liters,
