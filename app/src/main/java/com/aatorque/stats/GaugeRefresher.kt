@@ -348,7 +348,11 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             }
             if (VirtualPid.nativeOnly(virtual.id)) {
                 val now = android.os.SystemClock.elapsedRealtime()
-                val pair = NativeFeed.fresh(now)?.let { NativeFeed.calculated(virtual.id,it.sample,now) }
+                val frame = NativeFeed.fresh(now)?.sample
+                val pair = if (virtual.id == VirtualPid.AFR) {
+                    val running = frame?.takeUnless { EngineState.state() == EngineState.State.OFF || NativeFeed.standby }
+                    AfrWindow.process.observe(running,now,NativeFeed.epoch) { DiagnosticLog.event("AFRC_PAIR",it) }
+                } else frame?.let { NativeFeed.calculated(virtual.id,it,now) }
                 if (pair == null || gaugeData.display.disabled) {
                     if (gaugeData.invalidateGpsReading()) handler.post { gaugeData.sendNotifyUpdate() }
                     return

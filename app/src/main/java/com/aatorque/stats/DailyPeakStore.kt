@@ -13,6 +13,13 @@ import java.time.LocalDate
 object DailyPeakStore {
     private const val PREFS = "daily_pid_peaks"
 
+    // Ignore old impossible AFRc records on read and replacement. Converted
+    // and statistical outputs have their own units and are guarded at input.
+    private fun eligible(display: Display, value: Double): Boolean =
+        value.isFinite() && (display.pid != VirtualPid.PREFIX + VirtualPid.AFR ||
+            display.enableScript || (display.modifierEnabled && display.modifierType in 1..2) ||
+            AfrWindow.eligible(value))
+
     private fun key(display: Display): String {
         val identity = listOf(display.pid, display.enableScript.toString(),
             if (display.enableScript) display.customScript else "").joinToString("\u0000") +
@@ -72,7 +79,7 @@ object DailyPeakStore {
 
     @Synchronized
     fun isNewMinimum(context: Context, display: Display, reading: Double): Boolean {
-        if (!reading.isFinite() || display.pid.isBlank() ||
+        if (!eligible(display, reading) || display.pid.isBlank() ||
             display.maxMarksActive != MaxControl.MIN && display.maxMarksActive != MaxControl.BOTH) return false
         val previous = get(context, display, true)
         return previous == null || reading < previous
@@ -80,11 +87,11 @@ object DailyPeakStore {
 
     @Synchronized
     fun recordMaximum(context: Context, display: Display, reading: Double, horizontalBar: Boolean = false) {
-        if (!reading.isFinite() || display.pid.isBlank() ||
+        if (!eligible(display, reading) || display.pid.isBlank() ||
             (display.maxMarksActive != MaxControl.MAX && display.maxMarksActive != MaxControl.BOTH && !horizontalBar)) return
         val prefs = preferencesForToday(context)
         val name = "max_${key(display)}"
-        val previous = prefs.getString(name, null)?.toDoubleOrNull()
+        val previous = prefs.getString(name, null)?.toDoubleOrNull()?.takeIf { eligible(display, it) }
         if (previous == null || reading > previous) {
             prefs.edit().putString(name, reading.toString()).apply()
             DiagnosticLog.recordChange("DAILY_MAX", display.pid, previous, reading, display.label)
@@ -94,12 +101,12 @@ object DailyPeakStore {
 
     @Synchronized
     fun recordMinimum(context: Context, display: Display, reading: Double, candidateDate: String) {
-        if (!reading.isFinite() || display.pid.isBlank() ||
+        if (!eligible(display, reading) || display.pid.isBlank() ||
             (display.maxMarksActive != MaxControl.MIN && display.maxMarksActive != MaxControl.BOTH) ||
             candidateDate != LocalDate.now().toString()) return
         val prefs = preferencesForToday(context)
         val name = "min_${key(display)}"
-        val previous = prefs.getString(name, null)?.toDoubleOrNull()
+        val previous = prefs.getString(name, null)?.toDoubleOrNull()?.takeIf { eligible(display, it) }
         if (previous == null || reading < previous) {
             prefs.edit().putString(name, reading.toString()).apply()
             DiagnosticLog.event("DAILY_MIN", "gauge=\"${display.label}\" pid=${display.pid} old=$previous new=$reading")
@@ -130,6 +137,6 @@ object DailyPeakStore {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString("date", null) != LocalDate.now().toString()) return null
         return prefs.getString((if (minimum) "min_" else "max_") + key(display), null)
-            ?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            ?.toDoubleOrNull()?.takeIf { eligible(display, it) }
     }
 }
