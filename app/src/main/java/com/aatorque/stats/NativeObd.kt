@@ -175,6 +175,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     var rates: NativeRates? = null
     private var measuredPlan: DashboardAssociations? = null
     private var targets = emptyList<ProbeTarget>()
+    var performanceLog: (String) -> Unit = { DiagnosticLog.event("PID_PERFORMANCE",it) }
     var testing = false
         private set
     var cancelled: () -> Boolean = { false }
@@ -550,9 +551,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
         }
         val speed=if(rows.isEmpty() || cancelled()) firstSpeed else support(Pid.SPEED)
-        run.finish(rows,!stopped && (speed ?: 0.0)>0 && !cancelled()) {
-            DiagnosticLog.event("PID_PERFORMANCE",it)
-        }
+        run.finish(rows,!stopped && (speed ?: 0.0)>0 && !cancelled(),performanceLog)
         val flow=fuelSelector.select(direct,estimated,clock())
         return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf),
             sampledAt=times,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)

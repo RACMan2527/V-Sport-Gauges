@@ -215,6 +215,8 @@ class NativeObdTest {
         reader.rules=AcquisitionRules(listOf("src/main/assets/","app/src/main/assets/")
             .map { java.io.File(it+"pids/acquisition.psv") }.first { it.isFile }.readText())
         reader.publish={ _,_-> }
+        val entries=mutableListOf<String>()
+        reader.performanceLog={ entries.add(it) }
         reader.read()
         PidPerformance.start()
         try {
@@ -231,6 +233,8 @@ class NativeObdTest {
                 assertNull(sample.hp)
             }
             assertEquals("Complete",PidPerformance.screen.message)
+            assertEquals(PidPerformance.screen.results.size,entries.size)
+            assertTrue(entries.any { it.startsWith("pid=0163 ") })
             assertTrue(PidPerformance.screen.results.any { it.command=="01628E" && it.ok>0 })
             assertTrue(PidPerformance.screen.results.any { it.command=="0163" && it.changes==0 })
             assertNotNull(reader.read().hp)
