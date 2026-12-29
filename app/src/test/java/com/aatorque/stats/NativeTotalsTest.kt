@@ -76,6 +76,8 @@ class NativeTotalsTest {
                 android.os.SystemClock.sleep(5L)
                 return requireNotNull(GaugePidAcquisition(manager,PidReadCoordinator()).read(api,id,"gauge_manager",1L).value)
             }
+            NativeSource.batch = SourceBatch(plan,NativeFeed.Frame(ObdFrame(800.0,0.0),50L,wall+50L))
+            assertNull(GaugePidAcquisition(manager,PidReadCoordinator()).read(api,id,"gauge_manager",1L).value)
             assertEquals(23.0,read(23.0,100L).value!!,0.0)
             assertEquals(PidValidator.Quality.SUSPECT,read(null,200L).quality.quality)
             val rejected = requireNotNull(manager.data.state(session,id))

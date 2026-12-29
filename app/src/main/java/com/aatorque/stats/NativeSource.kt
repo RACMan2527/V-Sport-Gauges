@@ -67,6 +67,7 @@ internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame,
         if (previous != null && (at==null || value==null)) return@mapValues previous.readings[id] ?: (Double.NaN to 0L)
         if (value == null) Double.NaN to 0L else value to frame.sourceToken(at)
     }
+    fun hasSample(id: String) = (readings[id]?.second ?: 0L) != 0L
     fun changes(old: SourceBatch?) = readings.filter { (id,reading) -> old?.readings?.get(id)?.second != reading.second }.keys
     fun values(ids: Array<out String>) = DoubleArray(ids.size) { readings[ids[it]]?.first ?: Double.NaN }
     fun times(ids: Array<out String>) = LongArray(ids.size) { readings[ids[it]]?.second ?: 0L }
