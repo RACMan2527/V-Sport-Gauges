@@ -394,13 +394,17 @@ class AplRegressionTest {
         val now = android.os.SystemClock.elapsedRealtime()
         InstrumentLifecycle.evaluate(false, now)
         fun checkReading(step: Long, rpm: Double, power: Int, parked: Boolean) {
-            val wall = epoch + step
-            NativeFeed.frame = NativeFeed.Frame(ObdFrame(rpm, 0.0), now, wall)
-            NativeFeed.ignition = SourceIgnition.PowerSample(power, now)
-            EngineState.observe(rpm, wall, now, wall)
-            PidSampleCache.publish(generation, CorePidInventory.RPM, rpm, wall,
-                PidValidator.Quality.VALID, now, wall)
-            InstrumentLifecycle.evaluate(true, now, wall)
+            // The PID store rejects duplicate acquisition times, even with a new source token.
+            android.os.SystemClock.sleep(50L)
+            val observed = android.os.SystemClock.elapsedRealtime()
+            val wall = epoch + (observed - now)
+            NativeFeed.frame = NativeFeed.Frame(ObdFrame(rpm, 0.0), observed, wall)
+            NativeFeed.ignition = SourceIgnition.PowerSample(power, observed)
+            EngineState.observe(rpm, wall, observed, wall)
+            val sample = PidSampleCache.publish(generation, CorePidInventory.RPM, rpm, wall,
+                PidValidator.Quality.VALID, observed, wall)
+            assertNotNull("RPM publication at step=$step", sample)
+            InstrumentLifecycle.evaluate(true, observed, wall)
             assertEquals("step=$step", parked, InstrumentLifecycle.isParked)
         }
         try {
