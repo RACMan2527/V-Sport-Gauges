@@ -364,7 +364,7 @@ class AplRegressionTest {
         } finally { EngineState.connection(false) }
     }
 
-    @Test fun restorationAcceptsFreshZeroButRejectsOldOrUntrustedRpm() {
+    @Test fun restorationRequiresPositiveFreshTrustedRpm() {
         val epoch = 1_800_000_000_000L
         val now = 3000L
         val wall = epoch + now
@@ -372,15 +372,63 @@ class AplRegressionTest {
                    quality: PidValidator.Quality = PidValidator.Quality.VALID) =
             PidSampleCache.Sample(CorePidInventory.RPM, value, token, now, now, quality,
                 1L, wall - token, true)
-        assertTrue(freshParkingRpm(sample(0.0), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(0.0), epoch, 0L, now, wall))
         assertTrue(freshParkingRpm(sample(650.0), epoch, 0L, now, wall))
-        assertTrue(freshParkingRpm(sample(0.0, quality = PidValidator.Quality.STALE), epoch, 0L, now, wall))
-        assertFalse(freshParkingRpm(sample(0.0, wall - 2100L), epoch, 0L, now, wall))
-        assertFalse(freshParkingRpm(sample(0.0), wall + 1L, 0L, now, wall))
-        assertFalse(freshParkingRpm(sample(0.0), epoch, wall, now, wall))
-        assertFalse(freshParkingRpm(sample(0.0, wall + 1L), epoch, 0L, now, wall))
-        assertFalse(freshParkingRpm(sample(0.0, quality = PidValidator.Quality.SUSPECT), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(0.0, quality = PidValidator.Quality.STALE), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(650.0, wall - 2100L), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(650.0), wall + 1L, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(650.0), epoch, wall, now, wall))
+        assertFalse(freshParkingRpm(sample(650.0, wall + 1L), epoch, 0L, now, wall))
+        assertFalse(freshParkingRpm(sample(650.0, quality = PidValidator.Quality.SUSPECT), epoch, 0L, now, wall))
         assertFalse(freshParkingRpm(sample(8000.0), epoch, 0L, now, wall))
+    }
+
+    @Test fun instrumentsStayParkedThroughAccAndWakeOnlyOnConfirmedRunning() {
+        val oldActive = NativeFeed.active
+        val oldFrame = NativeFeed.frame
+        val oldPower = NativeFeed.ignition
+        EngineState.connection(false)
+        EngineState.connection(true)
+        val epoch = EngineState.connectionStartedAt()
+        val generation = PidSampleCache.beginSession()
+        val now = android.os.SystemClock.elapsedRealtime()
+        InstrumentLifecycle.evaluate(false, now)
+        fun checkReading(step: Long, rpm: Double, power: Int, parked: Boolean) {
+            val wall = epoch + step
+            NativeFeed.frame = NativeFeed.Frame(ObdFrame(rpm, 0.0), now, wall)
+            NativeFeed.ignition = SourceIgnition.PowerSample(power, now)
+            EngineState.observe(rpm, wall, now, wall)
+            PidSampleCache.publish(generation, CorePidInventory.RPM, rpm, wall,
+                PidValidator.Quality.VALID, now, wall)
+            InstrumentLifecycle.evaluate(true, now, wall)
+            assertEquals("step=$step", parked, InstrumentLifecycle.isParked)
+        }
+        try {
+            NativeFeed.active = true
+            checkReading(1, 0.0, 1, true)
+            checkReading(2, 0.0, 1, true)
+            checkReading(3, 650.0, 4, true)
+            checkReading(4, 650.0, 4, false)
+            checkReading(5, 0.0, 1, true)
+            checkReading(6, 0.0, 1, true)
+            checkReading(7, 0.0, 0, true)
+            // Remote start can report running RPM while the BCM still reports Off.
+            checkReading(8, 700.0, 0, true)
+            checkReading(9, 700.0, 0, false)
+            checkReading(10, 0.0, 0, true)
+            checkReading(11, 0.0, 0, true)
+            checkReading(12, 650.0, 4, true)
+            checkReading(13, 650.0, 4, false)
+            InstrumentLifecycle.evaluate(false, now)
+            assertTrue(InstrumentLifecycle.isParked)
+        } finally {
+            InstrumentLifecycle.evaluate(false, now)
+            PidSampleCache.endSession(generation)
+            EngineState.connection(false)
+            NativeFeed.frame = oldFrame
+            NativeFeed.ignition = oldPower
+            NativeFeed.active = oldActive
+        }
     }
 
     @Test fun coreCacheRetainsLastUsableSpeedWithoutInventingZero() {
