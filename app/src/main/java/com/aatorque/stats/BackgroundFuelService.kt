@@ -158,20 +158,6 @@ class BackgroundFuelService : Service() {
             savedCustom = learned
         }
     }
-    private fun reserveHardReset(step: TorqueRecoveryPolicy.Step): Boolean {
-        if (step != TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER &&
-            step != TorqueRecoveryPolicy.Step.RESTART_TORQUE) return true
-        val key = step.name
-        val wall = System.currentTimeMillis()
-        val last = recoveryPrefs.getLong(key, 0L)
-        if (last > 0 && wall - last < 15 * 60_000L) {
-            DiagnosticLog.event("PID_RECOVERY_RATE_LIMIT", "step=$step reason=persisted_15min_cooldown")
-            return false
-        }
-        // If persistent rate limiting cannot be saved, fail closed for this action.
-        return recoveryPrefs.edit().putLong(key, wall).commit()
-    }
-
     private fun recoveryBlockReason(): String? = when {
         NativeFeed.active -> "native_transport_owns_recovery"
         !externalPower -> "no_external_power"
@@ -211,78 +197,6 @@ class BackgroundFuelService : Service() {
             "evidence=${recoveryEvidence(recoveryBaseline.keys, now).describe(recoveryBaseline.keys)}")
         recoveryOutcomeLogged = true
     }
-
-    private fun finishRecovery(reason: String) {
-        recoveryWaitingUntil = 0L
-        recoveryEarliestCheck = 0L
-        TorqueRecoveryGate.end(SystemClock.elapsedRealtime())
-        recoveryBusy.set(false)
-        if (!destroyed) {
-            val targets = recoveryBaseline.keys.toSet()
-            val phase = "after_${lastRecoveryStep?.name ?: "recovery"}"
-            handler.postDelayed({
-                if (!destroyed && !TorqueRecoveryGate.paused)
-                    recoveryWorker.execute {
-                        telemetry.refreshMetadataAfterRecovery()
-                        if (!destroyed && TorqueRecoveryGate.enter()) try {
-                            telemetry.sourceApi?.let { logRecoveryTransport(it, phase, targets) }
-                        } finally { TorqueRecoveryGate.leave() }
-                    }
-            }, 200L)
-            DiagnosticLog.event("PID_RECOVERY_RESUME", "attempt=$recoveryAttemptId step=$lastRecoveryStep reason=$reason")
-            // Existing main-loop check remains scheduled.
-        }
-    }
-
-    private fun waitForReconnect(now: Long) {
-        recoveryEarliestCheck = now + 5_000L
-        recoveryWaitingUntil = now + 25_000L
-        recoveryBusy.set(false)
-        if (destroyed) finishRecovery("service_destroyed")
-        else requestCheck("pid_recovery_reconnect")
-    }
-
-    /** Main-thread lifecycle owner. No false ECU disconnect from our own bounded reset. */
-    private fun recoveryHold(now: Long): Boolean {
-        if (!TorqueRecoveryGate.paused) return false
-        RecoveryLinkStatus.indicator.interrupted()
-        RecoveryLinkStatus.indicator.observeStream(false)
-        if (recoveryBusy.get()) {
-            if (!recoveryTimeoutLogged && now - recoveryStarted >= 20_000L) {
-                recoveryTimeoutLogged = true
-                DiagnosticLog.event("PID_RECOVERY_TIMEOUT", "waiting_for_inflight_ipc=true no_parallel_reset=true")
-            }
-            if (!externalPower) contactJournal.disconnected(System.currentTimeMillis(), "power_lost_during_recovery")
-            return true
-        }
-        if (recoveryWaitingUntil > 0L) {
-            if (!externalPower) {
-                contactJournal.disconnected(System.currentTimeMillis(), "power_lost_during_recovery")
-                finishRecovery("power_lost")
-                return false
-            }
-            if (now >= recoveryEarliestCheck &&
-                runCatching { telemetry.sourceApi?.isConnectedToECU == true }.getOrDefault(false)) {
-                finishRecovery("ecu_link_returned_verify_pids")
-                return false
-            }
-            if (now >= recoveryWaitingUntil) {
-                if (lastRecoveryStep == TorqueRecoveryPolicy.Step.REBIND ||
-                    lastRecoveryStep == TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER)
-                    recoveryFailedLinkUntil = now + 60_000L
-                else {
-                    DiagnosticLog.event("PID_RECOVERY_MANUAL_REQUIRED", "reason=ecu_link_not_restored")
-                    RecoveryLinkStatus.indicator.exhausted("ecu_link_not_restored")
-                }
-                finishRecovery("reconnect_timeout")
-                return false
-            }
-            return true
-        }
-        // A previous service instance may still be releasing an exclusive lock.
-        return true
-    }
-
 
     private var attemptedAt = 0L
     private val apl by lazy { AplController(this, telemetry) }
@@ -461,10 +375,6 @@ class BackgroundFuelService : Service() {
     private val check = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            if (recoveryHold(now)) {
-                handler.postDelayed(this, 1_000L)
-                return
-            }
             if (sleepIfIdle(now)) return
             if (sleeping) {
                 sleeping = false
@@ -635,7 +545,6 @@ class BackgroundFuelService : Service() {
         recoveryWorker.shutdown()
         // Do not interrupt a held or pending exclusive lock. Its worker releases it
         // in finally; no automatic Torque process shutdown is scheduled.
-        if (!recoveryBusy.get() && recoveryWaitingUntil > 0L) finishRecovery("service_destroyed")
         watchdog.reset()
         BatteryStats.interrupted(this)
         handler.removeCallbacks(check)

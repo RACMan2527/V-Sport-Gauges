@@ -681,7 +681,7 @@ open class DashboardFragment : CarFragment() {
                 DiagnosticEngineRuntime.display(diagnosticRuntimeOwner, EngineState.connectionStartedAt(), now) else ""
             liveDiagnosticsPanel?.update(LiveDiagnosticsPanel.Data(
                 ecu = if (connected) "ECU Connected" else when (currentConnectionStatus) {
-                    ConnectStatus.CONNECTING_SOURCE -> if (AcquisitionStatus.direct) "Native OBD Connecting" else "Torque Connecting"
+                    ConnectStatus.CONNECTING_SOURCE -> "Native OBD Connecting"
                     ConnectStatus.CONNECTING_ECU -> "ECU Connecting"
                     ConnectStatus.SETUP_GAUGE -> "ECU Waiting"
                     else -> "ECU Disconnected"
@@ -863,7 +863,7 @@ open class DashboardFragment : CarFragment() {
                     sourceStartupTimedOut = false
                 }
                 binding.status = when (it) {
-                    ConnectStatus.CONNECTING_SOURCE -> if (AcquisitionStatus.direct) R.string.status_connecting_native else R.string.status_connecting_torque
+                    ConnectStatus.CONNECTING_SOURCE -> R.string.status_connecting_native
                     ConnectStatus.CONNECTING_ECU -> R.string.status_connecting_to_ecu
                     ConnectStatus.SETUP_GAUGE -> R.string.status_setup_gauges
                     ConnectStatus.CONNECTED -> 0

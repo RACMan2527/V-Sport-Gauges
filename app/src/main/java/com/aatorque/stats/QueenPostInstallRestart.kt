@@ -12,12 +12,10 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 
-/** Runs before any incoming-process Torque clients can bind. Uses Torque's own
- * graceful quit broadcast (not a privileged Android force-stop), followed by
- * the same binding-based startup used by the existing recovery ladder. */
+/** Record and verify application updates without restarting external services. */
 internal object QueenPostInstallRestart {
     private const val STORE = "queen_post_install_restart"
-    private const val TAG = "QUEEN_POST_INSTALL_TORQUE"
+    private const val TAG = "QUEEN_POST_INSTALL"
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var graceUntil = 0L
@@ -30,7 +28,6 @@ internal object QueenPostInstallRestart {
     /** Record both phone and Quick Controls installs before Android can kill us. */
     fun arm(context: Context, target: String, previousUpdateTime: Long): Boolean =
         store(context).edit().putString("target", target).putLong("previous", previousUpdateTime)
-            .putBoolean("restart_torque", QueenUpdateShutdown.torqueSelected(context))
             .putLong("requested_at", System.currentTimeMillis()).commit()
 
     fun clearArm(context: Context) {

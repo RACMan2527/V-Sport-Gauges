@@ -17,7 +17,7 @@ typealias PidInfo = List<Pair<String, List<String>>>
 class PidCatalogService: Service() {
     private val binder = LocalBinder()
     var wasStartAttempted = false
-    var torqueService: TelemetrySource? = null
+    var catalogSource: TelemetrySource? = null
     val onConnect = ArrayList<(TelemetrySource) -> Unit>()
     var pids: PidInfo? = null
     private var unavailableNativePids = emptySet<String>()
@@ -35,7 +35,7 @@ class PidCatalogService: Service() {
         super.onCreate()
         synchronized(instances) { instances.add(this) }
         if (!wasStartAttempted) {
-            wasStartAttempted = startTorque()
+            wasStartAttempted = initializeCatalog()
         }
         connectCount++
     }
@@ -43,7 +43,7 @@ class PidCatalogService: Service() {
     override fun onDestroy() {
         super.onDestroy()
         connectCount--
-        torqueService = null
+        catalogSource = null
         synchronized(instances) { instances.remove(this) }
     }
 
@@ -72,16 +72,16 @@ class PidCatalogService: Service() {
     }
 
     fun isAvailable(): Boolean {
-        return torqueService != null
+        return catalogSource != null
     }
 
     fun addConnectCallback(func: (TelemetrySource) -> Unit): PidCatalogService {
-        if (torqueService == null) {
+        if (catalogSource == null) {
             conLock.withLock {
                 onConnect.add(func)
             }
         } else {
-            func(torqueService!!)
+            func(catalogSource!!)
         }
         return this
     }
@@ -91,7 +91,7 @@ class PidCatalogService: Service() {
     }
 
 
-    fun startTorque(): Boolean { torqueService = NativeSource.client(); return true }
+    fun initializeCatalog(): Boolean { catalogSource = NativeSource.client(); return true }
     companion object {
         private val instances = java.util.Collections.newSetFromMap(
             java.util.WeakHashMap<PidCatalogService, Boolean>()

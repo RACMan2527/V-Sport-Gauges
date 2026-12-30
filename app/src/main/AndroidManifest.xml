@@ -111,7 +111,6 @@
                 <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION_OEM" />
             </intent-filter>
             <intent-filter>
-                <action android:name="org.prowl.torque.remote.TorqueService" />
 
                 <category android:name="com.google.android.gms.car.category.DEFAULT" />
             </intent-filter>

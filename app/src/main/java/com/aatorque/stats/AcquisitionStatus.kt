@@ -5,18 +5,17 @@ import android.content.Context
 /** Source selection and presentation metadata only. No gauge, health or engine decisions. */
 internal object AcquisitionStatus {
     val direct get() = NativeFeed.active
-    val toggleLabel = "Use Native OBD"
     val name get() = "Native OBD"
-    val inactive get() = if (direct) "Torque" else "Native"
-    val heading get() = if (direct) "NATIVE PID ACQUISITION" else "TORQUE ACQUISITION"
-    val readsLabel get() = if (direct) "Native Reads" else "V-Sport Reads"
-    val peakLabel get() = if (direct) "Adapter Peak" else "Torque Peak Rate"
-    val peakDescription get() = if (direct) "Adapter peak rate" else "Torque Peak Rate"
-    val responseLabel get() = if (direct) "Avg Adapter Response" else "Avg Torque IPC"
-    val responseDescription get() = if (direct) "Average adapter response" else "Average value IPC"
-    val badgeBackground get() = if (direct) android.graphics.Color.rgb(118,67,20) else android.graphics.Color.rgb(35,75,125)
-    val badgeForeground get() = if (direct) android.graphics.Color.rgb(255,204,80) else QuickControlsTheme.ICE
-    val noFuel get() = if (direct) "Awaiting fuel data" else "Native only"
+    val inactive get() = "Offline"
+    val heading get() = "NATIVE PID ACQUISITION"
+    val readsLabel get() = "Native Reads"
+    val peakLabel get() = "Adapter Peak"
+    val peakDescription get() = "Adapter peak rate"
+    val responseLabel get() = "Avg Adapter Response"
+    val responseDescription get() = "Average adapter response"
+    val badgeBackground get() = android.graphics.Color.rgb(118,67,20)
+    val badgeForeground get() = android.graphics.Color.rgb(255,204,80)
+    val noFuel get() = "Awaiting fuel data"
     val color get() = when {
         !direct -> 0
         NativeSource.batch != null -> 0xff49dc90.toInt()
