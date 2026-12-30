@@ -79,6 +79,80 @@ class GmPacketProbeTest {
         } catch (_: GmAcquisition.FuelRouteRestoreException) {}
     }
 
+    @Test fun movingProtocolSevenRunTestsNewPacketsWithoutPublishingThem() {
+        val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
+        val plan=DashboardAssociations(signals,setOf("engine.crank_horsepower","engine.coolant",
+            "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
+            "transmission.temperature","engine.oil_temp","engine.oil_pressure",VirtualPid.PREFIX+VirtualPid.AFR),
+            trackTrip=true)
+        val requested=mutableListOf<String>()
+        val standard=setOf("010C0D","01628E04","0149110E","01101F","01052F")
+        val raw=mapOf("0C" to "1000","0D" to "23","04" to "50","10" to "03E8","1F" to "0340",
+            "62" to "A5","8E" to "87","63" to "0210","49" to "43","11" to "27","0E" to "88",
+            "05" to "70","2F" to "90","5C" to "88")
+        var now=10000L
+        val link=object : com.aatorque.stats.obd.ObdTransport by OfflineElm() {
+            override fun exchange(command:String,timeoutMs:Long):String {
+                ReadOnlyGuard.checkCommand(command)
+                requested.add(command)
+                now+=if(command.startsWith("AT")) 10L else 48L
+                return when(command) {
+                    "ATDPN" -> "7"
+                    "0100" -> "4100BE3FA813"
+                    "221C1B" -> "18DAF11104621C1B64"
+                    "221154" -> "18DAF111046211548C"
+                    "221940" -> "18DAF1180462194079"
+                    "22199A" -> "18DAF1180462199A06"
+                    "22005E" -> "18DAF1110562005E0020"
+                    "22009D" -> "18DAF1110762009D00E300E3"
+                    "221C1B1154" -> "18DAF11107621C1B6411548C"
+                    "22199A1940" -> "18DAF1180762199A06194079"
+                    "22005E009D" -> first+"\r"+last
+                    "221C1B1154005E" -> "142AF111037F2231"
+                    else -> {
+                        if (command.startsWith("AT")) return "OK"
+                        if (!command.startsWith("01")) return "NO DATA"
+                        val body="41"+command.drop(2).chunked(2).filter { it.length==2 }
+                            .joinToString("") { it+raw.getValue(it) }
+                        "18DAF1110"+(body.length/2)+body
+                    }
+                }
+            }
+        }
+        val reader=NativeObd(link,true,{now},pause={},drive=true,plan={plan},preferred=7,
+            gm=GmAcquisition(catalog,true,true)) { _,_,_ -> }
+        reader.initialize()
+        reader.awaitEngine { _,_,_ -> }
+        reader.ignitionAllowed={false}
+        reader.rules=AcquisitionRules(asset("pids/acquisition.psv"))
+        reader.performanceLog={}
+        reader.read()
+        assertFalse(requested.any { it in packets || it in standard })
+        PidPerformance.start()
+        try {
+            var rounds=0
+            while(PidPerformance.screen.active && rounds++<150) {
+                val frame=reader.read()
+                assertTrue(reader.testing)
+                assertTrue(frame.enhanced.isEmpty())
+                assertNull(frame.hp)
+                assertEquals(1.6,frame.ecuFuelRate!!.litersPerHour,0.001)
+            }
+            val screen=PidPerformance.screen
+            assertEquals("Complete",screen.message)
+            for (cmd in standard+packets.keys) {
+                val rows=screen.results.filter { it.command==cmd }
+                assertTrue(cmd,rows.size>=2)
+                if (cmd=="221C1B1154005E") assertTrue(rows.all { it.ok==0 && it.comparison=="NRC 31" })
+                else assertTrue(cmd,rows.all { it.ok>0 && it.ok==it.attempts })
+            }
+            requested.clear()
+            reader.read()
+            assertFalse(reader.testing)
+            assertFalse(requested.any { it in packets || it in standard })
+        } finally { PidPerformance.stop("cleanup") }
+    }
+
     @Test fun compareOncePerRequestAndKeepIndividualChangeMetrics() {
         val singles=fuel.fields.map { ProbeTarget(it.request,listOf(it.signal),enhanced=it.signal) }
         val plan=singles+ProbeTarget.experiments(singles,GmAcquisition(catalog,true,true))

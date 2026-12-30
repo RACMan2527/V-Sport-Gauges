@@ -27,6 +27,10 @@ internal data class GmPacketProbe(
         } catch (e: GmRoute.RestoreException) {
             // A failed ECM restore must use the existing ECM reconnect path.
             throw GmAcquisition.FuelRouteRestoreException(e)
+        } catch (_: com.aatorque.stats.obd.AdapterTimeoutException) {
+            // A restore failure takes precedence above. An isolated setup timeout
+            // with a successful restore is a failed probe, not a lost session.
+            return Reply(null,"Setup timeout")
         } catch (e: IOException) {
             if (e.message?.startsWith("Adapter rejected ") == true)
                 return Reply(null,"Setup rejected")
