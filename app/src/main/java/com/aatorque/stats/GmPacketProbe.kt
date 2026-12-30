@@ -103,20 +103,22 @@ internal data class GmPacketProbe(
     }
 
     companion object {
+        data class Group(val title: String, val module: GmRoute, val ids: List<String>) {
+            val command = "22" + ids.joinToString("") { it.drop(2) }
+        }
+        val groups = listOf(
+            Group("GM oil",GmRoute.ENGINE,listOf("221C1B","221154")),
+            Group("GM trans",GmRoute.TRANSMISSION,listOf("22199A","221940")),
+            Group("GM fuel",GmRoute.ENGINE,listOf("22005E","22009D")),
+            Group("GM oil + flow",GmRoute.ENGINE,listOf("221C1B","221154","22005E"))
+        )
         fun available(catalog: EscaladeCandidates, allowEcm: Boolean): List<GmPacketProbe> {
             val fields=catalog.entries.filter { it.route==null || it.request in setOf("22005E","22009D")
                 && it.route==GmRoute.ENGINE }.associateBy { it.request }
-            val result=mutableListOf<GmPacketProbe>()
-            fun add(title:String, module:GmRoute, vararg commands:String) {
-                val selected=commands.map { fields[it] ?: return }
-                val packet=GmPacketProbe(title,module,selected)
-                if (!packet.routed || allowEcm) result.add(packet)
+            return groups.mapNotNull { group ->
+                val selected=group.ids.map { fields[it] ?: return@mapNotNull null }
+                GmPacketProbe(group.title,group.module,selected).takeIf { !it.routed || allowEcm }
             }
-            add("GM oil",GmRoute.ENGINE,"221C1B","221154")
-            add("GM trans",GmRoute.TRANSMISSION,"22199A","221940")
-            add("GM fuel",GmRoute.ENGINE,"22005E","22009D")
-            add("GM oil + flow",GmRoute.ENGINE,"221C1B","221154","22005E")
-            return result
         }
     }
 }

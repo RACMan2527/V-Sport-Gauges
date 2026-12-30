@@ -14,16 +14,35 @@ class GmPacketProbeTest {
     private val first = "142AF111100B62005E00FF00"
     private val last = "142AF111219D00E300E3AAAA"
 
-    @Test fun onlyApprovedRequestsAndActiveMembers() {
+    @Test fun onlyApprovedRequestsAndIndependentBaselines() {
         assertEquals(setOf("221C1B1154","22199A1940","22005E009D","221C1B1154005E"),packets.keys)
         packets.keys.forEach { assertTrue(ReadOnlyGuard.allowed(it)) }
         listOf("221C1B207E","22199A20D0","22005E009D00","221C1B1154\r04","2E1C1B1154")
             .forEach { assertFalse(ReadOnlyGuard.allowed(it)) }
-        val gm=GmAcquisition(catalog,true,true)
-        val singles=fuel.fields.map { ProbeTarget(it.request,listOf(it.signal),enhanced=it.signal) }
-        assertTrue(ProbeTarget.experiments(singles.take(1),gm).isEmpty())
-        assertTrue(ProbeTarget.experiments(singles,GmAcquisition(catalog,true,false)).isEmpty())
-        assertEquals(fuel,ProbeTarget.experiments(singles,gm).single().gmPacket)
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val plan=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
+        assertEquals(packets.keys,plan.mapNotNull { it.gmPacket?.command }.toSet())
+        assertEquals(plan.size,plan.distinctBy { it.command }.size)
+        for ((index,target) in plan.withIndex()) {
+            assertNull(target.command,target.skipped)
+            if (target.names.size>1) for (id in target.memberIds)
+                assertTrue(id,plan.take(index).any { it.command==id })
+        }
+    }
+
+    @Test fun unavailableRoutesAreReportedWithoutSendingCommands() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val blocked=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,false),7)
+            .filter { it.skipped!=null }
+        assertEquals(setOf("22005E009D","221C1B1154005E"),blocked.map { it.command }.toSet())
+        val logs=mutableListOf<String>()
+        PidPerformance.start()
+        try {
+            assertNull(PidPerformance.run!!.next(blocked,true,1000L) { logs.add(it) })
+            assertEquals("Complete",PidPerformance.screen.message)
+            assertEquals(2,logs.count { "status=SKIPPED" in it })
+            assertTrue(PidPerformance.screen.results.all { it.attempts==0 && it.comparison=="Route off" })
+        } finally { PidPerformance.stop("cleanup") }
     }
 
     @Test fun twoSingleFramePairsRejectMissingDuplicateAndWrongResponders() {
@@ -79,17 +98,20 @@ class GmPacketProbeTest {
         } catch (_: GmAcquisition.FuelRouteRestoreException) {}
     }
 
-    @Test fun movingProtocolSevenRunTestsNewPacketsWithoutPublishingThem() {
+    @Test fun movingProtocolSevenRunTestsNewPacketsWithoutPublishingThem() = movingRun(false)
+    @Test fun emptyDashboardStillQualifiesAllPackets() = movingRun(true)
+
+    private fun movingRun(empty: Boolean) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
-        val plan=DashboardAssociations(signals,setOf("engine.crank_horsepower","engine.coolant",
+        val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
             "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
             "transmission.temperature","engine.oil_temp","engine.oil_pressure",VirtualPid.PREFIX+VirtualPid.AFR),
             trackTrip=true)
         val requested=mutableListOf<String>()
-        val standard=setOf("010C0D","01628E04","0149110E","01101F","01052F")
+        val standard=setOf("010C0D","01628E04","0149110E","01101F","01052F","01052F0F")
         val raw=mapOf("0C" to "1000","0D" to "23","04" to "50","10" to "03E8","1F" to "0340",
             "62" to "A5","8E" to "87","63" to "0210","49" to "43","11" to "27","0E" to "88",
-            "05" to "70","2F" to "90","5C" to "88")
+            "0F" to "55","05" to "70","2F" to "90","5C" to "88")
         var now=10000L
         val link=object : com.aatorque.stats.obd.ObdTransport by OfflineElm() {
             override fun exchange(command:String,timeoutMs:Long):String {
@@ -125,7 +147,8 @@ class GmPacketProbeTest {
         reader.awaitEngine { _,_,_ -> }
         reader.ignitionAllowed={false}
         reader.rules=AcquisitionRules(asset("pids/acquisition.psv"))
-        reader.performanceLog={}
+        val logs=mutableListOf<String>()
+        reader.performanceLog={ logs.add(it) }
         reader.read()
         assertFalse(requested.any { it in packets || it in standard })
         PidPerformance.start()
@@ -143,8 +166,16 @@ class GmPacketProbeTest {
             for (cmd in standard+packets.keys) {
                 val rows=screen.results.filter { it.command==cmd }
                 assertTrue(cmd,rows.size>=2)
-                if (cmd=="221C1B1154005E") assertTrue(rows.all { it.ok==0 && it.comparison=="NRC 31" })
+                if (cmd=="221C1B1154005E") assertTrue(rows.all { it.ok==0 && it.comparison=="Unsupported" })
                 else assertTrue(cmd,rows.all { it.ok>0 && it.ok==it.attempts })
+            }
+            assertTrue(logs.any { "NRC 31" in it && "batch=221C1B1154005E" in it })
+            for (cmd in standard+packets.keys) {
+                val members=packets[cmd]?.fields?.map { it.request }
+                    ?: cmd.drop(2).chunked(2).map { "01"+it }
+                for (id in members) assertTrue("$id before $cmd",
+                    screen.results.indexOfFirst { it.command==id && it.ok>0 } in
+                        0 until screen.results.indexOfFirst { it.command==cmd })
             }
             requested.clear()
             reader.read()
@@ -155,7 +186,7 @@ class GmPacketProbeTest {
 
     @Test fun compareOncePerRequestAndKeepIndividualChangeMetrics() {
         val singles=fuel.fields.map { ProbeTarget(it.request,listOf(it.signal),enhanced=it.signal) }
-        val plan=singles+ProbeTarget.experiments(singles,GmAcquisition(catalog,true,true))
+        val plan=singles+ProbeTarget(fuel.command,singles.map { it.label },gmPacket=fuel)
         val log=mutableListOf<String>()
         PidPerformance.start()
         try {

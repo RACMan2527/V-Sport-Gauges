@@ -176,7 +176,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     var rates: NativeRates? = null
     private var measuredPlan: DashboardAssociations? = null
     private var targets = emptyList<ProbeTarget>()
-    private var experiments = emptyList<ProbeTarget>()
+    private var testTargets = emptyList<ProbeTarget>()
     var performanceLog: (String) -> Unit = { DiagnosticLog.event("PID_PERFORMANCE",it) }
     var testing = false
         private set
@@ -482,11 +482,18 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if(cmd.startsWith("AT")) throw e
             "TIMEOUT"
         }
+        var failure: String?=null
         fun readOne(): List<Double>? {
             val ids=target.standard
             if (ids.isNotEmpty()) {
                 val cmd=target.command
                 val reply=exchange(if(cmd in learned) cmd+"1" else cmd)
+                val text=reply.trim().uppercase()
+                failure=when {
+                    text in setOf("NO DATA","TIMEOUT","STOPPED","CAN ERROR","?") -> text
+                    else -> payload(text,3,responder)?.takeIf { it.startsWith("7F01") }
+                        ?.let { "NRC " + it.takeLast(2) } ?: "Invalid reply"
+                }
                 if (ids.size==1) {
                     val p=ids.first()
                     return decode(p,reply,responder,graph.signals[p])?.let { listOf(it) }
@@ -516,7 +523,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 "transmission.gear" -> reader.pollGear(clock(),::exchange,quiet)
                 else -> {
                     var decoded: Double?=null
-                    reader.poll(mapped.gmDemand,clock(),::exchange,quiet,only=id) { _,value -> decoded=value }
+                    reader.poll(setOf(id),clock(),::exchange,quiet,only=id) { _,value -> decoded=value }
                     decoded
                 }
             }
@@ -550,7 +557,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val packet=target.gmPacket?.measure(clock,::exchange)
                 val result=if (packet!=null) packet.values else readOne()
                 val end=clock()
-                rows.add(PidPerformance.Reading(end,end-before,result,packet))
+                val outcome=if (result==null && packet==null)
+                    GmPacketProbe.Reply(null,failure ?: "No valid reply") else packet
+                rows.add(PidPerformance.Reading(end,end-before,result,outcome))
                 val speedIndex=target.standard.indexOf(Pid.SPEED)
                 if (speedIndex>=0 && result!=null && result[speedIndex]<=0) stopped=true
                 if (target.command=="010D" && result==null) stopped=true
@@ -576,7 +585,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (mapped!=null && policy!=null && measuredPlan!==mapped) {
             targets=ProbeTarget.plan(mapped,policy,gm,protocol==7)
             rates?.meter?.configure(targets)
-            experiments=if (protocol==7) ProbeTarget.experiments(targets,gm) else emptyList()
+            testTargets=ProbeTarget.benchmarkPlan(targets,mapped.calculations,gm,protocol)
             measuredPlan=mapped
         }
         val wasTesting=testing
@@ -592,9 +601,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
         if (speed != null) times[Pid.SPEED.command] = clock()
         if (run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending) {
-            val list=if (gmHeadersReady && ignitionAllowed()) targets +
-                ProbeTarget("22F085",listOf("Ignition"),enhanced="ignition") else targets
-            val target=run.next(list+experiments,(speed ?: 0.0)>0.0,clock())
+            val list=if (gmHeadersReady && ignitionAllowed()) testTargets +
+                ProbeTarget("22F085",listOf("Ignition"),enhanced="ignition") else testTargets
+            val target=run.next(list,(speed ?: 0.0)>0.0,clock(),performanceLog)
             if (target!=null && PidPerformance.run===run) {
                 testing=true
                 if (!wasTesting) rates?.resume(clock())
