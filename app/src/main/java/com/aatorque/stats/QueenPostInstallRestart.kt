@@ -48,92 +48,12 @@ internal object QueenPostInstallRestart {
             return
         }
         if (!QueenPostInstallPolicy.unclaimed(updated, prefs.getLong("claimed_update", 0L))) return
-        val allowed = prefs.getBoolean("restart_torque", true) && QueenUpdateShutdown.torqueSelected(context)
-        // At-most-once across process death and same-version reinstalls. Never risk
-        // an endless quit loop if Android kills us midway through the restart.
         if (!prefs.edit().putLong("claimed_update", updated).remove("target").remove("previous")
                 .remove("restart_torque").remove("requested_at").commit()) {
             DiagnosticLog.event(TAG, "state=skipped reason=claim_persist_failed")
             return
         }
-        if (!allowed) {
-            DiagnosticLog.event(TAG, "state=skipped reason=source_not_torque installedAt=$updated")
-            return
-        }
-        val app = context.applicationContext
-        if (!TorqueRecoveryGate.begin()) {
-            DiagnosticLog.event(TAG, "state=skipped reason=recovery_gate_busy")
-            return
-        }
-        if (!TorqueRecoveryGate.idle() || TelemetryService.recovering()) {
-            TorqueRecoveryGate.end()
-            DiagnosticLog.event(TAG, "state=skipped reason=active_recovery_or_reads")
-            return
-        }
-        running = true
-        PidCatalogService.suspendForRecovery()
-        TelemetryService.suspendForRecovery()
-        var quitObserved = false
-        var launchObserved = false
-        var registered = false
-        val lifecycle = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    "org.prowl.torque.APP_QUITTING" -> quitObserved = true
-                    "org.prowl.torque.APP_LAUNCHED" -> launchObserved = true
-                }
-                DiagnosticLog.event(TAG, "state=lifecycle action=${intent?.action}")
-            }
-        }
-        try {
-            ContextCompat.registerReceiver(app, lifecycle, IntentFilter().apply {
-                addAction("org.prowl.torque.APP_QUITTING")
-                addAction("org.prowl.torque.APP_LAUNCHED")
-            }, ContextCompat.RECEIVER_EXPORTED)
-            registered = true
-        } catch (e: Exception) {
-            DiagnosticLog.event(TAG, "state=lifecycle_unavailable type=${e.javaClass.simpleName}")
-        }
-        val result = runCatching { TelemetryService().requestQuit(app) }
-        DiagnosticLog.event(TAG, "state=quit_requested version=$installed installedAt=$updated sent=${result.isSuccess}")
-        handler.postDelayed({
-            // Resume the normal, deferred clients only after the quit delay.
-            evidenceStarted = SystemClock.elapsedRealtime()
-            delivery = QueenPostInstallDelivery()
-            graceUntil = evidenceStarted + QueenPostInstallPolicy.STARTUP_GRACE_MS
-            TorqueRecoveryGate.end()
-            TelemetryService.resumeAfterRecovery()
-            PidCatalogService.resumeAfterRecovery()
-
-            // A package-replaced broadcast can start this process before AA or
-            // phone UI exists. One transient, read-free bind ensures Torque is
-            // actually asked to start even when no normal client has arrived.
-            var bound = false
-            var finished = false
-            lateinit var connection: ServiceConnection
-            fun finish(ipc: Boolean) {
-                if (finished) return
-                finished = true
-                if (bound) runCatching { app.unbindService(connection) }
-                if (registered) runCatching { app.unregisterReceiver(lifecycle) }
-                running = false
-                DiagnosticLog.event(TAG, "state=rebind_result ipcConnected=$ipc quitObserved=$quitObserved launchObserved=$launchObserved pidVerification=awaiting_running_ecu")
-                completed?.invoke()
-                completed = null
-            }
-            connection = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName, service: IBinder) { finish(true) }
-                override fun onServiceDisconnected(name: ComponentName) = Unit
-                override fun onNullBinding(name: ComponentName) { finish(false) }
-                override fun onBindingDied(name: ComponentName) { finish(false) }
-            }
-            bound = runCatching {
-                TorqueAccess.bind { app.bindService(Intent().setClassName("org.prowl.torque", "org.prowl.torque.remote.TorqueService"),
-                    connection, Context.BIND_AUTO_CREATE) }
-            }.getOrDefault(false)
-            if (!bound) finish(false)
-            else handler.postDelayed({ finish(false) }, QueenPostInstallPolicy.BIND_TIMEOUT_MS)
-        }, QueenPostInstallPolicy.QUIT_DELAY_MS)
+        DiagnosticLog.event(TAG, "state=installed installedAt=$updated")
     }
 
     /** The package-replaced receiver keeps the process alive during this short operation. */

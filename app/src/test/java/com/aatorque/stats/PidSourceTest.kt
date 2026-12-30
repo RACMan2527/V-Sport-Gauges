@@ -2,7 +2,7 @@ package com.aatorque.stats
 
 import org.junit.Assert.*
 import org.junit.Test
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import java.io.File
 import java.lang.reflect.Proxy
 
@@ -13,13 +13,13 @@ class PidSourceTest {
     private val metadata = arrayOf("RPM", "Oil Pressure")
     private val calls = mutableListOf<String>()
 
-    private fun proxy(handler: (String, Array<out Any?>) -> Any?): ITorqueService =
-        Proxy.newProxyInstance(ITorqueService::class.java.classLoader,
-            arrayOf(ITorqueService::class.java)) { _, method, args ->
+    private fun proxy(handler: (String, Array<out Any?>) -> Any?): TelemetrySource =
+        Proxy.newProxyInstance(TelemetrySource::class.java.classLoader,
+            arrayOf(TelemetrySource::class.java)) { _, method, args ->
             val arguments = args ?: emptyArray()
             calls.add(method.name)
             handler(method.name, arguments)
-        } as ITorqueService
+        } as TelemetrySource
 
     @Test fun readsForwardExactIdsAndPreserveResponseIdentity() {
         val api = proxy { name, args ->
@@ -58,16 +58,6 @@ class PidSourceTest {
         assertEquals(5, calls.size)
     }
 
-    @Test fun refreshPreservesLegacyIdAndExplicitRefreshFlag() {
-        val api = proxy { name, args ->
-            assertEquals("getValueForPid", name)
-            assertEquals(0x010cL, args[0])
-            assertEquals(true, args[1])
-            700f
-        }
-        assertEquals(700f, PidSource.requestStandardPidRefresh(api, 0x010cL), 0f)
-        assertEquals(listOf("getValueForPid"), calls)
-    }
 
     @Test fun failuresPropagateWithoutRetry() {
         val failure = IllegalStateException("source unavailable")
@@ -85,7 +75,7 @@ class PidSourceTest {
         val source = listOf(File("src/main/java"), File("app/src/main/java"))
             .firstOrNull { it.isDirectory } ?: error("Production source directory missing")
         val forbidden = Regex("""\.\s*(getPIDValuesAsDouble|getPIDValues|getPIDUpdateTime|getUpdateTimeForPID|getValueForPid|getValueForPids|listAllPIDs|listActivePIDs|listECUSupportedPIDs|listAllPIDsIncludingDetectedPIDs|getListOfActivePids|getListOfECUSupportedPids|getListOfAllPids|getPIDInformation|getPIDRawResponse|getDataErrorCount|getPIDReadSpeed|getProtocolNumber|getProtocolName|getDescriptionForPid|getShortNameForPid|getUnitForPid|getMinValueForPid|getMaxValueForPid|getScaleForPid|getConfiguredSpeed|sendCommandGetResponse)\s*\(""")
-        val allowed = setOf("com/aatorque/stats/PidSource.kt", "org/prowl/torque/remote/ITorqueService.java")
+        val allowed = setOf("com/aatorque/stats/PidSource.kt", "com/aatorque/stats/TelemetrySource.java")
         val violations = source.walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }
             .filter { it.relativeTo(source).invariantSeparatorsPath !in allowed }
             .flatMap { file -> file.readLines().asSequence().mapIndexedNotNull { i, line ->

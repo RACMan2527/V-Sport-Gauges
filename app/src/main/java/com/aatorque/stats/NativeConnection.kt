@@ -21,9 +21,7 @@ internal object NativeConnection {
         var reason = "Stopped"
     }
     private var run: Run? = null
-    private var closingTorque = false
     private var reconnect = false
-    private var returning = false
     private var retryAt = 0L
     private var batteryOnly = false
 
@@ -38,7 +36,7 @@ internal object NativeConnection {
             stop("Battery monitor only")
         } else {
             retryAt = 0L
-            if (run?.cancelled == true && !returning) reconnect = true
+            if (run?.cancelled == true) reconnect = true
         }
     }
     private var waitUntil = 0L
@@ -68,54 +66,15 @@ internal object NativeConnection {
         handler.post { appContext?.let { restoreSource(it) } }
     }
     fun progress(): String {
-        if (!native) return "Torque Pro"
         if (!busy) return status
         return "$status · ${(SystemClock.elapsedRealtime()-stageAt).coerceAtLeast(0L)/1000L} s"
     }
-    fun summary() = if (closingTorque) "Disconnecting Torque" else if (native) listOf(progress(),detail,metrics).filter { it.isNotBlank() }.joinToString("\n")
-        else "Torque Pro"
+    fun summary() = listOf(progress(),detail,metrics).filter { it.isNotBlank() }.joinToString("\n")
     private fun prefs(c: Context) = c.getSharedPreferences("obd_trial",0)
     fun adapter(c: Context) = prefs(c).getString("label",null) ?: "Choose adapter on phone"
     fun select(c: Context,address: String,label: String) {
         prefs(c).edit().putString("address",address).putString("label",label).apply()
         if (native) retry(c)
-    }
-    fun switch(c: Context, useNative: Boolean) {
-        if (closingTorque || returning || QueenUpdateShutdown.isPreparing() || useNative == native) return
-        appContext = c.applicationContext
-        if (useNative) {
-            // The only quit request occurs before revoking the outgoing Torque selection.
-            runCatching { TelemetryService().requestQuit(c.applicationContext) }
-            closingTorque = true
-            TorqueAccess.revoke(c)
-            PidCatalogService.suspendForRecovery()
-            TelemetryService.suspendForRecovery()
-            waitUntil = SystemClock.elapsedRealtime()+4000L
-            finishHandoff()
-        } else {
-            reconnect = false
-            returning = true
-            if (busy) stop("Switching to Torque Pro") else resumeTorque()
-        }
-    }
-    private fun finishHandoff() {
-        if (!TorqueAccess.drained()) {
-            handler.postDelayed({ finishHandoff() },100L)
-            return
-        }
-        val context = requireNotNull(appContext)
-        TorqueAccess.persist(context,false)
-        closingTorque = false
-        TelemetryService.resumeAfterRecovery()
-        retry(context)
-    }
-    private fun resumeTorque() {
-        TelemetryService.suspendForRecovery()
-        TorqueAccess.persist(requireNotNull(appContext),true)
-        returning = false
-        TelemetryService.resumeAfterRecovery()
-        PidCatalogService.resumeAfterRecovery()
-        status = "Torque Pro"
     }
     private fun stop(reason: String) {
         val task = run ?: return
@@ -126,7 +85,7 @@ internal object NativeConnection {
         closer.execute { runCatching { task.link.close() } }
     }
     fun retry(c: Context) {
-        if (!native || returning) return
+        if (!native) return
         if (busy) {
             reconnect = true
             stop("Reconnecting")
@@ -137,7 +96,7 @@ internal object NativeConnection {
     }
     @android.annotation.SuppressLint("MissingPermission")
     fun restoreSource(c: Context) {
-        if (!native || batteryOnly || returning || busy || QueenUpdateShutdown.isPreparing() ||
+        if (!native || batteryOnly || busy || QueenUpdateShutdown.isPreparing() ||
             SourceCatalog.process.definitions == null || SourceCatalog.process.gmCandidates == null ||
             SystemClock.elapsedRealtime() < retryAt) return
         retryAt = SystemClock.elapsedRealtime()+30000L
@@ -498,7 +457,6 @@ internal object NativeConnection {
                     NativeFeed.ignition = null
                     val factory = reopen
                     handler.removeCallbacks(timeout)
-                    if (returning) { resumeTorque(); return@post }
                     if (batteryOnly) {
                         reconnect = false
                         retryAt = 0L

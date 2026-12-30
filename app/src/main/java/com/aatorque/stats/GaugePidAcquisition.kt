@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 import android.os.SystemClock
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import timber.log.Timber
 
 /** Raw validated observation, shared by every gauge using the same PID.
@@ -25,7 +25,7 @@ internal class GaugePidAcquisition(
     private val manager: PidDataManager,
     private val coordinator: PidReadCoordinator<GaugePidObservation?>
 ) {
-    fun read(api: ITorqueService, pid: String, owner: String, periodMs: Long,
+    fun read(api: TelemetrySource, pid: String, owner: String, periodMs: Long,
              producer: String = "gauge", normalGauge: Boolean = true):
         PidReadCoordinator.Access<GaugePidObservation?> {
         val generation = PidSampleCache.generation()

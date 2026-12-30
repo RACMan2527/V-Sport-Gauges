@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 import android.os.SystemClock
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import java.util.Locale
 
 /** Actual PID samples only; a stale or absent value is never displayed as zero. */
@@ -111,7 +111,7 @@ internal class RuntimeShutdownCheck {
 internal class RuntimeDiagnosticProbe {
     private val shutdown = RuntimeShutdownCheck()
 
-    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State, shutdownEpisode: Long?,
+    fun poll(ts: TelemetrySource, epoch: Long, engine: EngineState.State, shutdownEpisode: Long?,
              stillCurrent: () -> Boolean, reader: RuntimePidReader) {
         val now = SystemClock.elapsedRealtime()
         val offDue = shutdown.due(epoch, shutdownEpisode != null, now, System.currentTimeMillis(), shutdownEpisode ?: 0L)

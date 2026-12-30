@@ -1,6 +1,6 @@
 package com.aatorque.stats
 
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -57,7 +57,7 @@ object PidValidator {
     fun bounds(pid: String): Bounds? = metadata[pid]
 
     // Stationary evidence comes from the same canonical speed used by other consumers.
-    fun rollingStationary(ts: ITorqueService): Boolean? {
+    fun rollingStationary(ts: TelemetrySource): Boolean? {
         val data = PidDataManager.process.data
         val sample = data.activeSession()?.let { data.currentReading(it, CorePidInventory.OBD_SPEED) } ?: return null
         if (sample.value !in 0.0..255.0 || !BackgroundCoreReadiness.current(sample.sourceToken,
@@ -81,7 +81,7 @@ object PidValidator {
     }
 
     /** Metadata is fetched once per Torque connection, off the polling thread. */
-    fun loadMetadataAsync(ts: ITorqueService) {
+    fun loadMetadataAsync(ts: TelemetrySource) {
         synchronized(metadataLoadLock) {
             if (metadataLoading || metadataLoaded) return
             metadataLoading = true
@@ -141,7 +141,7 @@ object PidValidator {
 
     }
 
-    fun inspect(ts: ITorqueService, pid: String, value: Double?,
+    fun inspect(ts: TelemetrySource, pid: String, value: Double?,
                 minimum: Double = Double.NEGATIVE_INFINITY,
                 maximum: Double = Double.POSITIVE_INFINITY,
                 consumer: String = "gauges", suppliedTimestamp: Long? = null, record: Boolean = true): Result {

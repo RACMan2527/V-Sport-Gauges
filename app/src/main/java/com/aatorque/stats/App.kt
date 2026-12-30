@@ -24,7 +24,7 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        TorqueAccess.initialize(this)
+        NativeFeed.active = true
         Timber.plant(logTree)
         DiagnosticLog.initialize(this)
         QueenInstaller.initialize(this)

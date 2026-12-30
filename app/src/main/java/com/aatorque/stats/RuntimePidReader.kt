@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 import android.os.SystemClock
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import java.util.Locale
 
 /** Reused by the existing single acquisition worker. Both runtime consumers
@@ -40,7 +40,7 @@ internal class RuntimePidReader(private val manager: PidDataManager) {
         cycle.reset()
     }
 
-    fun read(ts: ITorqueService, epoch: Long, owner: String, stillCurrent: () -> Boolean): Observation? {
+    fun read(ts: TelemetrySource, epoch: Long, owner: String, stillCurrent: () -> Boolean): Observation? {
         if (this.epoch != epoch || !stillCurrent()) return null
         val session = manager.data.activeSession()?.takeIf { it.generation == generation } ?: return null
         return cycle.readOnce {
@@ -49,7 +49,7 @@ internal class RuntimePidReader(private val manager: PidDataManager) {
         }?.takeIf { manager.data.activeSession() == session }
     }
 
-    private fun readActual(ts: ITorqueService, session: PidDataStore.Session, epoch: Long,
+    private fun readActual(ts: TelemetrySource, session: PidDataStore.Session, epoch: Long,
                            owner: String, stillCurrent: () -> Boolean): Observation? {
         val started = SystemClock.elapsedRealtime()
         var raw: Double? = null

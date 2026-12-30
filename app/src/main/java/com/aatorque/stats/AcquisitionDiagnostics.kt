@@ -1,12 +1,12 @@
 package com.aatorque.stats
 
 import android.os.SystemClock
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 
 /** Counts actual value IPCs only. Health derives exclusively from manager evidence. */
 internal object AcquisitionDiagnostics {
     val monitor = AcquisitionThroughput()
-    fun read(ts: ITorqueService, ids: Array<String>, owner: String): DoubleArray {
+    fun read(ts: TelemetrySource, ids: Array<String>, owner: String): DoubleArray {
         val session = monitor.session()
         val data = PidDataManager.process.data
         val dataSession = data.activeSession()

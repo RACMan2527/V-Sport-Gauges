@@ -24,7 +24,6 @@ import com.aatorque.stats.R
 import com.aatorque.stats.GaugeScale
 import com.aatorque.stats.NativePidPicker
 import com.aatorque.stats.PidInfo
-import com.aatorque.stats.TorqueAccess
 import com.aatorque.stats.GaugeScaleSettings
 import com.aatorque.stats.AllTimePeakStore
 import com.aatorque.stats.PidCatalogService
@@ -99,10 +98,9 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
     private fun updatePidPicker(pids: PidInfo) {
         val valuesQuery = pids.map { "torque_${it.first}" }.toTypedArray()
         val names = pids.map { entry ->
-            if (TorqueAccess.allowed) entry.second[0]
-            else NativePidPicker.selectorLabel(entry.first, entry.second)
+            NativePidPicker.selectorLabel(entry.first, entry.second)
         }.toTypedArray()
-        val available = VirtualPid.definitions.filterNot { TorqueAccess.allowed && VirtualPid.nativeOnly(it.id) }
+        val available = VirtualPid.definitions
         pidPref.entryValues = arrayOf("") + valuesQuery +
             available.map { VirtualPid.PREFIX + it.id }.toTypedArray()
         pidPref.entries = arrayOf(getString(R.string.element_none)) + names +
@@ -239,7 +237,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         pidPref.setOnPreferenceClickListener {
             // Refresh the visible Native rows from the existing global frame immediately
             // before opening the list. No PID is subscribed or requested here.
-            if (!TorqueAccess.allowed) telemetryService?.pids?.let(::updatePidPicker)
+            telemetryService?.pids?.let(::updatePidPicker)
             false
         }
         imagePref.setSummaryProvider {

@@ -3,7 +3,7 @@ package com.aatorque.stats
 import java.util.Collections
 
 /**
- * Application-wide PID demand and data owner. Torque Pro owns ECU collection.
+ * Application-wide PID demand and data owner. Native OBD owns ECU collection.
  * Consumers independently register their requirements; the manager provides
  * a single union, shared gauge acquisition and one session data store.
  *
@@ -40,7 +40,7 @@ internal class PidDataManager {
     /** Keep value/timestamp pairing in one acquisition interface. Existing caller guards
      * and instrumentation still surround the exact same three Torque transactions. */
     data class AssociatedRead(val before: LongArray, val values: DoubleArray, val after: LongArray)
-    fun readAssociated(api: org.prowl.torque.remote.ITorqueService, ids: Array<String>, owner: String): AssociatedRead {
+    fun readAssociated(api: com.aatorque.stats.TelemetrySource, ids: Array<String>, owner: String): AssociatedRead {
         val before = PidSource.readUpdateTimes(api, ids)
         val values = AcquisitionDiagnostics.read(api, ids, owner)
         val after = PidSource.readUpdateTimes(api, ids)
@@ -64,7 +64,7 @@ internal class PidDataManager {
     fun regularPidOwned(session: Long, pid: String, now: Long, periodMs: Long): Boolean =
         pid in gaugeDemand && PidSampleCache.regularPolling(session, pid, now, periodMs)
 
-    fun readSupplementalGroup(api: org.prowl.torque.remote.ITorqueService, session: Long,
+    fun readSupplementalGroup(api: com.aatorque.stats.TelemetrySource, session: Long,
                               ids: List<String>, periodMs: Long, manualPeriodMs: Long,
                               acquire: (List<String>, Long) -> Map<String, GaugePidObservation?>): Int {
         val connection = EngineState.connectionStartedAt()
@@ -183,7 +183,7 @@ internal class PidDataManager {
      * as the gauge scheduler. Existing consumer deadlines remain external.
      * Caller holds the recovery gate and has a live Torque binding.
      */
-    fun readSpecializedCore(api: org.prowl.torque.remote.ITorqueService,
+    fun readSpecializedCore(api: com.aatorque.stats.TelemetrySource,
                             request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
         val generation = PidSampleCache.generation()
         val session = data.activeSession()?.takeIf { it.generation == generation }
@@ -224,7 +224,7 @@ internal class PidDataManager {
 
     /** Share RPM/fuel-level reads with the gauge scheduler. A slow-moving level
      * is valid even when its source token repeats; refill logic tracks distinct tokens. */
-    fun readFuelScalar(api: org.prowl.torque.remote.ITorqueService, pid: String,
+    fun readFuelScalar(api: com.aatorque.stats.TelemetrySource, pid: String,
                        periodMs: Long): GaugePidObservation? {
         require(pid == CorePidInventory.RPM || pid == FuelPidAcquisition.LEVEL)
         val generation = PidSampleCache.generation()

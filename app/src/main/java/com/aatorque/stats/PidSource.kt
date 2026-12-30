@@ -1,6 +1,6 @@
 package com.aatorque.stats
 
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 
 /**
  * The sole adapter for Torque's PID data and PID-specific metadata API.
@@ -12,16 +12,13 @@ import org.prowl.torque.remote.ITorqueService
  * In particular, values and timestamps remain separate transactions.
  */
 internal object PidSource {
-    fun readValues(api: ITorqueService, ids: Array<String>) = api.getPIDValuesAsDouble(ids)
-    fun readUpdateTimes(api: ITorqueService, ids: Array<String>) = api.getPIDUpdateTime(ids)
-    fun readMetadata(api: ITorqueService, ids: Array<String>) = api.getPIDInformation(ids)
-    fun availablePidIds(api: ITorqueService) = api.listAllPIDs()
-    fun activePidIds(api: ITorqueService) = api.listActivePIDs()
-    fun adapterReadRate(api: ITorqueService) = api.getPIDReadSpeed()
-    fun adapterErrorCount(api: ITorqueService) = api.getDataErrorCount()
-    fun protocolNumber(api: ITorqueService) = api.getProtocolNumber()
+    fun readValues(api: TelemetrySource, ids: Array<String>) = api.getPIDValuesAsDouble(ids)
+    fun readUpdateTimes(api: TelemetrySource, ids: Array<String>) = api.getPIDUpdateTime(ids)
+    fun readMetadata(api: TelemetrySource, ids: Array<String>) = api.getPIDInformation(ids)
+    fun availablePidIds(api: TelemetrySource) = api.listAllPIDs()
+    fun activePidIds(api: TelemetrySource) = api.listActivePIDs()
+    fun adapterReadRate(api: TelemetrySource) = api.getPIDReadSpeed()
+    fun adapterErrorCount(api: TelemetrySource) = api.getDataErrorCount()
+    fun protocolNumber(api: TelemetrySource) = api.getProtocolNumber()
 
-    /** Existing recovery-only legacy refresh for a standard PID. No extended IDs. */
-    fun requestStandardPidRefresh(api: ITorqueService, encodedPid: Long) =
-        api.getValueForPid(encodedPid, true)
 }

@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 import android.os.SystemClock
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -168,7 +168,7 @@ class CoreAplPidAcquisition internal constructor(
     private fun current(session: Long, run: Long): Boolean =
         activation == run && generation == session && PidSampleCache.generation() == session
 
-    private fun verify(ts: ITorqueService, session: Long, run: Long, required: Set<String>, restricted: Boolean) {
+    private fun verify(ts: TelemetrySource, session: Long, run: Long, required: Set<String>, restricted: Boolean) {
         val connection = EngineState.connectionStartedAt()
         val recovery = TorqueRecoveryGate.generation
         val ids = PidSource.availablePidIds(ts)
@@ -256,7 +256,7 @@ class CoreAplPidAcquisition internal constructor(
                 " before=${before?.joinToString(";")} after=${after?.joinToString(";")}")
     }
 
-    private fun readGroup(ts: ITorqueService, session: Long, run: Long, ids: Array<String>,
+    private fun readGroup(ts: TelemetrySource, session: Long, run: Long, ids: Array<String>,
                           started: Long, requestedOperation: Operation): Map<String, GaugePidObservation?> {
         val results = LinkedHashMap<String, GaugePidObservation?>()
         val batch = ids.size > 1

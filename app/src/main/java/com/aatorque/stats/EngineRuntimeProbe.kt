@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 import android.os.SystemClock
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import java.util.Locale
 
 /** Optional startup evidence. Never a core/APL requirement or an engine-state override. */
@@ -99,7 +99,7 @@ internal object EngineRuntimeEvidence {
 internal class EngineRuntimeProbe {
     private val policy = EngineRuntimePolicy()
 
-    fun poll(ts: ITorqueService, epoch: Long, engine: EngineState.State,
+    fun poll(ts: TelemetrySource, epoch: Long, engine: EngineState.State,
              stillCurrent: () -> Boolean, reader: RuntimePidReader) {
         if (epoch <= 0L) return
         // Both confirmed and inferred OFF are recognized by the shared engine state.

@@ -11,11 +11,7 @@ object QueenUpdateShutdown {
     @Volatile private var backgroundGone = false
     private var previousBindings: List<TelemetryService> = emptyList()
     internal fun torqueSelected(context: Context): Boolean {
-        val settings = context.getSharedPreferences("runtime_settings", Context.MODE_PRIVATE)
-        return QueenPostInstallPolicy.restartAllowed(
-            TorqueAccess.allowed,
-            NativeConnection.busy,
-            settings.getBoolean("simulateEcuData", false) || BuildConfig.SIMULATE_METRICS)
+        return false
     }
 
     fun isPreparing(): Boolean = preparing
@@ -31,29 +27,9 @@ object QueenUpdateShutdown {
         backgroundGone = false
         DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=stop_polling")
         val owners = GaugeRefresher.pauseAllForQueenUpdate()
-        if (!torqueSelected(context)) {
-            backgroundGone = true
-            DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",
-                "stage=skipped_torque_force_restart owners=$owners reason=source_not_torque")
-            return true
-        }
-        val stopped = context.stopService(Intent(context, BackgroundFuelService::class.java))
-        if (!stopped) backgroundGone = true
-        // Cancellation stops future schedules, but not a Binder call already in progress.
-        repeat(100) {
-            if (backgroundGone && TorqueRecoveryGate.idle() && GaugeRefresher.allQueenWorkersIdle() &&
-                CoreAplPidAcquisition.allQueenWorkersStopped()) {
-                val wrapperBindings = PidCatalogService.releaseAllForQueenUpdate()
-                previousBindings = TelemetryService.releaseForQueenUpdate()
-                DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN",
-                    "stage=confirmed owners=$owners bindings=${previousBindings.size} wrapperBindings=$wrapperBindings backgroundStopped=$backgroundGone")
-                return true
-            }
-            delay(100L)
-        }
-        DiagnosticLog.event("QUEEN_TORQUE_SHUTDOWN", "stage=timeout")
-        restore(context)
-        return false
+        backgroundGone = true
+        DiagnosticLog.event("QUEEN_UPDATE", "pausedOwners=$owners")
+        return true
     }
 
     fun restore(context: Context) {

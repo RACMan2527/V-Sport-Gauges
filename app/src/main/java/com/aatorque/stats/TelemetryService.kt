@@ -9,7 +9,7 @@ import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Build
 import androidx.core.content.ContextCompat
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import timber.log.Timber
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -54,25 +54,16 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
         }
         const val ACTION_SIMULATION_SETTING_CHANGED = "com.aatorque.stats.SIMULATION_SETTING_CHANGED"
     }
-    @Volatile var sourceApi: ITorqueService? = null
-    val onConnect = ArrayList<(ITorqueService) -> Unit>()
+    @Volatile var sourceApi: TelemetrySource? = null
+    val onConnect = ArrayList<(TelemetrySource) -> Unit>()
     val conLock = ReentrantLock()
     var hasBound = false
     private var connectStartedMs = 0L
     private fun elapsedMs() = android.os.SystemClock.elapsedRealtime() - connectStartedMs
     private var appContext: Context? = null
     private var recoveryDeferred = false
-    // Registration and binding must be released through the exact same
-    // Context instances, even when a preview's resource context disappears.
-    private var simulationReceiverContext: Context? = null
-    private var bindingContext: Context? = null
-    private val simulationReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            applySimulationSetting()
-        }
-    }
 
-    fun addConnectCallback(func: (ITorqueService) -> Unit): TelemetryService {
+    fun addConnectCallback(func: (TelemetrySource) -> Unit): TelemetryService {
         if (sourceApi == null) {
             conLock.withLock {
                 onConnect.add(func)
@@ -83,7 +74,7 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
         return this
     }
 
-    fun runIfConnected(func: (ITorqueService) -> Unit): Boolean {
+    fun runIfConnected(func: (TelemetrySource) -> Unit): Boolean {
         if (!TorqueRecoveryGate.enter()) return false
         try {
             val service = sourceApi ?: return false
@@ -92,102 +83,15 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
         } finally { TorqueRecoveryGate.leave() }
     }
 
-    private val torqueConnection = object : ServiceConnection {
-        var forceReconnect: (()-> Unit)? = null
-
-        /**
-         * What to do when we get connected to Torque.
-         *
-         * @param arg0
-         * @param service
-         */
-        override fun onServiceConnected(arg0: ComponentName, service: IBinder) {
-            try {
-                if (!TorqueAccess.allowed || !hasBound) return
-                val svc = TorqueAccess.client(service) ?: return
-                sourceApi = svc
-                if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECTED", "elapsedMs=${elapsedMs()} component=$arg0")
-                applySimulationSetting()
-                PidValidator.resetMetadata()
-                PidValidator.loadMetadataAsync(svc)
-                sourceApi = svc
-                conLock.withLock {
-                    for (funt in onConnect) {
-                        funt(svc)
-                    }
-                    onConnect.clear()
-                }
-            } catch (e: DeadObjectException) {
-                if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} reason=dead_object")
-                Timber.e("Disconnected from service", e)
-                sourceApi = null
-                unexpectedDisconnect?.invoke()
-                if (!TorqueTransportCircuit.guard.tripped) forceReconnect?.invoke()
-            }
-        }
-
-        /**
-         * What to do when we get disconnected from Torque.
-         *
-         * @param name
-         */
-        override fun onServiceDisconnected(name: ComponentName) {
-            if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_DISCONNECTED", "elapsedMs=${elapsedMs()} component=$name")
-            val wasConnected = sourceApi != null
-            sourceApi = null
-            if (wasConnected && hasBound) unexpectedDisconnect?.invoke()
-        }
-    }
-
-    private fun applySimulationSetting() {
-        val context = appContext ?: return
-        if (!TorqueRecoveryGate.enter()) return
-        try {
-        val simulateMetrics = BuildConfig.SIMULATE_METRICS ||
-            context.getSharedPreferences(
-                "runtime_settings", Context.MODE_PRIVATE
-            ).getBoolean("simulateEcuData", false)
-        sourceApi?.setDebugTestMode(simulateMetrics && sourceApi?.isConnectedToECU == false)
-        } finally { TorqueRecoveryGate.leave() }
-    }
-
     fun refreshMetadataAfterRecovery() {
-        runCatching { applySimulationSetting() }
         sourceApi?.let { PidValidator.loadMetadataAsync(it) }
     }
 
     @Suppress("UNUSED_PARAMETER")
     fun onDestroy(context: Context) {
-        recoveryDeferred = false
-        // Clear ownership before cleanup so repeated destruction is harmless.
-        val receiverOwner = simulationReceiverContext
-        val serviceOwner = bindingContext
-        simulationReceiverContext = null
-        bindingContext = null
         hasBound = false
         sourceApi = null
-        torqueConnection.forceReconnect = null
-        if (receiverOwner != null) {
-            try {
-                receiverOwner.unregisterReceiver(simulationReceiver)
-            } catch (e: IllegalArgumentException) {
-                DiagnosticLog.event("TORQUE_RECEIVER_CLEANUP", e.javaClass.simpleName)
-                Timber.w(e, "Simulation receiver already unregistered")
-            }
-        }
-        if (serviceOwner != null) {
-            try {
-                serviceOwner.unbindService(torqueConnection)
-            } catch (e: IllegalArgumentException) {
-                DiagnosticLog.event("TORQUE_BINDING_CLEANUP", e.javaClass.simpleName)
-                Timber.w(e, "Torque service already unbound")
-            }
-        }
-    }
-
-    fun requestQuit(context: Context) {
-        TorqueAccess.send { context.sendBroadcast(Intent("org.prowl.torque.REQUEST_TORQUE_QUIT").setPackage("org.prowl.torque")) }
-        Timber.i("Torque stop")
+        recoveryDeferred = false
     }
     fun startTelemetry(context: Context): Boolean {
         if (QueenUpdateShutdown.isPreparing()) return false
@@ -207,34 +111,8 @@ class TelemetryService(private val quietReconnectLogs: Boolean = false,
             }
             return true
         }
-        if (restarting || !TorqueAccess.allowed) { recoveryDeferred = true; return false }
-        if (simulationReceiverContext == null) {
-            val filter = android.content.IntentFilter(ACTION_SIMULATION_SETTING_CHANGED)
-            ContextCompat.registerReceiver(
-                context,
-                simulationReceiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-            simulationReceiverContext = context
-        }
-        val intent = Intent()
-        intent.setClassName("org.prowl.torque", "org.prowl.torque.remote.TorqueService")
-        connectStartedMs = android.os.SystemClock.elapsedRealtime()
-        if (!quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECT_ATTEMPT", "elapsedMs=0")
-        // Keep the original binding owner until its matching unbind.
-        if (hasBound) return true
-        hasBound = TorqueAccess.bind { context.bindService(intent, torqueConnection, Activity.BIND_AUTO_CREATE) }
-        bindingContext = if (hasBound) context else null
-        if (!hasBound && !quietReconnectLogs) DiagnosticLog.event("TORQUE_CONNECT_FAILURE", "elapsedMs=${elapsedMs()} reason=bind_failed")
-        torqueConnection.forceReconnect = {
-            onDestroy(context)
-            startTelemetry(context)
-        }
-        Timber.i(
-            if (hasBound) "Connected to torque service!" else "Unable to connect to Torque plugin service"
-        )
-        return hasBound
+        recoveryDeferred = true
+        return false
     }
 
 }

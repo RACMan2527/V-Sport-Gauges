@@ -1,6 +1,6 @@
 package com.aatorque.stats
 
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 
 /** Trip counter identities and accounting validation; projection is owned by PidDataManager. */
 object TripSnapshot {
@@ -21,6 +21,6 @@ object TripSnapshot {
             (priorToken == null || priorToken != token || priorValue == value)
     data class Reading(val value: Double, val token: Long)
     fun owns(pid: String): Boolean = pid in counterIds
-    fun read(ts: ITorqueService, pid: String): Reading? =
+    fun read(ts: TelemetrySource, pid: String): Reading? =
         PidDataManager.process.fuel.readProjection(ts, pid)
 }

@@ -1,7 +1,7 @@
 package com.aatorque.stats
 
 import android.os.SystemClock
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 
 /** One session/binder fence shared by the raw batch, retry and display projection. */
 internal data class FuelPidEpoch(val binder: Any, val generation: Long?,
@@ -42,13 +42,13 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
     data class Recovery(val value: Double?, val before: Long, val after: Long, val recovered: Boolean)
     private val projection = FuelTripProjection()
 
-    private fun epoch(api: ITorqueService) = FuelPidEpoch(api.asBinder(), PidSampleCache.generation(),
+    private fun epoch(api: TelemetrySource) = FuelPidEpoch(api.asBinder(), PidSampleCache.generation(),
         EngineState.connectionStartedAt(), TorqueRecoveryGate.generation)
 
-    fun current(api: ITorqueService, expected: FuelPidEpoch): Boolean =
+    fun current(api: TelemetrySource, expected: FuelPidEpoch): Boolean =
         !TorqueRecoveryGate.paused && expected == epoch(api)
 
-    fun readBatch(api: ITorqueService, freshnessMs: Long,
+    fun readBatch(api: TelemetrySource, freshnessMs: Long,
                   prior: (String) -> TripSnapshot.Reading?): Batch? {
         val expected = epoch(api)
         if (!current(api, expected)) return null
@@ -83,7 +83,7 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
         return Batch(expected, normalizedValues, normalizedTokens, wall)
     }
 
-    fun recoverCounter(api: ITorqueService, expected: FuelPidEpoch, pid: String,
+    fun recoverCounter(api: TelemetrySource, expected: FuelPidEpoch, pid: String,
                        freshnessMs: Long): Recovery? {
         if (!current(api, expected)) return null
         val started = SystemClock.elapsedRealtime()
@@ -112,18 +112,18 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
             requireStableValueForToken = true)
     }
 
-    fun publishProjection(api: ITorqueService, expected: FuelPidEpoch, at: Long,
+    fun publishProjection(api: TelemetrySource, expected: FuelPidEpoch, at: Long,
                           readings: Map<String, TripSnapshot.Reading>): Boolean {
         if (!current(api, expected)) return false
         projection.publish(expected, at, readings)
         return true
     }
 
-    fun readProjection(api: ITorqueService, pid: String): TripSnapshot.Reading? =
+    fun readProjection(api: TelemetrySource, pid: String): TripSnapshot.Reading? =
         if (TorqueRecoveryGate.paused) null else projection.read(epoch(api), SystemClock.elapsedRealtime(), pid)
 
     fun clearProjection() = projection.clear()
 
-    fun metadata(api: ITorqueService, pid: String): String? =
+    fun metadata(api: TelemetrySource, pid: String): String? =
         PidSource.readMetadata(api, arrayOf(pid)).firstOrNull()
 }

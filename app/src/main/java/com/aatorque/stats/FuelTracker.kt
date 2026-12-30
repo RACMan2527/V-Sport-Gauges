@@ -5,7 +5,7 @@ import android.os.SystemClock
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import java.io.File
 import java.io.FileNotFoundException
 import kotlin.math.abs
@@ -543,7 +543,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
 
     // The PID ID differs in older Torque inventories. Verify the actual API's
     // long name and raw unit before interpreting any reading as liters.
-    private fun useCumulativeFuel(ts: ITorqueService, now: Long): Boolean {
+    private fun useCumulativeFuel(ts: TelemetrySource, now: Long): Boolean {
         if (fuelMetadataVerified) return true
         val last = lastFuelMetadataCheckMs
         if (last != null && now - last < 30_000L) return false
@@ -923,7 +923,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
         setTelemetrySources(null, source)
     }
 
-    private fun connectedApi(source: TelemetryService?): ITorqueService? {
+    private fun connectedApi(source: TelemetryService?): TelemetrySource? {
         val api = source?.sourceApi ?: return null
         return api.takeIf { runCatching { it.isConnectedToECU }.getOrDefault(false) }
     }

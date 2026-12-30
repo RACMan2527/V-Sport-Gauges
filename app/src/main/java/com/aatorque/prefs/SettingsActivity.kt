@@ -192,17 +192,9 @@ class SettingsActivity : AppCompatActivity(),
             text=label; isAllCaps=false; setOnClickListener { action() }; panel.addView(this)
         }
         val choose = button("Choose paired adapter") { chooseAdapter() }
-        val source = androidx.appcompat.widget.SwitchCompat(this).apply {
-            text = "Use Native OBD"
-            setTextColor(android.graphics.Color.WHITE)
-            textSize = 18f
-            isChecked = NativeConnection.native
-            setOnClickListener { NativeConnection.switch(this@SettingsActivity,isChecked) }
-        }
-        panel.addView(source)
         val retry = button("Reconnect adapter") { NativeConnection.retry(this) }
         panel.addView(android.widget.TextView(this).apply {
-            text="On uses Native OBD. Off uses Torque Pro. Close Torque Pro if it already holds the Bluetooth adapter.\n\nAdapted signal data by OBDb contributors (https://github.com/OBDb), CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
+            text="Native OBD.\n\nAdapted signal data by OBDb contributors (https://github.com/OBDb), CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
             setTextColor(0xffcad5df.toInt()); textSize=15f
         })
         val dialog = AlertDialog.Builder(this).setTitle("OBD Interface")
@@ -210,7 +202,6 @@ class SettingsActivity : AppCompatActivity(),
         val refresh = object : Runnable {
             override fun run() {
                 status.text = NativeConnection.adapter(this@SettingsActivity)+"\n"+NativeConnection.summary()
-                source.isChecked = NativeConnection.native
                 choose.isEnabled = NativeConnection.native
                 retry.isEnabled = choose.isEnabled
                 status.postDelayed(this,500L)

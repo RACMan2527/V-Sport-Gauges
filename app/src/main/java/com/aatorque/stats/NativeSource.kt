@@ -2,7 +2,7 @@ package com.aatorque.stats
 
 import android.os.Binder
 import android.os.IBinder
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 
 /** The adapter owns request planning. The application only sees its existing service contract. */
 internal class SourceCatalog(private val manager: PidDataManager) {
@@ -80,7 +80,7 @@ internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame,
     fun times(ids: Array<out String>) = LongArray(ids.size) { readings[ids[it]]?.token ?: 0L }
 }
 
-internal class NativeSource(private val epoch: Long) : ITorqueService.Default() {
+internal class NativeSource(private val epoch: Long) : TelemetrySource {
     private val binder = Binder()
     private val paired = ThreadLocal<Pair<List<String>,SourceBatch>>()
     private val catalog get() = SourceCatalog.process

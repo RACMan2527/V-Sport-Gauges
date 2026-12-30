@@ -1,6 +1,6 @@
 package com.aatorque.stats
 
-import org.prowl.torque.remote.ITorqueService
+import com.aatorque.stats.TelemetrySource
 import android.os.SystemClock
 
 /** Observe only named Torque imports. No direct OBD or adapter commands. */
@@ -14,7 +14,7 @@ internal class IgnitionDiagnostics {
     private var lastLog = 0L
     private var lastValues = emptyList<String>()
 
-    private fun sample(api: ITorqueService, session: Long): Reading {
+    private fun sample(api: TelemetrySource, session: Long): Reading {
         val now = SystemClock.elapsedRealtime()
         if (session != epoch || now >= scanAt || rescan.getAndSet(false)) {
             val candidates = PidSource.availablePidIds(api).orEmpty().filter {
@@ -77,7 +77,7 @@ internal class IgnitionDiagnostics {
         @Volatile var latest = Reading()
             private set
         @Volatile var appliedEpoch = 0L
-        fun tick(api: ITorqueService?) {
+        fun tick(api: TelemetrySource?) {
             val session = EngineState.connectionStartedAt()
             if (api == null || session <= 0L) { latest = Reading(); return }
             if (!busy.compareAndSet(false,true)) return

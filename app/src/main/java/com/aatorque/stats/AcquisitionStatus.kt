@@ -6,7 +6,7 @@ import android.content.Context
 internal object AcquisitionStatus {
     val direct get() = NativeFeed.active
     val toggleLabel = "Use Native OBD"
-    val name get() = if (direct) "Native OBD" else "Torque Pro"
+    val name get() = "Native OBD"
     val inactive get() = if (direct) "Torque" else "Native"
     val heading get() = if (direct) "NATIVE PID ACQUISITION" else "TORQUE ACQUISITION"
     val readsLabel get() = if (direct) "Native Reads" else "V-Sport Reads"
@@ -50,6 +50,5 @@ internal object AcquisitionStatus {
     fun responseTime(serviceMs: Double?) = if (direct) NativeSource.meanResponseMs else serviceMs
     fun summary() = NativeConnection.summary()
     fun adapter(context: Context) = NativeConnection.adapter(context)
-    fun switch(context: Context) = NativeConnection.switch(context,!direct)
     fun retry(context: Context) = NativeConnection.retry(context)
 }

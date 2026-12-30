@@ -455,7 +455,7 @@ open class DashboardFragment : CarFragment() {
     private var adapterErrors: Int? = null
     private val pidReadSpeed = PidReadSpeedMonitor()
     private var pidReadSpeedJob: Job? = null
-    private var pidReadSpeedApi: org.prowl.torque.remote.ITorqueService? = null
+    private var pidReadSpeedApi: com.aatorque.stats.TelemetrySource? = null
     private fun resetPidReadSpeed() {
         pidReadSpeedJob?.cancel()
         pidReadSpeedJob = null
@@ -1465,7 +1465,7 @@ open class DashboardFragment : CarFragment() {
             "fontLevels" -> quickFontLevels.size
             "speedLimit" -> QuickMenuNavigation.speedItems(
                 OverspeedSettings.read(requireContext()).displayMode != OverspeedDisplayMode.OFF).size
-            "obd" -> if (AcquisitionStatus.direct) 3 else 2
+            "obd" -> 2
             "timing" -> quickTiming.size
             "confirm" -> 2
             else -> 1
@@ -1523,8 +1523,7 @@ open class DashboardFragment : CarFragment() {
             }
             "obd" -> {
                 when (quickIndex) {
-                    0 -> AcquisitionStatus.switch(requireContext())
-                    1 -> if (AcquisitionStatus.direct) AcquisitionStatus.retry(requireContext()) else { openQuickControls(); return }
+                    0 -> AcquisitionStatus.retry(requireContext())
                     else -> { openQuickControls(); return }
                 }
                 renderQuickControls()
@@ -2029,9 +2028,8 @@ open class DashboardFragment : CarFragment() {
                 }
                 obdProgress = progress
                 panel.addView(progress)
-                row(AcquisitionStatus.toggleLabel,quickIndex == 0,toggle=AcquisitionStatus.direct) { quickIndex=0; quickSelect() }
-                if (AcquisitionStatus.direct) row("Reconnect adapter",quickIndex == 1,value=AcquisitionStatus.adapter(context)) { quickIndex=1; quickSelect() }
-                val backIndex = if (AcquisitionStatus.direct) 2 else 1
+                row("Reconnect adapter",quickIndex == 0,value=AcquisitionStatus.adapter(context)) { quickIndex=0; quickSelect() }
+                val backIndex = 1
                 row("Back",quickIndex == backIndex) { quickIndex=backIndex; quickSelect() }
             }
             "timing" -> quickTiming.forEachIndexed { i, label ->
