@@ -12,5 +12,4 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          git grep -IlEi 'torque|recovery|resetPids|resetTorque|rebind|QueenPostInstall|NativeFeed.active|AcquisitionStatus.direct' -- app/src | grep -E '\.(kt|java|xml)$' | sort
-          git grep -nE 'Torque[A-Z]|Recovery[A-Z]|RESTART_TORQUE|REINITIALIZE_ADAPTER|Reset Torque|Reset PIDs|rebind|REBIN[D]|[Tt]orque [Pp]ro' -- app/src | cut -c1-200
+          git grep -nE 'QueenPostInstallRestart|QueenPostInstallDelivery|TorqueRecovery|TorqueTransport|TorqueAdapterReset|RecoveryLink|restartAllowed|TelemetryService\(|TelemetryService\.|hasBound|refreshMetadataAfterRecovery|recoveryDeferred|\.startTorque|\.torqueService|simulateEcuData|SIMULATE_METRICS|[Tt]orque [Pp]ro|status_connecting_torque|[Tt]orque (service|connection|connected|not|unavailable|disconnect)|[Rr]eset [Tt]orque|[Rr]estart [Tt]orque|\.suspendForRecovery|\.resumeAfterRecovery|[Rr]ebind|\.requestQuit' -- app/src | cut -c1-240
