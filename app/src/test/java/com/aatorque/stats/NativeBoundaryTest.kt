@@ -15,7 +15,9 @@ class NativeBoundaryTest {
 
     @Test fun externalProviderCannotReturnThroughManifestOrCode() {
         val main = listOf(File("src/main"), File("app/src/main")).first { it.isDirectory }
-        val forbidden = listOf("org.prowl.torque", "ITorqueService", "TorqueAccess", "useTorquePro")
+        val forbidden = listOf("org.prowl.torque", "ITorqueService", "TorqueAccess", "useTorquePro",
+            "TorqueRecoveryPolicy", "TorqueRecoveryGate", "TorqueAdapterReset", "TorqueTransportCircuit",
+            "RESTART_TORQUE", "REINITIALIZE_ADAPTER", "simulateEcuData", "QueenPostInstallRestart")
         val violations = main.walkTopDown().filter { it.extension in setOf("kt", "java", "aidl", "xml") }
             .filter { file -> file.useLines { lines -> lines.any { line -> forbidden.any { line.contains(it) } } } }
             .toList()

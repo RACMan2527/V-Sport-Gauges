@@ -24,10 +24,10 @@ internal class FuelPidCycle(private val manager: PidDataManager) : AutoCloseable
         val token = ++generation
         try {
             task = worker.scheduleWithFixedDelay({
-                if (!current(token) || !TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
+                if (!current(token) || !TelemetryReadGate.enter()) return@scheduleWithFixedDelay
                 try { sample(token) }
                 catch (e: Exception) { DiagnosticLog.event("FUEL_TRACKER_ERROR", e.javaClass.simpleName + " " + e.message) }
-                finally { TorqueRecoveryGate.leave() }
+                finally { TelemetryReadGate.leave() }
             }, 0L, 2L, TimeUnit.SECONDS)
         } catch (e: Exception) {
             demand?.close()

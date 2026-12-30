@@ -134,7 +134,6 @@
     <string name="custom_script_desc">Ejecutar una expresión EValEx. Use \'a\' para representar el valor actual</string>
     <string name="formulas">Formulas</string>
     <string name="custom_expression">Expresión personalizada</string>
-    <string name="status_connecting_torque">Conectando a Torque</string>
     <string name="status_connecting_to_ecu">Conectando a ECU</string>
     <string name="credits_modifications">Desarrollado por:</string>
     <string name="export_dashboards">Exportar tableros</string>

@@ -80,14 +80,14 @@ object PidValidator {
         }
     }
 
-    /** Metadata is fetched once per Torque connection, off the polling thread. */
+    /** Metadata is fetched once per telemetry connection, off the polling thread. */
     fun loadMetadataAsync(ts: TelemetrySource) {
         synchronized(metadataLoadLock) {
             if (metadataLoading || metadataLoaded) return
             metadataLoading = true
         }
         Thread({
-            val admitted = TorqueRecoveryGate.enter()
+            val admitted = TelemetryReadGate.enter()
             try {
                 if (!admitted) return@Thread
                 val ids = PidSource.availablePidIds(ts)
@@ -115,7 +115,7 @@ object PidValidator {
             } catch (e: Exception) {
                 DiagnosticLog.event("PID_BOUNDS_LOAD_FAILED", "reason=${e.javaClass.simpleName}")
             } finally {
-                if (admitted) TorqueRecoveryGate.leave()
+                if (admitted) TelemetryReadGate.leave()
                 synchronized(metadataLoadLock) { metadataLoading = false }
             }
         }, "V-Sport-PID-Metadata").apply { isDaemon = true }.start()

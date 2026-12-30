@@ -43,10 +43,10 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
     private val projection = FuelTripProjection()
 
     private fun epoch(api: TelemetrySource) = FuelPidEpoch(api.asBinder(), PidSampleCache.generation(),
-        EngineState.connectionStartedAt(), TorqueRecoveryGate.generation)
+        EngineState.connectionStartedAt(), TelemetryReadGate.generation)
 
     fun current(api: TelemetrySource, expected: FuelPidEpoch): Boolean =
-        !TorqueRecoveryGate.paused && expected == epoch(api)
+        !TelemetryReadGate.paused && expected == epoch(api)
 
     fun readBatch(api: TelemetrySource, freshnessMs: Long,
                   prior: (String) -> TripSnapshot.Reading?): Batch? {
@@ -104,7 +104,7 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
 
     private fun publishRaw(expected: FuelPidEpoch, pid: String, started: Long, observed: Long,
                            wall: Long, outcome: PidDataStore.Outcome, value: Double?, token: Long, reason: String?) {
-        if (TorqueRecoveryGate.paused || expected.recovery != TorqueRecoveryGate.generation ||
+        if (TelemetryReadGate.paused || expected.recovery != TelemetryReadGate.generation ||
             expected.connection != EngineState.connectionStartedAt()) return
         val session = manager.data.activeSession()?.takeIf { it.generation == expected.generation } ?: return
         manager.data.publish(session, pid, started, observed, wall, outcome,
@@ -120,7 +120,7 @@ internal class FuelPidAcquisition(private val manager: PidDataManager) {
     }
 
     fun readProjection(api: TelemetrySource, pid: String): TripSnapshot.Reading? =
-        if (TorqueRecoveryGate.paused) null else projection.read(epoch(api), SystemClock.elapsedRealtime(), pid)
+        if (TelemetryReadGate.paused) null else projection.read(epoch(api), SystemClock.elapsedRealtime(), pid)
 
     fun clearProjection() = projection.clear()
 

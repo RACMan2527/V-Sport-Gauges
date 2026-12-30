@@ -6,14 +6,14 @@ internal class RecoveryLinkState(
     private val changed: (State, State, String) -> Unit = { _, _, _ -> }
 ) {
     enum class State { NONE, AMBER, GREEN, RED }
-    data class Attempt(val id: Long, val step: TorqueRecoveryPolicy.Step,
+    data class Attempt(val id: Long, 
                        val started: Long, val baseline: Map<String, Long?>)
 
     var state = State.NONE
         private set
     var attempt: Attempt? = null
         private set
-    private var restartIssued = false
+    private var retryIssued = false
     private var healthyAt = -1L
     private var sessionEnded = false
     var streamHealthy = false
@@ -32,27 +32,18 @@ internal class RecoveryLinkState(
 
     fun begin(value: Attempt) {
         attempt = value
-        restartIssued = false
+        retryIssued = false
         healthyAt = -1L
         // Once exhausted, keep RED until fresh delivery actually proves recovery.
-        if (state != State.RED) transition(State.AMBER, "recovery_started attempt=${value.id} step=${value.step}")
-    }
-
-    /** Final escalation is manual until Torque's shutdown can be confirmed.
-     * Red is justified by exhausted permitted recovery, not a claimed quit. */
-    fun manualRequired(reason: String) {
-        if (attempt?.step == TorqueRecoveryPolicy.Step.RESTART_TORQUE)
-            transition(State.RED, "attempt=${attempt?.id} step=RESTART_TORQUE reason=$reason")
-    }
-
-    fun restartRequested() {
-        if (attempt?.step == TorqueRecoveryPolicy.Step.RESTART_TORQUE) restartIssued = true
+        if (state != State.RED) transition(State.AMBER, "recovery_started attempt=${value.id}")
     }
 
     /** A skipped reset, lock refusal or cancelled recovery is not exhaustion. */
+    fun retryStarted() { retryIssued = attempt != null }
+
     fun exhausted(reason: String) {
-        if (attempt?.step == TorqueRecoveryPolicy.Step.RESTART_TORQUE && restartIssued)
-            transition(State.RED, "attempt=${attempt?.id} step=RESTART_TORQUE reason=$reason")
+        if (attempt != null && retryIssued)
+            transition(State.RED, "attempt=${attempt?.id} reason=$reason")
     }
 
     fun interrupted() { healthyAt = -1L }
@@ -66,9 +57,9 @@ internal class RecoveryLinkState(
         }
         if (healthyAt < 0L) healthyAt = now
         if (now - healthyAt < 10_000L) return false
-        transition(State.GREEN, "verified_fresh_delivery attempt=${current.id} step=${current.step} healthyMs=${now-healthyAt}")
+        transition(State.GREEN, "verified_fresh_delivery attempt=${current.id} healthyMs=${now-healthyAt}")
         attempt = null
-        restartIssued = false
+        retryIssued = false
         interrupted()
         return true
     }
@@ -90,7 +81,7 @@ internal class RecoveryLinkState(
             // until actual delivery proves recovery, as before.
             if (state == State.AMBER) {
                 attempt = null
-                restartIssued = false
+                retryIssued = false
                 transition(State.NONE, "vehicle_session_ended")
             }
         } else if (running && sessionEnded) {
@@ -102,7 +93,6 @@ internal class RecoveryLinkState(
 
     fun visible(rawFault: Boolean, confirmedStopped: Boolean): State = when {
         confirmedStopped -> State.NONE
-        TorqueTransportCircuit.guard.tripped -> State.RED
         state == State.RED -> State.RED
         rawFault -> State.AMBER
         state == State.AMBER && streamHealthy -> State.NONE

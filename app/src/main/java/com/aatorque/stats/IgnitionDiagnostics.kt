@@ -83,12 +83,12 @@ internal class IgnitionDiagnostics {
             if (!busy.compareAndSet(false,true)) return
             worker.execute {
                 try {
-                    if (!TorqueRecoveryGate.enter()) return@execute
+                    if (!TelemetryReadGate.enter()) return@execute
                     try {
-                        if (session != EngineState.connectionStartedAt() || TorqueRecoveryGate.paused) return@execute
+                        if (session != EngineState.connectionStartedAt() || TelemetryReadGate.paused) return@execute
                         val result = reader.sample(api, session)
-                        if (session == EngineState.connectionStartedAt() && !TorqueRecoveryGate.paused) latest = result
-                    } finally { TorqueRecoveryGate.leave() }
+                        if (session == EngineState.connectionStartedAt() && !TelemetryReadGate.paused) latest = result
+                    } finally { TelemetryReadGate.leave() }
                 } catch (e: Exception) {
                     DiagnosticLog.event("GM_IGNITION_ERROR", e.javaClass.simpleName)
                 } finally { busy.set(false) }

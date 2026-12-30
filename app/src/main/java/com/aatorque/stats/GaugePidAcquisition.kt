@@ -31,14 +31,14 @@ internal class GaugePidAcquisition(
         val generation = PidSampleCache.generation()
         val session = manager.data.activeSession()?.takeIf { it.generation == generation }
         val connection = EngineState.connectionStartedAt()
-        val recovery = TorqueRecoveryGate.generation
+        val recovery = TelemetryReadGate.generation
         val fromTrip = TripSnapshot.owns(pid) && FuelMonitor.active()
         return coordinator.read(pid, api.asBinder(), generation, connection, recovery, fromTrip,
             periodMs, SystemClock::elapsedRealtime, onBusy = if (normalGauge) ({ null }) else null) acquire@ { started ->
             // The caller already holds the recovery gate. Reject a superseded session
             // before acquisition and again before publication.
             fun current(): Boolean = PidSampleCache.generation() == generation &&
-                TorqueRecoveryGate.generation == recovery &&
+                TelemetryReadGate.generation == recovery &&
                 EngineState.connectionStartedAt() == connection
             if (!current()) return@acquire null
             val shared = if (fromTrip) TripSnapshot.read(api, pid) ?: return@acquire null else null

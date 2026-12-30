@@ -33,7 +33,6 @@ class PidCatalogService: Service() {
 
     override fun onCreate() {
         super.onCreate()
-        synchronized(instances) { instances.add(this) }
         if (!wasStartAttempted) {
             wasStartAttempted = initializeCatalog()
         }
@@ -44,7 +43,6 @@ class PidCatalogService: Service() {
         super.onDestroy()
         connectCount--
         catalogSource = null
-        synchronized(instances) { instances.remove(this) }
     }
 
     fun loadPidInformation(force: Boolean = false, onComplete: ((PidInfo) -> Unit)? = null) {
@@ -93,11 +91,6 @@ class PidCatalogService: Service() {
 
     fun initializeCatalog(): Boolean { catalogSource = NativeSource.client(); return true }
     companion object {
-        private val instances = java.util.Collections.newSetFromMap(
-            java.util.WeakHashMap<PidCatalogService, Boolean>()
-        )
-        fun releaseAllForQueenUpdate() = 0
-        fun restoreAfterQueenCancel() = Unit
         fun runStartIntent(context: Context, conn: ServiceConnection): Boolean {
             Intent(context, PidCatalogService::class.java).also { intent ->
                 return context.bindService(intent, conn, Context.BIND_AUTO_CREATE)

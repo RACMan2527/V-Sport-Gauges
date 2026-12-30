@@ -111,7 +111,6 @@
     <string name="custom_script_desc">運行 EvalEx 表達式。使用a代表當前值</string>
     <string name="formulas">公式</string>
     <string name="custom_expression">自訂表達式</string>
-    <string name="status_connecting_torque">連接到 Torque…</string>
     <string name="status_connecting_to_ecu">連接到 ECU...</string>
     <string name="credits_modifications">開發者：</string>
     <string name="export_dashboards">匯出儀表板</string>

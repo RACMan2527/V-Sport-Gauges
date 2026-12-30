@@ -118,7 +118,6 @@
     <string name="custom_script_desc">Exécuter une expression EvalEx. Utiliser a pour représenter la valeur courante</string>
     <string name="formulas">Formules</string>
     <string name="custom_expression">Expression personnalisée</string>
-    <string name="status_connecting_torque">Connexion à Torque…</string>
     <string name="status_connecting_to_ecu">Connexion à l\'ECU…</string>
 
     <!-- Fuzzy -->

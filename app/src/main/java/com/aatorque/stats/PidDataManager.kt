@@ -68,11 +68,11 @@ internal class PidDataManager {
                               ids: List<String>, periodMs: Long, manualPeriodMs: Long,
                               acquire: (List<String>, Long) -> Map<String, GaugePidObservation?>): Int {
         val connection = EngineState.connectionStartedAt()
-        val recovery = TorqueRecoveryGate.generation
+        val recovery = TelemetryReadGate.generation
         return gaugeReads.tryGroup(ids, api.asBinder(), session, connection, recovery, periodMs,
             android.os.SystemClock::elapsedRealtime, eligible = { pid ->
-                !TorqueRecoveryGate.paused && PidSampleCache.generation() == session &&
-                    EngineState.connectionStartedAt() == connection && TorqueRecoveryGate.generation == recovery &&
+                !TelemetryReadGate.paused && PidSampleCache.generation() == session &&
+                    EngineState.connectionStartedAt() == connection && TelemetryReadGate.generation == recovery &&
                     !regularPidOwned(session, pid, android.os.SystemClock.elapsedRealtime(), manualPeriodMs)
             }, acquire = acquire)
     }
@@ -112,7 +112,7 @@ internal class PidDataManager {
      * the immutable observation. All consumers must still have the same live
      * Torque binder; an unbound or retired dashboard gets no stale delivery. */
     private fun pollGauge(pid: String, targets: List<GaugePidTarget>, periodMs: Long) {
-        if (!TorqueRecoveryGate.enter()) return
+        if (!TelemetryReadGate.enter()) return
         try {
             val started = android.os.SystemClock.elapsedRealtime()
             val first = targets.firstNotNullOfOrNull { target ->
@@ -148,22 +148,22 @@ internal class PidDataManager {
                 }.onFailure { timber.log.Timber.w(it, "Gauge PID delivery failed: %s", pid) }
             }
         } finally {
-            TorqueRecoveryGate.leave()
+            TelemetryReadGate.leave()
         }
     }
 
     /** Passive lookup: no Binder calls and no new demand. */
     fun cachedSpecializedCore(request: SpecializedCoreRequest, periodMs: Long): SpecializedCoreReading? {
-        if (TorqueRecoveryGate.paused) return null
+        if (TelemetryReadGate.paused) return null
         val generation = PidSampleCache.generation()
         val session = data.activeSession()?.takeIf { it.generation == generation } ?: return null
         val connection = EngineState.connectionStartedAt()
-        val recovery = TorqueRecoveryGate.generation
+        val recovery = TelemetryReadGate.generation
         val wall = System.currentTimeMillis()
         val maxObservationAge = if (request == SpecializedCoreRequest.LIMIT_DELTA)
             SpecializedCorePidPolicy.MAX_SOURCE_AGE_MS else periodMs
         val cached = SpecializedCorePidPolicy.reusable(data.state(session, request.pid),
-            android.os.SystemClock.elapsedRealtime(), wall, maxObservationAge, TorqueRecoveryGate.resumedAtMs)
+            android.os.SystemClock.elapsedRealtime(), wall, maxObservationAge, TelemetryReadGate.resumedAtMs)
             ?: return null
         if (request == SpecializedCoreRequest.LIMIT_DELTA &&
             !BackgroundCoreReadiness.current(cached.sourceToken, connection, wall)) return null
@@ -173,9 +173,9 @@ internal class PidDataManager {
     }
 
     fun specializedReadingCurrent(reading: SpecializedCoreReading): Boolean =
-        !TorqueRecoveryGate.paused && reading.generation == PidSampleCache.generation() &&
+        !TelemetryReadGate.paused && reading.generation == PidSampleCache.generation() &&
             reading.connectionEpoch == EngineState.connectionStartedAt() &&
-            reading.recoveryEpoch == TorqueRecoveryGate.generation
+            reading.recoveryEpoch == TelemetryReadGate.generation
 
     /**
      * Conditional RPM/speed consumer. Reuse the canonical current-session
@@ -188,10 +188,10 @@ internal class PidDataManager {
         val generation = PidSampleCache.generation()
         val session = data.activeSession()?.takeIf { it.generation == generation }
         val connection = EngineState.connectionStartedAt()
-        val recovery = TorqueRecoveryGate.generation
-        fun current(): Boolean = !TorqueRecoveryGate.paused &&
+        val recovery = TelemetryReadGate.generation
+        fun current(): Boolean = !TelemetryReadGate.paused &&
             generation == PidSampleCache.generation() && connection == EngineState.connectionStartedAt() &&
-            recovery == TorqueRecoveryGate.generation
+            recovery == TelemetryReadGate.generation
         if (!current() || !api.isConnectedToECU) return null
         cachedSpecializedCore(request, periodMs)?.let { if (current()) return it }
         // Register only actual conditional demand; passive cache consumers
@@ -230,16 +230,16 @@ internal class PidDataManager {
         val generation = PidSampleCache.generation()
         val session = data.activeSession()?.takeIf { it.generation == generation }
         val connection = EngineState.connectionStartedAt()
-        val recovery = TorqueRecoveryGate.generation
-        fun current() = !TorqueRecoveryGate.paused && generation == PidSampleCache.generation() &&
-            connection == EngineState.connectionStartedAt() && recovery == TorqueRecoveryGate.generation
+        val recovery = TelemetryReadGate.generation
+        fun current() = !TelemetryReadGate.paused && generation == PidSampleCache.generation() &&
+            connection == EngineState.connectionStartedAt() && recovery == TelemetryReadGate.generation
         if (!current() || !api.isConnectedToECU) return null
         val maximum = if (pid == CorePidInventory.RPM) 7000.0 else 100.0
         val now = android.os.SystemClock.elapsedRealtime()
         val state = session?.let { data.state(it, pid) }
         val cached = state?.currentReading?.takeIf {
             now - state.lastObservedAtMs in 0L..periodMs &&
-                state.lastObservedAtMs > TorqueRecoveryGate.resumedAtMs && it.value in 0.0..maximum
+                state.lastObservedAtMs > TelemetryReadGate.resumedAtMs && it.value in 0.0..maximum
         }
         if (cached != null && current()) return GaugePidObservation(cached.value,
             PidValidator.Result(PidValidator.Quality.VALID, cached.sourceToken), null, generation, recovery)

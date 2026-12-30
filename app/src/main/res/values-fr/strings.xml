@@ -104,7 +104,6 @@
     <string name="custom_script_desc">Exécuter une expression EvalEx. Utilisez un _ pour représenter la valeur actuelle</string>
     <string name="formulas">Formules</string>
     <string name="custom_expression">Expression personnalisée</string>
-    <string name="status_connecting_torque">Connexion a Torque</string>
     <string name="status_connecting_to_ecu">Connexion à l\'ECU…</string>
     <string name="credits_modifications">Développé par:</string>
     <string name="export_dashboards">Exporter des tableaux de bord</string>

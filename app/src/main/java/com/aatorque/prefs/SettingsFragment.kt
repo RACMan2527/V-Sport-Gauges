@@ -72,21 +72,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
         centerGaugeLargePref = findPreference("centerGaugeLarge")!!
         refreshIntervalPref = findPreference("refreshIntervalMs")!!
         pollingIntervalPref = findPreference("pidPollingIntervalMs")!!
-        val simulateEcuDataPref = findPreference<CheckBoxPreference>("simulateEcuData")!!
-        simulateEcuDataPref.isVisible = true
-        simulateEcuDataPref.isChecked = requireContext().getSharedPreferences(
-            "runtime_settings", android.content.Context.MODE_PRIVATE
-        ).getBoolean("simulateEcuData", false)
-        simulateEcuDataPref.setOnPreferenceChangeListener { _, newValue ->
-            requireContext().getSharedPreferences(
-                "runtime_settings", android.content.Context.MODE_PRIVATE
-            ).edit().putBoolean("simulateEcuData", newValue as Boolean).apply()
-            requireContext().sendBroadcast(
-                Intent(com.aatorque.stats.TelemetryService.ACTION_SIMULATION_SETTING_CHANGED)
-                    .setPackage(requireContext().packageName)
-            )
-            true
-        }
         themePref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         fontPref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         backgroundPref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()

@@ -21,7 +21,7 @@ import androidx.core.content.FileProvider
 import com.aatorque.stats.BuildConfig
 import com.aatorque.stats.DiagnosticLog
 import com.aatorque.stats.QueenUpdateShutdown
-import com.aatorque.stats.QueenPostInstallRestart
+import com.aatorque.stats.QueenInstallReceipt
 import com.aatorque.stats.QueenPostInstallPolicy
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,7 +102,7 @@ object QueenInstaller {
                 runCatching { cancelQuickDownload(phone) }
             }
         }
-        if (installed != null) QueenPostInstallRestart.initialize(phone, installed.versionName, installed.lastUpdateTime, verifiedQuick)
+        if (installed != null) QueenInstallReceipt.initialize(phone, installed.versionName, installed.lastUpdateTime, verifiedQuick)
     }
 
     // Commit the last checkpoint before a package replacement can terminate this process.
@@ -450,7 +450,7 @@ object QueenInstaller {
         val armed = runCatching {
             val targetVersion = packageInfo(activity.packageManager, apk.absolutePath)?.versionName
             val previous = installedPackageInfo(activity.packageManager, activity.packageName).lastUpdateTime
-            !targetVersion.isNullOrBlank() && QueenPostInstallRestart.arm(activity, targetVersion, previous)
+            !targetVersion.isNullOrBlank() && QueenInstallReceipt.arm(activity, targetVersion, previous)
         }.getOrDefault(false)
         if (!armed) {
             disarmAutoApprove(activity)
@@ -460,7 +460,7 @@ object QueenInstaller {
         try {
             activity.startActivity(install)
         } catch (e: Exception) {
-            QueenPostInstallRestart.clearArm(activity)
+            QueenInstallReceipt.clearArm(activity)
             disarmAutoApprove(activity)
             if (autoApprove) clearCompletionArm()
             return false

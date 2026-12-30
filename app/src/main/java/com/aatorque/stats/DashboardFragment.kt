@@ -145,7 +145,7 @@ open class DashboardFragment : CarFragment() {
             EngineState.connectionAgeMs(now),
             currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE && sourceStartupTimedOut,
             communicationFaultActive && (previewHost() != null || !RecoveryLinkStatus.indicator.streamHealthy))
-        val intentionalRestart = QueenUpdateShutdown.isPreparing() || QueenPostInstallRestart.suppressesConnectionFault(now)
+        val intentionalRestart = QueenUpdateShutdown.isPreparing()
         val broken = eligibility.rawFault && !intentionalRestart
         val link = if (intentionalRestart) RecoveryLinkState.State.NONE else if (previewHost() != null) {
             if (broken && !stopped) RecoveryLinkState.State.AMBER else RecoveryLinkState.State.NONE
@@ -223,7 +223,7 @@ open class DashboardFragment : CarFragment() {
             val description = if (icon == HeaderStatus.Icon.BROKEN_LINK) when (link) {
                 RecoveryLinkState.State.GREEN -> "PID recovery successful"
                 RecoveryLinkState.State.RED -> "PID recovery unsuccessful"
-                else -> "Torque communication fault or recovery in progress"
+                else -> "Adapter communication fault or recovery in progress"
             } else if (icon == HeaderStatus.Icon.UPDATE) StartupReleaseMonitor.description() else icon.name
             candidates.add(StatusIconManager.Item(icon.name, drawable, color,
                 if (pulse) HeaderStatus.pulseAlpha(now) else 1f, description))
@@ -472,12 +472,12 @@ open class DashboardFragment : CarFragment() {
         if (api == null || pidReadSpeedJob?.isActive == true) return
         pidReadSpeedJob = lifecycleScope.launch {
             val (speed, errors) = withContext(Dispatchers.IO) {
-                if (!TorqueRecoveryGate.enter()) return@withContext Pair(null, null)
+                if (!TelemetryReadGate.enter()) return@withContext Pair(null, null)
                 try {
                 val rate = runCatching { if (api.isConnectedToECU) PidSource.adapterReadRate(api) else null }.getOrNull()
                 val count = runCatching { PidSource.adapterErrorCount(api).takeIf { it >= 0 } }.getOrNull()
                 rate to count
-                } finally { TorqueRecoveryGate.leave() }
+                } finally { TelemetryReadGate.leave() }
             }
             if (quickPage == "diagnostics" && quickOverlay != null && api === pidReadSpeedApi) {
                 pidReadSpeed.record(android.os.SystemClock.elapsedRealtime(), speed)
@@ -719,12 +719,8 @@ open class DashboardFragment : CarFragment() {
             // Never update a detached or non-resumed dashboard from a delayed callback.
             if (isAdded && isResumed && view != null && ::binding.isInitialized &&
                 currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE) {
-                if (QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime())) {
-                    sourceStartupHandler.postDelayed(this, 1_000L)
-                    return
-                }
                 sourceStartupTimedOut = true
-                DiagnosticLog.event("TORQUE_CONNECT_TIMEOUT", "elapsedMs=${android.os.SystemClock.elapsedRealtime() - connectionLogStartMs} timeoutMs=5000")
+                DiagnosticLog.event("SOURCE_CONNECT_TIMEOUT", "elapsedMs=${android.os.SystemClock.elapsedRealtime() - connectionLogStartMs} timeoutMs=5000")
                 updateConnectionIndicators()
             }
         }
@@ -736,7 +732,6 @@ open class DashboardFragment : CarFragment() {
         binding.lowBattery = BatteryStats.warning(attachedContext)
         binding.connectingEcu = currentConnectionStatus == ConnectStatus.CONNECTING_ECU
         binding.brokenLink = !QueenUpdateShutdown.isPreparing() &&
-            !QueenPostInstallRestart.suppressesConnectionFault(android.os.SystemClock.elapsedRealtime()) &&
             ((currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE && sourceStartupTimedOut) ||
             (currentConnectionStatus == ConnectStatus.CONNECTED && communicationFaultActive))
     }
@@ -1311,7 +1306,6 @@ open class DashboardFragment : CarFragment() {
         FuelMonitor.dashboardClosed()
         super.onDestroy()
         telemetryService.onDestroy(requireContext())
-        // Background fuel monitoring may still require Torque; do not request quit.
         DiagnosticLog.endSession()
     }
 

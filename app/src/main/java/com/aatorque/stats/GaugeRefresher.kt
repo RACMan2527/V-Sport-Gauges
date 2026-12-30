@@ -313,7 +313,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
                     // The scheduled task must survive initial connection/API failures.
                     val physical = VirtualPid.isSpeedLimitDelta(gaugeData.display.pid)
                     gaugeData.refreshTimer = executor.scheduleWithFixedDelay({
-                        if (!TorqueRecoveryGate.enter()) return@scheduleWithFixedDelay
+                        if (!TelemetryReadGate.enter()) return@scheduleWithFixedDelay
                         try {
 
                         val timing = if (physical) PollTiming() else null
@@ -327,7 +327,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
                             } else if (ecuUnavailable(service)) suspendPhysicalPolling()
                             else markPollResult(gaugeData, false)
                         }
-                        } finally { TorqueRecoveryGate.leave() }
+                        } finally { TelemetryReadGate.leave() }
                     }, refreshOffset, period, TimeUnit.MILLISECONDS)
                 }
             } else {
@@ -411,7 +411,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         conWatcher.value = ConnectStatus.CONNECTED
         val observation = delivery.observation ?: return
         if (observation.generation != PidSampleCache.generation() ||
-            observation.recoveryEpoch != TorqueRecoveryGate.generation) return
+            observation.recoveryEpoch != TelemetryReadGate.generation) return
         val response = observation.responseMs.takeIf { delivery.acquisitionPerformed }
         response?.let { diagLastResponseMs.set(it) }
         try {
@@ -676,13 +676,13 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
                     val manager = PidDataManager.process
                     val initialStarted = android.os.SystemClock.elapsedRealtime()
                     service.runIfConnected { ts ->
-                        // A freshly connected Torque service may have no RPM timestamp yet.
+                        // A newly attached source may have no RPM timestamp yet.
                         // Retry briefly off the gauge thread; never accept a stale or
                         // engine-off RPM, and never start collecting before validation.
                         val deadline = android.os.SystemClock.elapsedRealtime() + 1000L
                         var initialAgeMs: Long? = null
                         do {
-                            if (TorqueRecoveryGate.paused || !ts.isConnectedToECU || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
+                            if (TelemetryReadGate.paused || !ts.isConnectedToECU || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
                             val sample = manager.readSpecializedCore(ts, SpecializedCoreRequest.RPM_MINIMUM, SAMPLE_INTERVAL)
                             val rpm = sample?.value
                             initialRpm = rpm
@@ -737,7 +737,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
                                         var finalUpdate = 0L
                                         var finalAgeMs: Long? = null
                                         do {
-                                            if (initialEvidence?.let(manager::specializedReadingCurrent) != true || TorqueRecoveryGate.paused ||
+                                            if (initialEvidence?.let(manager::specializedReadingCurrent) != true || TelemetryReadGate.paused ||
                                                 !ts.isConnectedToECU || !pollingEnabled || activeService !== service || EngineState.minimumBlocked()) break
                                             val sample = manager.readSpecializedCore(ts, SpecializedCoreRequest.RPM_MINIMUM, SAMPLE_INTERVAL)
                                             val rpm = sample?.value

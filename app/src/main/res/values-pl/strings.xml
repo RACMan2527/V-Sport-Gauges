@@ -112,7 +112,6 @@
     <string name="custom_script_desc">Uruchom wyrażenie EvalEx. Użyj a do przedstawienia bieżącej wartości</string>
     <string name="formulas">Formuły</string>
     <string name="custom_expression">Wyrażenie niestandardowe</string>
-    <string name="status_connecting_torque">Łączenie z Torque…</string>
     <string name="status_connecting_to_ecu">Łączenie z ECU…</string>
     <string name="credits_modifications">Opracowane przez:</string>
     <string name="export_dashboards">Eksportuj pulpity nawigacyjne</string>

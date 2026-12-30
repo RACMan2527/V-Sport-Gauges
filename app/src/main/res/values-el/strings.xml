@@ -116,7 +116,6 @@
     <string name="custom_script_desc">Εκτελέστε μια έκφραση EvalEx. Χρησιμοποιήστε το a για να αναπαραστήσετε την τρέχουσα τιμή</string>
     <string name="formulas">ΜΑΘΗΜΑΤΙΚΟΙ τυποι</string>
     <string name="custom_expression">Προσαρμοσμένη έκφραση</string>
-    <string name="status_connecting_torque">Σύνδεση στο Torque…</string>
     <string name="status_connecting_to_ecu">Σύνδεση σε ECU…</string>
 
     <!-- Fuzzy -->

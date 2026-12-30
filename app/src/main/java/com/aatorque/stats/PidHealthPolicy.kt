@@ -129,7 +129,7 @@ internal class PidHealthMonitor {
             val effective = if (raw == PidHealthEvidence.Status.RESPONDING && (pid in core || pid in custom))
                 PidHealthEvidence.Status.SOURCE_STOPPED else raw
             val tracked = running && (pid in CorePidInventory.ids ||
-                pid in gaugeIds && !TorqueRecoveryPolicy.isDerivedTorquePid(pid))
+                pid in gaugeIds && !isDerivedPid(pid))
             val fault = tracked && effective != PidHealthEvidence.Status.RESPONDING &&
                 (effective != PidHealthEvidence.Status.WAITING || evidence.now - expected >= 5_000L)
             val forMs = if (fault) evidence.now - faultSince.getOrPut(pid) { evidence.now }

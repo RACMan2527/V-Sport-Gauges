@@ -108,7 +108,6 @@
     <string name="custom_script_desc">Esegui espressione EvalEx. Usa A per il valore corrente</string>
     <string name="formulas">Formule</string>
     <string name="custom_expression">Espressione personalizzata</string>
-    <string name="status_connecting_torque">Connessione a Torque…</string>
     <string name="status_connecting_to_ecu">Connessione a ECU…</string>
     <string name="credits_modifications">Sviluppata da:</string>
     <string name="export_dashboards">Esporta quadri</string>

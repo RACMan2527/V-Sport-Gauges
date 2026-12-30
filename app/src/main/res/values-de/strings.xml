@@ -110,7 +110,6 @@
     <string name="custom_script_desc">EvalEx-Ausdruck ausführen. Nutzen Sie für den aktuellen Wert \'a\'.</string>
     <string name="formulas">Formeln</string>
     <string name="custom_expression">Benutzerdefinierter Ausdruck</string>
-    <string name="status_connecting_torque">Verbindungsaufbau zu Torque...</string>
     <string name="status_connecting_to_ecu">Verbindungsaufbau zur ECU...</string>
     <string name="credits_modifications">Entwickelt von:</string>
     <string name="export_dashboards">Instrumententafeln exportieren</string>

@@ -11,5 +11,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: |
-          git grep -nE 'QueenPostInstallRestart|QueenPostInstallDelivery|TorqueRecovery|TorqueTransport|TorqueAdapterReset|RecoveryLink|restartAllowed|TelemetryService\(|TelemetryService\.|hasBound|refreshMetadataAfterRecovery|recoveryDeferred|\.startTorque|\.torqueService|simulateEcuData|SIMULATE_METRICS|[Tt]orque [Pp]ro|status_connecting_torque|[Tt]orque (service|connection|connected|not|unavailable|disconnect)|[Rr]eset [Tt]orque|[Rr]estart [Tt]orque|\.suspendForRecovery|\.resumeAfterRecovery|[Rr]ebind|\.requestQuit' -- app/src | cut -c1-240
+      - name: Enforce native-only dependencies
+        run: |
+          if git grep -nE 'org\.prowl\.torque|ITorqueService|TorqueAccess|TorqueRecovery|TorqueTransportCircuit|TorqueDisconnectGuard|TorqueAdapterReset|RESTART_TORQUE|REINITIALIZE_ADAPTER|simulateEcuData|QueenPostInstallRestart|status_connecting_torque|useTorquePro' -- app/src/main; then exit 1; fi
+          if git grep -n 'com.aatorque' -- speedviewlib/src/main; then exit 1; fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '19'
+      - run: bash gradlew :speedviewlib:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --continue --max-workers=2 --console=plain

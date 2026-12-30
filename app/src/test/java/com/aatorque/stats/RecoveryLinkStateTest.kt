@@ -6,8 +6,8 @@ import org.junit.Test
 class RecoveryLinkStateTest {
     private val state = RecoveryLinkState()
     private val baseline = mapOf("0c,0" to 100L)
-    private fun begin(step: TorqueRecoveryPolicy.Step = TorqueRecoveryPolicy.Step.REFRESH) =
-        state.begin(RecoveryLinkState.Attempt(1L, step, 0L, baseline))
+    private fun begin() =
+        state.begin(RecoveryLinkState.Attempt(1L, 0L, baseline))
     private fun healthy() {
         assertFalse(state.delivery(1000L, true))
         assertFalse(state.delivery(10999L, true))
@@ -38,9 +38,9 @@ class RecoveryLinkStateTest {
         assertEquals(RecoveryLinkState.State.NONE, state.state)
     }
 
-    @Test fun restartFailureLatchesRedAndLateDeliveryTurnsGreen() {
-        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
-        state.restartRequested()
+    @Test fun retryFailureLatchesRedAndLateDeliveryTurnsGreen() {
+        begin()
+        state.retryStarted()
         state.exhausted("timeout")
         state.acknowledge()
         assertEquals(RecoveryLinkState.State.RED, state.state)
@@ -51,22 +51,22 @@ class RecoveryLinkStateTest {
     }
 
     @Test fun exhaustedRedSurvivesAnotherAttemptUntilVerified() {
-        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
-        state.restartRequested()
+        begin()
+        state.retryStarted()
         state.exhausted("timeout")
         state.session(true, false)
         state.session(false, true)
-        begin(TorqueRecoveryPolicy.Step.REFRESH)
+        begin()
         assertEquals(RecoveryLinkState.State.RED, state.state)
         healthy()
         assertEquals(RecoveryLinkState.State.GREEN, state.state)
     }
 
     @Test fun skippedOrIntermediateStageCannotClaimExhaustion() {
-        begin(TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER)
+        begin()
         state.exhausted("lock_refused")
         assertEquals(RecoveryLinkState.State.AMBER, state.state)
-        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
+        begin()
         state.exhausted("cancelled")
         assertEquals(RecoveryLinkState.State.AMBER, state.state)
     }
@@ -85,13 +85,13 @@ class RecoveryLinkStateTest {
         healthy()
         assertEquals(RecoveryLinkState.State.AMBER, state.visible(true, false))
         assertEquals(RecoveryLinkState.State.GREEN, state.visible(false, false))
-        begin(TorqueRecoveryPolicy.Step.REBIND)
+        begin()
         assertEquals(RecoveryLinkState.State.AMBER, state.state)
         state.acknowledge()
         assertEquals(RecoveryLinkState.State.AMBER, state.state)
     }
     @Test fun interruptedAmberDoesNotCarryIntoNextVehicleSession() {
-        begin(TorqueRecoveryPolicy.Step.REINITIALIZE_ADAPTER)
+        begin()
         assertTrue(state.session(true, false))
         assertEquals(RecoveryLinkState.State.NONE, state.state)
         assertNull(state.attempt)
@@ -108,8 +108,8 @@ class RecoveryLinkStateTest {
         state.session(false, false)
         state.session(false, true)
         assertEquals(RecoveryLinkState.State.AMBER, state.state)
-        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
-        state.restartRequested()
+        begin()
+        state.retryStarted()
         state.exhausted("timeout")
         state.session(true, false)
         state.session(false, true)
@@ -118,8 +118,8 @@ class RecoveryLinkStateTest {
     }
 
     @Test fun healthyStreamDoesNotDisplayOldAmberButVerifiedRecoveryIsGreen() {
-        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
-        state.restartRequested()
+        begin()
+        state.retryStarted()
         state.observeStream(true)
         assertEquals(RecoveryLinkState.State.NONE, state.visible(false, false))
         assertEquals(RecoveryLinkState.State.AMBER, state.visible(true, false))
@@ -130,8 +130,8 @@ class RecoveryLinkStateTest {
     }
 
     @Test fun realFailureRemainsVisibleEvenAfterStreamReturnsUntilVerified() {
-        begin(TorqueRecoveryPolicy.Step.RESTART_TORQUE)
-        state.restartRequested()
+        begin()
+        state.retryStarted()
         state.observeStream(false)
         assertEquals(RecoveryLinkState.State.AMBER, state.visible(false, false))
         state.exhausted("real_failure")

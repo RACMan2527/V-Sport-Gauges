@@ -82,7 +82,6 @@
     <string name="rotary_desc">Убрать кнопки и использвать шайбу для управления</string>
     <string name="custom_script">Конверсия ед.изм.</string>
     <string name="formulas">Формулы</string>
-    <string name="status_connecting_torque">Соединение с Torque</string>
     <string name="status_connecting_to_ecu">Соединение с ECU</string>
     <string name="export_dashboards">Экспорт панелей приборов</string>
     <string name="import_dashboards">Импорт панелей приборов</string>
