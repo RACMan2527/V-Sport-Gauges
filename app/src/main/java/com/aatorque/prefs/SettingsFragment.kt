@@ -209,7 +209,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
             AndroidAutoDisplayController.LAUNCH_PREFS, android.content.Context.MODE_PRIVATE
         ).also { it.registerOnSharedPreferenceChangeListener(autoLaunchPreferenceListener) }
         syncAutoLaunchPreferences()
-        (requireActivity() as SettingsActivity).supportActionBar!!.subtitle = null
     }
 
     override fun onStop() {

@@ -20,3 +20,21 @@ jobs:
           distribution: temurin
           java-version: '19'
       - run: bash gradlew :speedviewlib:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --continue --max-workers=2 --console=plain
+  phone-settings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '19'
+      - run: bash gradlew -PphoneSettingsTests :app:testDebugUnitTest --tests '*PhoneSettingsTest' --max-workers=2 --console=plain
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-settings
+          path: |
+            app/build/test-results/testDebugUnitTest
+            app/build/phone-settings

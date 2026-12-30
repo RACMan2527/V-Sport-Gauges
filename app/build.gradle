@@ -21,6 +21,10 @@ def ghPackage = "V-Sport-Gauges"
 android {
     namespace "com.aatorque.stats"
     compileSdk 34
+    if (project.hasProperty("phoneSettingsTests")) {
+        testOptions.unitTests.includeAndroidResources = true
+        sourceSets.test.java.srcDir "src/phoneSettingsTest/java"
+    }
     defaultConfig {
         applicationId "com.aatorque.stats"
         minSdkVersion 28

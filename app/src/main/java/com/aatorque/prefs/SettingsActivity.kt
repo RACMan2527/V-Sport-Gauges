@@ -108,23 +108,7 @@ class SettingsActivity : AppCompatActivity(),
             object : FragmentManager.FragmentLifecycleCallbacks() {
                 override fun onFragmentResumed(fm: FragmentManager, f: Fragment) {
                     super.onFragmentResumed(fm, f)
-                    supportActionBar!!.subtitle = when (f) {
-                        is SettingsDashboard -> {
-                            resources.getString(
-                                R.string.pref_data_element_settings,
-                                f.dashboardIndex() + 1
-                            )
-                        }
-
-                        is SettingsPIDFragment -> {
-                            f.requireArguments().getCharSequence("title")
-                        }
-
-                        else -> {
-                            null
-                        }
-                    }
-                val home = f is SettingsHub && f.page == "home"
+                    val home = f is SettingsHub && f.page == "home"
                 supportActionBar!!.setDisplayHomeAsUpEnabled(!home)
                 if (f is PreferenceFragmentCompat) {
                     supportActionBar!!.title = if (home) "V-Sport Settings" else f.arguments?.getCharSequence("title") ?: "Settings"
