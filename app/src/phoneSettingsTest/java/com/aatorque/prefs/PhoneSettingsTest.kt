@@ -68,6 +68,7 @@ class PhoneSettingsTest {
         open("dashboard_0",SettingsDashboard())
         for (key in listOf("clock_0_0","display_0_0","horizontal_0_0")) {
             val editor = open(key,SettingsPIDFragment())
+            assertNotNull(editor.findPreference<Preference>("allTimePeakActive"))
             assertNull(editor.findPreference<Preference>("maxValuesActive"))
             assertEquals(!key.startsWith("display"), editor.findPreference<Preference>("records")!!.isVisible)
             assertEquals(key.startsWith("clock"), editor.findPreference<Preference>("highVisActive")!!.isVisible)

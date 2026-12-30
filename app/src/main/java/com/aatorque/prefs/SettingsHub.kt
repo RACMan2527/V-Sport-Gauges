@@ -12,7 +12,7 @@ import com.aatorque.stats.NativeFeed
 import com.aatorque.stats.R
 
 internal fun Preference.vsRow(symbol: Int, arrow: Boolean = false) {
-    if (this !is SeekBarPreference) layoutResource = R.layout.vs_setting
+    layoutResource = if (this is SeekBarPreference) R.layout.vs_interval else R.layout.vs_setting
     if (symbol != 0) setIcon(symbol)
     if (arrow) widgetLayoutResource = R.layout.vs_arrow
 }

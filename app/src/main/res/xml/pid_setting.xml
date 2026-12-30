@@ -159,6 +159,7 @@
             android:entryValues="@array/daily_marks_enum_value"
             android:title="Daily markers"
             android:persistent="false" />
+        <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="allTimePeakActive"
             android:title="Show all-time peak marker"
