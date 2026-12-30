@@ -469,7 +469,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
 
     // Test traffic uses the existing serial worker. Do not teach production packet
     // fallback, response costs or peak/trigger consumers from experimental reads.
-    private fun benchmark(run: PidPerformance.Run, target: ProbeTarget,
+    private fun benchmark(run: PidPerformance.Run, initial: ProbeTarget, roundStart:Long,
                           mapped: DashboardAssociations): ObdFrame {
         val graph=mapped.calculations
         if (previousTest!==run) {
@@ -483,7 +483,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             "TIMEOUT"
         }
         var failure: String?=null
-        fun readOne(): List<Double>? {
+        fun readOne(target:ProbeTarget): List<Double>? {
             val ids=target.standard
             if (ids.isNotEmpty()) {
                 val cmd=target.command
@@ -548,26 +548,31 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
         }
         val firstSpeed=support(Pid.SPEED)
+        val mixed=run.mixed
         val rows=mutableListOf<PidPerformance.Reading>()
         val start=clock()
         var stopped=false
         if ((firstSpeed ?: 0.0)>0 && (rpm ?: 0.0)>300) {
             while (!cancelled() && PidPerformance.run===run && rows.size<32 && clock()-start<450L) {
                 val before=clock()
+                val target=mixed?.at(rows.size) ?: initial
+                failure=null
                 val packet=target.gmPacket?.measure(clock,::exchange)
-                val result=if (packet!=null) packet.values else readOne()
+                val result=if (packet!=null) packet.values else readOne(target)
                 val end=clock()
                 val outcome=if (result==null && packet==null)
                     GmPacketProbe.Reply(null,failure ?: "No valid reply") else packet
                 rows.add(PidPerformance.Reading(end,end-before,result,outcome))
                 val speedIndex=target.standard.indexOf(Pid.SPEED)
                 if (speedIndex>=0 && result!=null && result[speedIndex]<=0) stopped=true
-                if (target.command=="010D" && result==null) stopped=true
+                if (mixed==null && target.command=="010D" && result==null) stopped=true
                 if (stopped || result==null || target.enhanced=="ignition") break
             }
         }
         val speed=if(rows.isEmpty() || cancelled()) firstSpeed else support(Pid.SPEED)
-        run.finish(rows,!stopped && (speed ?: 0.0)>0 && !cancelled(),performanceLog)
+        val moving=!stopped && (speed ?: 0.0)>0 && !cancelled()
+        if (mixed==null) run.finish(rows,moving,performanceLog)
+        else run.finishMixed(rows,moving,roundStart,clock(),performanceLog)
         val flow=fuelSelector.select(direct,estimated,clock())
         return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf),
             sampledAt=times,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
@@ -607,7 +612,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (target!=null && PidPerformance.run===run) {
                 testing=true
                 if (!wasTesting) rates?.resume(clock())
-                return benchmark(run,target,mapped)
+                return benchmark(run,target,roundStart,mapped)
             }
         }
         if (wasTesting && run!=null) rates?.resume(clock())

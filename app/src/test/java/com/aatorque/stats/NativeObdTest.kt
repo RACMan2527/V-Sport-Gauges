@@ -205,6 +205,8 @@ class NativeObdTest {
                 cmd.startsWith("AT") -> "OK"
                 cmd=="010D" -> if(moving) "7E803410D20" else "7E803410D00"
                 cmd=="01628E" || cmd=="01628E1" -> "7E8054162A58E87"
+                cmd in setOf("0149","0111","010E","012F","010F","010C0D","01628E04",
+                    "0149110E","01101F","01052F","01052F0F") -> "NO DATA"
                 cmd.length==5 && cmd.endsWith("1") -> elm.exchange(cmd.dropLast(1),1000L)
                 else -> null
             }
@@ -225,7 +227,7 @@ class NativeObdTest {
             assertTrue(PidPerformance.screen.results.isEmpty())
             moving=true
             var passes=0
-            while(PidPerformance.screen.active && passes++<70) {
+            while(PidPerformance.screen.active && passes++<250) {
                 val sample=reader.read()
                 assertTrue(reader.testing)
                 assertNotNull(sample.fuelRate)
@@ -233,7 +235,10 @@ class NativeObdTest {
                 assertNull(sample.hp)
             }
             assertEquals("Complete",PidPerformance.screen.message)
-            assertEquals(PidPerformance.screen.results.size,entries.size)
+            assertEquals(PidPerformance.screen.results.size,entries.count { !it.startsWith("mixed ") })
+            assertEquals(4,entries.count { "status=SKIPPED reason=Needs P7" in it })
+            assertTrue(entries.any { it.startsWith("mixed durationMs=") && "core=[010C, 010D, 01628E, 0104]" in it })
+            assertTrue(PidPerformance.screen.results.any { it.command=="010C0D" && it.comparison=="NO DATA" })
             assertTrue(entries.any { it.startsWith("pid=0163 ") })
             assertTrue(PidPerformance.screen.results.any { it.command=="01628E" && it.ok>0 })
             assertTrue(PidPerformance.screen.results.any { it.command=="0163" && it.changes==0 })

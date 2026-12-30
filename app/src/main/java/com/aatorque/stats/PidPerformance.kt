@@ -154,7 +154,7 @@ internal object PidPerformance {
                       val median: Long?,val p95: Long?,val interval: Long?,val changes: Int,
                       val changeInterval: Long?,val normal: Long?,val comparison: String? = null)
     data class Screen(val active: Boolean=false,val message: String="Ready",val index: Int=0,
-                      val count: Int=0,val results: List<Result> = emptyList())
+                      val count: Int=0,val results: List<Result> = emptyList(),val capacity:String?=null)
     data class Reading(val at: Long, val ms: Long, val values: List<Double>?, val packet: GmPacketProbe.Reply? = null)
     @Volatile var screen=Screen()
         private set
@@ -175,6 +175,97 @@ internal object PidPerformance {
         screen=next
         if (!next.active) run=null
     }
+    /** One core set and one rotating background read per cycle. Only validated
+     * requests enter the rotation. The clock includes support and worker gaps. */
+    class Mixed private constructor(val core: List<ProbeTarget>,val background: List<ProbeTarget>) {
+        companion object {
+            const val DURATION=30000L
+            fun qualified(targets: List<ProbeTarget>,results: List<Result>): Mixed? {
+                val passed=results.filter { it.attempts>0 && it.ok==it.attempts }.map { it.command }.toSet()
+                val available=targets.filter { it.command in passed }.associateBy { it.command }
+                fun choose(vararg options:String): List<ProbeTarget> {
+                    for (option in options) {
+                        val ids=option.split(" ")
+                        if (ids.all { it in available }) return ids.map { available.getValue(it) }
+                    }
+                    return emptyList()
+                }
+                val speed=choose("010C0D","010C 010D")
+                val torque=choose("01628E04","01628E 0104","0162 018E 0104")
+                val other=choose("0149110E","0149 0111 010E","0149","0111","010E")+
+                    choose("01101F","0110 011F","0110","011F")+
+                    choose("01052F0F","01052F","0105 012F","0105","012F")+
+                    choose("221C1B1154","221C1B 221154","221C1B","221154")+
+                    choose("22199A1940","22199A 221940","22199A","221940")+
+                    choose("22005E009D","22005E 22009D","22005E","22009D")+
+                    choose("221C1B1154005E")
+                if (speed.isEmpty() || torque.isEmpty() || other.isEmpty()) return null
+                return Mixed(speed+torque,other)
+            }
+        }
+        var elapsed=0L
+            private set
+        private var lastEnd: Long?=null
+        private var position=0
+        private var rotation=0
+        private var valid=true
+        private var packs=0
+        private var cycles=0
+        private var values=0
+        private var work=0L
+        private val latency=mutableListOf<Long>()
+        private val attempts=linkedMapOf<String,Int>()
+        private val failures=linkedMapOf<String,Int>()
+        private fun rate(count:Int)=String.format(java.util.Locale.US,"%.2f",1000.0*count/elapsed.coerceAtLeast(1))
+        val summary get()="${rate(packs)} packs/s · ${rate(latency.size)} reads/s · ${rate(values)} values/s · ${failures.values.sum()} failed"
+        val current get()=core.getOrNull(position) ?: background[rotation]
+        fun pause() {
+            lastEnd=null
+            position=0
+            valid=true
+        }
+        // Preview the sequence without committing reads until motion is verified.
+        fun at(offset:Int): ProbeTarget {
+            val index=position+offset
+            val width=core.size+1
+            return core.getOrNull(index%width) ?: background[(rotation+index/width)%background.size]
+        }
+        fun record(start:Long,end:Long,rows:List<Reading>) {
+            elapsed+=(end-(lastEnd ?: start)).coerceAtLeast(0L)
+            lastEnd=end
+            for (row in rows) {
+                val cmd=current.command
+                work+=row.ms
+                attempts[cmd]=(attempts[cmd] ?: 0)+1
+                if (row.values==null) failures[cmd]=(failures[cmd] ?: 0)+1
+                else {
+                    latency.add(row.ms)
+                    values+=row.values.size
+                }
+                if (position<core.size) {
+                    valid=valid && row.values!=null
+                    if (++position==core.size) {
+                        cycles++
+                        if (valid) packs++
+                    }
+                } else {
+                    rotation=(rotation+1)%background.size
+                    position=0
+                    valid=true
+                }
+            }
+        }
+        fun report():String {
+            val sorted=latency.sorted()
+            fun percentile(p:Int)=if(sorted.isEmpty()) null else sorted[(sorted.size*p-1)/100]
+            return "mixed durationMs=$elapsed packs=$packs/$cycles packsPerSec=${rate(packs)} " +
+                "readsPerSec=${rate(latency.size)} valuesPerSec=${rate(values)} medianMs=${percentile(50)} " +
+                "p95Ms=${percentile(95)} workloadMs=$work supportAndGapMs=${elapsed-work} " +
+                "core=${core.map { it.command }} background=${background.map { it.command }} " +
+                "attempts=$attempts failures=$failures"
+        }
+    }
+
     class Run(private val baseline: Map<String,Long?>) {
         private var list=emptyList<ProbeTarget>()
         private var index=0
@@ -182,11 +273,41 @@ internal object PidPerformance {
         private val results=mutableListOf<Result>()
         private val samples=mutableListOf<List<Reading>>()
         private var since: Long?=null
+        var mixed: Mixed?=null
+            private set
+
+        private fun beginMixed(log:(String)->Unit) {
+            // Short standalone decoder tests have no performance workload.
+            if (list.none { it.command=="010C0D" }) {
+                show(this,Screen(false,"Complete",index,list.size,results.toList()))
+                return
+            }
+            val next=Mixed.qualified(list,results)
+            mixed=next
+            if (next==null) {
+                log("mixed status=SKIPPED reason=Insufficient qualified core or background reads")
+                show(this,Screen(false,"Complete",index,list.size,results.toList(),"Mixed test skipped · Missing qualified core or background reads"))
+            } else {
+                log("mixed status=START core=${next.core.map { it.command }} background=${next.background.map { it.command }}")
+                show(this,Screen(true,"Mixed workload · 0 / 30 s",index,list.size,results.toList()))
+            }
+        }
+        fun finishMixed(rows:List<Reading>,moving:Boolean,start:Long,end:Long,log:(String)->Unit) {
+            val m=mixed ?: return
+            if (run!==this) return
+            if (!moving || rows.isEmpty()) { m.pause(); return }
+            m.record(start,end,rows)
+            val more=m.elapsed<Mixed.DURATION
+            if (!more) log(m.report())
+            show(this,Screen(more,if (more) "Mixed workload · ${m.elapsed/1000} / 30 s" else "Complete",
+                index,list.size,results.toList(),m.summary))
+        }
         fun next(targets: List<ProbeTarget>,moving: Boolean,now: Long,log: (String)->Unit = {}): ProbeTarget? {
             if (run!==this) return null
             val began=since ?: now.also { since=it }
             if (now-began>600000L) { stop("Timed out"); return null }
             if (!moving) {
+                mixed?.pause()
                 show(this,Screen(true,"Waiting for motion",index,list.size,results.toList()))
                 return null
             }
@@ -194,6 +315,7 @@ internal object PidPerformance {
             if (list.isEmpty() || list.toSet()!=targets.toSet()) {
                 stop("PID selection changed"); return null
             }
+            mixed?.let { return it.current }
             while (index<list.size) {
                 val skipped=list[index]
                 val reason=skipped.skipped ?: break
@@ -202,8 +324,8 @@ internal object PidPerformance {
                 index++
             }
             if (index==list.size) {
-                show(this,Screen(false,"Complete",index,list.size,results.toList()))
-                return null
+                beginMixed(log)
+                return mixed?.current
             }
             val target=list[index]
             show(this,Screen(true,"${target.label} · ${bursts+1}/3",index+1,list.size,results.toList()))
@@ -272,8 +394,8 @@ internal object PidPerformance {
                 log("pid=$id $result" + if (i==0) detail else "")
             }
             index++; bursts=0; samples.clear()
-            val more=index<list.size
-            show(this,Screen(more,if(more) "Next request" else "Complete",index,list.size,results.toList()))
+            if (index==list.size) beginMixed(log)
+            else show(this,Screen(true,"Next request",index,list.size,results.toList()))
         }
     }
 }

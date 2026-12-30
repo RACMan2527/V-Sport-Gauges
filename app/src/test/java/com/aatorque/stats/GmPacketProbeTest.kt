@@ -154,7 +154,7 @@ class GmPacketProbeTest {
         PidPerformance.start()
         try {
             var rounds=0
-            while(PidPerformance.screen.active && rounds++<150) {
+            while(PidPerformance.screen.active && rounds++<250) {
                 val frame=reader.read()
                 assertTrue(reader.testing)
                 assertTrue(frame.enhanced.isEmpty())
@@ -163,6 +163,12 @@ class GmPacketProbeTest {
             }
             val screen=PidPerformance.screen
             assertEquals("Complete",screen.message)
+            assertTrue(screen.capacity.orEmpty().contains("packs/s"))
+            val report=logs.single { it.startsWith("mixed durationMs=") }
+            assertTrue(report,report.substringAfter("durationMs=").substringBefore(" ").toLong()>=30000L)
+            assertTrue(report,"core=[010C0D, 01628E04]" in report)
+            assertTrue(report,"22005E009D" in report && "221C1B1154005E" !in report)
+            assertTrue(report,"failures={}" in report)
             for (cmd in standard+packets.keys) {
                 val rows=screen.results.filter { it.command==cmd }
                 assertTrue(cmd,rows.size>=2)
@@ -205,5 +211,34 @@ class GmPacketProbeTest {
             assertTrue(pair.all { it.comparison=="Save 30 ms" })
             assertEquals(1,log.count { "wireMedianMs=42" in it && "singlesSumMs=120" in it })
         } finally { PidPerformance.stop("cleanup") }
+    }
+
+    @Test fun mixedCountsOnlyCompletePacksIncludesWorkerTimeAndResetsOnStops() {
+        fun target(cmd:String)=ProbeTarget(cmd,listOf(cmd))
+        val targets=listOf("010C0D","01628E04","01101F","0149110E").map { target(it) }
+        val results=targets.map { PidPerformance.Result(it.command,it.label,3,3,40,50,45,0,null,null) }
+        val mixed=requireNotNull(PidPerformance.Mixed.qualified(targets,results))
+        val a=PidPerformance.Reading(100,40,listOf(1.0,2.0))
+        val b=PidPerformance.Reading(140,40,listOf(3.0,4.0,5.0))
+        val error=PidPerformance.Reading(190,50,null)
+        assertEquals("01101F",mixed.at(5).command)
+        mixed.record(0,200,listOf(a))
+        mixed.pause()
+        assertEquals("010C0D",mixed.current.command)
+        mixed.record(5000,5500,listOf(a,error,b))
+        mixed.record(5600,5800,listOf(a,b,error))
+        assertEquals(1000L,mixed.elapsed)
+        assertEquals("1.00 packs/s · 5.00 reads/s · 12.00 values/s · 2 failed",mixed.summary)
+        assertTrue("packs=1/2" in mixed.report())
+        assertTrue("supportAndGapMs=700" in mixed.report())
+    }
+
+    @Test fun mixedFallsBackToSinglesAndDeclinesIncompleteCore() {
+        val targets=listOf("010C","010D","01628E04","0162","018E","0104","0110").map { ProbeTarget(it,listOf(it)) }
+        val results=targets.map { PidPerformance.Result(it.command,it.label,
+            if (it.command=="01628E04") 2 else 3,3,40,50,45,0,null,null) }
+        val mixed=requireNotNull(PidPerformance.Mixed.qualified(targets,results))
+        assertEquals(listOf("010C","010D","0162","018E","0104"),mixed.core.map { it.command })
+        assertNull(PidPerformance.Mixed.qualified(targets,results.drop(1)))
     }
 }

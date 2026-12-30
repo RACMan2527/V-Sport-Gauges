@@ -360,7 +360,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 if(t.count>0) label(982,113,"${t.index} / ${t.count}",200,27,Color.WHITE,true,true)
                 if(t.results.isEmpty()) {
                     label(36,208,"Moving samples only · Stops pause the test",1180,31,Color.WHITE,true)
-                    label(36,272,"Tests individual PIDs and batches even when their gauges are hidden.",1180,26)
+                    label(36,272,"Tests singles and bundles, then 30 moving seconds of mixed traffic.",1180,26)
                     label(36,326,"Speed, RPM, ignition and fuel continue. Other gauges and APL may miss data.",1190,25,MUTED)
                     label(36,380,"A new reply can contain the same value. ECU sample time is unknown.",1190,25,MUTED)
                     label(36,442,"Leaving this tab stops the run. Results are logged automatically.",1190,25,ICE)
@@ -379,7 +379,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                             label(cols[j+1],y,v ?: "—",142,26,if(j==0 && row.ok<row.attempts) YELLOW else Color.WHITE,false,true)
                         }
                     }
-                    label(35,515,"ms · Median reply includes routing · Savings vs. summed single reads",980,23,MUTED)
+                    label(35,515,t.capacity ?: "ms · Median reply includes routing · Savings vs. summed single reads",1120,23,if(t.capacity==null) MUTED else ICE)
                 }
             } else if(page==1) {
                 box(16,77,1248,73)
