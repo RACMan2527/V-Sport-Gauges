@@ -360,7 +360,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 if(t.count>0) label(982,113,"${t.index} / ${t.count}",200,27,Color.WHITE,true,true)
                 if(t.results.isEmpty()) {
                     label(36,208,"Moving samples only · Stops pause the test",1180,31,Color.WHITE,true)
-                    label(36,272,"Tests each active physical PID, then compatible batches.",1180,26)
+                    label(36,272,"Tests active PIDs, then GM and standard batches against single reads.",1180,26)
                     label(36,326,"Speed, RPM, ignition and fuel continue. Other gauges and APL may miss data.",1190,25,MUTED)
                     label(36,380,"A new reply can contain the same value. ECU sample time is unknown.",1190,25,MUTED)
                     label(36,442,"Leaving this tab stops the run. Results are logged automatically.",1190,25,ICE)
@@ -373,13 +373,13 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                         val y=226+i*55
                         box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
                         label(35,y-10,row.name,268,23,Color.WHITE,true)
-                        label(35,y+13,row.command,268,20,ICE)
+                        label(35,y+13,row.command + (row.comparison?.let { " · $it" } ?: ""),268,18,if (row.ok<row.attempts) YELLOW else ICE)
                         listOf("${row.ok} / ${row.attempts}",row.normal?.toString(),row.interval?.toString(),
                             row.median?.toString(),row.changes.toString(),row.changeInterval?.toString()).forEachIndexed { j,v ->
                             label(cols[j+1],y,v ?: "—",142,26,if(j==0 && row.ok<row.attempts) YELLOW else Color.WHITE,false,true)
                         }
                     }
-                    label(35,515,"ms · Normal / test spacing · Median reply · Δ value = mean time between changes",980,23,MUTED)
+                    label(35,515,"ms · Median reply includes routing · Savings vs. summed single reads",980,23,MUTED)
                 }
             } else if(page==1) {
                 box(16,77,1248,73)

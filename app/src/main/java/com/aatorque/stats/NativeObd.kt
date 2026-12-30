@@ -176,6 +176,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     var rates: NativeRates? = null
     private var measuredPlan: DashboardAssociations? = null
     private var targets = emptyList<ProbeTarget>()
+    private var experiments = emptyList<ProbeTarget>()
     var performanceLog: (String) -> Unit = { DiagnosticLog.event("PID_PERFORMANCE",it) }
     var testing = false
         private set
@@ -546,10 +547,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if ((firstSpeed ?: 0.0)>0 && (rpm ?: 0.0)>300) {
             while (!cancelled() && PidPerformance.run===run && rows.size<32 && clock()-start<450L) {
                 val before=clock()
-                val result=readOne()
+                val packet=target.gmPacket?.measure(clock,::exchange)
+                val result=if (packet!=null) packet.values else readOne()
                 val end=clock()
-                rows.add(PidPerformance.Reading(end,end-before,result))
-                if (target.command=="010D" && (result?.firstOrNull() ?: 0.0)<=0) stopped=true
+                rows.add(PidPerformance.Reading(end,end-before,result,packet))
+                val speedIndex=target.standard.indexOf(Pid.SPEED)
+                if (speedIndex>=0 && result!=null && result[speedIndex]<=0) stopped=true
+                if (target.command=="010D" && result==null) stopped=true
                 if (stopped || result==null || target.enhanced=="ignition") break
             }
         }
@@ -572,6 +576,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (mapped!=null && policy!=null && measuredPlan!==mapped) {
             targets=ProbeTarget.plan(mapped,policy,gm,protocol==7)
             rates?.meter?.configure(targets)
+            experiments=if (protocol==7) ProbeTarget.experiments(targets,gm) else emptyList()
             measuredPlan=mapped
         }
         val wasTesting=testing
@@ -589,7 +594,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending) {
             val list=if (gmHeadersReady && ignitionAllowed()) targets +
                 ProbeTarget("22F085",listOf("Ignition"),enhanced="ignition") else targets
-            val target=run.next(list,(speed ?: 0.0)>0.0,clock())
+            val target=run.next(list+experiments,(speed ?: 0.0)>0.0,clock())
             if (target!=null && PidPerformance.run===run) {
                 testing=true
                 if (!wasTesting) rates?.resume(clock())

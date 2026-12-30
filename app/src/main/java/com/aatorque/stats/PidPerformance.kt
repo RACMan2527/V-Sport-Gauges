@@ -4,9 +4,36 @@ import com.aatorque.stats.NativeObd.Pid
 
 /** The test freezes a snapshot of the active physical plan, never the entire catalog. */
 internal data class ProbeTarget(val command: String, val names: List<String>, val standard: List<Pid> = emptyList(),
-                               val enhanced: String? = null, val targetMs: Long = 1000L) {
-    val label get() = if (names.size == 1) names.first() else "Batch " + command
+                               val enhanced: String? = null, val targetMs: Long = 1000L,
+                               val gmPacket: GmPacketProbe? = null) {
+    val memberIds get() = gmPacket?.fields?.map { it.request } ?: standard.map { it.command }
+    val label get() = gmPacket?.title ?: if (names.size == 1) names.first() else "Batch " + command
     companion object {
+        // These groups cross production scheduling classes. Only the diagnostic
+        // run sees them. No extra demand, meter entries or changes to live packets.
+        fun experiments(plan: List<ProbeTarget>, gm: GmAcquisition?): List<ProbeTarget> {
+            val singles=plan.filter { it.names.size==1 }.associateBy { it.command }
+            val extra=mutableListOf<ProbeTarget>()
+            fun standard(vararg p: Pid) {
+                if (!p.all { it.command in singles }) return
+                val command=NativePackets.command(p.toList())
+                if (plan.none { it.command==command })
+                    extra.add(ProbeTarget(command,p.map { singles.getValue(it.command).label },p.toList()))
+            }
+            for (packet in gm?.benchmarkPackets().orEmpty()) {
+                if (packet.fields.all { it.request in singles })
+                    extra.add(ProbeTarget(packet.command,packet.fields.map { singles.getValue(it.request).label },
+                        gmPacket=packet))
+            }
+            standard(Pid.RPM,Pid.SPEED)
+            standard(Pid.ACTUAL,Pid.FRICTION,Pid.LOAD)
+            standard(Pid.PEDAL,Pid.THROTTLE,Pid.TIMING)
+            standard(Pid.MAF,Pid.RUNTIME)
+            if (Pid.INTAKE.command in singles) standard(Pid.COOLANT,Pid.FUEL,Pid.INTAKE)
+            else standard(Pid.COOLANT,Pid.FUEL)
+            return extra
+        }
+
         fun plan(plan: DashboardAssociations, rules: AcquisitionRules, gm: GmAcquisition?, p7: Boolean): List<ProbeTarget> {
             val graph = plan.calculations
             val active = (graph.requests + listOf(Pid.RPM,Pid.SPEED,Pid.RUNTIME,Pid.LOAD)).toMutableSet()
@@ -95,10 +122,10 @@ internal class ReplyMeter {
 internal object PidPerformance {
     data class Result(val command: String,val name: String,val ok: Int,val attempts: Int,
                       val median: Long?,val p95: Long?,val interval: Long?,val changes: Int,
-                      val changeInterval: Long?,val normal: Long?)
+                      val changeInterval: Long?,val normal: Long?,val comparison: String? = null)
     data class Screen(val active: Boolean=false,val message: String="Ready",val index: Int=0,
                       val count: Int=0,val results: List<Result> = emptyList())
-    data class Reading(val at: Long, val ms: Long, val values: List<Double>?)
+    data class Reading(val at: Long, val ms: Long, val values: List<Double>?, val packet: GmPacketProbe.Reply? = null)
     @Volatile var screen=Screen()
         private set
     @Volatile var run: Run?=null
@@ -152,8 +179,33 @@ internal object PidPerformance {
             fun List<Long>.meanMs()=if(isEmpty()) null else (average()+0.5).toLong()
             val median=if(costs.isEmpty()) null else (costs[(costs.size-1)/2]+costs[costs.size/2])/2
             val p95=costs.getOrNull((costs.size*95-1)/100)
+            val members=target.memberIds
+            var detail = ""
+            val comparison = if (members.size>1) {
+                val singleTimes=members.mapNotNull { id ->
+                    results.firstOrNull { it.command==id && it.ok==it.attempts }?.median
+                }
+                val separate=singleTimes.takeIf { it.size==members.size }?.sum()
+                val wire=all.mapNotNull { if(it.values!=null) it.packet?.wireMs else null }.sorted()
+                val wireMedian=if(wire.isEmpty()) null else (wire[(wire.size-1)/2]+wire[wire.size/2])/2
+                val failures=all.filter { it.values==null }.groupingBy { it.packet?.reason ?: "Invalid" }.eachCount()
+                val delta=if (median!=null && separate!=null && failures.isEmpty()) separate-median else null
+                val route=when (target.gmPacket?.routed) { true -> "ECM"; false -> "Auto"; null -> "Mode01" }
+                val frameCount=all.mapNotNull { it.packet?.frames?.takeIf { count -> count>0 } }.distinct()
+                val example=all.firstOrNull { it.values==null }?.packet ?: all.first().packet
+                detail = " batch=${target.command} members=$members route=$route frames=$frameCount ok=${costs.size}/${all.size} " +
+                    "totalMedianMs=$median wireMedianMs=$wireMedian p95Ms=$p95 singlesSumMs=$separate savedMs=$delta " +
+                    "failures=$failures sample=${example?.raw.orEmpty()}"
+                when {
+                    failures.isNotEmpty() -> failures.keys.first()
+                    delta==null -> "No baseline"
+                    delta>0 -> "Save $delta ms"
+                    delta<0 -> "+${-delta} ms"
+                    else -> "Equal"
+                }
+            } else null
             for ((i,name) in target.names.withIndex()) {
-                val id=target.standard.getOrNull(i)?.command ?: target.command
+                val id=members.getOrNull(i) ?: target.command
                 val changes=mutableListOf<Long>()
                 var count=0
                 // Never measure through a pause, failed response, fuel slice or stop.
@@ -171,9 +223,9 @@ internal object PidPerformance {
                         previous=v
                     }
                 }
-                val result=Result(target.command,name,costs.size,all.size,median,p95,gaps.meanMs(),count,changes.meanMs(),baseline[id])
+                val result=Result(target.command,name,costs.size,all.size,median,p95,gaps.meanMs(),count,changes.meanMs(),baseline[id],comparison)
                 results.add(result)
-                log("pid=$id $result")
+                log("pid=$id $result" + if (i==0) detail else "")
             }
             index++; bursts=0; samples.clear()
             val more=index<list.size

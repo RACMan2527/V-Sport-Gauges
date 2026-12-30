@@ -4,6 +4,7 @@ package com.aatorque.stats
 internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: Boolean = false,
     private val allowFuelRoute: Boolean = true) {
     private val sourceCatalog = catalog
+    fun benchmarkPackets() = GmPacketProbe.available(sourceCatalog, allowFuelRoute)
     fun isolatedReader() = GmAcquisition(sourceCatalog,allowTcm,allowFuelRoute)
     private val tcm = catalog.entries.singleOrNull { it.origin == "ESC_TFT" &&
         it.route == com.aatorque.stats.obd.GmRoute.TRANSMISSION && it.request == "221940" }
