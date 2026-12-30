@@ -881,6 +881,11 @@ open class DashboardFragment : CarFragment() {
         }
     }
 
+    // Keep deferred input dispatch separate from view creation. Both rotary
+    // event sources share the same callback and direction convention.
+    private val rotaryInput: (Int) -> Unit = ::handleRotaryStep
+    private val clockHoldAction = Runnable { openQuickControls() }
+
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
@@ -955,7 +960,7 @@ open class DashboardFragment : CarFragment() {
                     when (intent?.getIntExtra("KEY_CODE", 0)) {
                         // Four-way DPAD toggles belong to Android Auto, not V-Sport Gauges.
                         // Physical wheel rotation is handled by ACTION_SCROLL below.
-                        281 -> handleRotaryStep(1) // Legacy rotary key event
+                        281 -> rotaryInput(1) // Legacy rotary key event
                     }
                 }
             }, filter)
@@ -1372,7 +1377,7 @@ open class DashboardFragment : CarFragment() {
 
     private fun configureQuickClockHold() {
         val clock = binding.dashboardClock
-        val action = Runnable { openQuickControls() }
+        val action = clockHoldAction
         clock.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -2322,7 +2327,7 @@ open class DashboardFragment : CarFragment() {
                     ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER))
             ) {
                 val delta = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                if (delta != 0f) handleRotaryStep(if (delta < 0) 1 else -1)
+                if (delta != 0f) rotaryInput(if (delta < 0) 1 else -1)
                 true
             } else {
                 false
