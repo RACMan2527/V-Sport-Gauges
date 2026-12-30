@@ -85,11 +85,20 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         if (nativeSlots.isNotEmpty() && localDemand == null)
             localDemand = PidDataManager.process.subscribe("native_virtual:$pollingOwner")
         localDemand?.replacePids(nativeSlots.values.toList())
+        val added = desired.filter { (slot,target) -> gaugeTargets[slot] !== target }.values
         owner.replace(desired.values.toList())
         gaugeTargets.clear()
         gaugeTargets.putAll(desired)
         gaugeTargetData.clear()
         gaugeTargetData.putAll(desiredData)
+        // Push mode otherwise wakes only on a new source token.
+        val batch = NativeSource.batch
+        if (added.isNotEmpty() && batch != null && NativeFeed.active && !NativeFeed.standby) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val ready = added.map { it.pid }.filterTo(linkedSetOf()) { batch.freshForGauge(it,now) }
+            DiagnosticLog.event("GAUGE_ATTACH","owner=$pollingOwner pids=${added.map { it.pid }} fresh=$ready")
+            if (ready.isNotEmpty()) PidDataManager.process.nativePublished(ready)
+        }
     }
 
     private fun retireGaugeTarget(slot: Int) {

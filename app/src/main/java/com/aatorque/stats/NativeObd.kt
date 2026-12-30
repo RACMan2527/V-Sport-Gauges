@@ -184,6 +184,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var lastPerformance = 0L
     private var budget = 80L
     private var previousRound = 500L
+    private var previousVisible = emptySet<String>()
     private val costs = mutableMapOf<String,Double>()
     val speedMode get() = when {
         batch -> "Batch"
@@ -411,7 +412,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             com.aatorque.stats.obd.GmRoute.BODY.read(protocol,SourceIgnition.REQUEST) { cmd ->
                 // Keep the diagnostic detour small. A restore failure must still cause
                 // the normal connection reset; do not continue with the BCM header.
-                try { send(cmd,if (cmd.startsWith("AT")) 150L else 400L) }
+                try { send(cmd,if (cmd.startsWith("AT")) 450L else 400L) }
                 catch (e: com.aatorque.stats.obd.AdapterTimeoutException) {
                     if (cmd.startsWith("AT")) throw e
                     "TIMEOUT"
@@ -661,8 +662,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val stamp = (group + Pid.RPM).mapNotNull { times[it.command] }.minOrNull() ?: start
             result.keys.forEach { times[it] = stamp }
             lastPerformance = end
-            // Reserve the measured cost of the next crank set inside the 200 ms goal.
-            budget = (185L - (end-start)).coerceIn(25L,175L)
+            // Aim for five complete sets/s. Choose the nearest request boundary.
+            budget = (200L - (end-start)).coerceIn(25L,190L)
             if (result.isNotEmpty() && qualified && graph!=null && graph.group.isNotEmpty()) {
                 rates?.accept((group + Pid.RPM).mapNotNull { graph.signals[it]?.id },end)
                 rates?.tick(end,(raw[Pid.RPM] ?: 0.0)>300.0)
@@ -679,8 +680,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         fun checkpoint(anticipated: Long = 45L) {
             val elapsed = clock()-lastPerformance
             // Leave margin for the existing two-second trip/fuel validity window.
-            if (!interleave || graph==null || elapsed<=0L || elapsed+anticipated <= budget ||
-                clock()-roundStart>=1100L) return
+            if (!interleave || graph==null || elapsed<=0L || elapsed+anticipated/2 < budget ||
+                clock()-roundStart>=900L) return
             for (p in graph.group + Pid.RPM) {
                 attempted.remove(p); raw.remove(p); times.remove(p.command)
             }
@@ -710,12 +711,18 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val gmFuel = directFuel != null && ready && protocol == 7
             val fuelMethods = listOfNotNull(directFuel?.takeUnless { gmFuel },
                 Pid.MAF.takeIf { (directFuel != null || mapped?.needsAfr == true) && it in graph.signals }).toSet()
-            val optional = (graph.remaining + fuelMethods)
-                .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
-                    !(gmFuel && it == directFuel) }
+            val visible = demand().mapNotNull { mapped?.bindings?.get(it)?.signal?.id }.toSet()
+            val promoted = visible - previousVisible
+            previousVisible = visible
             val demandGm = if (gm != null && ready && gmHeadersReady) requireNotNull(mapped).gmDemand else emptySet()
             val eligible = gm?.eligible(demandGm,clock()).orEmpty() +
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
+            val gmOil = "engine.oil_temp" in eligible && gm?.commandFor("engine.oil_temp") == "221154"
+            val optional = (graph.remaining + fuelMethods)
+                // Keep 015C as a fallback when the GM reader is unavailable or in retry.
+                .filterNot { it == Pid.OIL_TEMP && gmOil }
+                .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
+                    !(gmFuel && it == directFuel) }
             val runtime = Pid.RUNTIME.command
             val fuelKey = NativeFuelRate.GM_REQUEST
             val massKey = "22009D"
@@ -791,11 +798,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     scheduled(pid,0L)
                 else slower[pid.command] = pid
             }
-            if (Pid.RUNTIME !in attempted) scheduled(Pid.RUNTIME,500L)
+            if (Pid.RUNTIME !in attempted) scheduled(Pid.RUNTIME,300L)
             val pressure = "engine.oil_pressure"
             val fast = pressure.takeIf { it in eligible && schedule.ready(it,clock()) }
             val candidates = eligible.filterNot { it == pressure } + slower.keys
-            val slowKeys = if (interleave) schedule.protect(candidates,clock(),previousRound+100L)
+            fun signalFor(key: String) = slower[key]?.let { graph.signals[it]?.id } ?: key
+            val foreground = candidates.filterTo(mutableSetOf()) { signalFor(it) in visible }
+            schedule.promote(foreground.filterTo(mutableSetOf()) { signalFor(it) in promoted },clock())
+            // Include the next round's queue and route latency in the expiry guard.
+            val slowKeys = if (interleave) schedule.protect(candidates,clock(),previousRound+250L,foreground)
                 else schedule.slowReads(candidates,clock())
             // Combine only selected due standard reads. Enhanced routes remain isolated.
             if (policy!=null && qualified) {
@@ -807,7 +818,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     for ((id,v) in values) {
                         packed.add(id)
                         val entry = graph.signals.getValue(id)
-                        val period = policy.entries.getValue(entry.id).period
+                        val period = if (entry.id in visible) 300L else policy.entries.getValue(entry.id).period
                         schedule.record(id.command,v,at,if(period>=1000L && rates?.pressure==true) 1250L else period)
                         observed(entry.id,id.command,v,at)
                     }
@@ -819,7 +830,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val pid = slower[next]
                 if (pid != null) {
                     val slow = graph.signals[pid]?.priority == UniversalPidCatalog.Priority.SLOW
-                    scheduled(pid,if (slow) 1000L else 300L)
+                    scheduled(pid,if (slow && next !in foreground) 1000L else 300L)
                 } else if (gm != null && next == "transmission.gear") {
                     val began = clock()
                     val result = gm.pollGear(began,{ cmd ->
@@ -828,7 +839,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     },trace)
                     recordAttempt("22199A",clock()-began,result)
                     observed(next,next,result,clock())
-                    schedule.record(next,result,clock(),if (result == null) 0L else 500L)
+                    schedule.record(next,result,clock(),if (result == null) 0L else 300L)
                 } else if (gm != null) {
                     var began = clock()
                     val result = gm.poll(demandGm,clock(),{ cmd ->
@@ -842,6 +853,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     val period = when {
                         result[next] == null -> 0L
                         next == "engine.oil_pressure" -> 0L
+                        next in foreground -> 300L
                         else -> 1000L
                     }
                     observed(next,next,result[next],clock())

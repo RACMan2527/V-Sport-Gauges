@@ -13,6 +13,13 @@ internal class SourceCatalog(private val manager: PidDataManager) {
     private var aliases = emptyMap<String,String>()
     private var names = emptyMap<String,String>()
     private var rules = ""
+    // Warm physical dependencies without creating gauge owners or statistics.
+    private var configured = emptySet<String>()
+    @Synchronized fun configureDashboards(ids: Set<String>) {
+        if (configured == ids) return
+        configured = ids.toSet()
+        revision = -1L
+    }
     private var revision = -1L
     private var current: DashboardAssociations? = null
     private var slots: DashboardAssociations? = null
@@ -42,7 +49,7 @@ internal class SourceCatalog(private val manager: PidDataManager) {
         // A second subscriber for an already active input must not invalidate an in-flight publish.
         if (revision < 0 || slots?.bindings?.keys != gauges)
             slots = DashboardAssociations(catalog,gauges,aliases,trackTrip=true)
-        val ids = demand.activePidIds.toSet() + gauges + CorePidInventory.ids +
+        val ids = demand.activePidIds.toSet() + gauges + configured + CorePidInventory.ids +
             TripSnapshot.ids.toList() + setOf("1f,0","2f,0")
         if (revision < 0 || current?.bindings?.keys != ids)
             current = DashboardAssociations(catalog,ids,aliases,trackTrip=true)
@@ -73,6 +80,11 @@ internal class SourceBatch(plan: DashboardAssociations, frame: NativeFeed.Frame,
         // original token even when the phone's wall clock adjusts between frames.
         val token = if (at != null && old != null && old.elapsed == at) old.token else frame.sourceToken(at)
         Reading(value,token,at)
+    }
+    fun freshForGauge(id: String, now: Long): Boolean {
+        val reading = readings[id] ?: return false
+        val at = reading.elapsed ?: return false
+        return reading.value.isFinite() && now-at in 0L..2000L
     }
     fun hasSample(id: String) = (readings[id]?.token ?: 0L) != 0L
     fun changes(old: SourceBatch?) = readings.filter { (id,reading) -> old?.readings?.get(id)?.token != reading.token }.keys

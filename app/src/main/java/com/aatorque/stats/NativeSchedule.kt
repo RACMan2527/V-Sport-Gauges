@@ -21,6 +21,11 @@ internal class NativeSchedule {
         expiredKeys.retainAll(keys)
     }
 
+    // Promotion never cancels failure backoff or refreshes a sample timestamp.
+    fun promote(keys: Set<String>, now: Long) {
+        for (key in keys) if (key !in misses) due[key] = now
+    }
+
     fun ready(key: String, now: Long) = now >= (due[key] ?: Long.MIN_VALUE)
 
     fun next(keys: Collection<String>, now: Long): String? = dueReads(keys,now,1).firstOrNull()
@@ -38,14 +43,16 @@ internal class NativeSchedule {
 
     // Interleaving can lengthen a complete round. Pull forward any previously
     // delivered slow sensor that would risk crossing the two-second validity limit.
-    fun protect(keys: Collection<String>, now: Long, horizon: Long): List<String> {
+    fun protect(keys: Collection<String>, now: Long, horizon: Long,
+                priority: Set<String> = emptySet()): List<String> {
         val normal = slowReads(keys,now)
+        val first = keys.filter { it in priority && ready(it,now) }
         val urgent = keys.distinct().filter { key ->
             val stamp = last[key]?.at ?: return@filter false
             key !in misses && now-stamp >= 2000L-horizon.coerceIn(0L,1100L)
         }
         for (key in urgent) due[key]=now
-        return (urgent+normal).distinct()
+        return (urgent.sortedBy { last[it]?.at } + first + normal).distinct()
     }
 
     fun record(key: String, value: Double?, at: Long, period: Long, priority: Boolean = false) {

@@ -160,6 +160,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         backView.setTextSize(TypedValue.COMPLEX_UNIT_PX,21*k)
         super.onMeasure(widthMeasureSpec,heightMeasureSpec)
     }
+    private var availability: String? = null
     fun update(value: Data) {
         data = value
         val now = android.os.SystemClock.elapsedRealtime()
@@ -167,6 +168,21 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         engineLabel = if (value.connected) SourceIgnition.displayState(NativeFeed.freshIgnition(now),EngineState.state(now)) ?: value.engine else value.engine
         history = SessionDeliveryHistory.process.snapshot()
         ignitionLabel = "Ignition 22F085  $ignition"
+        if (native) {
+            val f = value.fuelRate
+            val rates = NativeRates.latest
+            val state = "connected=${value.connected} standby=${NativeFeed.standby} rpm=${value.rpm!=null} " +
+                "runtime=${value.runtime.isNotBlank()} ignition=$ignition errors=${value.errors!=null} " +
+                "perf=${rates.rows.firstOrNull { it.name=="Performance" }?.hz!=null} fresh=${rates.fresh!=null} " +
+                "source=${f?.sourceLabel} flow=${f?.litersPerHour!=null} ecu=${f?.ecuCurrent!=null} maf=${f?.mafCurrent!=null} " +
+                "ecuAvg=${f?.ecuAverage!=null} mafAvg=${f?.mafAverage!=null} road=${value.roads.agreementPercent!=null}"
+            if (state != availability) {
+                availability = state
+                val frame = NativeFeed.frame
+                DiagnosticLog.event("OVERVIEW_AVAILABILITY", "$state frameAgeMs=${frame?.let { now-it.elapsed }} " +
+                    "ecuAgeMs=${frame?.sample?.ecuFuelRate?.let { now-it.at }} mafAgeMs=${frame?.sample?.mafFuelRate?.let { now-it.at }}")
+            }
+        }
         val h = value.health
         content.contentDescription = "Live diagnostics. ${value.ecu}. Engine Run Time: ${value.runtime}. " +
             "Engine $engineLabel. RPM ${value.rpm ?: "unknown"}. " +
@@ -370,7 +386,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 label(471,114,"Minimum  5/s",193,25,MUTED)
                 label(1243,114,"5+ sets in "+percent(rates.achieved)+" of measured seconds",550,25,Color.WHITE,true,true)
                 val cols=listOf(35,464,651,815,981,1240)
-                listOf("Physical PID","Replies/s","Interval","Reply","Age","Last request").forEachIndexed { i,v ->
+                listOf("Physical PID","Replies/s","Interval","Reply","Age","Status").forEachIndexed { i,v ->
                     label(cols[i],182,v,if(i==0) 274 else 155,24,ICE,true,i>0)
                 }
                 if(parked) label(36,245,"Standby · Monitoring ignition and RPM",900,27,MUTED)
@@ -384,8 +400,17 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                     label(651,y,row.interval?.roundToInt()?.toString() ?: "—",154,26,Color.WHITE,false,true)
                     label(815,y,row.response?.toString() ?: "—",138,26,Color.WHITE,false,true)
                     label(981,y,row.age?.toString() ?: "—",140,26,Color.WHITE,false,true)
-                    val color=when(row.status) { "Responding" -> GREEN; "Missing","Invalid" -> RED; else -> MUTED }
-                    label(1240,y,row.status,230,25,color,true,true)
+                    val status=when(row.status) {
+                        "Missing","Invalid" -> "Failed · ${row.status}"
+                        else -> row.status
+                    }
+                    val color=when(row.status) {
+                        "Responding","Session" -> GREEN
+                        "Overdue" -> YELLOW
+                        "Missing","Invalid","Expired" -> RED
+                        else -> MUTED
+                    }
+                    label(1240,y,status,230,25,color,true,true)
                 }
                 val apl=AplStatus.recorderStats()
                 val readiness=if(AplStatus.state()==AplRecorder.State.RECORDING) "Recording"

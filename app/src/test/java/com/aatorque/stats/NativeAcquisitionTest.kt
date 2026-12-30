@@ -12,6 +12,69 @@ class NativeAcquisitionTest {
     private val rules = AcquisitionRules(asset("pids/acquisition.psv"))
     private val plan = DashboardAssociations(catalog,setOf("engine.crank_horsepower","engine.crank_torque","engine.rpm","vehicle.speed"))
 
+    @Test fun configuredViewsKeepVerifiedSamplesWithoutCreatingOwners() {
+        val manager = PidDataManager()
+        val source = SourceCatalog(manager)
+        source.loadDefinitions(asset(UniversalPidCatalog.ASSET))
+        val ids = setOf("05,0","221154,1981320","221940,1981320")
+        source.configureDashboards(ids)
+        val before = requireNotNull(source.nativePlan)
+        assertTrue(before.bindings.keys.containsAll(ids))
+        assertTrue(before.gmDemand.containsAll(setOf("engine.oil_temp","transmission.temperature")))
+        assertTrue(manager.activeGaugePids().isEmpty())
+        val frame = NativeFeed.Frame(ObdFrame(850.0,0.0,extra=mapOf("0105" to 80.0),
+            sampledAt=mapOf("0105" to 100L)),120L,10020L)
+        val batch = SourceBatch(before,frame)
+        val sub = manager.subscribe("gauge:foreground",ids)
+        assertSame(before,source.nativePlan)
+        assertTrue(batch.freshForGauge("05,0",2100L))
+        assertFalse(batch.freshForGauge("05,0",2101L))
+        assertFalse(batch.freshForGauge("221940,1981320",150L))
+        assertEquals(10000L,batch.times(arrayOf("05,0")).single())
+        sub.close()
+        assertSame(before,source.nativePlan)
+        source.configureDashboards(emptySet())
+        assertFalse("221940,1981320" in requireNotNull(source.nativePlan).bindings)
+    }
+
+    @Test fun replyStatusSeparatesLatencyExpiryAndTransportFailure() {
+        val meter = ReplyMeter()
+        meter.configure(listOf(ProbeTarget("0105",listOf("Coolant"))))
+        fun status(now: Long) = meter.rows(now).single().status
+        meter.attempt("0105",100L,40L,null)
+        assertEquals("Responding",status(1100L))
+        assertEquals("Overdue",status(1101L))
+        assertEquals("Overdue",status(2100L))
+        assertEquals("Expired",status(2101L))
+        meter.attempt("0105",2150L,40L,"Missing")
+        assertEquals("Missing",status(2150L))
+        meter.attempt("0105",2200L,40L,null)
+        assertEquals("Responding",status(2200L))
+    }
+
+    @Test fun promotionHonorsRetryAndProtectsOlderSamples() {
+        val schedule = NativeSchedule()
+        schedule.record("hidden",1.0,100L,2000L)
+        schedule.record("selected",2.0,900L,1000L)
+        schedule.record("failed",null,900L,1000L)
+        val selected = setOf("selected","failed")
+        schedule.promote(selected,1200L)
+        assertEquals(listOf("hidden","selected"),schedule.protect(
+            listOf("selected","failed","hidden"),1200L,1100L,selected))
+        assertEquals(900L,schedule.sample("selected",1200L)!!.at)
+    }
+
+    @Test fun ignitionDetourHasOneDelayedRetryThenRequiresReset() {
+        val recovery = IgnitionRecovery()
+        recovery.failed(500L)
+        assertFalse(recovery.allowed(60499L))
+        assertTrue(recovery.allowed(60500L))
+        recovery.failed(61000L)
+        assertFalse(recovery.allowed(500000L))
+        recovery.reset()
+        assertTrue(recovery.allowed(500001L))
+    }
+
     @Test fun wallClockAdjustmentDoesNotRetimestampCachedSamples() {
         val speed=arrayOf("vehicle.speed")
         val sample=ObdFrame(600.0,40.0,sampledAt=mapOf("010D" to 90L))

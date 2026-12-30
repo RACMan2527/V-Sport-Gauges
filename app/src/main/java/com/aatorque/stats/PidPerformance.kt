@@ -4,7 +4,7 @@ import com.aatorque.stats.NativeObd.Pid
 
 /** The test freezes a snapshot of the active physical plan, never the entire catalog. */
 internal data class ProbeTarget(val command: String, val names: List<String>, val standard: List<Pid> = emptyList(),
-                               val enhanced: String? = null) {
+                               val enhanced: String? = null, val targetMs: Long = 1000L) {
     val label get() = if (names.size == 1) names.first() else "Batch " + command
     companion object {
         fun plan(plan: DashboardAssociations, rules: AcquisitionRules, gm: GmAcquisition?, p7: Boolean): List<ProbeTarget> {
@@ -34,7 +34,11 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
             val rest = active - graph.group - graph.session - fast.toSet()
             val batches = listOf(graph.group.filterNot { it == Pid.RPM }.sortedBy { it.command },fast,rest.toList())
                 .flatMap { rules.packets(graph,it) }.map { ProbeTarget(NativePackets.command(it),it.map(::name),it) }
-            return singles + batches
+            return singles.map { target ->
+                val id = target.enhanced ?: target.standard.singleOrNull()?.let { graph.signals[it]?.id }
+                val rule = id?.let { rules.entries[it] }
+                target.copy(targetMs = if (rule?.group == "Performance") 200L else rule?.period ?: 1000L)
+            } + batches
         }
     }
 }
@@ -72,11 +76,15 @@ internal class ReplyMeter {
         val window=q?.filter { it.at>now-10000L && it.at<=now }.orEmpty()
         val good=window.filter { it.error==null }
         val interval=if(good.size<2) null else (good.last().at-good.first().at).toDouble()/(good.size-1)
-        val age=q?.lastOrNull { it.error==null }?.let { now-it.at }
+        val age=q?.lastOrNull { it.error==null && it.at<=now }?.let { now-it.at }
         val status=when {
             q==null -> "Awaiting"
             window.isEmpty() -> "No requests"
-            else -> window.last().error ?: "Responding"
+            window.last().error != null -> requireNotNull(window.last().error)
+            target.targetMs == 0L -> "Session"
+            age != null && age > 2000L -> "Expired"
+            age != null && age > target.targetMs -> "Overdue"
+            else -> "Responding"
         }
         Row(target.command,target.label,interval,good.map { it.cost }.sorted().let { if(it.isEmpty()) null else
             (it[(it.size-1)/2]+it[it.size/2])/2 },age,status,good.size,window.size-good.size)

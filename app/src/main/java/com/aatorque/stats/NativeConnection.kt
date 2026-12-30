@@ -47,8 +47,8 @@ internal object NativeConnection {
     private var reopen: (() -> ObdTransport)? = null
     private var failures = 0
     // If the diagnostic route cannot be restored, reconnect to normal polling.
-    // Do not repeat that optional detour on subsequent automatic reconnects.
-    private var ignitionProbeBlocked = false
+    // Wait for a clean reconnect and a cool-down before one automatic retry.
+    private val ignitionRecovery = IgnitionRecovery()
     private var transmissionRouteBlocked = false
     private var fuelRouteBlocked = false
     val busy get() = run != null
@@ -86,6 +86,7 @@ internal object NativeConnection {
     }
     fun retry(c: Context) {
         if (!native) return
+        ignitionRecovery.reset()
         if (busy) {
             reconnect = true
             stop("Reconnecting")
@@ -208,7 +209,7 @@ internal object NativeConnection {
             }
             if (task.cancelled) return
             fun updateIgnition(frame: ObdFrame?, force: Boolean = false) {
-                if (!task.cancelled && !ignitionProbeBlocked) {
+                if (!task.cancelled && ignitionRecovery.allowed(SystemClock.elapsedRealtime())) {
                     try {
                         val power = reader.sampleIgnition(force)
                         if (!task.cancelled) {
@@ -223,7 +224,7 @@ internal object NativeConnection {
                             }
                         }
                     } catch (e: com.aatorque.stats.obd.GmRoute.RestoreException) {
-                        ignitionProbeBlocked = true
+                        ignitionRecovery.failed(SystemClock.elapsedRealtime())
                         NativeFeed.ignition = null
                         throw e
                     }
@@ -263,8 +264,8 @@ internal object NativeConnection {
             val rates = NativeRates(rules)
             NativeRates.reset()
             reader.cancelled = { task.cancelled }
-            reader.ignitionAllowed = { !ignitionProbeBlocked }
-            reader.ignitionFailed = { ignitionProbeBlocked=true }
+            reader.ignitionAllowed = { ignitionRecovery.allowed(SystemClock.elapsedRealtime()) }
+            reader.ignitionFailed = { ignitionRecovery.failed(SystemClock.elapsedRealtime()) }
             reader.rules = rules
             reader.rates = rates
             fun deliver(plan: DashboardAssociations, completed: NativeFeed.Frame, partial: Boolean) {
@@ -410,7 +411,7 @@ internal object NativeConnection {
                     DiagnosticLog.event("NATIVE_ACQUISITION","${measured.copy(physical=emptyList())} history=${SessionDeliveryHistory.process.snapshot()} testing=${reader.testing}")
                     if (!reader.testing) measured.physical.chunked(5).forEach { rows ->
                         DiagnosticLog.event("NATIVE_DELIVERY",rows.joinToString(" ") { row ->
-                            "${row.command}(${row.name}) ok=${row.replies} failed=${row.failures} intervalMs=${row.interval} medianReplyMs=${row.response} ageMs=${row.age}"
+                            "${row.command}(${row.name}) ok=${row.replies} failed=${row.failures} intervalMs=${row.interval} medianReplyMs=${row.response} ageMs=${row.age} status=${row.status}"
                         })
                     }
                     nextLog = now + 5000L
@@ -494,4 +495,15 @@ internal object NativeConnection {
             }
         }
     }
+}
+
+internal class IgnitionRecovery {
+    private var failures = 0
+    private var blockedUntil = 0L
+    @Synchronized fun allowed(now: Long) = now >= blockedUntil
+    @Synchronized fun failed(now: Long) {
+        failures++
+        blockedUntil = if (failures == 1) now + 60000L else Long.MAX_VALUE
+    }
+    @Synchronized fun reset() { failures = 0; blockedUntil = 0L }
 }

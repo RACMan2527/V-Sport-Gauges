@@ -780,6 +780,13 @@ open class DashboardFragment : CarFragment() {
                     DiagnosticLog.event("DASHBOARD_CHANGE", "old=$loggedDashboardIndex new=$screenIndex")
                     loggedDashboardIndex = screenIndex
                 }
+                if (previewHost() == null) {
+                    val configured = it.screensList.flatMap { screen ->
+                        screen.gaugesList + screen.displaysList + screen.horizontalGauge
+                    }.filter { slot -> !slot.disabled && slot.pid.isNotBlank() }
+                        .mapTo(linkedSetOf()) { slot -> slot.pid.removePrefix("torque_") }
+                    SourceCatalog.process.configureDashboards(configured)
+                }
                 val screens = it.screensList[screenIndex]
                 deltaRoundSlots = screens.gaugesList.map(::isDelta)
                 deltaViewSlots = screens.displaysList.map(::isDelta)
