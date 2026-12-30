@@ -186,6 +186,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var budget = 80L
     private var previousRound = 500L
     private var previousVisible = emptySet<String>()
+    private var checkedStandardOil = false
     private val costs = mutableMapOf<String,Double>()
     val speedMode get() = when {
         batch -> "Batch"
@@ -607,6 +608,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         if (sessionCatalog !== graph?.catalog) {
             schedule = NativeSchedule()
+            checkedStandardOil = false
             sessionTimes.clear()
             sessionValues.clear()
             retryRound.clear()
@@ -720,8 +722,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
             val gmOil = "engine.oil_temp" in eligible && gm?.commandFor("engine.oil_temp") == "221154"
             val optional = (graph.remaining + fuelMethods)
-                // Keep 015C as a fallback when the GM reader is unavailable or in retry.
-                .filterNot { it == Pid.OIL_TEMP && gmOil }
+                // Probe 015C independently once, then retain it as fallback if GM is unavailable.
+                .filterNot { it == Pid.OIL_TEMP && gmOil && checkedStandardOil }
                 .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
                     !(gmFuel && it == directFuel) }
             val runtime = Pid.RUNTIME.command
@@ -738,6 +740,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val pairCost = if (pid == Pid.MAF && massDemand && schedule.ready(massKey,clock()))
                     costs[massKey]?.toLong() ?: 65L else 0L
                 checkpoint((costs[pid.command]?.toLong() ?: 45L) + pairCost)
+                if (pid == Pid.OIL_TEMP) checkedStandardOil = true
                 val sample = try { value(pid,300L,graph.signals[pid]) }
                     catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
                 val at = clock()
@@ -823,7 +826,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 else schedule.slowReads(candidates,clock())
             // Combine only selected due standard reads. Enhanced routes remain isolated.
             if (policy!=null && qualified) {
-                val due = slowKeys.mapNotNull { slower[it] }
+                val due = slowKeys.mapNotNull { slower[it] }.filterNot { it == Pid.OIL_TEMP }
                 for (ids in policy.packets(graph,due)) {
                     checkpoint(65L)
                     val values = packet(graph,ids) ?: continue
