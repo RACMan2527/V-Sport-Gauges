@@ -2,15 +2,7 @@ package com.aatorque.stats
 
 import com.aatorque.stats.TelemetrySource
 
-/**
- * The sole adapter for Torque's PID data and PID-specific metadata API.
- * Torque collects ECU data; these calls retrieve its current values and source timestamps.
- *
- * Migration phase 1: deliberately transparent. Callers still own their existing
- * recovery gate, threading, timing, exception handling and validation. No added
- * IPC, cache, synchronization, allocation, statistics, or retry is introduced here.
- * In particular, values and timestamps remain separate transactions.
- */
+/** Read the local acquisition snapshot. Values and timestamps must use the same ordered PID list. */
 internal object PidSource {
     fun readValues(api: TelemetrySource, ids: Array<String>) = api.getPIDValuesAsDouble(ids)
     fun readUpdateTimes(api: TelemetrySource, ids: Array<String>) = api.getPIDUpdateTime(ids)

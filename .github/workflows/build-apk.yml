@@ -5,6 +5,7 @@ on:
     branches:
       - feature/engine-load-progressive-bar
       - feature/sample-screening-all-time-peak
+      - architecture/native-speedview-v4
       - master
   workflow_dispatch:
     inputs:

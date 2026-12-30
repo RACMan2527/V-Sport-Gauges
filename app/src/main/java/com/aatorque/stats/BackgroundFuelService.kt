@@ -31,7 +31,6 @@ class BackgroundFuelService : Service() {
             val tripped = transportGuard.disconnected(now)
             DiagnosticLog.event("TORQUE_TRANSPORT_LOSS", "elapsedMs=$now circuitTripped=${transportGuard.tripped}")
             if (tripped) {
-                recoveryFailedLinkUntil = 0L
                 DiagnosticLog.event("TORQUE_TRANSPORT_LOOP", "state=blocked threeLossesWithinMs=120000 explicitRebindCooldownMs=120000")
             }
         }
@@ -83,9 +82,8 @@ class BackgroundFuelService : Service() {
                     externalPower = readExternalPower()
                     BatteryStats.sample(this@BackgroundFuelService, true, lastState != "ECU_CONNECTED")
                     if (before != externalPower) {
-                        if (!externalPower) recoveryFailedLinkUntil = 0L
                         recoveryPolicy.updateTargets(SystemClock.elapsedRealtime(), before && externalPower,
-                            false, false, emptySet(), emptySet(), emptySet(), recoveryBusy.get())
+                            false, false, emptySet(), emptySet(), emptySet(), false)
                         requestCheck("power_changed")
                     }
                 }
@@ -109,7 +107,6 @@ class BackgroundFuelService : Service() {
         if (!sleeping) {
             sleeping = true
             NativeConnection.batteryMonitorOnly(true)
-            recoveryGeneration++
             FuelMonitor.connectionChanged(false)
             telemetry.onDestroy(this)
             DiagnosticLog.event("BACKGROUND_MODE", "mode=BATTERY_MONITOR_ONLY")
@@ -127,9 +124,6 @@ class BackgroundFuelService : Service() {
     private var loggedReadiness: String? = null
     private val projection by lazy { androidx.car.app.connection.CarConnection(this).type }
     private val displayController by lazy { AndroidAutoDisplayController(this, handler, projection) }
-    private val recoveryWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val recoveryBusy = java.util.concurrent.atomic.AtomicBoolean(false)
-    @Volatile private var recoveryGeneration = 0L
     private var requiredGaugePids = emptySet<String>()
     private var serviceStartLogged = false
     private val serviceRunId = java.util.UUID.randomUUID().toString()
@@ -137,11 +131,6 @@ class BackgroundFuelService : Service() {
     private val recoveryPolicy = TorqueRecoveryPolicy()
     private val contactJournal by lazy { EcuContactJournal(this) }
     @Volatile private var destroyed = false
-    private var recoveryWaitingUntil = 0L
-    private var recoveryEarliestCheck = 0L
-    private var recoveryFailedLinkUntil = 0L
-    private var recoveryStarted = 0L
-    private var recoveryTimeoutLogged = false
     private var lastRecoveryStep: TorqueRecoveryPolicy.Step? = null
     private var lastRecoveryAttemptAt = 0L
     private var recoveryOutcomeLogged = false
@@ -182,7 +171,6 @@ class BackgroundFuelService : Service() {
         val indicator = RecoveryLinkStatus.indicator
         if (!indicator.session(ended, running)) return
         recoveryPolicy.vehicleSessionEnded()
-        recoveryFailedLinkUntil = 0L
         if (indicator.state != RecoveryLinkState.State.RED && lastRecoveryStep != null && !recoveryOutcomeLogged)
             logRecoveryOutcome("vehicle_session_ended", now, emptySet())
     }
@@ -245,7 +233,6 @@ class BackgroundFuelService : Service() {
             loggedOperatingState = state
         }
         if (previous != state) {
-            recoveryGeneration++
             watchdog.reset()
             requiredGaugePids = emptySet()
         }
@@ -297,7 +284,6 @@ class BackgroundFuelService : Service() {
         // Transient diagnostic/minimum subscriptions must not cancel a recovery.
         val recoveryInventory = if (connected) CorePidInventory.ids + gaugePids else emptySet()
         if (recoveryInventory != requiredGaugePids) {
-            recoveryGeneration++
             requiredGaugePids = recoveryInventory
             DiagnosticLog.event("PID_WATCHDOG_INVENTORY", "state=$state required=${required.sorted().joinToString(";")}")
         }
@@ -320,7 +306,7 @@ class BackgroundFuelService : Service() {
             val indicator = RecoveryLinkStatus.indicator
             val attempt = indicator.attempt
             if (attempt != null) {
-                val idle = !recoveryBusy.get() && !TorqueRecoveryGate.paused
+                val idle = !TorqueRecoveryGate.paused
                 val eligibleForVerification = engine == EngineState.State.RUNNING &&
                     !EngineState.accConfirmed() && idle
                 // A failed restart can leave RPM unavailable and engine UNKNOWN.
@@ -389,19 +375,17 @@ class BackgroundFuelService : Service() {
                 else -> "ECU_DISCONNECTED"
             }
             if (state != lastState) {
-                recoveryGeneration++
                 watchdog.reset()
                 requiredGaugePids = emptySet()
             }
             val connected = state == "ECU_CONNECTED"
             val changed = state != lastState
             if (connected) {
-                recoveryFailedLinkUntil = 0L
                 contactJournal.connected(System.currentTimeMillis())
             }
             else if (changed) contactJournal.disconnected(System.currentTimeMillis(), state)
             if (!connected) recoveryPolicy.updateTargets(now, externalPower, false, false,
-                emptySet(), emptySet(), emptySet(), recoveryBusy.get())
+                emptySet(), emptySet(), emptySet(), false)
             if (connected || changed) monitorEngine(connected, now)
             IgnitionDiagnostics.tick(if (connected && !NativeFeed.active) api else null)
             val indicator = RecoveryLinkStatus.indicator
@@ -540,9 +524,7 @@ class BackgroundFuelService : Service() {
         receiverRegistered = false
         SharedRoadGps.setEligible(this, false)
         displayController.stop()
-        recoveryGeneration++
         destroyed = true
-        recoveryWorker.shutdown()
         // Do not interrupt a held or pending exclusive lock. Its worker releases it
         // in finally; no automatic Torque process shutdown is scheduled.
         watchdog.reset()

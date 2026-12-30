@@ -44,7 +44,7 @@ object PidValidator {
         return sample.sourceToken == token && sample.tokenHeldForMs(now) > freshnessLimitMs(pid)
     }
 
-    /** Bounds are supplied by Torque Pro, not by a gauge's display range. */
+    /** Validation uses PID metadata independently of gauge display limits. */
     data class Bounds(val minimum: Double, val maximum: Double, val unit: String)
     private val metadata = ConcurrentHashMap<String, Bounds>()
     private val names = ConcurrentHashMap<String, String>()
