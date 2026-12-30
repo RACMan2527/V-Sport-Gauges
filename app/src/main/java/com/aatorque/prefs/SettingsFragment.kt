@@ -4,7 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.CheckBoxPreference
+import androidx.preference.SwitchPreferenceCompat
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -30,11 +30,10 @@ class SettingsFragment : PreferenceFragmentCompat() {
     lateinit var backgroundPref: ImageListPreference
     lateinit var themePref: ImageListPreference
     lateinit var fontPref: ImageListPreference
-    lateinit var centerGaugeLargePref: CheckBoxPreference
+    lateinit var centerGaugeLargePref: SwitchPreferenceCompat
     lateinit var refreshIntervalPref: SeekBarPreference
-    lateinit var pollingIntervalPref: SeekBarPreference
-    private lateinit var autoLaunchEnabledPref: CheckBoxPreference
-    private lateinit var autoLaunchRespectLastPref: CheckBoxPreference
+    private lateinit var autoLaunchEnabledPref: SwitchPreferenceCompat
+    private lateinit var autoLaunchRespectLastPref: SwitchPreferenceCompat
     private var autoLaunchPrefs: android.content.SharedPreferences? = null
     private val autoLaunchPreferenceListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -71,7 +70,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
         fontPref = findPreference("selectedFont")!!
         centerGaugeLargePref = findPreference("centerGaugeLarge")!!
         refreshIntervalPref = findPreference("refreshIntervalMs")!!
-        pollingIntervalPref = findPreference("pidPollingIntervalMs")!!
         themePref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         fontPref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         backgroundPref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
@@ -137,12 +135,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
             return@setOnPreferenceChangeListener true
         }
 
-        syncPollingIntervalFromStorage()
-        pollingIntervalPref.setOnPreferenceChangeListener { _, newValue ->
-            val interval = (newValue as Int).coerceIn(50, 500)
-            GaugeRefresher.setGlobalPollingInterval(requireContext(), interval.toLong())
-            true
-        }
 
         numScreensPref.setOnBindEditTextListener {
             it.inputType = InputType.TYPE_CLASS_NUMBER
@@ -171,10 +163,8 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 userPreference.screensList.forEachIndexed {
                         i, screen ->
                     dashboardsCat.addPreference(Preference(requireContext()).also {
-                        it.title = requireContext().getString(
-                            R.string.pref_data_element_settings,
-                             i + 1
-                        )
+                        it.title = "Dashboard " + (i + 1)
+                        it.vsRow(R.drawable.vs_layoutdashboard,true)
                         it.key = "dashboard_$i"
                         it.fragment = SettingsDashboard::class.java.canonicalName
                         it.summary = screen.title
@@ -182,24 +172,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 }
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::pollingIntervalPref.isInitialized) syncPollingIntervalFromStorage()
-
-    }
-
-    fun syncPollingIntervalFromStorage() {
-        pollingIntervalPref.isVisible = !com.aatorque.stats.NativeFeed.active
-        val prefs = requireContext().getSharedPreferences(
-            GaugeRefresher.PREFS_NAME, android.content.Context.MODE_PRIVATE
-        )
-        val interval = if (prefs.getBoolean("manual_polling_initialized", false))
-            prefs.getLong(GaugeRefresher.KEY_INTERVAL_MS, GaugeRefresher.DEFAULT_SAMPLE_INTERVAL)
-                .toInt().coerceIn(50, 500)
-        else GaugeRefresher.DEFAULT_SAMPLE_INTERVAL.toInt()
-        if (pollingIntervalPref.value != interval) pollingIntervalPref.value = interval
     }
 
     @OptIn(DelicateCoroutinesApi::class)
@@ -213,6 +185,22 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.settings)
+        val page = arguments?.getString("prefix") ?: "dash"
+        val visibility = mapOf("dash" to listOf("layoutGroup","dashboardsCat"),
+            "look" to listOf("appearanceGroup","timingGroup"), "aa" to listOf("launchGroup"))
+        visibility.forEach { (key, groups) ->
+            groups.forEach { findPreference<PreferenceCategory>(it)!!.isVisible = key == page }
+        }
+        preferenceScreen.vsStyle()
+        if (page == "aa") {
+            val tools = preferenceScreen.section("Developer tools")
+            tools.entry("test","Open test screen","Preview Android Auto dimensions",R.drawable.vs_monitorcog,true) {
+                (requireActivity() as SettingsActivity).settingsAction(R.id.action_aa_test_screen)
+            }
+            tools.entry("reset","Reset test screen","Restore test dimensions",R.drawable.vs_rotateccw,true) {
+                (requireActivity() as SettingsActivity).settingsAction(R.id.action_reset_test_screen)
+            }
+        }
     }
 
     override fun onStart() {

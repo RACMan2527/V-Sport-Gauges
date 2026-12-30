@@ -40,9 +40,6 @@
             name="showLimitMarked"
             type="MaxControl" />
 
-        <variable
-            name="showLimitBelow"
-            type="MaxControl" />
 
         <variable
             name="wholeNumbers"
@@ -52,9 +49,6 @@
             name="ticksOn"
             type="Boolean" />
 
-        <variable
-            name="limitValue"
-            type="String" />
 
         <variable
             name="title"
@@ -94,15 +88,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginBottom="20dp"
-            android:drawableStart="@{showLimitBelow == MaxControl.MAX ? @drawable/ic_max_text : @drawable/ic_min_text}"
             android:elevation="1dp"
             android:ellipsize="marquee"
-            android:text="@{limitValue}"
             android:textAlignment="center"
             android:textColor="@android:color/white"
                 android:textSize="24sp"
                 android:typeface="@{font}"
-                android:visibility="@{showLimitBelow == MaxControl.OFF ? View.INVISIBLE : View.VISIBLE}"
+            android:visibility="invisible"
                 app:layout_constraintHeight="true"
                 app:layout_constrainedHeight="true"
                 app:layout_constrainedWidth="true"

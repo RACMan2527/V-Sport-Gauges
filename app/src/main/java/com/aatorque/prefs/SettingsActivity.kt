@@ -86,7 +86,8 @@ class SettingsActivity : AppCompatActivity(),
             != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 4102)
         }
-        supportActionBar!!.setDisplayUseLogoEnabled(true)
+        supportActionBar!!.setDisplayUseLogoEnabled(false)
+        supportActionBar!!.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xff10161e.toInt()))
         roadPermissionPending = savedInstanceState?.getBoolean("roadPermissionPending") ?: false
         window.decorView.post {
             if (!roadPermissionPending) {
@@ -97,7 +98,7 @@ class SettingsActivity : AppCompatActivity(),
         if (savedInstanceState == null) {
             supportFragmentManager
                 .beginTransaction()
-                .replace(R.id.settings_fragment, SettingsFragment())
+                .replace(R.id.settings_fragment, SettingsHub())
                 .commit()
         }
         lifecycleScope.launch(Dispatchers.IO) {
@@ -123,7 +124,18 @@ class SettingsActivity : AppCompatActivity(),
                             null
                         }
                     }
-                    supportActionBar!!.setDisplayHomeAsUpEnabled(f !is SettingsFragment)
+                val home = f is SettingsHub && f.page == "home"
+                supportActionBar!!.setDisplayHomeAsUpEnabled(!home)
+                if (f is PreferenceFragmentCompat) {
+                    supportActionBar!!.title = if (home) "V-Sport Settings" else f.arguments?.getCharSequence("title") ?: "Settings"
+                    supportActionBar!!.subtitle = null
+                    f.setDivider(null)
+                    val list = f.listView
+                    val inset = (12 * resources.displayMetrics.density).toInt()
+                    list.setBackgroundColor(0xff10161e.toInt())
+                    list.setPadding(inset,0,inset,inset * 2)
+                    list.clipToPadding = false
+                } else supportActionBar!!.setTitle(R.string.activity_settings_title)
                 }
             }, false
         )
@@ -158,7 +170,7 @@ class SettingsActivity : AppCompatActivity(),
     }
 
     @android.annotation.SuppressLint("MissingPermission")
-    private fun chooseAdapter() {
+    internal fun chooseAdapter() {
         if (android.os.Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             adapterPermission.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
@@ -177,57 +189,17 @@ class SettingsActivity : AppCompatActivity(),
         dialog.setNegativeButton("Cancel",null).show()
     }
 
-    private fun showNativeConnection() {
-        val panel = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(36,24,36,24)
-            setBackgroundColor(0xff151c24.toInt())
-        }
-        val status = android.widget.TextView(this).apply {
-            setTextColor(0xffa3e0ff.toInt()); textSize=17f
-            setPadding(0,12,0,24)
-        }
-        panel.addView(status)
-        fun button(label:String, action:()->Unit) = android.widget.Button(this).apply {
-            text=label; isAllCaps=false; setOnClickListener { action() }; panel.addView(this)
-        }
-        val choose = button("Choose paired adapter") { chooseAdapter() }
-        val retry = button("Reconnect adapter") { NativeConnection.retry(this) }
-        panel.addView(android.widget.TextView(this).apply {
-            text="Native OBD.\n\nAdapted signal data by OBDb contributors (https://github.com/OBDb), CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
-            setTextColor(0xffcad5df.toInt()); textSize=15f
-        })
-        val dialog = AlertDialog.Builder(this).setTitle("OBD Interface")
-            .setView(android.widget.ScrollView(this).apply { addView(panel) }).setNegativeButton("Close",null).create()
-        val refresh = object : Runnable {
-            override fun run() {
-                status.text = NativeConnection.adapter(this@SettingsActivity)+"\n"+NativeConnection.summary()
-                choose.isEnabled = NativeConnection.native
-                retry.isEnabled = choose.isEnabled
-                status.postDelayed(this,500L)
-            }
-        }
-        dialog.setOnDismissListener { status.removeCallbacks(refresh) }
-        dialog.show()
-        refresh.run()
-    }
-
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         menuInflater.inflate(R.menu.settings_menu, menu)
-        menu?.add("OBD Interface")?.setOnMenuItemClickListener { showNativeConnection(); true }
-        menu?.findItem(R.id.action_apl)?.isChecked = com.aatorque.stats.AplStatus.enabled(this)
         return true
     }
 
     override fun onOptionsItemSelected(item: android.view.MenuItem): Boolean {
-        // Handle item selection
-        return when (item.itemId) {
-            R.id.action_apl -> {
-                val enabled = !com.aatorque.stats.AplStatus.enabled(this)
-                com.aatorque.stats.AplStatus.setEnabled(this, enabled)
-                item.isChecked = enabled
-                true
-            }
+        return settingsAction(item.itemId) || super.onOptionsItemSelected(item)
+    }
+
+    internal fun settingsAction(action: Int): Boolean {
+        return when (action) {
             R.id.action_preview -> {
                 launchFragment("preview", DashboardPreviewFragment())
                 true
@@ -296,7 +268,7 @@ class SettingsActivity : AppCompatActivity(),
                 true
             }
 
-            else -> super.onOptionsItemSelected(item)
+            else -> false
         }
     }
 
@@ -671,8 +643,6 @@ class SettingsActivity : AppCompatActivity(),
                         .takeIf { it in 50..500 }
                         ?: GaugeRefresher.DEFAULT_SAMPLE_INTERVAL.toInt()
                     GaugeRefresher.setGlobalPollingInterval(applicationContext, restoredInterval.toLong())
-                    (supportFragmentManager.findFragmentById(R.id.settings_fragment) as? SettingsFragment)
-                        ?.syncPollingIntervalFromStorage()
                     if (importedPrefs.hasRoadDatabaseOptions()) {
                         withContext(Dispatchers.IO) {
                             RoadDataSettings.restoreOptions(applicationContext, importedPrefs.roadDatabaseOptions)

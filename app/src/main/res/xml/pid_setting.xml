@@ -2,10 +2,10 @@
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:android="http://schemas.android.com/apk/res/android">
     <PreferenceCategory
-        android:title="@string/pref_appearance"
+        android:title="Measurement"
         android:key="pidCategory"
         android:enabled="false"
-        android:summary="@string/torque_waiting">
+        android:summary="Loading PID catalog">
         <SwitchPreferenceCompat
             android:dependency="pidList"
             android:key="enabled"
@@ -21,7 +21,7 @@
             android:title="@string/pid"
             app:dialogTitle="@string/pid" />
     </PreferenceCategory>
-    <CheckBoxPreference
+    <SwitchPreferenceCompat
         android:key="showLabel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -67,7 +67,7 @@
         android:persistent="false"
         android:fragment="com.aatorque.prefs.AlarmFragment"
         />
-    <CheckBoxPreference
+    <SwitchPreferenceCompat
         android:key="wholeNumbers"
         android:title="@string/whole_numbers"
         android:summary="@string/whole_numbers_desc"
@@ -75,7 +75,7 @@
         />
     <PreferenceCategory
         android:title="@string/custom_script">
-     <CheckBoxPreference
+     <SwitchPreferenceCompat
         android:key="runcustomScript"
         android:title="@string/enable_script"
         android:summary="@string/enable_script_desc"
@@ -90,13 +90,13 @@
         />
     </PreferenceCategory>
     <PreferenceCategory android:title="Modifier">
-        <CheckBoxPreference android:key="modifierEnabled" android:title="Enable Modifier" android:persistent="false" />
+        <SwitchPreferenceCompat android:key="modifierEnabled" android:title="Enable Modifier" android:persistent="false" />
         <ListPreference android:key="modifierType" android:title="Modifier Type" android:dependency="modifierEnabled" android:persistent="false" />
         <EditTextPreference android:key="modifierWindow" android:title="Time Window (seconds)" android:dependency="modifierEnabled" android:persistent="false" />
     </PreferenceCategory>
     <PreferenceCategory
         android:key="gaugeSettings"
-        android:title="@string/gauge_settings"
+        android:title="Dial"
         android:enabled="false">
         <com.aatorque.prefs.ColorPreference
             android:key="chartColor"
@@ -104,12 +104,12 @@
             android:summary="@string/pref_chart_summary"
             android:persistent="false"
         />
-        <CheckBoxPreference
+        <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="highVisActive"
             android:summaryOff="@string/pref_highvis_off"
             android:summaryOn="@string/pref_highvis_on"
-            android:title="@string/pref_highvis" />
+            android:title="High visibility ray" />
         <EditTextPreference
             android:key="minValue"
             android:inputType="numberSigned"
@@ -124,7 +124,7 @@
             android:dependency="pidList"
             android:persistent="false"
             />
-        <CheckBoxPreference
+        <SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="ticksActive"
             android:summaryOff="@string/pref_ticks_off"
@@ -135,7 +135,7 @@
             android:key="scaleTickCount"
             android:title="Tick count"
             android:persistent="false" />
-        <CheckBoxPreference
+        <SwitchPreferenceCompat
             android:key="centerZero"
             android:title="Center Zero"
             android:summary="Center zero on negative-to-positive scales"
@@ -150,27 +150,15 @@
             android:key="scaleLabelCount"
             android:title="Numeric label count"
             android:persistent="false" />
-        <ListPreference
-            android:defaultValue="0"
-            android:key="maxValuesActive"
-            android:entries="@array/minmax_enum"
-            android:entryValues="@array/minmax_enum_value"
-            android:title="@string/pref_highlow"
-            app:dialogTitle="@string/pref_highlow"
-            android:persistent="false" />
+    </PreferenceCategory>
+    <PreferenceCategory android:key="records" android:title="Records" android:enabled="false">
         <ListPreference
             android:defaultValue="0"
             android:key="maxMarksActive"
             android:entries="@array/daily_marks_enum"
             android:entryValues="@array/daily_marks_enum_value"
-            android:title="@string/pref_highlowmarks"
+            android:title="Daily markers"
             android:persistent="false" />
-        <CheckBoxPreference
-            android:key="horizontalDailyMaxEnabled"
-            android:title="Show daily MAX marker"
-            android:summary="Show the red daily maximum triangle on the horizontal gauge"
-            android:persistent="false" />
-        <CheckBoxPreference
             android:defaultValue="false"
             android:key="allTimePeakActive"
             android:title="Show all-time peak marker"
@@ -178,7 +166,7 @@
             android:persistent="false" />
         <EditTextPreference
             android:key="allTimePeakValue"
-            android:title="All-time peak value"
+            android:title="Edit saved peak"
             android:summary="View or set the saved peak for this PID"
             android:dependency="pidList"
             android:inputType="numberDecimal|numberSigned"

@@ -127,6 +127,7 @@ class RoadDataSettingsFragment : PreferenceFragmentCompat() {
     }
 
     override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
+        preferenceScreen.vsStyle()
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {

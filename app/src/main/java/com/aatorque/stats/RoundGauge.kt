@@ -97,7 +97,6 @@ class RoundGauge : DashboardRenderFragment() {
         outState.putInt("scaleTicks", mClock.scaleCounts.ticks)
         outState.putInt("scaleLabels", mClock.scaleCounts.labels)
         outState.putInt("maxMarksOn", binding.showLimitMarked?.number ?: MaxControl.OFF_VALUE)
-        outState.putInt("maxOn", binding.showLimitBelow?.number ?: MaxControl.OFF_VALUE)
         outState.putFloat("torqueMin", binding.minMax?.first ?: MIN_MAX_DEFAULT.first)
         outState.putFloat("torqueMax", binding.minMax?.second ?: MIN_MAX_DEFAULT.second)
         outState.putBoolean("rayOn", rayOn)
@@ -167,14 +166,6 @@ class RoundGauge : DashboardRenderFragment() {
                     )
                 )
             )
-            turnMinMaxTextViewsEnabled(
-                MaxControl.forNumber(
-                    state.getInt(
-                        "maxOn",
-                        MaxControl.OFF_VALUE
-                    )
-                )
-            )
             turnRaysEnabled(state.getBoolean("rayOn", false))
             turnTickEnabled(state.getBoolean("ticksOn", false))
         }
@@ -213,9 +204,6 @@ class RoundGauge : DashboardRenderFragment() {
         binding.showLimitMarked = MaxControl.OFF // Marker visibility is controlled individually by updateDailyMarkers().
     }
 
-    fun turnMinMaxTextViewsEnabled(enabled: MaxControl) {
-        binding.showLimitBelow = enabled
-    }
 
     fun turnTickEnabled(enabled: Boolean) {
         binding.ticksOn = enabled
@@ -321,11 +309,9 @@ class RoundGauge : DashboardRenderFragment() {
         mMin.setSpeedAt(mMin.minSpeed)
         mAllTime.setSpeedAt(mAllTime.minSpeed)
         mRayClock.setSpeedAt(if (lastRenderedParked) initialPosition else mRayClock.minSpeed)
-        binding.limitValue = "-"
         turnTickEnabled(data.display.ticksActive)
         turnMinMaxMarksEnabled(data.display.maxMarksActive)
         mMax.indicator.color = requireContext().theme.obtainStyledAttributes(intArrayOf(R.attr.themedNeedleColor)).getColor(0, Color.RED)
-        turnMinMaxTextViewsEnabled(data.display.maxValuesActive)
         turnRaysEnabled(data.display.highVisActive)
         turnWholeNumbers(data.display.wholeNumbers)
         hidePeakLabelRunnable?.let(peakLabelHandler::removeCallbacks)
@@ -461,8 +447,6 @@ class RoundGauge : DashboardRenderFragment() {
         mMin.visibility = if (dailyMin != null) View.VISIBLE else View.INVISIBLE
         dailyMax?.let { mMax.setSpeedAt(mClock.scalePosition(it.toFloat())) }
         dailyMin?.let { mMin.setSpeedAt(mClock.scalePosition(it.toFloat())) }
-        if (display.maxValuesActive == MaxControl.MIN)
-            binding.showLimitBelow = if (dailyMin == null) MaxControl.OFF else MaxControl.MIN
     }
 
     private fun updateModifierValueColor(data: GaugeData) {
@@ -512,18 +496,6 @@ class RoundGauge : DashboardRenderFragment() {
         dailyMaxSeen = latestMax
         dailyMinSeen = latestMin
         if (blinkMax || blinkMin) startUnitBlink()
-        if (data.display.maxValuesActive != MaxControl.OFF) {
-            val possibleValue =
-                if (data.display.maxValuesActive == MaxControl.MAX) data.maxValue else data.minValue
-            if (possibleValue.isFinite()) {
-                binding.limitValue = "%.${
-                    if (possibleValue >= 1000 || data.display.wholeNumbers) '0' else '1'
-                }f".format(
-                    Locale.getDefault(),
-                    possibleValue
-                )
-            }
-        }
     }
 
     val alarmObserver = object: AwareObserver<Coloring>() {

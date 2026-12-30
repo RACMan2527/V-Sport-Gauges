@@ -1,0 +1,13 @@
+<resources>
+    <item type="id" name="action_credits"/>
+    <item type="id" name="menu_test_screen"/>
+    <item type="id" name="action_aa_test_screen"/>
+    <item type="id" name="action_reset_test_screen"/>
+    <item type="id" name="menu_background_monitoring"/>
+    <item type="id" name="action_apl"/>
+    <item type="id" name="menu_data_management"/>
+    <item type="id" name="action_export_dashboards"/>
+    <item type="id" name="action_import_dashboards"/>
+    <item type="id" name="action_copy_logs"/>
+    <item type="id" name="force_update"/>
+</resources>

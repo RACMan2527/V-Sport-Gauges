@@ -1,0 +1,1 @@
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android" android:src="@drawable/vs_chevronright" android:layout_width="18dp" android:layout_height="18dp" android:importantForAccessibility="no"/>

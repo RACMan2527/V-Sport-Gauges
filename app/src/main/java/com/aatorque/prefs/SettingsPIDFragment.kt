@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.os.IBinder
 import android.text.InputType
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.CheckBoxPreference
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -49,30 +48,28 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
     lateinit var display: Display
     lateinit var enabledPref: SwitchPreferenceCompat
     lateinit var pidPref: ListPreference
-    lateinit var showLabelPref: CheckBoxPreference
+    lateinit var showLabelPref: SwitchPreferenceCompat
     lateinit var labelPref: EditTextPreference
     lateinit var imagePref: ImageListPreference
     lateinit var minValuePref: EditTextPreference
     lateinit var maxValuePref: EditTextPreference
     lateinit var unitPref: EditTextPreference
-    lateinit var modifierEnabledPref: CheckBoxPreference
+    lateinit var modifierEnabledPref: SwitchPreferenceCompat
     lateinit var modifierTypePref: ListPreference
     lateinit var modifierWindowPref: EditTextPreference
-    lateinit var runcustomScriptPref: CheckBoxPreference
+    lateinit var runcustomScriptPref: SwitchPreferenceCompat
     lateinit var jsPref: FormulaPreference
-    lateinit var wholeNumberPref: CheckBoxPreference
+    lateinit var wholeNumberPref: SwitchPreferenceCompat
     lateinit var gaugeSettings: PreferenceCategory
-    lateinit var ticksActivePref: CheckBoxPreference
+    lateinit var ticksActivePref: SwitchPreferenceCompat
     private lateinit var scaleTicksPref: ListPreference
     private lateinit var scaleLabelsPref: ListPreference
     private lateinit var centerValuePref: EditTextPreference
-    private lateinit var centerZeroPref: CheckBoxPreference
-    lateinit var maxValuesActivePref: ListPreference
+    private lateinit var centerZeroPref: SwitchPreferenceCompat
     lateinit var maxMarksActivePref: ListPreference
-    lateinit var horizontalDailyMaxPref: CheckBoxPreference
-    lateinit var allTimePeakActivePref: CheckBoxPreference
+    lateinit var allTimePeakActivePref: SwitchPreferenceCompat
     lateinit var allTimePeakValuePref: EditTextPreference
-    lateinit var highVisActivePref: CheckBoxPreference
+    lateinit var highVisActivePref: SwitchPreferenceCompat
     lateinit var colorPref: ColorPreference
 
     var telemetryService: PidCatalogService? = null
@@ -109,6 +106,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.pid_setting)
+        preferenceScreen.vsStyle()
         prefCat = findPreference("pidCategory")!!
     }
 
@@ -211,22 +209,21 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             refreshScaleChoices(maximumText = value as String)
             true
         }
-        maxValuesActivePref = findPreference("maxValuesActive")!!
         maxMarksActivePref = findPreference("maxMarksActive")!!
-        horizontalDailyMaxPref = findPreference("horizontalDailyMaxEnabled")!!
-        horizontalDailyMaxPref.isVisible = false
         allTimePeakActivePref = findPreference("allTimePeakActive")!!
         allTimePeakValuePref = findPreference("allTimePeakValue")!!
         highVisActivePref = findPreference("highVisActive")!!
         colorPref = findPreference("chartColor")!!
         if (!isClock) {
             // Numeric Views share the existing range fields, not gauge geometry or markers.
-            listOf(colorPref, highVisActivePref, ticksActivePref, maxValuesActivePref,
+            findPreference<PreferenceCategory>("records")!!.isVisible = false
+            listOf(colorPref, highVisActivePref, ticksActivePref,
                 maxMarksActivePref, allTimePeakActivePref, allTimePeakValuePref).forEach { it.isVisible = false }
             gaugeSettings.title = "Display range"
         }
         findPreference<Preference>("indicatorColor")!!.extras.putCharSequence("prefix", prefix)
         if (isHorizontal) {
+            gaugeSettings.title = "Bar scale"
             findPreference<Preference>("indicatorColor")!!.isVisible = false
             imagePref.isVisible = false
             colorPref.isVisible = false
@@ -262,7 +259,6 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }
         minValuePref.setOnBindEditTextListener(editListen)
         maxValuePref.setOnBindEditTextListener(editListen)
-        maxValuesActivePref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         maxMarksActivePref.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
 
         allTimePeakValuePref.setOnBindEditTextListener {
@@ -366,9 +362,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 centerValuePref.text = if (display.hasCenterValue()) display.centerValue.toString() else ""
                 centerZeroPref.isChecked = !display.hasCenterZero() || display.centerZero
                 refreshScaleChoices(display.scaleTickCount, display.scaleLabelCount)
-                maxValuesActivePref.value = display.maxValuesActive.number.toString()
                 maxMarksActivePref.value = (if (isHorizontal && display.maxMarksActive == MaxControl.OFF && (!display.hasHorizontalDailyMaxEnabled() || display.horizontalDailyMaxEnabled)) MaxControl.MAX else display.maxMarksActive).number.toString()
-                horizontalDailyMaxPref.isChecked = if (display.hasHorizontalDailyMaxEnabled()) display.horizontalDailyMaxEnabled else true
                 allTimePeakActivePref.isChecked = display.allTimePeakActive
                 refreshAllTimePeakPreference(display.pid, display)
                 highVisActivePref.isChecked = display.highVisActive
@@ -453,6 +447,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         runcustomScriptPref.isEnabled = enabled
         showLabelPref.isEnabled = enabled
         gaugeSettings.isEnabled = enabled
+        findPreference<PreferenceCategory>("records")!!.isEnabled = enabled
         if (isClock) {
             imagePref.isEnabled = enabled
             labelPref.isEnabled = enabled
@@ -513,8 +508,6 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
             ticksActivePref.isChecked
         ).setMaxMarksActive(
             MaxControl.forNumber(maxMarksActivePref.value.toInt())
-        ).setMaxValuesActive(
-            MaxControl.forNumber(maxValuesActivePref.value.toInt())
         ).setHighVisActive(
             highVisActivePref.isChecked
         ).setAllTimePeakActive(

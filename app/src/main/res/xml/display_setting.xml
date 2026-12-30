@@ -4,7 +4,7 @@
     <PreferenceCategory
         android:key="displayCat"
         android:singleLineTitle="false"
-        android:title="@string/torque_waiting">
+        android:title="Layout">
 
         <EditTextPreference
             android:key="performanceTitle"
@@ -15,5 +15,7 @@
             android:persistent="false"
             />
     </PreferenceCategory>
-    <PreferenceCategory android:key="displayOptions" />
+    <PreferenceCategory android:key="displayOptions" android:title="Round gauges" />
+    <PreferenceCategory android:key="readouts" android:title="Digital readouts" />
+    <PreferenceCategory android:key="bar" android:title="Horizontal gauge" />
 </PreferenceScreen>

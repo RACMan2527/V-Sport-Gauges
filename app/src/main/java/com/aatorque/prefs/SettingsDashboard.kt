@@ -28,17 +28,6 @@ class SettingsDashboard : PreferenceFragmentCompat() {
         R.string.pref_centerclock,
         R.string.pref_rightclock,
     )
-    val clockIcon = arrayOf(
-        R.drawable.ic_settings_clockl,
-        R.drawable.ic_settings_clockc,
-        R.drawable.ic_settings_clockr,
-    )
-    val displayIcon = arrayOf(
-        R.drawable.ic_settings_view1,
-        R.drawable.ic_settings_view2,
-        R.drawable.ic_settings_view3,
-        R.drawable.ic_settings_view4,
-    )
     var mBound = false
 
     var catalogConnection = object : ServiceConnection {
@@ -48,14 +37,18 @@ class SettingsDashboard : PreferenceFragmentCompat() {
             telemetryService.loadPidInformation(false) { pids ->
                 activity?.let {
                     it.runOnUiThread {
-                        mainCat.title = null
+                    mainCat.title = "Layout"
                         val dbIndex = dashboardIndex()
                         lifecycleScope.launch {
                             requireContext().dataStore.data.collect { userPreference ->
                                 val screen = userPreference.getScreens(dbIndex)
                                 performanceTitle.text = screen.title
-                                performanceTitle.title = resources.getString(R.string.pref_title_performance, dbIndex + 1)
-                                optionsCat.removeAll()
+                            performanceTitle.title = "Dashboard title"
+                            optionsCat.removeAll()
+                            val views = findPreference<PreferenceCategory>("readouts")!!
+                            val bar = findPreference<PreferenceCategory>("bar")!!
+                            views.removeAll()
+                            bar.removeAll()
                                 val sources = arrayOf(screen.gaugesList, screen.displaysList)
                                 val texts = arrayOf(
                                     clockText.map(requireContext()::getString),
@@ -63,28 +56,24 @@ class SettingsDashboard : PreferenceFragmentCompat() {
                                         resources.getString(R.string.pref_view, it)
                                     }
                                 )
-                                val icons = arrayOf(clockIcon, displayIcon)
                                 arrayOf("clock", "display").forEachIndexed { i, type ->
                                     sources[i].forEachIndexed { j, screen ->
-                                        optionsCat.addPreference(
+                                    (if (i == 0) optionsCat else views).addPreference(
                                             Preference(requireContext()).also {
                                                 it.key = "${type}_${dbIndex}_${j}"
                                                 it.summary = VirtualPid.find(screen.pid)?.name
                                                     ?: pids.firstOrNull { pid ->
                                                         "torque_${pid.first}" == screen.pid
                                                     }?.second?.get(0) ?: ""
-                                                it.title = texts[i][j]
-                                                it.icon = AppCompatResources.getDrawable(
-                                                    requireContext(),
-                                                    icons[i][j]
-                                                )
-                                                DrawableCompat.setTint(it.icon!!, resources.getColor(R.color.tintColor, requireContext().theme))
+                                            it.title = if (i == 0) listOf("Left gauge","Center gauge","Right gauge").getOrNull(j) ?: texts[i][j] else texts[i][j]
+                                            it.vsRow(if(i == 0) R.drawable.vs_gauge else R.drawable.vs_hash,true)
                                                 it.fragment = SettingsPIDFragment::class.java.canonicalName
                                             }
                                         )
                                     }
                                 }
-                                optionsCat.addPreference(Preference(requireContext()).also {
+                            bar.addPreference(Preference(requireContext()).also {
+                                it.vsRow(R.drawable.vs_chartbar,true)
                                     it.key = "horizontal_${dbIndex}_0"
                                     it.title = "Horizontal Gauge"
                                     it.summary = VirtualPid.find(screen.horizontalGauge.pid)?.name
@@ -117,6 +106,7 @@ class SettingsDashboard : PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.display_setting)
+        preferenceScreen.vsStyle()
         mainCat = findPreference("displayCat")!!
         optionsCat = findPreference("displayOptions")!!
         performanceTitle = findPreference("performanceTitle")!!
