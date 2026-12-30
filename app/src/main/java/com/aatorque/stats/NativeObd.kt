@@ -459,6 +459,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         learned.clear()
         disabled.clear()
         failedPackets.clear()
+        rotation=null; rotationAt=0L; completedPacks=0; attemptedPacks=0
         previousRound = 0L
         lastPerformance = 0L
         rates?.resume(clock())
@@ -578,6 +579,185 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             sampledAt=times,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
     }
 
+    // Escalade live reads share the test's A/B/background sequence. Keep the
+    // current frame's core separate from the timestamped background cache.
+    private var rotation: PidPerformance.Mixed? = null
+    private var rotationMisses = -1
+    private var rotationAt = 0L
+    private var completedPacks = 0
+    private var attemptedPacks = 0
+
+    private fun fixedPlan(): PidPerformance.Mixed? {
+        if (rotation==null || rotationMisses!=failedPackets.size) {
+            val prior=rotation?.nextCommand
+            rotation=PidPerformance.Mixed.live(testTargets,failedPackets)
+            rotationMisses=failedPackets.size
+            rotation?.let { next ->
+                if (prior!=null) next.resumeBackground(prior)
+                trace("ROTATION","core=${next.core.map { it.command }} background=${next.background.map { it.command }}")
+            }
+        }
+        return rotation
+    }
+
+    private fun fixedFrame(mapped:DashboardAssociations, plan:PidPerformance.Mixed,
+                           raw:MutableMap<Pid,Double>, times:MutableMap<String,Long>):ObdFrame {
+        val graph=mapped.calculations
+        val started=clock()
+        val singles=testTargets.filter { it.names.size==1 && it.skipped==null }.associateBy { it.command }
+        val core=setOf(Pid.RPM,Pid.SPEED,Pid.ACTUAL,Pid.FRICTION,Pid.LOAD)
+        val flow=NativeFuelRate.GM_REQUEST
+        val mass="22009D"
+        val needsFuel=graph.requests.any { it.command=="015E" }
+        val gmIds=mapped.gmDemand
+        val fresh=mutableSetOf<String>()
+        fun exchange(cmd:String):String = try {
+            send(cmd,if (cmd.startsWith("AT")) 150L else 300L,false)
+        } catch(e:com.aatorque.stats.obd.AdapterTimeoutException) {
+            if (cmd.startsWith("AT")) throw e
+            "TIMEOUT"
+        }
+        fun save(t:ProbeTarget,v:Double?,at:Long) {
+            val p=t.standard.singleOrNull()
+            val id=t.enhanced ?: p?.let { graph.signals[it]?.id }
+            if (p!=null && p in core) {
+                if (v!=null) { raw[p]=v; times[p.command]=at }
+            } else {
+                val key=if (id!=null && id in gmIds) id else t.command
+                schedule.record(key,v,at,0L)
+                if (v!=null && id!=null) rates?.accept(listOf(id),at)
+            }
+            if (v!=null) fresh.add(t.command)
+        }
+        fun single(t:ProbeTarget) {
+            val pid=t.standard.singleOrNull()
+            val id=t.enhanced
+            val now=clock()
+            if (pid!=null) {
+                if (pid !in core && !schedule.ready(t.command,now)) return
+                val v=try { value(pid,300L,graph.signals[pid]) }
+                    catch (_:com.aatorque.stats.obd.AdapterTimeoutException) { null }
+                save(t,v,clock())
+            } else if (id!=null && gm!=null) {
+                val key=if(id in gmIds) id else t.command
+                if (!schedule.ready(key,now)) return
+                val sample=when(id) {
+                    NativeTrip.rateId -> gm.pollFuel(clock,::exchange,trace)?.let {
+                        NativeSchedule.Sample(it.litersPerHour,it.at)
+                    }
+                    "fuel.mass_rate" -> gm.pollMass(clock,::exchange,trace)
+                    "transmission.gear" -> {
+                        if (!gm.gearEligible(setOf(id),now)) return
+                        gm.pollGear(now,::exchange,trace)?.let { NativeSchedule.Sample(it,clock()) }
+                    }
+                    else -> {
+                        if (id !in gm.eligible(gmIds+id,now)) return
+                        gm.poll(gmIds+id,now,::exchange,trace,only=id)[id]?.let { NativeSchedule.Sample(it,clock()) }
+                    }
+                }
+                recordAttempt(t.command,clock()-now,sample?.value)
+                save(t,sample?.value,sample?.at ?: clock())
+            }
+        }
+        fun request(t:ProbeTarget) {
+            if (t.names.size==1) { single(t); return }
+            val before=clock()
+            val gmPacket=t.gmPacket
+            if (gmPacket!=null) {
+                var received=before
+                val response=gmPacket.measure(clock) { cmd ->
+                    exchange(cmd).also { if(cmd==t.command) received=clock() }
+                }
+                rates?.meter?.packet(t)
+                recordAttempt(t.command,clock()-before,response.values?.firstOrNull())
+                if (response.values!=null) {
+                    t.memberIds.forEachIndexed { i,id -> save(singles.getValue(id),response.values[i],received) }
+                    return
+                }
+                failedPackets.add(t.command)
+                trace(t.command,"Bundle rejected: ${response.reason}. Falling back for this connection.")
+            } else {
+                val values=packet(graph,t.standard)
+                if (values!=null) {
+                    val at=clock()
+                    for ((pid,v) in values) save(singles.getValue(pid.command),v,at)
+                    batch=true
+                    return
+                }
+            }
+            // Never publish a partial packet. Retry complete, approved members.
+            if (t.command=="01628E04" && "01628E" !in failedPackets) {
+                val pair=testTargets.firstOrNull { it.command=="01628E" }
+                if (pair!=null) { request(pair); single(singles.getValue("0104")); return }
+            }
+            if (t.command=="01052F0F" && "01052F" !in failedPackets) {
+                request(testTargets.first { it.command=="01052F" })
+                if (Pid.INTAKE in graph.requests) single(singles.getValue("010F"))
+                return
+            }
+            for (id in t.memberIds) single(singles.getValue(id))
+        }
+        batch=false
+        for (t in plan.core) request(t)
+        val end=clock()
+        val calculated=graph.evaluate(raw,end-started)
+        val stamp=core.mapNotNull { times[it.command] }.minOrNull() ?: started
+        calculated.keys.forEach { times[it]=stamp }
+        val values=calculated+core.mapNotNull { p -> raw[p]?.let { p.command to it } }.toMap()
+        rates?.accept(core.filter { it in raw }.mapNotNull { graph.signals[it]?.id },end)
+        publish?.invoke(mapped,ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],load=raw[Pid.LOAD],
+            torque=calculated["engine.crank_torque"],hp=calculated["engine.crank_horsepower"],
+            extra=values,sampledAt=times.toMap()))
+        val background=plan.nextBackground()
+        request(background)
+        fun old(key:String,age:Long):Boolean {
+            val now=clock()
+            return schedule.peek(key,now)?.let { now-it.at>=age } ?: true
+        }
+        // Protect the two-second fuel window and the existing 200 ms AFR pairing
+        // rule even if a failed bundle expands the rotation into single reads.
+        if (mapped.needsAfr && mass in fresh && old("0110",160L)) single(singles.getValue("0110"))
+        if (needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds) single(singles.getValue("0110"))
+        if (needsFuel && old(flow,1100L) && flow !in background.memberIds) singles[flow]?.let(::single)
+        if (old("011F",900L) && "011F" !in background.memberIds) single(singles.getValue("011F"))
+        // Preserve other selected catalog signals (including the MAP/baro pair).
+        val covered=plan.background.flatMap { it.memberIds }.toSet()
+        for (pid in graph.requests-core-graph.session) {
+            if (pid.command=="015E" || pid.command in covered || pid.command in fresh) continue
+            if (pid==Pid.OIL_TEMP && !old("engine.oil_temp",1800L)) continue
+            if (old(pid.command,500L)) singles[pid.command]?.let(::single)
+        }
+        val now=clock()
+        val extra=values.toMutableMap()
+        val enhanced=mutableMapOf<String,Double>()
+        fun cached(cmd:String):NativeSchedule.Sample? = schedule.sample(cmd,now)?.also { times[cmd]=it.at }
+        for (pid in graph.requests + Pid.RUNTIME + Pid.MAF) {
+            if (pid !in core && pid !in graph.session && pid.command!="015E")
+                cached(pid.command)?.let { raw[pid]=it.value }
+            raw[pid]?.let { extra[pid.command]=it }
+        }
+        for (id in gmIds) cached(id)?.let { enhanced[id]=it.value }
+        if (mapped.needsAfr) cached(mass)?.let { extra[mass]=it.value }
+        val running=(raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
+        val ecu=if (needsFuel) cached(flow)?.let {
+            NativeFuelRate.direct(it.value,it.at,NativeFuelRate.Source.DIRECT_22005E)
+        } else null
+        val maf=if (needsFuel && running) NativeFuelRate.estimate(raw[Pid.MAF],times["0110"]) else null
+        val fuel=if(needsFuel) fuelSelector.select(ecu,maf,now) else null
+        if (needsFuel && running) fuelPreview?.invoke(ecu,maf)
+        if (rotationAt==0L) rotationAt=started
+        attemptedPacks++
+        if (core.all { it in raw }) completedPacks++
+        if (now-rotationAt>=30000L) {
+            trace("ROTATION","live durationMs=${now-rotationAt} packs=$completedPacks/$attemptedPacks packsPerSec=${completedPacks*1000.0/(now-rotationAt)}")
+            rotationAt=now; completedPacks=0; attemptedPacks=0
+        }
+        return ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],raw[Pid.RUNTIME],raw[Pid.LOAD],
+            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
+            fuelRate=fuel,ecuFuelRate=ecu,mafFuelRate=maf,
+            fuelGapCause=if (running && needsFuel && fuel==null) schedule.unavailableReason(flow,now) else null)
+    }
+
     override fun read(): ObdFrame {
         invalidReplies = 0
         missingReplies = 0
@@ -591,18 +771,24 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             targets=ProbeTarget.plan(mapped,policy,gm,protocol==7)
             rates?.meter?.configure(targets)
             testTargets=ProbeTarget.benchmarkPlan(targets,mapped.calculations,gm,protocol)
+            rotation=null
             measuredPlan=mapped
         }
         val wasTesting=testing
         testing=false
         if (wasTesting && run==null) {
             rates?.resume(roundStart)
+            rotationAt=0L; completedPacks=0; attemptedPacks=0
             previousTest=null
             testGm=null
         }
         val times = mutableMapOf<String,Long>()
-        // Speed is one sample, never a prerequisite for the rest of the round.
-        val speed = try { value(Pid.SPEED) }
+        // Start with one conventional frame to qualify the responder, session
+        // inputs and fuel. Other protocols retain their established poller.
+        val fixed=if (run==null && drive && live && ready && protocol==7 && qualified &&
+            gmHeadersReady && !extendedPending && policy!=null && mapped!=null &&
+            sessionCatalog===graph?.catalog) fixedPlan() else null
+        val speed = if (fixed!=null) null else try { value(Pid.SPEED) }
             catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
         if (speed != null) times[Pid.SPEED.command] = clock()
         if (run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending) {
@@ -658,6 +844,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
             sessionValues[pid]?.let { raw[pid] = it }
         }
+        if (fixed!=null && mapped!=null) return fixedFrame(mapped,fixed,raw,times)
         // Each performance pass has its own dependency values and source times.
         // Session inputs survive. Other groups cannot refresh this calculation.
         fun readGroup(): Map<String,Double> {

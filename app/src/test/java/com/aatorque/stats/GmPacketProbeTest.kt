@@ -101,7 +101,9 @@ class GmPacketProbeTest {
     @Test fun movingProtocolSevenRunTestsNewPacketsWithoutPublishingThem() = movingRun(false)
     @Test fun emptyDashboardStillQualifiesAllPackets() = movingRun(true)
 
-    private fun movingRun(empty: Boolean) {
+    @Test fun productionUsesBundlesWithoutTestAndFallsBackOnRejection() = movingRun(false,true)
+
+    private fun movingRun(empty: Boolean, reject:Boolean=false) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
             "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
@@ -118,6 +120,7 @@ class GmPacketProbeTest {
                 ReadOnlyGuard.checkCommand(command)
                 requested.add(command)
                 now+=if(command.startsWith("AT")) 10L else 48L
+                if (reject && command in setOf("010C0D","01628E04","01052F0F","22199A1940","22005E009D")) return "NO DATA"
                 return when(command) {
                     "ATDPN" -> "7"
                     "0100" -> "4100BE3FA813"
@@ -151,6 +154,24 @@ class GmPacketProbeTest {
         reader.performanceLog={ logs.add(it) }
         reader.read()
         assertFalse(requested.any { it in packets || it in standard })
+        if (reject) {
+            requested.clear()
+            repeat(25) {
+                val frame=reader.read()
+                assertFalse(reader.testing)
+                assertNotNull(frame.hp)
+                assertNotNull(frame.load)
+                assertEquals(35.0,frame.kph!!,0.001)
+                assertNotNull(frame.fuelRate)
+            }
+            for (cmd in listOf("010C0D","01628E04","01052F0F","22199A1940","22005E009D"))
+                assertEquals(cmd,1,requested.count { it==cmd })
+            assertTrue("01052F" in requested)
+            assertTrue("22199A" in requested && "221940" in requested)
+            assertTrue("22005E" in requested && "22009D" in requested)
+            assertFalse(requested.any { it.startsWith("22207E") || it.startsWith("2220D0") })
+            return
+        }
         PidPerformance.start()
         try {
             var rounds=0
@@ -184,9 +205,24 @@ class GmPacketProbeTest {
                         0 until screen.results.indexOfFirst { it.command==cmd })
             }
             requested.clear()
-            reader.read()
-            assertFalse(reader.testing)
-            assertFalse(requested.any { it in packets || it in standard })
+            val order=listOf("0149110E","01101F","01052F0F","221C1B1154","22199A1940","22005E009D","221C1B1154005E")
+            for ((i,cmd) in order.withIndex()) {
+                val before=requested.size
+                val frame=reader.read()
+                assertFalse(reader.testing)
+                assertEquals(35.0,frame.kph!!,0.001)
+                assertNotNull(frame.load)
+                if (!empty) assertNotNull(frame.hp)
+                assertNotNull(frame.fuelRate)
+                val sent=requested.drop(before).filterNot { it.startsWith("AT") }
+                    .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
+                assertEquals(listOf("010C0D","01628E04",cmd),sent.take(3))
+                if (!empty && i==3) assertNotNull(frame.enhanced["engine.oil_pressure"])
+                if (!empty && i==4) assertEquals(6.0,frame.enhanced["transmission.gear"]!!,0.001)
+                if (i==5) assertEquals(12.75,frame.ecuFuelRate!!.litersPerHour,0.001)
+            }
+            repeat(10) { reader.read() }
+            assertEquals(1,requested.count { it=="221C1B1154005E" })
         } finally { PidPerformance.stop("cleanup") }
     }
 

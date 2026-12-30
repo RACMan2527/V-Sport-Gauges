@@ -191,7 +191,12 @@ internal object NativeConnection {
                 if (value != null) valid++
                 if (pollingAt > 0L) {
                     val now = SystemClock.elapsedRealtime()
-                    val values = if (value == null) 0 else if (cmd.startsWith("01") && cmd.length%2==0) cmd.length/2-1 else 1
+                    val values = when {
+                        value==null -> 0
+                        cmd.startsWith("01") -> cmd.length/2-1
+                        cmd.startsWith("22") -> (cmd.length-2)/4
+                        else -> 1
+                    }
                     received += values
                     windowValues += values
                     requests++

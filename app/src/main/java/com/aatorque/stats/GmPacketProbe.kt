@@ -3,7 +3,7 @@ package com.aatorque.stats
 import com.aatorque.stats.obd.GmRoute
 import java.io.IOException
 
-/** Test-only Mode 22 requests. Short pairs use the normal automatic header.
+/** Shared live and diagnostic Mode 22 requests. Short pairs use the normal automatic header.
  * Longer replies require the existing ECM address/filter and adapter flow control.
  * The full timed call includes restoration to the functional header. */
 internal data class GmPacketProbe(

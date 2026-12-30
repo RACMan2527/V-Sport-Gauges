@@ -20,8 +20,7 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
             "22005E" to NativeTrip.rateId, "22009D" to "fuel.mass_rate"
         )
 
-        // Only the diagnostic run sees these dependencies. Obtain all baselines
-        // before any packets, even when the production planner already has a pair.
+        // Shared candidate inventory. Diagnostics also exercises each baseline independently.
         fun benchmarkPlan(active: List<ProbeTarget>, graph: CalculationPlan, gm: GmAcquisition?,
                           protocol: Int): List<ProbeTarget> {
             val (individual,existing)=active.partition { it.names.size==1 }
@@ -118,6 +117,7 @@ internal class ReplyMeter {
         targets.forEach { requests[it.command]=listOf(it.command) }
         plan.filter { it.names.size>1 }.forEach { t -> requests[t.command]=t.standard.map { it.command } }
     }
+    fun packet(target: ProbeTarget) { requests[target.command]=target.memberIds }
     fun packet(ids: List<Pid>) { requests[NativePackets.command(ids)]=ids.map { it.command } }
     fun clear() = history.clear()
     fun attempt(command: String, at: Long, cost: Long, error: String?) {
@@ -182,7 +182,13 @@ internal object PidPerformance {
             const val DURATION=30000L
             fun qualified(targets: List<ProbeTarget>,results: List<Result>): Mixed? {
                 val passed=results.filter { it.attempts>0 && it.ok==it.attempts }.map { it.command }.toSet()
-                val available=targets.filter { it.command in passed }.associateBy { it.command }
+                return select(targets.filter { it.command in passed })
+            }
+            fun live(targets:List<ProbeTarget>, failed:Set<String>): Mixed? =
+                select(targets.filter { it.skipped==null && it.command !in failed })
+
+            private fun select(targets:List<ProbeTarget>): Mixed? {
+                val available=targets.associateBy { it.command }
                 fun choose(vararg options:String): List<ProbeTarget> {
                     for (option in options) {
                         val ids=option.split(" ")
@@ -218,6 +224,15 @@ internal object PidPerformance {
         private val failures=linkedMapOf<String,Int>()
         private fun rate(count:Int)=String.format(java.util.Locale.US,"%.2f",1000.0*count/elapsed.coerceAtLeast(1))
         val summary get()="${rate(packs)} packs/s · ${rate(latency.size)} reads/s · ${rate(values)} values/s · ${failures.values.sum()} failed"
+        val nextCommand get()=background[rotation].command
+        fun resumeBackground(command:String) {
+            rotation=background.indexOfFirst { it.command==command }.coerceAtLeast(0)
+        }
+        fun nextBackground(): ProbeTarget {
+            val target=background[rotation]
+            rotation=(rotation+1)%background.size
+            return target
+        }
         val current get()=core.getOrNull(position) ?: background[rotation]
         fun pause() {
             lastEnd=null
@@ -249,7 +264,7 @@ internal object PidPerformance {
                         if (valid) packs++
                     }
                 } else {
-                    rotation=(rotation+1)%background.size
+                    nextBackground()
                     position=0
                     valid=true
                 }
