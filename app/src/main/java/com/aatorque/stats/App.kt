@@ -3,6 +3,9 @@ package com.aatorque.stats
 import android.app.Application
 import android.content.Context
 import com.aatorque.prefs.QueenInstaller
+import com.aatorque.prefs.dataStore
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +55,18 @@ class App : Application() {
         }
         StartupReleaseMonitor.start(this, applicationScope)
         AppStateStore.initialize(this)
+        // Background sessions can start before a dashboard is ever inflated.
+        applicationScope.launch {
+            this@App.dataStore.data.catch { error ->
+                DiagnosticLog.event("DASHBOARD_INVENTORY","readFailed=${error.javaClass.simpleName}")
+            }.collect { settings ->
+                val configured = settings.screensList.flatMap { screen ->
+                    screen.gaugesList + screen.displaysList + screen.horizontalGauge
+                }.filter { slot -> !slot.disabled && slot.pid.isNotBlank() }
+                    .mapTo(linkedSetOf()) { slot -> slot.pid.removePrefix("torque_") }
+                SourceCatalog.process.configureDashboards(configured)
+            }
+        }
         applicationScope.launch { com.aatorque.prefs.AfrDashboardUpgrade.runOnce(this@App) }
         AplRecordingStatsStore.initialize(this)
         RoadDataManager.initialize(this)

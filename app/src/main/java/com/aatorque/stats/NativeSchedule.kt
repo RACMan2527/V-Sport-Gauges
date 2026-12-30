@@ -77,6 +77,9 @@ internal class NativeSchedule {
         else -> "invalid_fuel_value"
     }
 
+    // Diagnostics must not increment the application's reuse or expiry counters.
+    fun peek(key: String, now: Long) = last[key]?.takeIf { now-it.at in 0L..2000L }
+
     fun sample(key: String, now: Long): Sample? {
         val s = last[key] ?: return null
         if (now-s.at !in 0L..2000L) {

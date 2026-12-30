@@ -64,6 +64,15 @@ class NativeAcquisitionTest {
         assertEquals(900L,schedule.sample("selected",1200L)!!.at)
     }
 
+    @Test fun overviewDropsOnlyExpiredInputsAndRecomputesTheBlend() {
+        val pair = AcquisitionStatus.FuelInputs(NativeFuelRate.direct(5.0,100L),
+            NativeFuelRate.estimate(5.0,300L))
+        assertEquals(NativeFuelRate.Source.BLEND,pair.effective(2100L)?.source)
+        assertNull(pair.current(2101L).ecu)
+        assertEquals(pair.maf,pair.effective(2101L))
+        assertNull(pair.effective(2301L))
+    }
+
     @Test fun ignitionDetourHasOneDelayedRetryThenRequiresReset() {
         val recovery = IgnitionRecovery()
         recovery.failed(500L)

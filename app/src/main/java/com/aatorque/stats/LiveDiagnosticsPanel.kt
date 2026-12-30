@@ -179,8 +179,10 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             if (state != availability) {
                 availability = state
                 val frame = NativeFeed.frame
+                val pending = AcquisitionStatus.preview
                 DiagnosticLog.event("OVERVIEW_AVAILABILITY", "$state frameAgeMs=${frame?.let { now-it.elapsed }} " +
-                    "ecuAgeMs=${frame?.sample?.ecuFuelRate?.let { now-it.at }} mafAgeMs=${frame?.sample?.mafFuelRate?.let { now-it.at }}")
+                    "pending=${pending!=null} ecuAgeMs=${(pending?.ecu ?: frame?.sample?.ecuFuelRate)?.let { now-it.at }} " +
+                    "mafAgeMs=${(pending?.maf ?: frame?.sample?.mafFuelRate)?.let { now-it.at }}")
             }
         }
         val h = value.health

@@ -130,6 +130,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
 
     private var schedule = NativeSchedule()
     private val fuelSelector = NativeFuelRate.Selector()
+    var fuelPreview: ((NativeFuelRate.Sample?, NativeFuelRate.Sample?) -> Unit)? = null
     // Each fuel method has its own dedicated due slot and bounded backoff.
     val schedulerDeferred get() = schedule.deferred
     val expiredSamples get() = schedule.expired
@@ -776,6 +777,18 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 if (sample!=null) rates?.accept(listOf(NativeTrip.rateId),sample.at)
                 schedule.record(fuelKey,sample?.litersPerHour,sample?.at ?: clock(),gm.fuelPeriodMs)
             }
+            // Let diagnostics see fresh inputs without synthesizing a trip frame.
+            if (directFuel != null && (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0) {
+                fuelPreview?.let { preview ->
+                    val at = clock()
+                    val ecu = schedule.peek(if (gmFuel) fuelKey else directFuel.command,at)?.let {
+                        NativeFuelRate.direct(it.value,it.at,if (gmFuel) NativeFuelRate.Source.DIRECT_22005E
+                            else NativeFuelRate.Source.DIRECT_015E)
+                    }
+                    val maf = schedule.peek(Pid.MAF.command,at)?.let { NativeFuelRate.estimate(it.value,it.at) }
+                    preview(ecu,maf)
+                }
+            }
             val packed = mutableSetOf<Pid>()
             if (lateGroup && policy!=null && qualified) {
                 val fastInputs = optional.filter { it !in fuelMethods && graph.signals[it]?.priority == UniversalPidCatalog.Priority.FAST && schedule.ready(it.command,clock()) } + Pid.LOAD
@@ -798,7 +811,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     scheduled(pid,0L)
                 else slower[pid.command] = pid
             }
-            if (Pid.RUNTIME !in attempted) scheduled(Pid.RUNTIME,300L)
+            if (Pid.RUNTIME !in attempted) scheduled(Pid.RUNTIME,500L)
             val pressure = "engine.oil_pressure"
             val fast = pressure.takeIf { it in eligible && schedule.ready(it,clock()) }
             val candidates = eligible.filterNot { it == pressure } + slower.keys

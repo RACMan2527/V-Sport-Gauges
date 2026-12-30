@@ -266,6 +266,9 @@ internal object NativeConnection {
             reader.cancelled = { task.cancelled }
             reader.ignitionAllowed = { ignitionRecovery.allowed(SystemClock.elapsedRealtime()) }
             reader.ignitionFailed = { ignitionRecovery.failed(SystemClock.elapsedRealtime()) }
+            reader.fuelPreview = { ecu,maf ->
+                if (!task.cancelled) AcquisitionStatus.preview = AcquisitionStatus.FuelInputs(ecu,maf)
+            }
             reader.rules = rules
             reader.rates = rates
             fun deliver(plan: DashboardAssociations, completed: NativeFeed.Frame, partial: Boolean) {
@@ -300,6 +303,7 @@ internal object NativeConnection {
                 val sample = ObdFrame(rpm,null,sampledAt=if (rpm == null) emptyMap()
                     else mapOf("010C" to at))
                 val parked = stamped(sample)
+                AcquisitionStatus.preview = null
                 NativeFeed.frame = parked
                 deliver(requireNotNull(SourceCatalog.process.nativePlan),parked,false)
             }
@@ -385,6 +389,7 @@ internal object NativeConnection {
                     else averages.breakCoverage()
                     val completed = stamped(frame)
                     NativeFeed.frame = completed
+                    AcquisitionStatus.preview = null
                     deliver(plan,completed,reader.testing)
                     if (!reader.testing) rates.tick(now,(frame.rpm ?: 0.0)>300.0)
                     if ((frame.rpm ?: 0.0) > 300 || (frame.kph ?: 0.0) > 0) lastRunning = now
@@ -446,6 +451,7 @@ internal object NativeConnection {
             NativeFeed.standby = false
             if (!expectedOff) trip.acquisitionGap(endedAt,"connection_ended:$result") else trip.gap()
             NativeRates.reset()
+            AcquisitionStatus.preview = null
             NativeSource.batch = null
             NativeSource.batchCycleMs = null
             if (initialized && !task.cancelled) runCatching { task.link.exchange("ATD",1000L) }

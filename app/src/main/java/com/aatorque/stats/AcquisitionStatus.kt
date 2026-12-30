@@ -24,10 +24,19 @@ internal object AcquisitionStatus {
     }
     data class Flow(val gallonsPerHour: Double?, val litersPerHour: Double?, val sourceLabel: String,
         val ecuCurrent: Double?, val ecuAverage: Double?, val mafCurrent: Double?, val mafAverage: Double?)
+    data class FuelInputs(val ecu: NativeFuelRate.Sample?, val maf: NativeFuelRate.Sample?) {
+        fun current(now: Long) = FuelInputs(ecu?.takeIf { it.fresh(now) },maf?.takeIf { it.fresh(now) })
+        fun effective(now: Long) = NativeFuelRate.combine(ecu,maf,now)
+    }
+    @Volatile var preview: FuelInputs? = null
     fun flow(now: Long, connected: Boolean = true): Flow? {
         if (!direct) return null
-        val frame = NativeFeed.fresh(now)?.sample?.takeIf { connected }
-        val effective = frame?.fuelRate?.takeIf { it.fresh(now) }
+        val pending = preview
+        val frame = NativeFeed.fresh(now)?.sample
+        val current = if (connected && !NativeFeed.standby)
+            (pending ?: FuelInputs(frame?.ecuFuelRate,frame?.mafFuelRate)).current(now)
+            else FuelInputs(null,null)
+        val effective = current.effective(now)
         val averages = NativeFuelAverages.process.snapshot()
         val label = when (effective?.source) {
             NativeFuelRate.Source.BLEND -> "Blend"
@@ -36,8 +45,8 @@ internal object AcquisitionStatus {
             null -> noFuel
         }
         return Flow(effective?.gallonsPerHour,effective?.litersPerHour,label,
-            frame?.ecuFuelRate?.takeIf { it.fresh(now) }?.gallonsPerHour,averages.ecu.gallonsPerHour,
-            frame?.mafFuelRate?.takeIf { it.fresh(now) }?.gallonsPerHour,averages.maf.gallonsPerHour)
+            current.ecu?.gallonsPerHour,averages.ecu.gallonsPerHour,
+            current.maf?.gallonsPerHour,averages.maf.gallonsPerHour)
     }
     // Display only. Never substitute inferred engine state for the BCM byte.
     fun ignition(connected: Boolean, now: Long): String = when {
