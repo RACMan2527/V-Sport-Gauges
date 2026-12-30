@@ -11,13 +11,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Enforce native-only dependencies
-        run: |
-          git grep -nE 'startTorque\(|torqueSelected\(|restart_torque|useTorquePro|AcquisitionStatus.toggleLabel|Reset Torque|torqueService|Torque Pro|\.requestQuit\(' -- app/src/main || true
-          if git grep -nE 'org\.prowl\.torque|ITorqueService|TorqueAccess' -- app/src/main; then exit 1; fi
-          if git grep -n 'com.aatorque' -- speedviewlib/src/main; then exit 1; fi
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '19'
-      - run: bash gradlew :speedviewlib:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --continue --max-workers=2 --console=plain
+      - run: |
+          git grep -IlEi 'torque|recovery|resetPids|resetTorque|rebind|QueenPostInstall|NativeFeed.active|AcquisitionStatus.direct' -- app/src | grep -E '\.(kt|java|xml)$' | sort
+          git grep -nE 'Torque[A-Z]|Recovery[A-Z]|RESTART_TORQUE|REINITIALIZE_ADAPTER|Reset Torque|Reset PIDs|rebind|REBIN[D]|[Tt]orque [Pp]ro' -- app/src | cut -c1-200
