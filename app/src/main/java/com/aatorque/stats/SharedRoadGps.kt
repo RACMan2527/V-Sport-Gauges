@@ -121,7 +121,7 @@ object SharedRoadGps : LocationListener {
                 nextBackgroundRetry = now + 60_000L
                 manager?.let { service ->
                     if (nmeaRegistered) runCatching { service.removeNmeaListener(nmeaListener) }
-                    nmeaRegistered = runCatching { service.addNmeaListener(nmeaListener, handler) }.getOrDefault(false)
+                    nmeaRegistered = try { service.addNmeaListener(nmeaListener, handler) } catch (_: SecurityException) { false } catch (_: RuntimeException) { false }
                     DiagnosticLog.event("ELEVATION_NMEA", "retry_registered=$nmeaRegistered")
                 }
             }
@@ -144,9 +144,12 @@ object SharedRoadGps : LocationListener {
             registeredAt = SystemClock.elapsedRealtime()
             lastLocationCallback = 0L; lastNmeaCallback = 0L
             DiagnosticLog.event("ROAD_GPS", "started eligible=true")
+        } catch (_: SecurityException) {
+            DiagnosticLog.event("ROAD_GPS", "start_failed=permission_denied")
+            return
         } catch (e: Exception) { DiagnosticLog.event("ROAD_GPS", "start_failed=" + e.javaClass.simpleName); return }
-        nmeaRegistered = runCatching { service.addNmeaListener(nmeaListener, handler) }.getOrDefault(false)
-        satelliteRegistered = runCatching { service.registerGnssStatusCallback(satelliteCallback, handler) }.getOrDefault(false)
+        nmeaRegistered = try { service.addNmeaListener(nmeaListener, handler) } catch (_: SecurityException) { false } catch (_: RuntimeException) { false }
+        satelliteRegistered = try { service.registerGnssStatusCallback(satelliteCallback, handler) } catch (_: SecurityException) { false } catch (_: RuntimeException) { false }
         DiagnosticLog.event("ELEVATION_NMEA", "registered=$nmeaRegistered satelliteStatus=$satelliteRegistered")
     }
     private fun resetFix(reason: String) {

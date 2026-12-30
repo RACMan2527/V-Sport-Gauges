@@ -792,8 +792,8 @@ open class DashboardFragment : CarFragment() {
                 val showChartChanged = binding.showChart != it.showChart
                 dashboardTitle = screens.title
                 binding.title = screens.title
-            binding.showBtns = false
-            settingsViewModel.chartVisible.value = it.showChart
+                binding.showBtns = false
+                settingsViewModel.chartVisible.value = it.showChart
                 if (it.showChart) {
                     gaugeChart.setupItems(
                         screens.gaugesList.mapIndexed { index, display ->
