@@ -1,0 +1,64 @@
+// Modified for RACMan2527/SpeedView: local library builds only; upstream publication and signing removed.
+// Original SpeedView by Anas Altair; see the repository Apache 2.0 LICENSE.
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+android {
+    compileSdkVersion 31
+    buildToolsVersion '31.0.0'
+    namespace = "com.github.anastr.speedviewlib"
+
+    defaultConfig {
+        minSdkVersion 11
+        targetSdkVersion 31
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_19
+        targetCompatibility = JavaVersion.VERSION_19
+    }
+    testOptions {
+        // These tests construct views directly, without XML inflation or app resources.
+        // Avoid merging test-only AndroidX manifests into the API 11 library manifest.
+        unitTests.includeAndroidResources = false
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+task androidSourcesJar(type: Jar) {
+    archiveClassifier.set('sources')
+    if (project.plugins.findPlugin("com.android.library")) {
+        // For Android libraries
+        from android.sourceSets.main.java.srcDirs
+        from android.sourceSets.main.kotlin.srcDirs
+    } else {
+        // For pure Kotlin libraries, in case you have them
+        from sourceSets.main.java.srcDirs
+        from sourceSets.main.kotlin.srcDirs
+    }
+}
+
+artifacts {
+    archives androidSourcesJar
+}
+
+version = '1.6.1'
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    // Android 12 gauge geometry and drawing tests; not packaged into the AAR.
+    testImplementation 'org.robolectric:robolectric:4.12.2'
+}
+
+// Avoid Kotlin docs error
+tasks.withType(Javadoc) {
+    enabled = false
+}
+
+repositories {
+    mavenCentral()
+}
