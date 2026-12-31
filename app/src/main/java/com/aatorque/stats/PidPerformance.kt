@@ -148,7 +148,10 @@ internal class ReplyMeter {
         val q=history[target.command]
         val window=q?.filter { it.at>now-10000L && it.at<=now }.orEmpty()
         val good=window.filter { it.error==null }
-        val interval=if(good.size<2) null else (good.last().at-good.first().at).toDouble()/(good.size-1)
+        // Do not treat a transport interruption as a successful polling interval.
+        // Start a new cadence measurement after recovery, but keep the attempt counts.
+        val cadence=window.takeLastWhile { it.error==null }
+        val interval=if(cadence.size<2) null else (cadence.last().at-cadence.first().at).toDouble()/(cadence.size-1)
         val age=q?.lastOrNull { it.error==null && it.at<=now }?.let { now-it.at }
         // Target cadence and a missing expected update are different conditions.
         // Preserve the two-second validity limit and explicit failures. A healthy

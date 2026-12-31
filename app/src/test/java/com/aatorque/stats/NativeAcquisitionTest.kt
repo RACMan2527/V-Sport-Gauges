@@ -50,6 +50,11 @@ class NativeAcquisitionTest {
         assertEquals("Missing",status(2150L))
         meter.attempt("0105",2200L,40L,null)
         assertEquals("Responding",status(2200L))
+        assertNull(meter.rows(2200L).single().interval)
+        assertEquals(1,meter.rows(2200L).single().failures)
+        meter.attempt("0105",2700L,40L,null)
+        assertEquals(500.0,meter.rows(2700L).single().interval!!,0.0)
+        assertEquals("Responding",status(2700L))
     }
 
     @Test fun acquiredButBelowTargetIsNotAnOverdueReply() {
