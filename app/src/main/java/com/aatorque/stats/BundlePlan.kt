@@ -45,7 +45,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "012F" to reading(33,27,118), "22199A" to reading(23,53,98),
                 "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86),
                 "22009D" to reading(21,69,80)
-            ),"A + B each cycle · C, D, E and GM groups rotate")
+            ),"A + B + oil pressure each cycle · One rotating background read")
         }
         val core=listOf("010C","010D","0162","018E","0104")
     }
@@ -91,9 +91,21 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         fun cost(path:List<ProbeTarget>)=path.sumOf { samples[it.command]?.median ?: 600001L }
         val useLoad=pair!=null && load!=null && ("0149" in wanted || "0111" in wanted) &&
             cost(pair+load+timing)<cost(torque+driver)
-        val priority=speed+if(useLoad) requireNotNull(pair)+requireNotNull(load) else torque
+        // Minimize the cost of pressure on every cycle, independently of
+        // slower temperature and fuel demand. Prefer useful companions on ties.
+        val gm=listOf("221C1B","221154","22005E","22009D")
+        val oil=if ("221C1B" in wanted) {
+            val choices=packets.filter { it.readsOilPressure && it.memberIds.all { id -> id in gm && id in singles } } +
+                listOfNotNull(singles["221C1B"]?.takeIf { samples[it.command]?.good==true })
+            choices.minWithOrNull(compareBy<ProbeTarget>(
+                { samples.getValue(it.command).median }, { samples.getValue(it.command).p95 },
+                { -members(it).count { id -> id in wanted } }, { members(it).size }
+            )) ?: return null
+        } else null
+        val priority=speed+(if(useLoad) requireNotNull(pair)+requireNotNull(load) else torque)+listOfNotNull(oil)
+        val remaining=if(oil==null) gm else gm-members(oil).toSet()
         val background=((if(useLoad) timing else driver)+listOf(
-            listOf("0110","011F"),listOf("221C1B","221154","22005E","22009D"),
+            listOf("0110","011F"),remaining,
             listOf("22199A","221940"),listOf("0105","012F","010F")
         ).flatMap { best(it) ?: return null }).sortedBy { t ->
             members(t).mapNotNull { singles[it]?.targetMs }.minOrNull() ?: 1000L
@@ -132,7 +144,7 @@ internal object BundleStatus {
                 else -> "Single"
             }
             val order=letters[t.command]?.takeIf { !excluded && profile===BundleProfile.baseline }
-                ?.let { if (it.startsWith("GM")) it else slot.substringBefore(' ')+" "+it } ?: slot
+                ?.let { if (it.startsWith("GM") && !slot.startsWith("Core")) it else slot.substringBefore(' ')+" "+it } ?: slot
             rows.add(Row(order,t.command,t.names.joinToString(" + "),time,status))
         }
         plan.core.forEachIndexed { i,t -> add("Core ${i+1}",t) }

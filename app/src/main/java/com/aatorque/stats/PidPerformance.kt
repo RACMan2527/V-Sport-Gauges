@@ -7,6 +7,7 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
                                val enhanced: String? = null, val targetMs: Long = 1000L,
                                val gmPacket: GmPacketProbe? = null, val skipped: String? = null) {
     val memberIds get() = gmPacket?.fields?.map { it.request } ?: standard.map { it.command }
+    val readsOilPressure get() = command=="221C1B" || "221C1B" in memberIds
     val label get() = gmPacket?.title ?: if (names.size == 1) names.first() else "Batch " + command
     companion object {
         private val groups = listOf(
@@ -188,7 +189,7 @@ internal object PidPerformance {
             // Missing catalog entries or disabled routes must never be bypassed.
             fun initial(all:List<ProbeTarget>,active:List<ProbeTarget>,failed:Set<String>):Mixed? {
                 val initial=select(all.filter { it.skipped==null && it.command !in failed }) ?: return null
-                val covered=initial.background.flatMap { it.memberIds.ifEmpty { listOf(it.command) } }.toSet()
+                val covered=(initial.core+initial.background).flatMap { it.memberIds.ifEmpty { listOf(it.command) } }.toSet()
                 val extra=active.filter { it.enhanced!=null && it.command !in covered }
                 return if(extra.isEmpty()) initial else Mixed(initial.core,initial.background+extra)
             }
@@ -208,15 +209,17 @@ internal object PidPerformance {
                 }
                 val speed=choose("010C0D","010C 010D")
                 val torque=choose("01628E04","01628E 0104","0162 018E 0104")
+                val oil=choose("221C1B1154","221C1B")
+                val temp=if(oil.singleOrNull()?.command=="221C1B1154") emptyList() else choose("221154")
                 val other=choose("0149110E","0149 0111 010E","0149","0111","010E")+
                     choose("01101F","0110 011F","0110","011F")+
                     choose("01052F0F","01052F","0105 012F","0105","012F")+
-                    choose("221C1B1154","221C1B 221154","221C1B","221154")+
+                    temp+
                     choose("22199A1940","22199A 221940","22199A","221940")+
                     choose("22005E009D","22005E 22009D","22005E","22009D")+
                     choose("221C1B1154005E")
                 if (speed.isEmpty() || torque.isEmpty() || other.isEmpty()) return null
-                return Mixed(speed+torque,other)
+                return Mixed(speed+torque+oil,other)
             }
         }
         var elapsed=0L

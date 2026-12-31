@@ -128,6 +128,15 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     private val pending = mutableMapOf<String,String>()
     private val retry = mutableMapOf<String,Long>()
 
+    /** A calibrated pressure slot already has its own retry cadence. Keep
+     * normal responder qualification and validation on every attempt. */
+    fun calibratedPressure(demand:Set<String>,now:Long,exchange:(String)->String,
+                           log:(String,String)->Unit):Double? {
+        val id="engine.oil_pressure"
+        retry.remove(id)
+        return poll(demand+id,now,exchange,log,only=id)[id]
+    }
+
     fun eligible(demand: Set<String>, now: Long): List<String> {
         pending.keys.retainAll(demand)
         return sensors.map { it.signal }.filter {

@@ -681,6 +681,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 save(t,v,clock())
             } else if (id!=null && gm!=null) {
                 val key=if(id in gmIds) id else t.command
+                if (lockedRotation && t.command=="221C1B") {
+                    val reading=gm.calibratedPressure(gmIds,now,::exchange,trace)
+                    recordAttempt(t.command,clock()-now,reading)
+                    save(t,reading,clock())
+                    return
+                }
                 if (!schedule.ready(key,now)) return
                 val sample=when(id) {
                     NativeTrip.rateId -> gm.pollFuel(clock,::exchange,trace)?.let {
@@ -707,7 +713,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if(count==1 || count%10==0) trace(t.command,"Missed calibrated slot count=$count reason=$reason; rotation retained")
         }
         fun request(t:ProbeTarget) {
-            if (t.names.size==1) { single(t); return }
+            if (t.names.size==1) {
+                single(t)
+                if (lockedRotation && t.readsOilPressure && t.command !in fresh) missed(t,"No qualified pressure reply")
+                return
+            }
             val before=clock()
             val gmPacket=t.gmPacket
             if (gmPacket!=null) {
@@ -747,7 +757,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             for (id in t.memberIds) single(singles.getValue(id))
         }
         batch=false
-        for (t in plan.core) request(t)
+        val oil=plan.core.firstOrNull { it.readsOilPressure }
+        for (t in plan.core) if (t!==oil) request(t)
         val end=clock()
         val calculated=graph.evaluate(raw,end-started)
         val stamp=core.mapNotNull { times[it.command] }.minOrNull() ?: started
@@ -757,6 +768,18 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         publish?.invoke(mapped,ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],load=raw[Pid.LOAD],
             torque=calculated["engine.crank_torque"],hp=calculated["engine.crank_horsepower"],
             extra=values,sampledAt=times.toMap()))
+        // Finish crank math and publish without waiting for the GM reply.
+        if (oil!=null) {
+            request(oil)
+            if ("221C1B" in fresh && "engine.oil_pressure" in gmIds) {
+                schedule.peek("engine.oil_pressure",clock())?.let { pressure ->
+                    publish?.invoke(mapped,ObdFrame(null,null,
+                        enhanced=mapOf("engine.oil_pressure" to pressure.value),
+                        sampledAt=mapOf("engine.oil_pressure" to pressure.at)))
+                }
+            }
+        }
+        val complete=core.all { it in raw } && (oil==null || "221C1B" in fresh)
         val background=plan.nextBackground()
         request(background)
         fun old(key:String,age:Long):Boolean {
@@ -797,7 +820,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (needsFuel && running) fuelPreview?.invoke(ecu,maf)
         if (rotationAt==0L) rotationAt=started
         attemptedPacks++
-        if (core.all { it in raw }) completedPacks++
+        if (complete) completedPacks++
         if (now-rotationAt>=30000L) {
             trace("ROTATION","live durationMs=${now-rotationAt} packs=$completedPacks/$attemptedPacks packsPerSec=${completedPacks*1000.0/(now-rotationAt)}")
             rotationAt=now; completedPacks=0; attemptedPacks=0
