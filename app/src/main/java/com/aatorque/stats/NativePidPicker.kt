@@ -29,7 +29,6 @@ internal object NativePidPicker {
     private val researchLabels = mapOf(
         "engine.oil_life" to "GM Engine Oil Life",
         "fuel.volume_rate" to "GM Fuel Volume Rate",
-        "fuel.mass_rate" to "GM Fuel Mass Rate",
         "vehicle.odometer" to "GM Odometer",
         "transmission.filtered_temperature" to "GM Filtered Transmission Temperature",
         "engine.desired_oil_pressure" to "GM Desired Oil Pressure"
@@ -70,7 +69,7 @@ internal object NativePidPicker {
         }
         val known = signals.map { it.id }.toSet()
         for ((id,variants) in candidates.groupBy { it.signal }) {
-            if (id in known) continue
+            if (id in known || id == "fuel.mass_rate") continue
             val sample = variants.first()
             // Canonical research keys cannot become stored gauge selections:
             // the picker rejects them before changing any preference.

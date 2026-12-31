@@ -119,7 +119,8 @@ class EscaladeCandidatesTest {
         }
         assertEquals(100.0,delivered.getValue(oil),0.0)
         assertEquals(81.0,delivered.getValue(trans),0.0)
-        assertTrue(calls.containsAll(listOf("015C","221154","221940")))
+        assertTrue(calls.containsAll(listOf("221154","221940")))
+        assertFalse("015C" in calls)
         assertFalse(calls.any { SourceIgnition.retired(it) })
     }
 
@@ -188,13 +189,13 @@ class EscaladeCandidatesTest {
         assertFalse(calls.any { it == "221B30" || it.startsWith("ATSH") || it.startsWith("ATCRA") })
     }
 
-    @Test fun standardTemperatureSurvivesMissingEnhancedReading() {
+    @Test fun legacyOilTemperatureAliasUsesOnlyEnhancedReading() {
         val plan = DashboardAssociations(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),
             setOf("5c,0","221940,12"),mapOf("221940,12" to "transmission.temperature"))
         val frame = ObdFrame(800.0,0.0,extra=mapOf("015C" to 90.0))
         val gm = frame.copy(enhanced=mapOf("engine.oil_temp" to 91.0,"transmission.temperature" to 75.0))
         assertEquals(91.0,plan.bindings.getValue("5c,0").read(gm)!!,0.0)
-        assertEquals(90.0,plan.bindings.getValue("5c,0").read(frame)!!,0.0)
+        assertNull(plan.bindings.getValue("5c,0").read(frame))
         assertEquals(75.0,plan.bindings.getValue("221940,12").read(gm)!!,0.0)
         assertNull(plan.bindings.getValue("221940,12").read(frame))
     }

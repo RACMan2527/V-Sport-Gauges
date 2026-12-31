@@ -10,12 +10,12 @@ class GmPacketProbeTest {
         .map { File(it+path) }.first { it.isFile }.readText()
     private val catalog = EscaladeCandidates.load(asset(EscaladeCandidates.DATA),asset(EscaladeCandidates.CASES))
     private val packets = GmPacketProbe.available(catalog,true).associateBy { it.command }
-    private val fuel = packets.getValue("22005E009D")
-    private val first = "142AF111100B62005E00FF00"
-    private val last = "142AF111219D00E300E3AAAA"
+    private val fuel = packets.getValue("221C1B1154005E")
+    private val first = "142AF111100B621C1B641154"
+    private val last = "142AF111218C005E00FFAAAA"
 
     @Test fun onlyApprovedRequestsAndIndependentBaselines() {
-        assertEquals(setOf("221C1B199A","221C1B1154","22199A1940","22005E009D","221C1B1154005E"),packets.keys)
+        assertEquals(setOf("221C1B1154","22199A1940","221C1B1154005E"),packets.keys)
         packets.keys.forEach { assertTrue(ReadOnlyGuard.allowed(it)) }
         listOf("221C1B207E","22199A20D0","22005E009D00","221C1B1154\r04","2E1C1B1154")
             .forEach { assertFalse(ReadOnlyGuard.allowed(it)) }
@@ -34,13 +34,13 @@ class GmPacketProbeTest {
         val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
         val blocked=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,false),7)
             .filter { it.skipped!=null }
-        assertEquals(setOf("22005E009D","221C1B1154005E"),blocked.map { it.command }.toSet())
+        assertEquals(setOf("221C1B1154005E"),blocked.map { it.command }.toSet())
         val logs=mutableListOf<String>()
         PidPerformance.start()
         try {
             assertNull(PidPerformance.run!!.next(blocked,true,1000L) { logs.add(it) })
             assertEquals("Complete",PidPerformance.screen.message)
-            assertEquals(2,logs.count { "status=SKIPPED" in it })
+            assertEquals(1,logs.count { "status=SKIPPED" in it })
             assertTrue(PidPerformance.screen.results.all { it.attempts==0 && it.comparison=="Route off" })
         } finally { PidPerformance.stop("cleanup") }
     }
@@ -61,22 +61,19 @@ class GmPacketProbeTest {
         assertEquals(100.0,values[1],0.0)
     }
 
-    @Test fun reassembleTwoFrameFuelAndTripleWithCorrectWidthsAndPadding() {
+    @Test fun reassembleOilAndVolumetricFuelWithCorrectWidthsAndPadding() {
         val response=fuel.decode(first+"\r"+last)
         assertEquals(2,response.frames)
-        assertEquals(12.75,response.values!![0],0.0001)
-        assertEquals(4.54,response.values!![1],0.0001)
+        assertEquals(58.015,response.values!![0],0.0001)
+        assertEquals(100.0,response.values!![1],0.0001)
+        assertEquals(12.75,response.values!![2],0.0001)
         assertEquals(response.values,fuel.decode(first+" "+last.dropLast(4)).values)
-        val triple=packets.getValue("221C1B1154005E")
-        val values=triple.decode("142AF111100B621C1B641154\r142AF111218C005E00FF").values!!
-        assertEquals(3,values.size)
-        assertEquals(12.75,values[2],0.001)
     }
 
     @Test fun noPartialValuesOrCrossTransactionReassembly() {
         for (raw in listOf(first,last,first+"\r"+last.replace("1121","1122"),
-            first+"\r"+last.replace("F111","F118"),first+"\r"+last.dropLast(6),
-            first.replace("100B","100A")+"\r"+last,first.replace("005E","005D")+"\r"+last,
+            first+"\r"+last.replace("F111","F118"),first+"\r"+last.dropLast(8),
+            first.replace("100B","100A")+"\r"+last,first+"\r"+last.replace("005E","005D"),
             first+"\r"+last+"\r"+last,"NO DATA","TIMEOUT","142AF111037F2278"))
             assertNull(raw,fuel.decode(raw).values)
     }
@@ -110,12 +107,12 @@ class GmPacketProbeTest {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
             "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
-            "transmission.temperature","engine.oil_temp","engine.oil_pressure",VirtualPid.PREFIX+VirtualPid.AFR),
+            "transmission.temperature","engine.oil_temp","engine.oil_pressure","engine.maf"),
             trackTrip=true)
         val requested=mutableListOf<String>()
-        val rejectOnce=mutableSetOf("010C0D","01628E04","01052F","22199A1940","22005E009D")
+        val rejectOnce=mutableSetOf("010C0D","01628E04","01052F","22199A1940")
         val standard=setOf("010C0D628E04","010C0D628E0449","010C0D628E0410","010C0D628E0411",
-            "0149110E101F","0149110E101F05","0149110E052F0F","01101F052F0F","010C0D","01628E04","0149110E","01101F","01052F","01052F0F")
+            "0149110E101F","0149110E101F05","0149110E052F","010C0D628E040E","014911101F052F","010C0D","01628E04","0149110E","01101F","01052F")
         val raw=mapOf("0C" to "1000","0D" to "23","04" to "50","10" to "03E8","1F" to "0340",
             "62" to "A5","8E" to "87","63" to "0210","49" to "43","11" to "27","0E" to "88",
             "0F" to "55","05" to "70","2F" to "90","5C" to "88")
@@ -126,7 +123,7 @@ class GmPacketProbeTest {
                 requested.add(command)
                 now+=if(command.startsWith("AT")) 10L else 48L
                 if (command.startsWith("010C0D628E04") && command.length==14) now+=12L
-                if (command=="0149110E052F0F") now-=4L
+                if (command=="0149110E052F") now-=4L
                 if (oilFallback && command=="015C") { now+=170L; return "NO DATA" }
                 if (reject && rejectOnce.remove(command)) return "NO DATA"
                 if (reject && command=="010C0D") now+=120L
@@ -194,14 +191,14 @@ class GmPacketProbeTest {
                 assertNotNull(frame.hp)
             }
             assertTrue("GM temperature delivered",oilReads>0)
-            assertTrue("Fallback must be bounded",requested.count { it=="015C" }<15)
+            assertFalse("Standard oil retired","015C" in requested)
             assertTrue(requested.count { it=="221154" }>1)
             assertTrue(BundleStatus.current.rows.any { it.command=="221154" && it.slot.startsWith("Rot.") })
             return
         }
         if (fixedOnly) {
             requested.clear()
-            val initial=listOf("010C0D","01628E04","221C1B1154","22199A1940","0149110E","01101F","01052F0F")
+            val initial=listOf("010C0D","01628E04","221C1B1154","22199A1940","0149110E","01101F")
             repeat(20) { round ->
                 val before=requested.size
                 val frame=reader.read()
@@ -218,15 +215,15 @@ class GmPacketProbeTest {
                     assertTrue(frame.sampledAt.getValue("engine.oil_pressure")>frame.sampledAt.getValue("0104"))
                 }
                 if(round<3) assertEquals(initial[round+4],sent[4])
-                if(round in 3..4) assertEquals(listOf("22005E009D","221C1B1154005E")[round-3],sent[4])
+                if(round%4==3) assertTrue("22005E" in sent || empty)
             }
             val view=BundleStatus.current
             assertEquals("Initial rotation",view.title)
             assertEquals(initial,view.rows.take(7).map { it.command })
             assertEquals(listOf("Core A","Core B","Core GM-B","Core GM-C","Rot. C","Rot. D","Rot. E"),view.rows.take(7).map { it.slot })
-            assertTrue(requested.containsAll(packets.keys-"221C1B199A"))
-            assertEquals(1,requested.count { it=="221C1B1154005E" })
-            assertTrue(view.rows.any { it.command=="221C1B1154005E" && it.status=="Fallback" })
+            assertTrue(requested.containsAll(packets.keys-"221C1B1154005E"))
+            assertEquals(0,requested.count { it=="221C1B1154005E" })
+            assertFalse(view.rows.any { it.command=="221C1B1154005E" })
             return
         }
         if (reject) {
@@ -255,7 +252,7 @@ class GmPacketProbeTest {
             assertTrue(rejectOnce.toString(),rejectOnce.isEmpty())
             assertEquals(25,requested.count { it=="010C0D" })
             assertEquals(25,requested.count { it=="01628E04" })
-            for (cmd in listOf("010C0D","01628E04","01052F","22199A1940","22005E009D")) {
+            for (cmd in listOf("010C0D","01628E04","01052F","22199A1940")) {
                 assertTrue(cmd,requested.count { it==cmd }>1)
                 assertTrue(cmd,BundleStatus.current.rows.any { it.command==cmd && it.status=="Missed ×1" })
             }
@@ -317,8 +314,8 @@ class GmPacketProbeTest {
             assertFalse("22005E009D" in requested) // 148 ms routed vs two 48 ms reads
             assertTrue("22005E" in requested)
             assertEquals(!empty,"22199A1940" in requested)
-            assertEquals(!empty,"22009D" in requested)
-            assertEquals(!empty,view.rows.any { it.command=="0149110E052F0F" && it.slot!="Out" })
+            assertFalse("22009D" in requested)
+            assertFalse(view.rows.any { it.command.contains("0F") && it.command.startsWith("01") })
             assertTrue("01101F" in requested || "01101F1" in requested)
             PidPerformance.start()
             reader.read()
@@ -395,9 +392,9 @@ class GmPacketProbeTest {
         val small=select("011F","0110","0105","012F")
         assertEquals(listOf("010C","010D","01628E04"),small.first.map { it.command })
         assertEquals(listOf("01101F","01052F"),small.second.map { it.command })
-        val expanded=select("0105","012F","010F","0149","0111","010E","22199A","221940")
+        val expanded=select("0105","012F","0149","0111","010E","22199A","221940")
         assertEquals(listOf("010C","010D","01628E04","22199A"),expanded.first.map { it.command })
-        assertEquals(listOf("0149","0111","010E","01052F0F","221940"),expanded.second.map { it.command })
+        assertEquals(listOf("0149","0111","010E","01052F","221940"),expanded.second.map { it.command })
         assertEquals(profile,BundleProfile.decode(profile.encode()))
         assertNull(BundleProfile.decode("bad data"))
         assertNull(BundleProfile.decode(profile.encode().dropLast(3)))
@@ -406,10 +403,10 @@ class GmPacketProbeTest {
     @Test fun initialRejectionOnlySplitsTheAffectedGroups() {
         val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
         val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
-        val fallback=requireNotNull(PidPerformance.Mixed.initial(all,emptyList(),setOf("01628E04","01052F0F")))
+        val fallback=requireNotNull(PidPerformance.Mixed.initial(all,emptyList(),setOf("01628E04")))
         assertEquals(listOf("010C0D","01628E","0104","221C1B1154","22199A1940"),fallback.core.map { it.command })
         assertEquals(listOf("0149110E","01101F","01052F",
-            "22005E009D","221C1B1154005E"),fallback.background.map { it.command })
+            "22005E"),fallback.background.map { it.command })
     }
 
     @Test fun packedCoreRequiresDemandAndCompetitiveTimings() {
@@ -472,7 +469,7 @@ class GmPacketProbeTest {
             "0149" to cost(25,58,68),"0111" to cost(24,50,77),"010E" to cost(24,50,133),
             "0110" to cost(24,57,98),"011F" to cost(37,41,120),"01101F" to cost(61,20,41),
             "0105" to cost(26,48,77),"012F" to cost(25,51,74),"010F" to cost(26,50,143),
-            "0149110E052F0F" to cost(18,77,152),
+            "0149110E052F" to cost(18,77,152),
             "221C1B" to cost(25,57,62),"221154" to cost(23,52,124),
             "221C1B1154" to cost(22,59,86),
             "22199A" to cost(24,58,74),"221940" to cost(24,57,78),
@@ -480,8 +477,45 @@ class GmPacketProbeTest {
         )
         val demand=all.filter { it.names.size==1 && it.command in costs }
         val plan=requireNotNull(BundleProfile(costs,"Dec 31 test").choose(all,demand,emptySet()))
-        assertEquals(listOf("010C0D628E0449","221C1B1154","22199A"),plan.first.map { it.command })
-        assertEquals(setOf("0149110E052F0F","01101F","22005E","22009D","221940"),plan.second.map { it.command }.toSet())
+        assertEquals(listOf("010C0D628E0449","221C1B1154","22199A1940"),plan.first.map { it.command })
+        assertEquals(setOf("0149110E052F","01101F","22005E"),plan.second.map { it.command }.toSet())
         assertFalse((plan.first+plan.second).any { it.command in setOf("221C1B199A","22005E009D","221C1B1154005E","015C") })
     }
+    @Test fun fourBundleTargetRequiresFullMixedQualificationAndSafeRoute() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
+        val exact=setOf("010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
+        val good=BundleProfile.Cost(12,12,40,65,0,"-","")
+        val profile=BundleProfile(all.filter { it.skipped==null }.associate { it.command to good },"")
+        val selected=requireNotNull(PidPerformance.Mixed.calibrated(profile,all,all,emptySet()))
+        assertTrue(selected.fourBundle)
+        assertEquals(exact,(selected.core+selected.background).map { it.command }.toSet())
+        val results=all.filter { it.command in exact }.map {
+            PidPerformance.Result(it.command,it.label,12,12,40,65,45,0,null,null)
+        }
+        // A 300 ms sweep passes the APL management-delivery limit.
+        repeat(100) { i ->
+            val start=i*300L
+            selected.record(start,start+300L,List(4) { j ->
+                PidPerformance.Reading(start+(j+1)*75L,75L,listOf(1.0))
+            })
+        }
+        val persisted=requireNotNull(selected.calibration(results))
+        assertTrue(persisted.capacity.contains("four-bundle qualified"))
+        assertTrue(requireNotNull(PidPerformance.Mixed.calibrated(persisted,all,all,emptySet())).fourBundle)
+        val prior=profile.copy(capacity="old isolated measurements")
+        assertFalse(requireNotNull(PidPerformance.Mixed.calibrated(prior,all,all,emptySet())).fourBundle)
+        val routeOff=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,false),7)
+        val off=PidPerformance.Mixed.calibrated(profile,routeOff,routeOff,emptySet())
+        assertFalse(off?.fourBundle==true)
+        val slow=requireNotNull(PidPerformance.Mixed.calibrated(profile,all,all,emptySet()))
+        repeat(60) { i ->
+            val start=i*500L
+            slow.record(start,start+500L,List(4) { j ->
+                PidPerformance.Reading(start+(j+1)*125L,125L,listOf(1.0))
+            })
+        }
+        assertNull(slow.calibration(results))
+    }
+
 }

@@ -55,7 +55,7 @@ class GmFuelRateTest {
             gm=GmAcquisition(candidates,allowFuelRoute=allowRoute)) { _,_,_ -> }
             .also { it.initialize(); it.awaitEngine { _,_,_ -> } }
 
-    @Test fun demandOnlyMassIsIndependentOfTripAndCrankInputs() {
+    @Test fun retiredAfrBoostAndPressureInputsNeverAffectFuelAccounting() {
         val elm = Elm()
         var now = 1000L
         var active = plan
@@ -64,34 +64,19 @@ class GmFuelRateTest {
         reader.initialize()
         reader.awaitEngine { _,_,_ -> }
         val baseline = reader.read()
-        assertFalse("22009D" in elm.calls)
-        active = DashboardAssociations(catalog,plan.bindings.keys + (VirtualPid.PREFIX + VirtualPid.AFR),trackTrip=true)
-        now += 500
-        val frame = reader.read()
-        assertEquals(10.0,requireNotNull(NativeFeed.calculated(VirtualPid.AFR,frame,now)).value,1e-8)
-        assertEquals(baseline.fuelRate?.litersPerHour,frame.fuelRate?.litersPerHour)
-        assertEquals(plan.calculations.group,active.calculations.group)
-        assertNull(NativeFeed.calculated(VirtualPid.AFR,frame,now+2001))
-        assertNull(NativeFeed.calculated(VirtualPid.AFR,frame.copy(
-            sampledAt=frame.sampledAt + ("0110" to (now-201L))),now))
-        elm.mass = "18DAF1110762009D00000000"
-        now += 500
-        assertNull(NativeFeed.calculated(VirtualPid.AFR,reader.read(),now))
-        active = plan
-        now += 500
-        reader.read()
-        assertEquals(2,elm.calls.count { it == "22009D" })
-    }
-
-    @Test fun boostUsesOnlyRequestedPressureInputs() {
-        val active = DashboardAssociations(catalog,setOf(VirtualPid.PREFIX + VirtualPid.BOOST))
-        assertFalse(active.needsAfr)
-        assertEquals(setOf("010B","0133"),active.calculations.remaining.map { it.command }.toSet())
-        assertTrue(active.calculations.group.isEmpty())
-        val frame = ObdFrame(null,null,extra=mapOf("010B" to 40.0,"0133" to 100.0),
-            sampledAt=mapOf("010B" to 1L,"0133" to 2L))
-        assertEquals(-8.70226,requireNotNull(NativeFeed.calculated(VirtualPid.BOOST,frame,3L)).value,0.0001)
-        assertNull(NativeFeed.calculated(VirtualPid.BOOST,frame.copy(extra=emptyMap()),3L))
+        val retired=setOf(VirtualPid.PREFIX+VirtualPid.AFR,VirtualPid.PREFIX+VirtualPid.BOOST,
+            "0b,0","33,0","0f,0")
+        active = DashboardAssociations(catalog,plan.bindings.keys+retired,trackTrip=true)
+        repeat(4) {
+            now+=500L
+            val frame=reader.read()
+            assertEquals(baseline.fuelRate?.litersPerHour,frame.fuelRate?.litersPerHour)
+        }
+        assertEquals(plan.calculations.requests,active.calculations.requests)
+        assertTrue(retired.all { active.bindings[it]?.state==DashboardAssociations.State.UNKNOWN })
+        assertFalse(elm.calls.any { it in setOf("22009D","010B","0133","010F","015C") })
+        assertNull(VirtualPid.find(VirtualPid.PREFIX+VirtualPid.AFR))
+        assertNull(VirtualPid.find(VirtualPid.PREFIX+VirtualPid.BOOST))
     }
 
     @Test fun autoEcmAndMafBothFeedExistingConsumersAndAveragesWhileMoving() {

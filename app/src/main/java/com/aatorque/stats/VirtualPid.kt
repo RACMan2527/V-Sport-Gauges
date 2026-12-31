@@ -8,6 +8,8 @@ object VirtualPid {
     const val PREFIX = "vs_"
     const val AFR = "VS_AFR_CALCULATED"
     const val BOOST = "VS_BOOST"
+    // Retain historical identifiers for saved configurations and peak records only.
+    fun retired(selection: String) = selection == PREFIX + AFR || selection == PREFIX + BOOST
     fun nativeOnly(id: String) = id == AFR || id == BOOST
     const val ROLLING_MPG = "VS_ROLLING_MPG"
     const val TRIP3_MPG_DELTA = "VS_TRIP3_MPG_DELTA"
@@ -30,8 +32,6 @@ object VirtualPid {
         Definition("VS_DAILY_AVG_SPEED", "Daily Average Speed", "mph", 120),
         Definition("VS_TRIP3_AVG_SPEED", "Trip 3 Average Speed", "mph", 120),
         Definition("VS_TANK_AVG_SPEED", "Tank Average Speed", "mph", 120),
-        Definition(AFR, "AFRc (Calculated AFR)", "", 22, 8),
-        Definition(BOOST, "Boost / Vacuum", "psi", 20, -15),
         Definition(ROLLING_MPG, "Rolling MPG (60s)", "MPG", 40),
         Definition(TRIP3_MPG_DELTA, "Trip 3 Efficiency Delta", "MPG", 15, -15),
         Definition(FUEL_FLOW_AVG, "Fuel Flow Average", "L/h", 303),

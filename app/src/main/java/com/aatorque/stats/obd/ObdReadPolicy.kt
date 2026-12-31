@@ -12,7 +12,7 @@ internal object ReadOnlyGuard {
     private val standard = Regex("01([0-9A-F]{2}){1,6}1?")
     private val enhanced = Regex("22[0-9A-F]{4}")
     // Exact read-only diagnostic probes. No arbitrary concatenated identifiers.
-    private val benchmarkReads = setOf("221C1B199A","221C1B1154","22199A1940","22005E009D","221C1B1154005E")
+    private val benchmarkReads = setOf("221C1B1154","22199A1940","221C1B1154005E")
     fun allowed(cmd: String): Boolean = cmd in setup || cmd in benchmarkReads || protocol.matches(cmd) ||
         standard.matches(cmd) || (enhanced.matches(cmd) && cmd != "22207E" && cmd != "2220D0")
     fun checkCommand(cmd: String) = require(allowed(cmd)) { "Rejected adapter command" }

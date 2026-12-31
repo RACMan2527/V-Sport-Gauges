@@ -68,7 +68,8 @@ class DashboardAssociationsTest {
         val plan = source.associations!!
         assertEquals(DashboardAssociations.State.UNVERIFIED,plan.bindings.getValue("221940,12").state)
         assertEquals(DashboardAssociations.State.UNKNOWN,plan.bindings.getValue("221940,13").state)
-        assertEquals(setOf(NativeObd.Pid.OIL_TEMP),plan.additional)
+        assertTrue(plan.additional.isEmpty())
+        assertEquals(DashboardAssociations.State.UNVERIFIED,plan.bindings.getValue("221154,14").state)
         source.associateMetadata(names + ("221154,15" to names.getValue("221154,14")))
         assertTrue(source.associations!!.additional.isEmpty())
         sub.close()

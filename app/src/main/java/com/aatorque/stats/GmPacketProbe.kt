@@ -59,8 +59,7 @@ internal data class GmPacketProbe(
             if (field.width==1 && bytes[0]==255) return fail("Invalid data")
             val value=field.formula.evaluate(bytes)?.takeIf { it in field.min..field.max }
                 ?: return fail("Out of range")
-            if (field.request=="22005E" && NativeFuelRate.direct(value,0L,NativeFuelRate.Source.DIRECT_22005E)==null ||
-                field.request=="22009D" && value>=field.max) return fail("Invalid fuel")
+            if (field.request=="22005E" && NativeFuelRate.direct(value,0L,NativeFuelRate.Source.DIRECT_22005E)==null) return fail("Invalid fuel")
             values.add(value)
         }
         return Reply(values,"OK",frames=frames)
@@ -71,15 +70,12 @@ internal data class GmPacketProbe(
             val command = "22" + ids.joinToString("") { it.drop(2) }
         }
         val groups = listOf(
-            // Diagnostic only. Require both DIDs from the ECM in one response.
-            Group("Pressure + gear",GmRoute.ENGINE,listOf("221C1B","22199A")),
             Group("GM oil",GmRoute.ENGINE,listOf("221C1B","221154")),
             Group("GM trans",GmRoute.TRANSMISSION,listOf("22199A","221940")),
-            Group("GM fuel",GmRoute.ENGINE,listOf("22005E","22009D")),
             Group("GM oil + flow",GmRoute.ENGINE,listOf("221C1B","221154","22005E"))
         )
         fun available(catalog: EscaladeCandidates, allowEcm: Boolean): List<GmPacketProbe> {
-            val fields=catalog.entries.filter { it.route==null || it.request in setOf("22005E","22009D")
+            val fields=catalog.entries.filter { it.route==null || it.request == "22005E"
                 && it.route==GmRoute.ENGINE }.associateBy { it.request }
             return groups.mapNotNull { group ->
                 val selected=group.ids.map { fields[it] ?: return@mapNotNull null }

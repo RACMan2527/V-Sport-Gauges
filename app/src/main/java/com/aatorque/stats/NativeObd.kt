@@ -179,6 +179,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var testTargets = emptyList<ProbeTarget>()
     var performanceLog: (String) -> Unit = { DiagnosticLog.event("PID_PERFORMANCE",it) }
     var testing = false
+    var testResponseOk=false
+        private set
         private set
     var cancelled: () -> Boolean = { false }
     var ignitionAllowed: () -> Boolean = { true }
@@ -187,7 +189,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var budget = 80L
     private var previousRound = 500L
     private var previousVisible = emptySet<String>()
-    private var checkedStandardOil = false
     private val costs = mutableMapOf<String,Double>()
     val speedMode get() = when {
         batch -> "Batch"
@@ -482,6 +483,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
 
     private var previousTest: PidPerformance.Run? = null
     private var testGm: GmAcquisition? = null
+    private var exactMoving=false
 
     // Test traffic uses the existing serial worker. Do not teach production packet
     // fallback, response costs or peak/trigger consumers from experimental reads.
@@ -490,6 +492,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val graph=mapped.calculations
         if (previousTest!==run) {
             previousTest=run
+            exactMoving=false
             testGm=gm?.isolatedReader()
         }
         fun exchange(cmd: String): String = try {
@@ -535,7 +538,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val quiet: (String,String)->Unit={ _,_-> }
             val v=when(id) {
                 NativeTrip.rateId -> reader.pollFuel(clock,::exchange,quiet)?.litersPerHour
-                "fuel.mass_rate" -> reader.pollMass(clock,::exchange,quiet)?.value
                 "transmission.gear" -> reader.pollGear(clock(),::exchange,quiet)
                 else -> {
                     var decoded: Double?=null
@@ -544,6 +546,49 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 }
             }
             return v?.let { listOf(it) }
+        }
+
+        // The definitive four-bundle mixed test measures the actual production
+        // workload, not a duplicate set of individual RPM/speed/fuel support
+        // queries. Its own A/D/B replies supply motion and the two fuel legs.
+        val exact=run.mixed?.takeIf { it.fourBundle }
+        if (exact!=null) {
+            val rows=mutableListOf<PidPerformance.Reading>()
+            val values=mutableMapOf<String,Double>()
+            val stamps=mutableMapOf<String,Long>()
+            val start=clock()
+            repeat(4) { i ->
+                if (cancelled() || PidPerformance.run!==run ||
+                    (i>0 && values["010D"]?.let { it<=0.0 }==true)) return@repeat
+                val t=exact.at(i)
+                val before=clock()
+                val response=t.gmPacket?.measure(clock,::exchange) ?: kotlin.run {
+                    val reply=exchange(t.command)
+                    extendedReply(t.standard,reply,graph).copy(wireMs=clock()-before)
+                }
+                val at=clock()
+                rows.add(PidPerformance.Reading(at,at-before,response.values,response))
+                response.values?.let { decoded ->
+                    t.memberIds.forEachIndexed { j,id -> values[id]=decoded[j]; stamps[id]=at }
+                }
+            }
+            testResponseOk=rows.any { it.values!=null }
+            val speed=values["010D"]
+            val rpm=values["010C"]
+            exactMoving=(speed ?: 0.0)>0.0 && (rpm ?: 0.0)>300.0
+            // A missing core reply is a failed moving attempt, not a successful
+            // pause that could disguise an intermittent bundle failure.
+            val motion=exactMoving || speed==null && rows.isNotEmpty()
+            run.finishMixed(rows,motion,start,clock(),performanceLog)
+            run.completedProfile?.let(::applyCalibration)
+            val direct=values[NativeFuelRate.GM_REQUEST]?.let {
+                NativeFuelRate.direct(it,stamps[NativeFuelRate.GM_REQUEST],NativeFuelRate.Source.DIRECT_22005E)
+            }
+            val maf=values["0110"]
+            val estimated=if (exactMoving) NativeFuelRate.estimate(maf,stamps["0110"]) else null
+            val flow=fuelSelector.select(direct,estimated,clock())
+            return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf),
+                sampledAt=stamps,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
         }
 
         val times=mutableMapOf<String,Long>()
@@ -590,6 +635,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 if (stopped || result==null || target.enhanced=="ignition") break
             }
         }
+        testResponseOk=rows.any { it.values!=null }
         val speed=if(rows.isEmpty() || cancelled()) firstSpeed else support(Pid.SPEED)
         val moving=!stopped && (speed ?: 0.0)>0 && !cancelled()
         if (mixed==null) run.finish(rows,moving,performanceLog)
@@ -664,7 +710,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val singles=testTargets.filter { it.names.size==1 && it.skipped==null }.associateBy { it.command }
         val core=setOf(Pid.RPM,Pid.SPEED,Pid.ACTUAL,Pid.FRICTION,Pid.LOAD)
         val flow=NativeFuelRate.GM_REQUEST
-        val mass="22009D"
         val needsFuel=graph.requests.any { it.command=="015E" }
         val gmIds=mapped.gmDemand
         val fresh=mutableSetOf<String>()
@@ -714,7 +759,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     NativeTrip.rateId -> gm.pollFuel(clock,::exchange,trace)?.let {
                         NativeSchedule.Sample(it.litersPerHour,it.at)
                     }
-                    "fuel.mass_rate" -> gm.pollMass(clock,::exchange,trace)
                     "transmission.gear" -> {
                         if (!gm.gearEligible(setOf(id),now)) return
                         gm.pollGear(now,::exchange,trace)?.let { NativeSchedule.Sample(it,clock()) }
@@ -771,11 +815,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val pair=testTargets.firstOrNull { it.command=="01628E" }
                 if (pair!=null) { request(pair); single(singles.getValue("0104")); return }
             }
-            if (t.command=="01052F0F" && "01052F" !in failedPackets && profile?.samples?.get("01052F")?.good!=false) {
-                request(testTargets.first { it.command=="01052F" })
-                if (Pid.INTAKE in graph.requests) single(singles.getValue("010F"))
-                return
-            }
             for (id in t.memberIds) single(singles.getValue(id))
         }
         batch=false
@@ -817,31 +856,45 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val now=clock()
             return schedule.peek(key,now)?.let { now-it.at>=age } ?: true
         }
-        // Protect the two-second fuel window and the existing 200 ms AFR pairing
-        // rule even if a failed bundle expands the rotation into single reads.
-        val mafNeeded=(mapped.needsAfr && mass in fresh && old("0110",160L)) ||
-            (needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds)
+        // APL pedal and timing are fast; throttle is HIGH (500 ms).
+        // A calibrated final four-bundle sweep needs no support requests.
+        // During fallback, reuse an already-selected group before considering
+        // an individual read, without advancing the rotation cursor.
+        val managementDue=listOf(Pid.PEDAL to 300L,Pid.TIMING to 300L,Pid.THROTTLE to 500L)
+            .filter { (p,age) -> p in graph.requests && p.command !in fresh &&
+                plan.core.none { p.command in it.memberIds } && p.command !in background.memberIds &&
+                old(p.command,age) }.map { it.first.command }.toMutableSet()
+        while (managementDue.isNotEmpty()) {
+            val id=managementDue.first()
+            val group=plan.background.filter { t -> t!=background && t.names.size>1 && id in t.memberIds }
+                .maxByOrNull { t -> t.memberIds.count { it in managementDue } }
+            if (group!=null) {
+                request(group)
+                managementDue.removeAll(group.memberIds.toSet())
+            } else {
+                singles[id]?.let(::single)
+                managementDue.remove(id)
+            }
+        }
+        // Protect the existing two-second fuel window during fallback.
+        val mafNeeded=needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds
         val runtimeNeeded=old("011F",900L) && "011F" !in background.memberIds
         // The moving test qualified D at 20 ms median versus 98 ms for
         // its singles. Reuse that measured packet for scheduled support;
-        // never add a second background rotation or change fuel/AFR rules.
+        // never add a second background rotation or change fuel rules.
         val support=plan.background.firstOrNull { it.command=="01101F" }
         val dCost=profile?.samples?.get("01101F")
         if (lockedRotation && support!=null && dCost?.good==true && support!=background &&
             ((mafNeeded && dCost.median <= (profile?.samples?.get("0110")?.median ?: 0L)) ||
                 (runtimeNeeded && dCost.median <= (profile?.samples?.get("011F")?.median ?: 0L)))) request(support)
-        if (mapped.needsAfr && mass in fresh && old("0110",160L)) single(singles.getValue("0110"))
         if (needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds) single(singles.getValue("0110"))
         if (needsFuel && old(flow,1100L) && flow !in background.memberIds) singles[flow]?.let(::single)
         if (old("011F",900L) && "011F" !in background.memberIds) single(singles.getValue("011F"))
-        // Preserve other selected catalog signals (including the MAP/baro pair).
+        // Preserve other selected catalog signals.
         val covered=(plan.core+plan.background).flatMap { t -> t.memberIds.ifEmpty { listOf(t.command) } }.toSet()
         // Support reads must never advance the background cursor a second time.
         for (pid in graph.requests-core-graph.session) {
             if (pid.command=="015E" || pid.command in covered || pid.command in fresh) continue
-            // Standard 015C is an independent fallback, never the GM
-            // 221154 cache/backoff key. Avoid hammering it while GM is fresh.
-            if (pid==Pid.OIL_TEMP && !old("engine.oil_temp",1800L)) continue
             if (old(pid.command,500L)) singles[pid.command]?.let(::single)
         }
         val now=clock()
@@ -854,7 +907,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             raw[pid]?.let { extra[pid.command]=it }
         }
         for (id in gmIds) cached(id)?.let { enhanced[id]=it.value }
-        if (mapped.needsAfr) cached(mass)?.let { extra[mass]=it.value }
         val running=(raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
         val ecu=if (needsFuel) cached(flow)?.let {
             NativeFuelRate.direct(it.value,it.at,NativeFuelRate.Source.DIRECT_22005E)
@@ -894,11 +946,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (protocol==7 && ready && !extendedPending) restoreBundles()
         val wasTesting=testing
         testing=false
+        testResponseOk=false
         if (wasTesting && run==null) {
             rates?.resume(roundStart)
             rotationAt=0L; completedPacks=0; attemptedPacks=0
             previousTest=null
             testGm=null
+            exactMoving=false
         }
         val times = mutableMapOf<String,Long>()
         // Start with one conventional frame to qualify the responder, session
@@ -906,7 +960,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val fixed=if (run==null && drive && live && ready && protocol==7 && qualified &&
             gmHeadersReady && !extendedPending && policy!=null && mapped!=null &&
             sessionCatalog===graph?.catalog) fixedPlan() else null
-        val speed = if (fixed!=null) null else try { value(Pid.SPEED) }
+        val exactTest=run?.mixed?.fourBundle==true && exactMoving
+        val speed = if (fixed!=null || exactTest) null else try { value(Pid.SPEED) }
             catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
         if (speed != null) times[Pid.SPEED.command] = clock()
         if (run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending) {
@@ -916,7 +971,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 if (run.calibrationDemand==null) run.calibrationDemand=targets
                 else if (run.calibrationDemand!=targets) PidPerformance.stop("PID selection changed")
             }
-            val target=run.next(list,(speed ?: 0.0)>0.0,clock(),performanceLog)
+            val target=run.next(list,exactTest || (speed ?: 0.0)>0.0,clock(),performanceLog)
             if (target!=null && PidPerformance.run===run) {
                 testing=true
                 if (!wasTesting) rates?.resume(clock())
@@ -927,7 +982,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         rounds++
         if (graph != null && mapped != null && policy != null) {
             val ids = (graph.requests + Pid.RUNTIME + Pid.SPEED + Pid.LOAD).mapNotNull { graph.signals[it]?.id }.toSet() + mapped.gmDemand +
-                (if (mapped.needsAfr) setOf("fuel.mass_rate") else emptySet()) +
                 if (NativeTrip.rateId in graph.requests.map { graph.signals[it]?.id }) setOf("engine.maf") else emptySet()
             rates?.configure(ids.filterTo(linkedSetOf()) {
                 policy.entries[it]?.group!="Performance" || graph.group.any { p -> graph.signals[p]?.id==it }
@@ -935,7 +989,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         if (sessionCatalog !== graph?.catalog) {
             schedule = NativeSchedule()
-            checkedStandardOil = false
             sessionTimes.clear()
             sessionValues.clear()
             retryRound.clear()
@@ -1041,38 +1094,27 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             // on the Escalade protocol. GM acquisition has its own schedule key.
             val gmFuel = directFuel != null && ready && protocol == 7
             val fuelMethods = listOfNotNull(directFuel?.takeUnless { gmFuel },
-                Pid.MAF.takeIf { (directFuel != null || mapped?.needsAfr == true) && it in graph.signals }).toSet()
+                Pid.MAF.takeIf { directFuel != null && it in graph.signals }).toSet()
             val visible = demand().mapNotNull { mapped?.bindings?.get(it)?.signal?.id }.toSet()
             val promoted = visible - previousVisible
             previousVisible = visible
             val demandGm = if (gm != null && ready && gmHeadersReady) requireNotNull(mapped).gmDemand else emptySet()
             val eligible = gm?.eligible(demandGm,clock()).orEmpty() +
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
-            val gmOil = "engine.oil_temp" in eligible && gm?.commandFor("engine.oil_temp") == "221154"
             val optional = (graph.remaining + fuelMethods)
-                // Probe 015C independently once, then retain it as fallback if GM is unavailable.
-                .filterNot { it == Pid.OIL_TEMP && gmOil && checkedStandardOil }
                 .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
                     !(gmFuel && it == directFuel) }
             val runtime = Pid.RUNTIME.command
             val fuelKey = NativeFuelRate.GM_REQUEST
-            val massKey = "22009D"
-            val massDemand = gmHeadersReady && ready && mapped?.needsAfr == true
             schedule.retain(optional.map { it.command }.toSet() + demandGm + runtime +
-                (if (massDemand) setOf(massKey) else emptySet()) +
                 if (gmFuel) setOf(fuelKey) else emptySet())
 
-            var freshMaf = false
             fun scheduled(pid: Pid, period: Long) {
                 if (!schedule.ready(pid.command,clock())) return
-                val pairCost = if (pid == Pid.MAF && massDemand && schedule.ready(massKey,clock()))
-                    costs[massKey]?.toLong() ?: 65L else 0L
-                checkpoint((costs[pid.command]?.toLong() ?: 45L) + pairCost)
-                if (pid == Pid.OIL_TEMP) checkedStandardOil = true
+                checkpoint(costs[pid.command]?.toLong() ?: 45L)
                 val sample = try { value(pid,300L,graph.signals[pid]) }
                     catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
                 val at = clock()
-                if (pid == Pid.MAF) freshMaf = sample != null
                 schedule.record(pid.command,sample,at,if(period==1000L && rates?.pressure==true) 1250L else period)
                 graph.signals[pid]?.let { observed(it.id,pid.command,sample,at) }
             }
@@ -1087,18 +1129,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             // per 750 ms. Read MAF first, then the direct ECU method.
             listOfNotNull(Pid.MAF.takeIf { it in fuelMethods },directFuel?.takeUnless { gmFuel }).forEach { pid ->
                 if (pid in optional) scheduled(pid,0L)
-            }
-            if (massDemand && freshMaf && gm != null && schedule.ready(massKey,clock())) {
-                // Keep MAF adjacent to GM mass flow, even when a crank set is due.
-                val began = clock()
-                val mass = gm.pollMass(clock,::ecmExchange,trace)
-                recordAttempt(massKey,clock()-began,mass?.value)
-                schedule.record(massKey,mass?.value,mass?.at ?: clock(),0L)
-                if (mass != null) {
-                    extra[massKey] = mass.value
-                    times[massKey] = mass.at
-                    rates?.accept(listOf("fuel.mass_rate"),mass.at)
-                }
             }
             if (gmFuel && gm != null && schedule.ready(fuelKey,clock())) {
                 checkpoint(costs[fuelKey]?.toLong() ?: 65L)
@@ -1154,7 +1184,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 else schedule.slowReads(candidates,clock())
             // Combine only selected due standard reads. Enhanced routes remain isolated.
             if (policy!=null && qualified) {
-                val due = slowKeys.mapNotNull { slower[it] }.filterNot { it == Pid.OIL_TEMP }
+                val due = slowKeys.mapNotNull { slower[it] }
                 for (ids in policy.packets(graph,due)) {
                     checkpoint(65L)
                     val values = packet(graph,ids) ?: continue

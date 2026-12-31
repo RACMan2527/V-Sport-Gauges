@@ -67,6 +67,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         val desired = HashMap<Int, GaugePidTarget>()
         val desiredData = HashMap<Int, GaugeData>()
         for ((slot, gauge) in data) {
+            if (VirtualPid.retired(gauge.display.pid)) continue
             val pid = gauge.pid ?: continue
             val local = VirtualPid.find(gauge.display.pid)
             if (local != null) {
@@ -353,35 +354,6 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         if (virtual != null) {
             if (virtual.id == VirtualPid.SPEED_LIMIT_DELTA) {
                 refreshSpeedLimitDelta(service, gaugeData, timing)
-                return
-            }
-            if (VirtualPid.nativeOnly(virtual.id)) {
-                val now = android.os.SystemClock.elapsedRealtime()
-                val frame = NativeFeed.fresh(now)?.sample
-                val pair = if (virtual.id == VirtualPid.AFR) {
-                    val running = frame?.takeUnless { EngineState.state() == EngineState.State.OFF || NativeFeed.standby }
-                    AfrWindow.process.observe(running,now,NativeFeed.epoch) { DiagnosticLog.event("AFRC_PAIR",it) }
-                } else frame?.let { NativeFeed.calculated(virtual.id,it,now) }
-                if (pair == null || gaugeData.display.disabled) {
-                    if (gaugeData.invalidateGpsReading()) handler.post { gaugeData.sendNotifyUpdate() }
-                    return
-                }
-                if (pair.at == gaugeData.lastNativePairAt) return
-                gaugeData.lastNativePairAt = pair.at
-                if (!gaugeData.updateReading(pair.value)) return
-                gaugeData.hasReceivedReading = true
-                gaugeData.hasReceivedNonZero = gaugeData.hasReceivedNonZero || pair.value != 0.0
-                if (!gaugeData.modifierWindowIncomplete) {
-                    val display = gaugeData.display
-                    val horizontal = data[7] === gaugeData
-                    val mode = display.maxMarksActive
-                    if (mode == MaxControl.MAX || mode == MaxControl.BOTH || (horizontal && mode == MaxControl.OFF &&
-                        (!display.hasHorizontalDailyMaxEnabled() || display.horizontalDailyMaxEnabled)))
-                        DailyPeakStore.recordMaximum(appContext, display, gaugeData.lastData, horizontalBar = horizontal)
-                    if (mode == MaxControl.MIN || mode == MaxControl.BOTH)
-                        validateMinimumIfNeeded(service, gaugeData, gaugeData.lastData)
-                }
-                handler.post { gaugeData.sendNotifyUpdate() }
                 return
             }
             val value = when {

@@ -393,12 +393,12 @@ internal object NativeConnection {
                         continue
                     }
                     val failuresThisRound = reader.invalidReplies + reader.missingReplies
-                    if (failuresThisRound > 0) {
+                    if (failuresThisRound > 0 && !reader.testing) {
                         NativeSource.errors += failuresThisRound
                         SessionDeliveryHistory.process.acquisition(reader.invalidReplies,reader.missingReplies)
                     }
                     // Count successful live replies during read(), excluding cache reuse and ignition.
-                    silentRounds = if (valid == validBefore) silentRounds + 1 else 0
+                    silentRounds = if (valid == validBefore && !reader.testResponseOk) silentRounds + 1 else 0
                     if (silentRounds >= 3) throw java.io.IOException("ECU data lost")
                     val plan = requireNotNull(SourceCatalog.process.nativePlan)
                     NativeSource.batchCycleMs = now-began

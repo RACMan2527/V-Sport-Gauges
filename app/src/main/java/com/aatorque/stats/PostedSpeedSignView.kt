@@ -97,7 +97,10 @@ class PostedSpeedSignView @JvmOverloads constructor(
         if (originalWidth <= 0 || params.height <= 0) return
         val base = originalWidth.toFloat()
         labelSize(limit.toString(), base, params.height.toFloat())
-        val extra = maxOf(originalWidth, kotlin.math.ceil(paint.measureText(speed.toString()) + base * .22f).toInt())
+        val digits = paint.measureText(speed.toString()) + base * .22f
+        paint.textSize = params.height * .40f
+        val label = paint.measureText("MPH") + base * .12f
+        val extra = maxOf(originalWidth, kotlin.math.ceil(maxOf(digits,label)).toInt())
         val desired = originalWidth + extra
         // Do not resize on ordinary digit changes or while closing. Grow only if
         // a wider number requires it; release the extra space when fully closed.
@@ -205,11 +208,11 @@ class PostedSpeedSignView @JvmOverloads constructor(
             paint.color = Color.rgb(198, 40, 40)
             paint.alpha = textAlpha
             paint.textSize = numberSize
-            canvas.drawText(it.toString(), extra / 2f, baseline - h * .15f, paint)
+            canvas.drawText(it.toString(), extra / 2f, h * .48f - paint.descent(), paint)
             paint.color = Color.BLACK
             paint.alpha = textAlpha
-            paint.textSize = h * .20f
-            canvas.drawText("mph", extra / 2f, h * .91f - paint.descent(), paint)
+            paint.textSize = h * .40f
+            canvas.drawText("MPH", extra / 2f, h * .91f - paint.descent(), paint)
             paint.alpha = 255
             canvas.restoreToCount(saved)
         }

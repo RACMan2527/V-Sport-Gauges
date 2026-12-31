@@ -43,8 +43,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "0111" to reading(24,51,75), "010E" to reading(32,42,83),
                 "0110" to reading(33,42,78), "011F" to reading(34,43,72),
                 "012F" to reading(33,27,118), "22199A" to reading(23,53,98),
-                "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86),
-                "22009D" to reading(21,69,80)
+                "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86)
             ),"A + B + pressure + gear each cycle · One rotating background read")
         }
         val core=listOf("010C","010D","0162","018E","0104")
@@ -56,7 +55,14 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         val candidates=all.filter { it.skipped==null && it.command !in failed }
         val singles=candidates.filter { it.names.size==1 }.associateBy { it.command }
         val wanted=active.filter { it.names.size==1 }.map { it.command }.toSet()
-        val packets=candidates.filter { it.names.size>1 && samples[it.command]?.good==true }
+        val qualifiedPackets=candidates.filter { it.names.size>1 && samples[it.command]?.good==true }
+        // The new four-packet layout must pass the complete mixed workload,
+        // not just isolated reads. A persisted older calibration cannot activate it.
+        val finalCommands=listOf("010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
+        val exact=finalCommands.mapNotNull { cmd -> qualifiedPackets.firstOrNull { it.command==cmd } }
+        if (exact.size==4 && (capacity.isBlank() || capacity.contains("four-bundle qualified")))
+            return exact.take(3) to exact.drop(3)
+        val packets=qualifiedPackets.filterNot { it.command=="221C1B1154005E" }
         fun members(t:ProbeTarget)=if(t.names.size==1) listOf(t.command) else t.memberIds
         fun best(ids:List<String>,mandatory:Boolean=false,alreadyCovered:Set<String> = emptySet()):List<ProbeTarget>? {
             val needed=ids.filter { mandatory || it in wanted }
@@ -84,7 +90,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         }
         // Select the fastest complete core. On equal timing prefer more demanded
         // values, then fewer requests. A sixth PID must earn its every-cycle slot.
-        val standard=listOf("0149","0111","010E","0110","011F","0105","012F","010F")
+        val standard=listOf("0149","0111","010E","0110","011F","0105","012F")
         val paths=mutableListOf<List<ProbeTarget>>()
         best(core,true)?.let { paths.add(it) }
         for (t in packets) {
@@ -107,7 +113,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         val fast=paths.firstOrNull { path ->
             path.singleOrNull()?.command=="010C0D628E0449" && median(path)<=median(fastest)+5L
         } ?: fastest
-        val gm=listOf("221C1B","221154","22005E","22009D")
+        val gm=listOf("221C1B","221154","22005E")
         val trans=listOf("22199A","221940")
         fun priorityRead(ids:List<String>):ProbeTarget? {
             val id=ids.first()
@@ -118,6 +124,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 { -members(it).count { key -> key in wanted } }, { members(it).size })) ?: return null
             // The measured oil pair removes a separate thermal request at
             // effectively the same pressure latency. Retain single gear policy.
+            if (id=="22199A") choices.firstOrNull { it.command=="22199A1940" }?.let { return it }
             return choices.firstOrNull { t -> t.command=="221C1B1154" &&
                 "221154" in wanted && samples.getValue(t.command).median<=samples.getValue(fastest.command).median+5L
             } ?: fastest
@@ -166,7 +173,11 @@ internal object BundleStatus {
             val order=letters[t.command]?.takeIf { !excluded && profile===BundleProfile.baseline }
                 ?.let { if (it.startsWith("GM") && !slot.startsWith("Core")) it else slot.substringBefore(' ')+" "+it } ?: slot
             val names=if(t.standard.size>=5) t.standard.joinToString(" ") { it.command.drop(2) } else t.names.joinToString(" + ")
-            val label=if(!excluded && t.command.startsWith("010C0D628E04"))
+            val label=if(!excluded && t.command=="010C0D628E040E") "Performance"
+                else if(!excluded && t.command=="221C1B1154005E") "GM Oil/Fuel"
+                else if(!excluded && t.command=="22199A1940" && profile?.capacity?.contains("four-bundle qualified")==true) "GM Transmission"
+                else if(!excluded && t.command=="014911101F052F") "Engine Mgmt"
+                else if(!excluded && t.command.startsWith("010C0D628E04"))
                 if(t.standard.size==5) "Core AB" else "AB + "+t.standard.last().command.drop(2)
                 else order
             rows.add(Row(label,t.command,names,time,status))

@@ -4,18 +4,15 @@ engine.rpm|Engine RPM|rpm|STANDARD|0c,0|010C|2|(256*A+B)/4|0|7000|FAST|
 vehicle.speed|Vehicle Speed|km/h|STANDARD|0d,0|010D|1|A|0|255|FAST|
 engine.load|Engine Load|%|STANDARD|04,0|0104|1|A*100/255|0|100|FAST|
 engine.runtime|Engine Runtime|s|STANDARD|1f,0|011F|2|256*A+B|0|65535|NORMAL|
-engine.timing|Timing Advance|deg|STANDARD|0e,0|010E|1|A/2-64|-64|63.5|NORMAL|
+engine.timing|Timing Advance|deg|STANDARD|0e,0|010E|1|A/2-64|-64|63.5|FAST|
 engine.pedal_d|Accelerator Pedal D|%|STANDARD|49,0|0149|1|A*100/255|0|100|FAST|
-engine.throttle|Throttle Position|%|STANDARD|11,0|0111|1|A*100/255|0|100|FAST|
-engine.map|Manifold Absolute Pressure|kPa|STANDARD|0b,0|010B|1|A|1|255|FAST|
-vehicle.baro|Barometric Pressure|kPa|STANDARD|33,0|0133|1|A|1|255|FAST|
+engine.throttle|Throttle Position|%|STANDARD|11,0|0111|1|A*100/255|0|100|HIGH|
 engine.maf|Mass Air Flow|g/s|STANDARD|10,0|0110|2|(256*A+B)/100|0|655.35|NORMAL|
 fuel.engine_rate|Engine Fuel Rate|L/h|STANDARD|5e,0|015E|2|(256*A+B)/20|0|302.83294272|NORMAL|
 fuel.level|Fuel Level|%|STANDARD|2f,0|012F|1|A*100/255|0|100|SLOW|
 engine.coolant|Coolant Temperature|C|STANDARD|05,0|0105|1|A-40|-40|215|SLOW|
-engine.intake_temp|Intake Air Temperature|C|STANDARD|0f,0|010F|1|A-40|-40|215|SLOW|
 vehicle.ambient_temp|Ambient Temperature|C|STANDARD|46,0|0146|1|A-40|-40|215|SLOW|
-engine.oil_temp|Oil Temperature|C|STANDARD|5c,0|015C|1|A-40|-40|215|SLOW|
+engine.oil_temp|Oil Temperature|C|UNVERIFIED|221154,1981320||||||SLOW|
 engine.actual_torque_percent|Actual Engine Torque|%|STANDARD|62,0|0162|1|A-125|-125|125|FAST|
 engine.friction_torque_percent|Friction Torque|%|STANDARD|8e,0|018E|1|A-125|-125|125|FAST|
 engine.reference_torque|Reference Torque|Nm|STANDARD|63,0|0163|2|256*A+B|1|65534|SESSION|

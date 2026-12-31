@@ -4,21 +4,17 @@ engine.actual_torque_percent|Performance|150|yes
 engine.friction_torque_percent|Performance|150|yes
 engine.reference_torque|Session|0|no
 engine.pedal_d|Driver input|300|yes
-engine.throttle|Driver input|300|yes
+engine.throttle|Engine management|500|yes
 engine.load|Driver input|300|yes
 vehicle.speed|Vehicle|500|no
 transmission.gear|Vehicle|500|no
 engine.runtime|Vehicle|500|no
-engine.timing|Driver input|300|yes
+engine.timing|Timing|150|yes
 engine.oil_pressure|Oil pressure|300|no
-engine.map|Driver input|300|yes
-vehicle.baro|Driver input|300|yes
-fuel.mass_rate|Fuel|500|no
 engine.maf|Fuel|500|no
 fuel.engine_rate|Fuel|500|no
 fuel.level|Fuel level|1000|no
 engine.coolant|Thermal|1000|yes
-engine.intake_temp|Thermal|1000|yes
 vehicle.ambient_temp|Thermal|1000|yes
 engine.oil_temp|Thermal|1000|yes
 transmission.temperature|Thermal|1000|no

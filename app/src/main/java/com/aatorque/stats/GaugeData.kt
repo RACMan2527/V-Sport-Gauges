@@ -44,7 +44,7 @@ class GaugeData(var display: Display) {
 
     var pid: String? = null
         get() {
-            return if (display.disabled) null else field
+            return if (display.disabled || VirtualPid.retired(display.pid)) null else field
         }
     var minValue: Double = Double.POSITIVE_INFINITY
     var maxValue: Double = Double.NEGATIVE_INFINITY
@@ -86,7 +86,7 @@ class GaugeData(var display: Display) {
     val presentationString: String get() = lastDataStr
     val virtualRollingUnavailable: Boolean get() = display.modifierEnabled && display.modifierType == 2 && VirtualPid.find(display.pid) != null
     val presentationUnavailable: Boolean get() = !hasReceivedReading &&
-        (virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) || VirtualPid.isFuelComparison(it.id) || VirtualPid.nativeOnly(it.id) } == true)
+        (VirtualPid.retired(display.pid) || virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) || VirtualPid.isFuelComparison(it.id) || VirtualPid.nativeOnly(it.id) } == true)
 
     var lastData: Double = 0.0
         private set

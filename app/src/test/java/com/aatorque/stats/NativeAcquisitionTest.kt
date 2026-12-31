@@ -130,8 +130,8 @@ class NativeAcquisitionTest {
     @Test fun exactCadenceAndBatchCreditAreIndependentOfTimingAdvance() {
         val p=DashboardAssociations(catalog,setOf("engine.load","engine.throttle","engine.pedal_d","engine.timing"))
         val targets=ProbeTarget.plan(p,rules,null,false)
-        val batch=targets.single { it.standard.size==3 }
-        assertEquals(setOf(Pid.LOAD,Pid.THROTTLE,Pid.PEDAL),batch.standard.toSet())
+        val batch=targets.single { it.standard.size==2 }
+        assertEquals(setOf(Pid.LOAD,Pid.PEDAL),batch.standard.toSet())
         assertFalse(targets.any { it.command=="22009D" || it.command=="0162" })
         val meter=ReplyMeter()
         meter.configure(targets)

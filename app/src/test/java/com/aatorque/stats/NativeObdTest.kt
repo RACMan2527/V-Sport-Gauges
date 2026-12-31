@@ -98,12 +98,12 @@ class NativeObdTest {
         now = 100
         val second = reader.read()
         assertEquals(coolant.sampledAt(first),coolant.sampledAt(second))
-        assertEquals(40.0,plan.bindings.getValue("0f,0").read(second)!!,0.0)
+        assertNull(plan.bindings.getValue("0f,0").read(second))
         for (i in 2..10) { now = i*100L; reader.read() }
         for (cmd in listOf("010D","010C","0104","0149")) assertEquals(11,link.calls.count { it == cmd })
         assertEquals(3,link.calls.count { it == "011F" })
         assertEquals(2,link.calls.count { it == "0105" })
-        assertEquals(1,link.calls.count { it == "010F" })
+        assertEquals(0,link.calls.count { it == "010F" })
     }
 
     @Test fun changingDemandSharesInputsAndUsesCatalogMath() {

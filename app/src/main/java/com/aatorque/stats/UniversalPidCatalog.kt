@@ -5,7 +5,7 @@ package com.aatorque.stats
  */
 internal class UniversalPidCatalog private constructor(private val records: List<Signal>) {
     enum class Kind { STANDARD, CALCULATED, UNVERIFIED, TORQUE, LOCAL }
-    enum class Priority { FAST, NORMAL, SLOW, SESSION, LOCAL }
+    enum class Priority { FAST, HIGH, NORMAL, SLOW, SESSION, LOCAL }
     data class Signal(
         val id: String, val label: String, val unit: String, val kind: Kind,
         val alias: String, val request: String, val bytes: Int?, val formula: String,

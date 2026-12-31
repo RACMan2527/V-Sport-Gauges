@@ -13,18 +13,18 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
         private val groups = listOf(
             listOf(Pid.RPM,Pid.SPEED), listOf(Pid.ACTUAL,Pid.FRICTION,Pid.LOAD), listOf(Pid.ACTUAL,Pid.FRICTION),
             listOf(Pid.PEDAL,Pid.THROTTLE,Pid.TIMING), listOf(Pid.PEDAL,Pid.THROTTLE,Pid.LOAD), listOf(Pid.MAF,Pid.RUNTIME),
-            listOf(Pid.COOLANT,Pid.FUEL), listOf(Pid.COOLANT,Pid.FUEL,Pid.INTAKE)
+            listOf(Pid.COOLANT,Pid.FUEL)
         )
         private val ab=listOf(Pid.RPM,Pid.SPEED,Pid.ACTUAL,Pid.FRICTION,Pid.LOAD)
         private val c=listOf(Pid.PEDAL,Pid.THROTTLE,Pid.TIMING)
         private val d=listOf(Pid.MAF,Pid.RUNTIME)
-        private val e=listOf(Pid.COOLANT,Pid.FUEL,Pid.INTAKE)
-        private val extended=listOf(ab,ab+Pid.PEDAL,ab+Pid.MAF,ab+Pid.THROTTLE,
-            c+d,c+d+Pid.COOLANT,c+e,d+e)
+        private val e=listOf(Pid.COOLANT,Pid.FUEL)
+        private val extended=listOf(ab,ab+Pid.PEDAL,ab+Pid.MAF,ab+Pid.THROTTLE,ab+Pid.TIMING,
+            c+d,c+d+Pid.COOLANT,c+e,listOf(Pid.PEDAL,Pid.THROTTLE)+d+e)
         private val gmSignals = mapOf(
             "221C1B" to "engine.oil_pressure", "221154" to "engine.oil_temp",
             "22199A" to "transmission.gear", "221940" to "transmission.temperature",
-            "22005E" to NativeTrip.rateId, "22009D" to "fuel.mass_rate"
+            "22005E" to NativeTrip.rateId
         )
 
         // Shared candidate inventory. Diagnostics also exercises each baseline independently.
@@ -33,7 +33,7 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
             val (individual,existing)=active.partition { it.names.size==1 }
             val singles=individual.associateBy { it.command }.toMutableMap()
             val batches=mutableListOf<ProbeTarget>()
-            for (group in (if(protocol==7) groups+extended else groups)) {
+            for (group in (if(protocol==7) groups+extended else groups).filter { g -> g.all { it in graph.signals } }) {
                 val cmd=NativePackets.command(group)
                 if (protocol !in 6..9) {
                     batches.add(ProbeTarget(cmd,listOf("Standard batch"),skipped="Needs CAN"))
@@ -79,13 +79,11 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
             fun name(p: Pid) = graph.signals[p]?.label ?: p.command
             val singles = active.map { ProbeTarget(it.command,listOf(name(it)),listOf(it)) }.toMutableList()
             if (p7 && gm != null) {
-                val ids = plan.gmDemand + listOfNotNull(NativeTrip.rateId.takeIf { fuel != null },
-                    "fuel.mass_rate".takeIf { plan.needsAfr })
+                val ids = plan.gmDemand + listOfNotNull(NativeTrip.rateId.takeIf { fuel != null })
                 for (id in ids) {
                     val cmd = gm.commandFor(id) ?: continue
                     val label = when(id) {
                         NativeTrip.rateId -> "ECU fuel rate"
-                        "fuel.mass_rate" -> "Fuel mass flow"
                         else -> graph.catalog.resolve(id)?.label ?: id
                     }
                     singles.add(ProbeTarget(cmd,listOf(label),enhanced=id))
@@ -220,15 +218,16 @@ internal object PidPerformance {
                 val temp=if(oil.singleOrNull()?.command=="221C1B1154") emptyList() else choose("221154")
                 val other=choose("0149110E","0149 0111 010E","0149","0111","010E")+
                     choose("01101F","0110 011F","0110","011F")+
-                    choose("01052F0F","01052F","0105 012F","0105","012F")+
+                    choose("01052F","0105 012F","0105","012F")+
                     temp+
                     (if (gear.singleOrNull()?.command=="22199A1940") emptyList() else choose("221940"))+
-                    choose("22005E009D","22005E 22009D","22005E","22009D")+
-                    choose("221C1B1154005E")
+                    choose("22005E")
                 if (speed.isEmpty() || torque.isEmpty() || other.isEmpty()) return null
                 return Mixed(speed+torque+oil+gear,other)
             }
         }
+        val fourBundle get()=(core+background).map { it.command }.toSet()==setOf(
+            "010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
         var elapsed=0L
             private set
         private var lastEnd: Long?=null
@@ -242,6 +241,8 @@ internal object PidPerformance {
         private val latency=mutableListOf<Long>()
         private val attempts=linkedMapOf<String,Int>()
         private val failures=linkedMapOf<String,Int>()
+        private var lastManagementAt:Long?=null
+        private var maxManagementGap=0L
         private fun rate(count:Int)=String.format(java.util.Locale.US,"%.2f",1000.0*count/elapsed.coerceAtLeast(1))
         val summary get()="${rate(packs)} packs/s · ${rate(latency.size)} reads/s · ${rate(values)} values/s · ${failures.values.sum()} failed"
         val nextCommand get()=background[rotation].command
@@ -256,6 +257,7 @@ internal object PidPerformance {
         val current get()=core.getOrNull(position) ?: background[rotation]
         fun pause() {
             lastEnd=null
+            lastManagementAt=null
             position=0
             valid=true
         }
@@ -274,6 +276,10 @@ internal object PidPerformance {
                 attempts[cmd]=(attempts[cmd] ?: 0)+1
                 if (row.values==null) failures[cmd]=(failures[cmd] ?: 0)+1
                 else {
+                    if (cmd=="014911101F052F") {
+                        lastManagementAt?.let { maxManagementGap=maxOf(maxManagementGap,row.at-it) }
+                        lastManagementAt=row.at
+                    }
                     latency.add(row.ms)
                     values+=row.values.size
                 }
@@ -293,7 +299,11 @@ internal object PidPerformance {
         fun calibration(results:List<Result>):BundleProfile? {
             if (elapsed<DURATION || packs<3 || packs!=cycles || failures.isNotEmpty() ||
                 (core+background).any { (attempts[it.command] ?: 0)==0 }) return null
-            return BundleProfile.from(results,failures,summary)
+            val exact=fourBundle
+            // All four currently run once per sweep. Do not activate the layout
+            // if the mixed workload cannot sustain the pedal/APL timing budget.
+            if (exact && ((attempts["014911101F052F"] ?: 0)*1000L < elapsed*5L/2L || maxManagementGap>400L)) return null
+            return BundleProfile.from(results,failures,summary + if (exact) " · four-bundle qualified" else "")
         }
         fun report():String {
             val sorted=latency.sorted()
@@ -302,7 +312,7 @@ internal object PidPerformance {
                 "readsPerSec=${rate(latency.size)} valuesPerSec=${rate(values)} medianMs=${percentile(50)} " +
                 "p95Ms=${percentile(95)} workloadMs=$work supportAndGapMs=${elapsed-work} " +
                 "core=${core.map { it.command }} background=${background.map { it.command }} " +
-                "attempts=$attempts failures=$failures"
+                "attempts=$attempts failures=$failures managementMaxGapMs=$maxManagementGap"
         }
     }
 

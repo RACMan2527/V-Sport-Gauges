@@ -157,7 +157,13 @@ class BackgroundFuelService : Service() {
     }
     /** One lifecycle decision for background fuel, readiness, Dashboard 1 and APL.
      * FuelMonitor retains its existing storage/activation prerequisites and ECU read guard. */
+    private var testHealthResumeAt=0L
     private fun applyOperatingState(connected: Boolean, now: Long) {
+        if (connected && NativeFeed.active && PidPerformance.screen.active) {
+            testHealthResumeAt=now+2000L
+            return
+        }
+        if (connected && now<testHealthResumeAt) return
         if (connected) activateFuelIfReady(now)
         val engine = EngineState.state(now)
         val previous = operating.state
