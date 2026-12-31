@@ -184,8 +184,15 @@ class GmPacketProbeTest {
         }
         if (reject) {
             requested.clear()
+            val recovered=mutableSetOf<String>()
             repeat(25) {
+                val before=now
                 val frame=reader.read()
+                if ("01052F" in requested) {
+                    for (cmd in listOf("0105","012F")) {
+                        if ((frame.sampledAt[cmd] ?: 0L)>before && frame.extra[cmd]!=null) recovered.add(cmd)
+                    }
+                }
                 assertFalse(reader.testing)
                 assertNotNull(frame.hp)
                 assertNotNull(frame.load)
@@ -194,7 +201,9 @@ class GmPacketProbeTest {
             }
             for (cmd in listOf("010C0D","01628E04","01052F","22199A1940","22005E009D"))
                 assertEquals(cmd,1,requested.count { it==cmd })
-            assertTrue("0105" in requested && "012F" in requested)
+            for (cmd in listOf("0105","012F"))
+                assertTrue("$cmd missing from $requested",requested.any { it==cmd || it==cmd+"1" })
+            assertEquals(setOf("0105","012F"),recovered)
             assertTrue("22199A" in requested && "221940" in requested)
             assertTrue("22005E" in requested && "22009D" in requested)
             assertFalse(requested.any { it.startsWith("22207E") || it.startsWith("2220D0") })
