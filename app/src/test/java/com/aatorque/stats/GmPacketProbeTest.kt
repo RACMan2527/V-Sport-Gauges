@@ -104,6 +104,7 @@ class GmPacketProbeTest {
     @Test fun productionUsesBundlesWithoutTestAndFallsBackOnRejection() = movingRun(false,true)
 
     @Test fun fixedRotationBeforeCalibration() = movingRun(false,fixedOnly=true)
+    @Test fun initialFiveRunEvenOnEmptyDashboard() = movingRun(true,fixedOnly=true)
     private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
@@ -165,21 +166,26 @@ class GmPacketProbeTest {
         assertFalse(requested.any { it in packets || it in standard })
         if (fixedOnly) {
             requested.clear()
-            repeat(20) {
+            val initial=listOf("010C0D","01628E04","0149110E","01101F","01052F0F")
+            repeat(20) { round ->
                 val before=requested.size
                 val frame=reader.read()
                 assertFalse(reader.testing)
                 assertEquals(35.0,frame.kph!!,0.001)
                 assertNotNull(frame.load)
-                assertNotNull(frame.hp)
+                if (!empty) assertNotNull(frame.hp)
                 assertNotNull(frame.fuelRate)
                 val sent=requested.drop(before).filterNot { it.startsWith("AT") }
                     .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
-                assertEquals(listOf("010C","010D","01628E","01491104"),sent.take(4))
+                assertEquals(initial.take(2),sent.take(2))
+                if(round<3) assertEquals(initial[round+2],sent[2])
             }
-            assertEquals("Initial rotation",BundleStatus.current.title)
-            assertFalse(requested.any { it in packets || it in standard })
-            assertTrue(requested.containsAll(listOf("221C1B","22199A","22005E","22009D")))
+            val view=BundleStatus.current
+            assertEquals("Initial rotation",view.title)
+            assertEquals(initial,view.rows.take(5).map { it.command })
+            assertEquals(listOf("Core A","Core B","Rot. C","Rot. D","Rot. E"),view.rows.take(5).map { it.slot })
+            assertFalse(requested.any { it in packets })
+            if(!empty) assertTrue(requested.containsAll(listOf("221C1B","22199A","22005E","22009D")))
             return
         }
         if (reject) {
@@ -342,5 +348,13 @@ class GmPacketProbeTest {
         assertEquals(profile,BundleProfile.decode(profile.encode()))
         assertNull(BundleProfile.decode("bad data"))
         assertNull(BundleProfile.decode(profile.encode().dropLast(3)))
+    }
+
+    @Test fun initialRejectionOnlySplitsTheAffectedGroups() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
+        val fallback=requireNotNull(PidPerformance.Mixed.initial(all,emptyList(),setOf("01628E04","01052F0F")))
+        assertEquals(listOf("010C0D","01628E","0104"),fallback.core.map { it.command })
+        assertEquals(listOf("0149110E","01101F","01052F"),fallback.background.map { it.command })
     }
 }

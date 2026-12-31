@@ -45,7 +45,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "012F" to reading(33,27,118), "22199A" to reading(23,53,98),
                 "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86),
                 "22009D" to reading(21,69,80)
-            ),"Dec 30 Escalade data · Run PID Performance Test to calibrate")
+            ),"A + B each cycle · C, D, E and required GM reads rotate")
         }
         val core=listOf("010C","010D","0162","018E","0104")
     }
@@ -109,6 +109,8 @@ internal object BundleStatus {
     @Volatile var current=Snapshot()
     fun publish(plan:PidPerformance.Mixed,profile:BundleProfile?,failed:Set<String>,inventory:List<ProbeTarget>) {
         val rows=mutableListOf<Row>()
+        val letters=mapOf("010C0D" to "A","01628E04" to "B","0149110E" to "C",
+            "01101F" to "D","01052F0F" to "E","01052F" to "E")
         fun add(slot:String,t:ProbeTarget,excluded:Boolean=false) {
             val cost=profile?.samples?.get(t.command)
             val time=if(cost!=null && cost.median>0) "${cost.median} / ${cost.p95}" else "—"
@@ -117,17 +119,20 @@ internal object BundleStatus {
                 excluded && cost?.mixedFailures!=null && cost.mixedFailures>0 -> "Mixed error"
                 excluded -> cost?.reason?.ifBlank { "Unqualified" } ?: "Unavailable"
                 profile==null -> "Fixed"
+                profile===BundleProfile.baseline && t.command in letters -> "Initial"
                 profile===BundleProfile.baseline && cost!=null -> "Dec 30"
                 cost?.good==true -> "Measured"
                 else -> "Single"
             }
-            rows.add(Row(slot,t.command,t.names.joinToString(" + "),time,status))
+            val order=letters[t.command]?.takeIf { !excluded && profile===BundleProfile.baseline }
+                ?.let { slot.substringBefore(' ')+" "+it } ?: slot
+            rows.add(Row(order,t.command,t.names.joinToString(" + "),time,status))
         }
         plan.core.forEachIndexed { i,t -> add("Core ${i+1}",t) }
         plan.background.forEachIndexed { i,t -> add("Rot. ${i+1}",t) }
         inventory.filter { it.command in failed || it.names.size>1 && profile?.samples?.get(it.command)?.good==false }
             .distinctBy { it.command }.forEach { add("Out",it,true) }
         current=Snapshot(when { profile==null -> "Fixed rotation"; profile===BundleProfile.baseline -> "Initial rotation"; else -> "Calibrated rotation" },
-            profile?.capacity ?: "Run PID Performance Test to calibrate",rows)
+            if (failed.isNotEmpty()) "Fallback active · See excluded requests below" else profile?.capacity ?: "Run PID Performance Test to calibrate",rows)
     }
 }

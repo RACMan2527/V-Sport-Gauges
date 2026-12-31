@@ -620,7 +620,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (rotation==null || rotationMisses!=failedPackets.size) {
             val prior=rotation?.nextCommand
             val calibrated=profile?.let { PidPerformance.Mixed.calibrated(it,testTargets,targets,failedPackets) }
-            rotation=calibrated ?: PidPerformance.Mixed.calibrated(BundleProfile.baseline,testTargets,targets,failedPackets)
+            rotation=calibrated ?: PidPerformance.Mixed.initial(testTargets,targets,failedPackets)
             rotationMisses=failedPackets.size
             rotation?.let { next ->
                 if (prior!=null) next.resumeBackground(prior)

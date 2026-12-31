@@ -184,8 +184,13 @@ internal object PidPerformance {
                 val passed=results.filter { it.attempts>0 && it.ok==it.attempts }.map { it.command }.toSet()
                 return select(targets.filter { it.command in passed })
             }
-            fun live(targets:List<ProbeTarget>, failed:Set<String>): Mixed? =
-                select(targets.filter { it.skipped==null && it.command !in failed })
+            // Start with all five standard packets, even on a sparse dashboard.
+            // GM bundles require calibration. Preserve demanded GM singles in priority order.
+            fun initial(all:List<ProbeTarget>,active:List<ProbeTarget>,failed:Set<String>):Mixed? {
+                val standard=select(all.filter { it.standard.isNotEmpty() && it.command !in failed }) ?: return null
+                val gm=active.filter { it.enhanced!=null }.distinctBy { it.command }.sortedBy { it.targetMs }
+                return Mixed(standard.core,standard.background+gm)
+            }
 
             fun calibrated(profile:BundleProfile,all:List<ProbeTarget>,active:List<ProbeTarget>,
                            failed:Set<String>):Mixed? =
