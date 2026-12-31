@@ -680,7 +680,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (p!=null && p in core) {
                 if (v!=null) { raw[p]=v; times[p.command]=at }
             } else {
-                val key=if (id!=null && id in gmIds) id else t.command
+                val key=if (p==null && id!=null && id in gmIds) id else t.command
                 schedule.record(key,v,at,0L)
                 if (v!=null && id!=null) rates?.accept(listOf(id),at)
             }
@@ -785,7 +785,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val calculated=graph.evaluate(raw,end-started)
         val stamp=core.mapNotNull { times[it.command] }.minOrNull() ?: started
         calculated.keys.forEach { times[it]=stamp }
-        val values=calculated+core.mapNotNull { p -> raw[p]?.let { p.command to it } }.toMap()
+        val promoted=plan.core.flatMap { it.standard }.filter { it !in core && it.command in fresh }
+        for (pid in promoted) schedule.peek(pid.command,end)?.let {
+            raw[pid]=it.value
+            times[pid.command]=it.at
+        }
+        val values=calculated+(core+promoted).mapNotNull { p -> raw[p]?.let { p.command to it } }.toMap()
         rates?.accept(core.filter { it in raw }.mapNotNull { graph.signals[it]?.id },end)
         publish?.invoke(mapped,ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],load=raw[Pid.LOAD],
             torque=calculated["engine.crank_torque"],hp=calculated["engine.crank_horsepower"],
@@ -814,6 +819,17 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         // Protect the two-second fuel window and the existing 200 ms AFR pairing
         // rule even if a failed bundle expands the rotation into single reads.
+        val mafNeeded=(mapped.needsAfr && mass in fresh && old("0110",160L)) ||
+            (needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds)
+        val runtimeNeeded=old("011F",900L) && "011F" !in background.memberIds
+        // The moving test qualified D at 20 ms median versus 98 ms for
+        // its singles. Reuse that measured packet for scheduled support;
+        // never add a second background rotation or change fuel/AFR rules.
+        val support=plan.background.firstOrNull { it.command=="01101F" }
+        val dCost=profile?.samples?.get("01101F")
+        if (lockedRotation && support!=null && dCost?.good==true && support!=background &&
+            ((mafNeeded && dCost.median <= (profile?.samples?.get("0110")?.median ?: 0L)) ||
+                (runtimeNeeded && dCost.median <= (profile?.samples?.get("011F")?.median ?: 0L)))) request(support)
         if (mapped.needsAfr && mass in fresh && old("0110",160L)) single(singles.getValue("0110"))
         if (needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds) single(singles.getValue("0110"))
         if (needsFuel && old(flow,1100L) && flow !in background.memberIds) singles[flow]?.let(::single)
@@ -823,6 +839,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         // Support reads must never advance the background cursor a second time.
         for (pid in graph.requests-core-graph.session) {
             if (pid.command=="015E" || pid.command in covered || pid.command in fresh) continue
+            // Standard 015C is an independent fallback, never the GM
+            // 221154 cache/backoff key. Avoid hammering it while GM is fresh.
             if (pid==Pid.OIL_TEMP && !old("engine.oil_temp",1800L)) continue
             if (old(pid.command,500L)) singles[pid.command]?.let(::single)
         }

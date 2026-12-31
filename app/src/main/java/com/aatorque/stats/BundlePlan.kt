@@ -58,9 +58,9 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         val wanted=active.filter { it.names.size==1 }.map { it.command }.toSet()
         val packets=candidates.filter { it.names.size>1 && samples[it.command]?.good==true }
         fun members(t:ProbeTarget)=if(t.names.size==1) listOf(t.command) else t.memberIds
-        fun best(ids:List<String>,mandatory:Boolean=false):List<ProbeTarget>? {
+        fun best(ids:List<String>,mandatory:Boolean=false,alreadyCovered:Set<String> = emptySet()):List<ProbeTarget>? {
             val needed=ids.filter { mandatory || it in wanted }
-            val options=packets.filter { t -> t.memberIds.all { it in ids && it in singles } }
+            val options=packets.filter { t -> t.memberIds.all { (it in ids || it in alreadyCovered) && it in singles } }
             val memo=mutableMapOf<List<String>,List<ProbeTarget>?>()
             fun solve(left:List<String>):List<ProbeTarget>? {
                 if (left.isEmpty()) return emptyList()
@@ -96,24 +96,38 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         val load=packets.firstOrNull { it.command=="01491104" }
         if (speed!=null && pair!=null && load!=null && ("0149" in wanted || "0111" in wanted))
             paths.add(speed+pair+load)
-        val fast=paths.minWithOrNull(compareBy<List<ProbeTarget>>(
-            { path -> path.sumOf { samples.getValue(it.command).median } },
+        fun median(path:List<ProbeTarget>) = path.sumOf { samples.getValue(it.command).median }
+        val fastest=paths.minWithOrNull(compareBy<List<ProbeTarget>>(
+            { median(it) },
             { path -> path.sumOf { samples.getValue(it.command).p95 } },
             { path -> -path.flatMap(::members).count { it in wanted } },
             { it.size })) ?: return null
+        // Pedal is the APL trigger input. Give the owner-approved six-PID pack
+        // a narrow, measured 5 ms median allowance, never an unqualified slot.
+        val fast=paths.firstOrNull { path ->
+            path.singleOrNull()?.command=="010C0D628E0449" && median(path)<=median(fastest)+5L
+        } ?: fastest
         val gm=listOf("221C1B","221154","22005E","22009D")
         val trans=listOf("22199A","221940")
         fun priorityRead(ids:List<String>):ProbeTarget? {
             val id=ids.first()
             val choices=packets.filter { id in it.memberIds && it.memberIds.all { key -> key in ids && key in singles } } +
                 listOfNotNull(singles[id]?.takeIf { samples[id]?.good==true })
-            return choices.minWithOrNull(compareBy<ProbeTarget>(
+            val fastest=choices.minWithOrNull(compareBy<ProbeTarget>(
                 { samples.getValue(it.command).median }, { samples.getValue(it.command).p95 },
-                { -members(it).count { key -> key in wanted } }, { members(it).size }))
+                { -members(it).count { key -> key in wanted } }, { members(it).size })) ?: return null
+            // The measured oil pair removes a separate thermal request at
+            // effectively the same pressure latency. Retain single gear policy.
+            return choices.firstOrNull { t -> t.command=="221C1B1154" &&
+                "221154" in wanted && samples.getValue(t.command).median<=samples.getValue(fastest.command).median+5L
+            } ?: fastest
         }
         val priority=fast+listOf(gm,trans).filter { it.first() in wanted }.map { priorityRead(it) ?: return null }
         val covered=priority.flatMap(::members).toSet()
-        val background=listOf(standard-covered,gm-covered,trans-covered).flatMap { best(it) ?: return null }.sortedBy { t ->
+        // A previously covered pedal may repeat in a qualified C+E packet;
+        // don't force separate throttle/timing reads just to avoid that overlap.
+        val background=(listOf(best(standard-covered,alreadyCovered=covered.intersect(standard.toSet())),
+            best(gm-covered),best(trans-covered)).flatMap { it ?: return null }).sortedBy { t ->
             members(t).mapNotNull { singles[it]?.targetMs }.minOrNull() ?: 1000L
         }
         return if(background.isEmpty()) null else priority to background

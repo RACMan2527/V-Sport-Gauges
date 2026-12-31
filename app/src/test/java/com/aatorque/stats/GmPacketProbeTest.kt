@@ -105,7 +105,8 @@ class GmPacketProbeTest {
 
     @Test fun fixedRotationBeforeCalibration() = movingRun(false,fixedOnly=true)
     @Test fun initialFiveRunEvenOnEmptyDashboard() = movingRun(true,fixedOnly=true)
-    private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false) {
+    @Test fun unsupportedStandardOilDoesNotStarveCalibratedGmOil() = movingRun(false,oilFallback=true)
+    private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false,oilFallback:Boolean=false) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
             "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
@@ -126,6 +127,7 @@ class GmPacketProbeTest {
                 now+=if(command.startsWith("AT")) 10L else 48L
                 if (command.startsWith("010C0D628E04") && command.length==14) now+=12L
                 if (command=="0149110E052F0F") now-=4L
+                if (oilFallback && command=="015C") { now+=170L; return "NO DATA" }
                 if (reject && rejectOnce.remove(command)) return "NO DATA"
                 if (reject && command=="010C0D") now+=120L
                 return when(command) {
@@ -172,8 +174,31 @@ class GmPacketProbeTest {
                 ("221C1B1154005E" to BundleProfile.Cost(0,3,0,0,0,"-","Unsupported")),"Saved test")
             reader.loadBundleProfile={ profile.encode() }
         }
+        if(oilFallback) {
+            val all=ProbeTarget.benchmarkPlan(ProbeTarget.plan(plan,requireNotNull(reader.rules),
+                GmAcquisition(catalog,true,false),true),plan.calculations,GmAcquisition(catalog,true,false),7)
+            val cost=BundleProfile.Cost(5,5,48,60,0,"-","")
+            val profile=BundleProfile(all.filter { it.skipped==null && it.standard.size<5 }.associate { it.command to cost } +
+                mapOf("221C1B1154" to cost.copy(median=80,p95=90),
+                    "015C" to cost.copy(ok=0,median=0,p95=0)), "Oil fallback")
+            reader.loadBundleProfile={ profile.encode() }
+        }
         reader.read()
         assertFalse(requested.any { it in packets || it in standard })
+        if (oilFallback) {
+            requested.clear()
+            var oilReads=0
+            repeat(30) {
+                val frame=reader.read()
+                if (frame.enhanced["engine.oil_temp"]!=null) oilReads++
+                assertNotNull(frame.hp)
+            }
+            assertTrue("GM temperature delivered",oilReads>0)
+            assertTrue("Fallback must be bounded",requested.count { it=="015C" }<15)
+            assertTrue(requested.count { it=="221154" }>1)
+            assertTrue(BundleStatus.current.rows.any { it.command=="221154" && it.slot.startsWith("Rot.") })
+            return
+        }
         if (fixedOnly) {
             requested.clear()
             val initial=listOf("010C0D","01628E04","221C1B1154","22199A1940","0149110E","01101F","01052F0F")
@@ -433,5 +458,30 @@ class GmPacketProbeTest {
         assertEquals("221C1B",selected.core.last().command)
         assertTrue(selected.background.any { it.command=="221154" })
         assertFalse(selected.background.any { it.readsOilPressure })
+    }
+
+    @Test fun morningMeasuredProfilePrefersPedalAndOilPairWithoutCrossModulePacking() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,false),7)
+        fun cost(n:Int,median:Long,tail:Long)=BundleProfile.Cost(n,n,median,tail,0,"-","")
+        val costs=mapOf(
+            "010C" to cost(39,42,47),"010D" to cost(24,57,68),
+            "0162" to cost(35,42,86),"018E" to cost(37,42,62),"0104" to cost(24,52,86),
+            "010C0D" to cost(36,42,52),"01628E04" to cost(35,43,64),
+            "010C0D628E04" to cost(18,76,104),"010C0D628E0449" to cost(18,80,155),
+            "0149" to cost(25,58,68),"0111" to cost(24,50,77),"010E" to cost(24,50,133),
+            "0110" to cost(24,57,98),"011F" to cost(37,41,120),"01101F" to cost(61,20,41),
+            "0105" to cost(26,48,77),"012F" to cost(25,51,74),"010F" to cost(26,50,143),
+            "0149110E052F0F" to cost(18,77,152),
+            "221C1B" to cost(25,57,62),"221154" to cost(23,52,124),
+            "221C1B1154" to cost(22,59,86),
+            "22199A" to cost(24,58,74),"221940" to cost(24,57,78),
+            "22199A1940" to cost(18,77,79),"22005E" to cost(24,49,86),"22009D" to cost(24,49,94)
+        )
+        val demand=all.filter { it.names.size==1 && it.command in costs }
+        val plan=requireNotNull(BundleProfile(costs,"Dec 31 test").choose(all,demand,emptySet()))
+        assertEquals(listOf("010C0D628E0449","221C1B1154","22199A"),plan.first.map { it.command })
+        assertEquals(setOf("0149110E052F0F","01101F","22005E","22009D","221940"),plan.second.map { it.command }.toSet())
+        assertFalse((plan.first+plan.second).any { it.command in setOf("221C1B199A","22005E009D","221C1B1154005E","015C") })
     }
 }

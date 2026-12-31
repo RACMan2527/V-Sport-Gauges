@@ -41,4 +41,31 @@ class SessionDeliveryHistoryTest {
         history.reset("confirmed_new_engine_session")
         assertEquals(SessionDeliveryHistory.Snapshot(),history.snapshot())
     }
+
+    @Test fun transientLiveIncidentsRemainVisibleUntilTheSessionResets() {
+        val history=SessionDeliveryHistory()
+        fun observe(status:PidHealthEvidence.Status, time:Long, running:Boolean=true) {
+            val row=PidHealthMonitor.Row("0c,0",status,null,null,null,null,null,listOf("core"),true,0L)
+            history.observe(time,PidHealthMonitor.Snapshot(rows=listOf(row),running=running))
+        }
+        observe(PidHealthEvidence.Status.INVALID,1000L)
+        observe(PidHealthEvidence.Status.INVALID,2000L)
+        observe(PidHealthEvidence.Status.RESPONDING,3000L)
+        observe(PidHealthEvidence.Status.MISSING,4000L)
+        observe(PidHealthEvidence.Status.UNRESPONSIVE,5000L)
+        observe(PidHealthEvidence.Status.SOURCE_STOPPED,6000L)
+        history.observe(7000L,PidHealthMonitor.Snapshot())
+        observe(PidHealthEvidence.Status.MISSING,8000L)
+        observe(PidHealthEvidence.Status.RESPONDING,9000L)
+        observe(PidHealthEvidence.Status.MISSING,10000L)
+        observe(PidHealthEvidence.Status.RESPONDING,11000L)
+        observe(PidHealthEvidence.Status.INVALID,12000L,false)
+        val saved=history.snapshot()
+        assertEquals(1L,saved.invalidIncidents)
+        assertEquals(2L,saved.missingIncidents)
+        assertEquals(0L,saved.faults) // no two-second sustained fault
+        assertEquals(0L,saved.missing) // distinct from failed adapter replies
+        history.reset("explicit_reset")
+        assertEquals(SessionDeliveryHistory.Snapshot(),history.snapshot())
+    }
 }

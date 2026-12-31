@@ -208,7 +208,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         if (native) {
             val summary = NativeRates.latest
             content.contentDescription = "Native OBD. $engineLabel. $ignitionLabel. " +
-                "Session invalid ${history.invalid}, missing replies ${history.missing}, faults ${history.faults}, recovered ${history.recovered}. " +
+                "Session PID incidents: invalid ${history.invalidIncidents}, missing ${history.missingIncidents}. Invalid replies ${history.invalid}, missing replies ${history.missing}, faults ${history.faults}, recovered ${history.recovered}. " +
                 if (NativeFeed.standby) "Standby. Monitoring ignition and RPM." else "${h.responding} of ${h.active} responding. " +
                 if(page==3) BundleStatus.current.let { b -> b.title+". "+b.rows.joinToString(". ") { "${it.slot} ${it.members} ${it.command} ${it.status}" } }
                 else if(page==2) PidPerformance.screen.message else summary.physical.joinToString(". ") {
@@ -481,20 +481,19 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 label(666,281,"PID HEALTH",200,24,ICE,true)
                 if(parked) {
                     label(1244,281,"Standby",365,27,MUTED,true,true)
-                    label(666,329,"Monitoring ignition and RPM",578,25,MUTED)
+                    label(666,305,"Monitoring ignition and RPM",578,22,MUTED)
                 } else {
                     label(1244,281,if(d.connected) "${h.responding} / ${h.active} responding" else "—",365,27,if(h.faults>0) RED else GREEN,true,true)
                     box(666,303,578,8,TRACK)
                     if(h.active>0) box(666,303,578*h.responding/h.active,8,GREEN)
                     val waiting=h.count(PidHealthEvidence.Status.WAITING)
-                    val invalid=h.count(PidHealthEvidence.Status.INVALID)
-                    val missing=(h.active-h.responding-waiting-invalid).coerceAtLeast(0)
-                    listOf(waiting,invalid,missing).forEachIndexed { i,count ->
-                        label(666+196*i,334,listOf("Awaiting","Invalid","Missing")[i]+"   "+count,185,24,if(i>0 && count>0) RED else Color.WHITE)
-                    }
+                    label(666,334,"Awaiting   "+waiting,185,22)
+                }
+                listOf(history.invalidIncidents,history.missingIncidents).forEachIndexed { i,count ->
+                    label(862+196*i,334,listOf("Invalid events","Missing events")[i]+"   "+count,185,22,if(count>0) RED else Color.WHITE)
                 }
                 box(666,356,578,1,TRACK)
-                label(666,382,"Session invalid   "+history.invalid,284,25)
+                label(666,382,"Invalid replies   "+history.invalid,284,25)
                 label(1244,382,"Missing replies   "+history.missing,280,25,Color.WHITE,false,true)
                 label(666,427,"Session faults   "+history.faults,284,25)
                 label(1244,427,"Recovered   "+history.recovered,280,25,Color.WHITE,false,true)
