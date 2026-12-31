@@ -367,9 +367,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return result
     }
     private var qualified = false
-    private fun packet(graph: CalculationPlan, ids: List<Pid>): Map<Pid,Double>? {
+    private fun packet(graph: CalculationPlan, ids: List<Pid>,locked:Boolean=false): Map<Pid,Double>? {
         val cmd = NativePackets.command(ids)
-        if (!qualified || cmd in failedPackets) return null
+        if (!qualified || (!locked && cmd in failedPackets)) return null
         rates?.meter?.packet(ids)
         val size = 1 + ids.sumOf { it.bytes + 1 }
         fun request(counted: Boolean): Map<Pid,Double>? {
@@ -384,6 +384,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 reply.trim().lines().size == 1) learned.add(cmd)
             return values
         }
+        // Match the measured wire request. A calibrated slot gets exactly one
+        // attempt, regardless of counted shortcuts, elapsed time or reply status.
+        if (locked) return request(false)
         val answer = if (cmd !in learned) request(false) else request(true) ?: run {
             learned.remove(cmd)
             disabled.add(cmd)
@@ -459,6 +462,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         learned.clear()
         disabled.clear()
         failedPackets.clear()
+        missedBundles.clear()
         rotation=null; rotationAt=0L; completedPacks=0; attemptedPacks=0
         previousRound = 0L
         lastPerformance = 0L
@@ -604,6 +608,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             return
         }
         profileScope=scope()
+        missedBundles.clear()
         profile=candidate
         failedPackets.retainAll(stillFailed)
         rotation=null
@@ -611,6 +616,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         performanceLog("calibration accepted ${candidate.capacity}")
     }
     private var rotation: PidPerformance.Mixed? = null
+    private var lockedRotation=false
+    private val missedBundles=mutableMapOf<String,Int>()
     private var rotationMisses = -1
     private var rotationAt = 0L
     private var completedPacks = 0
@@ -619,12 +626,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private fun fixedPlan(): PidPerformance.Mixed? {
         if (rotation==null || rotationMisses!=failedPackets.size) {
             val prior=rotation?.nextCommand
-            val calibrated=profile?.let { PidPerformance.Mixed.calibrated(it,testTargets,targets,failedPackets) }
+            val calibrated=profile?.let { PidPerformance.Mixed.calibrated(it,testTargets,targets,emptySet()) }
+            lockedRotation=calibrated!=null
             rotation=calibrated ?: PidPerformance.Mixed.initial(testTargets,targets,failedPackets)
             rotationMisses=failedPackets.size
             rotation?.let { next ->
                 if (prior!=null) next.resumeBackground(prior)
-                BundleStatus.publish(next,if(calibrated!=null) profile else BundleProfile.baseline,failedPackets,testTargets)
+                BundleStatus.publish(next,if(lockedRotation) profile else BundleProfile.baseline,
+                    if(lockedRotation) emptySet() else failedPackets,testTargets)
+                if (lockedRotation) missedBundles.forEach { (cmd,count) -> BundleStatus.missed(cmd,count) }
                 trace("ROTATION","core=${next.core.map { it.command }} background=${next.background.map { it.command }}")
             }
         }
@@ -690,6 +700,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 save(t,sample?.value,sample?.at ?: clock())
             }
         }
+        fun missed(t:ProbeTarget,reason:String) {
+            val count=(missedBundles[t.command] ?: 0)+1
+            missedBundles[t.command]=count
+            BundleStatus.missed(t.command,count)
+            if(count==1 || count%10==0) trace(t.command,"Missed calibrated slot count=$count reason=$reason; rotation retained")
+        }
         fun request(t:ProbeTarget) {
             if (t.names.size==1) { single(t); return }
             val before=clock()
@@ -705,16 +721,18 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     t.memberIds.forEachIndexed { i,id -> save(singles.getValue(id),response.values[i],received) }
                     return
                 }
+                if (lockedRotation) { missed(t,response.reason); return }
                 failedPackets.add(t.command)
                 trace(t.command,"Bundle rejected: ${response.reason}. Falling back for this connection.")
             } else {
-                val values=packet(graph,t.standard)
+                val values=packet(graph,t.standard,lockedRotation)
                 if (values!=null) {
                     val at=clock()
                     for ((pid,v) in values) save(singles.getValue(pid.command),v,at)
                     batch=true
                     return
                 }
+                if (lockedRotation) { missed(t,"No valid response"); return }
             }
             // Never publish a partial packet. Retry complete, approved members.
             if (t.command=="01628E04" && "01628E" !in failedPackets && profile?.samples?.get("01628E")?.good!=false) {
@@ -755,7 +773,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val covered=(plan.core+plan.background).flatMap { t -> t.memberIds.ifEmpty { listOf(t.command) } }.toSet()
         // Protect the existing 2 s tokens when the rotation has many singles.
         val upcoming=plan.background.first { it.command==plan.nextCommand }
-        if (plan.background.size>1 && upcoming.memberIds.ifEmpty { listOf(upcoming.command) }.any { cmd ->
+        if (!lockedRotation && plan.background.size>1 && upcoming.memberIds.ifEmpty { listOf(upcoming.command) }.any { cmd ->
             val id=singles[cmd]?.enhanced
             val key=if (id!=null && id in gmIds) id else cmd
             val sample=schedule.peek(key,clock())

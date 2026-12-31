@@ -373,7 +373,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 label(1090,180,"Status",160,22,ICE,true)
                 b.rows.drop(5*offset).take(5).forEachIndexed { i,row ->
                     val y=225+i*55
-                    val color=if(row.slot=="Out") YELLOW else if(row.slot.startsWith("Core")) GREEN else ICE
+                    val color=if(row.slot=="Out" || row.status.startsWith("Missed")) YELLOW else if(row.slot.startsWith("Core")) GREEN else ICE
                     box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
                     label(34,y,row.slot,112,22,color,true)
                     label(161,y,row.command,190,21,Color.WHITE,true)

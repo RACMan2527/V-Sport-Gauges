@@ -101,7 +101,7 @@ class GmPacketProbeTest {
     @Test fun movingProtocolSevenRunTestsNewPacketsWithoutPublishingThem() = movingRun(false)
     @Test fun emptyDashboardStillQualifiesAllPackets() = movingRun(true)
 
-    @Test fun productionUsesBundlesWithoutTestAndFallsBackOnRejection() = movingRun(false,true)
+    @Test fun calibratedPlanRetainsSlotsOnMissesAndSlowResponses() = movingRun(false,true)
 
     @Test fun fixedRotationBeforeCalibration() = movingRun(false,fixedOnly=true)
     @Test fun initialFiveRunEvenOnEmptyDashboard() = movingRun(true,fixedOnly=true)
@@ -112,6 +112,7 @@ class GmPacketProbeTest {
             "transmission.temperature","engine.oil_temp","engine.oil_pressure",VirtualPid.PREFIX+VirtualPid.AFR),
             trackTrip=true)
         val requested=mutableListOf<String>()
+        val rejectOnce=mutableSetOf("010C0D","01628E04","01052F","22199A1940","22005E009D")
         val standard=setOf("010C0D","01628E04","0149110E","01101F","01052F","01052F0F")
         val raw=mapOf("0C" to "1000","0D" to "23","04" to "50","10" to "03E8","1F" to "0340",
             "62" to "A5","8E" to "87","63" to "0210","49" to "43","11" to "27","0E" to "88",
@@ -122,7 +123,8 @@ class GmPacketProbeTest {
                 ReadOnlyGuard.checkCommand(command)
                 requested.add(command)
                 now+=if(command.startsWith("AT")) 10L else 48L
-                if (reject && command in setOf("010C0D","01628E04","01052F","22199A1940","22005E009D")) return "NO DATA"
+                if (reject && rejectOnce.remove(command)) return "NO DATA"
+                if (reject && command=="010C0D") now+=120L
                 return when(command) {
                     "ATDPN" -> "7"
                     "0100" -> "4100BE3FA813"
@@ -179,39 +181,47 @@ class GmPacketProbeTest {
                     .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
                 assertEquals(initial.take(2),sent.take(2))
                 if(round<3) assertEquals(initial[round+2],sent[2])
+                if(round in 3..6) assertEquals(listOf("221C1B1154","22199A1940","22005E009D","221C1B1154005E")[round-3],sent[2])
             }
             val view=BundleStatus.current
             assertEquals("Initial rotation",view.title)
             assertEquals(initial,view.rows.take(5).map { it.command })
             assertEquals(listOf("Core A","Core B","Rot. C","Rot. D","Rot. E"),view.rows.take(5).map { it.slot })
-            assertFalse(requested.any { it in packets })
-            if(!empty) assertTrue(requested.containsAll(listOf("221C1B","22199A","22005E","22009D")))
+            assertTrue(requested.containsAll(packets.keys))
+            assertEquals(1,requested.count { it=="221C1B1154005E" })
+            assertTrue(view.rows.any { it.command=="221C1B1154005E" && it.status=="Fallback" })
             return
         }
         if (reject) {
             requested.clear()
-            val recovered=mutableSetOf<String>()
-            repeat(25) {
-                val before=now
+            var sequence=emptyList<String>()
+            repeat(25) { round ->
+                val start=requested.size
                 val frame=reader.read()
-                if ("01052F" in requested) {
-                    for (cmd in listOf("0105","012F")) {
-                        if ((frame.sampledAt[cmd] ?: 0L)>before && frame.extra[cmd]!=null) recovered.add(cmd)
-                    }
+                val sent=requested.drop(start).filterNot { it.startsWith("AT") }
+                val view=BundleStatus.current
+                val order=view.rows.filter { it.slot.startsWith("Rot.") }.map { it.command }
+                if (round==0) sequence=order
+                assertEquals(sequence,order)
+                assertEquals(listOf("010C0D","01628E04",sequence[round%sequence.size]),sent.take(3))
+                assertFalse(sent.any { it in setOf("010C","010D","0162","018E","0104","01628E","0105","012F","22199A","221940") })
+                if(round==0) {
+                    assertNull(frame.kph)
+                    assertNull(frame.hp)
+                    assertNull(frame.load)
+                } else {
+                    assertNotNull(frame.hp)
+                    assertNotNull(frame.load)
+                    assertEquals(35.0,frame.kph!!,0.001)
                 }
-                assertFalse(reader.testing)
-                assertNotNull(frame.hp)
-                assertNotNull(frame.load)
-                assertEquals(35.0,frame.kph!!,0.001)
-                assertNotNull(frame.fuelRate)
             }
-            for (cmd in listOf("010C0D","01628E04","01052F","22199A1940","22005E009D"))
-                assertEquals(cmd,1,requested.count { it==cmd })
-            for (cmd in listOf("0105","012F"))
-                assertTrue("$cmd missing from $requested",requested.any { it==cmd || it==cmd+"1" })
-            assertEquals(setOf("0105","012F"),recovered)
-            assertTrue("22199A" in requested && "221940" in requested)
-            assertTrue("22005E" in requested && "22009D" in requested)
+            assertTrue(rejectOnce.toString(),rejectOnce.isEmpty())
+            assertEquals(25,requested.count { it=="010C0D" })
+            assertEquals(25,requested.count { it=="01628E04" })
+            for (cmd in listOf("010C0D","01628E04","01052F","22199A1940","22005E009D")) {
+                assertTrue(cmd,requested.count { it==cmd }>1)
+                assertTrue(cmd,BundleStatus.current.rows.any { it.command==cmd && it.status=="Missed ×1" })
+            }
             assertFalse(requested.any { it.startsWith("22207E") || it.startsWith("2220D0") })
             return
         }

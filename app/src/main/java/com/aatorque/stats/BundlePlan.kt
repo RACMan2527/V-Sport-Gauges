@@ -45,7 +45,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "012F" to reading(33,27,118), "22199A" to reading(23,53,98),
                 "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86),
                 "22009D" to reading(21,69,80)
-            ),"A + B each cycle · C, D, E and required GM reads rotate")
+            ),"A + B each cycle · C, D, E and GM groups rotate")
         }
         val core=listOf("010C","010D","0162","018E","0104")
     }
@@ -107,10 +107,17 @@ internal object BundleStatus {
     data class Snapshot(val title:String="Waiting for live rotation",val caption:String="",
                         val rows:List<Row> = emptyList())
     @Volatile var current=Snapshot()
+    fun missed(command:String,count:Int) {
+        val prior=current
+        current=prior.copy(rows=prior.rows.map { row ->
+            if (row.command==command) row.copy(status="Missed ×$count") else row
+        })
+    }
     fun publish(plan:PidPerformance.Mixed,profile:BundleProfile?,failed:Set<String>,inventory:List<ProbeTarget>) {
         val rows=mutableListOf<Row>()
         val letters=mapOf("010C0D" to "A","01628E04" to "B","0149110E" to "C",
-            "01101F" to "D","01052F0F" to "E","01052F" to "E")
+            "01101F" to "D","01052F0F" to "E","01052F" to "E",
+            "22005E009D" to "GM-A","221C1B1154" to "GM-B","22199A1940" to "GM-C","221C1B1154005E" to "GM-D")
         fun add(slot:String,t:ProbeTarget,excluded:Boolean=false) {
             val cost=profile?.samples?.get(t.command)
             val time=if(cost!=null && cost.median>0) "${cost.median} / ${cost.p95}" else "—"
@@ -125,7 +132,7 @@ internal object BundleStatus {
                 else -> "Single"
             }
             val order=letters[t.command]?.takeIf { !excluded && profile===BundleProfile.baseline }
-                ?.let { slot.substringBefore(' ')+" "+it } ?: slot
+                ?.let { if (it.startsWith("GM")) it else slot.substringBefore(' ')+" "+it } ?: slot
             rows.add(Row(order,t.command,t.names.joinToString(" + "),time,status))
         }
         plan.core.forEachIndexed { i,t -> add("Core ${i+1}",t) }
