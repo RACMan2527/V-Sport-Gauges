@@ -179,8 +179,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var testTargets = emptyList<ProbeTarget>()
     var performanceLog: (String) -> Unit = { DiagnosticLog.event("PID_PERFORMANCE",it) }
     var testing = false
-    var testResponseOk=false
         private set
+    var testResponseOk=false
         private set
     var cancelled: () -> Boolean = { false }
     var ignitionAllowed: () -> Boolean = { true }
@@ -484,6 +484,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var previousTest: PidPerformance.Run? = null
     private var testGm: GmAcquisition? = null
     private var exactMoving=false
+    private var exactTestFuel:NativeFuelRate.Sample?=null
 
     // Test traffic uses the existing serial worker. Do not teach production packet
     // fallback, response costs or peak/trigger consumers from experimental reads.
@@ -493,6 +494,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (previousTest!==run) {
             previousTest=run
             exactMoving=false
+            exactTestFuel=null
             testGm=gm?.isolatedReader()
         }
         fun exchange(cmd: String): String = try {
@@ -557,7 +559,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val values=mutableMapOf<String,Double>()
             val stamps=mutableMapOf<String,Long>()
             val start=clock()
-            repeat(4) { i ->
+            repeat(exact.core.size+1) { i ->
                 if (cancelled() || PidPerformance.run!==run ||
                     (i>0 && values["010D"]?.let { it<=0.0 }==true)) return@repeat
                 val t=exact.at(i)
@@ -581,9 +583,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val motion=exactMoving || speed==null && rows.isNotEmpty()
             run.finishMixed(rows,motion,start,clock(),performanceLog)
             run.completedProfile?.let(::applyCalibration)
-            val direct=values[NativeFuelRate.GM_REQUEST]?.let {
-                NativeFuelRate.direct(it,stamps[NativeFuelRate.GM_REQUEST],NativeFuelRate.Source.DIRECT_22005E)
+            values[NativeFuelRate.GM_REQUEST]?.let {
+                exactTestFuel=NativeFuelRate.direct(it,stamps[NativeFuelRate.GM_REQUEST],NativeFuelRate.Source.DIRECT_22005E)
             }
+            val direct=exactTestFuel?.takeIf { it.fresh(clock()) }
             val maf=values["0110"]
             val estimated=if (exactMoving) NativeFuelRate.estimate(maf,stamps["0110"]) else null
             val flow=fuelSelector.select(direct,estimated,clock())
@@ -819,7 +822,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         batch=false
         val fastGm=plan.core.filter { it.command.startsWith("22") }
-        for (t in plan.core) if (t !in fastGm) request(t)
+        val management=plan.core.singleOrNull { plan.fourBundle && it.command=="014911101F052F" }
+        for (t in plan.core) if (t !in fastGm && t!=management) request(t)
         val end=clock()
         val calculated=graph.evaluate(raw,end-started)
         val stamp=core.mapNotNull { times[it.command] }.minOrNull() ?: started
@@ -834,6 +838,17 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         publish?.invoke(mapped,ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],load=raw[Pid.LOAD],
             torque=calculated["engine.crank_torque"],hp=calculated["engine.crank_horsepower"],
             extra=values,sampledAt=times.toMap()))
+        // Publish fresh management values immediately after their shared
+        // response, before the slower alternating GM controller request.
+        management?.let { t ->
+            request(t)
+            val samples=t.memberIds.filter { it in fresh }.mapNotNull { cmd ->
+                schedule.peek(cmd,clock())?.let { cmd to it }
+            }.toMap()
+            if (samples.isNotEmpty()) publish?.invoke(mapped,ObdFrame(null,null,
+                seconds=samples["011F"]?.value,extra=samples.mapValues { it.value.value },
+                sampledAt=samples.mapValues { it.value.at }))
+        }
         // Finish crank math and publish without waiting for the GM reply.
         for (t in fastGm) {
             request(t)
@@ -847,7 +862,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 }
             }
         }
-        val complete=core.all { it in raw } && fastGm.all {
+        val complete=core.all { it in raw } && (management==null || management.memberIds.all { it in fresh }) && fastGm.all {
             (if(it.readsOilPressure) "221C1B" else "22199A") in fresh
         }
         val background=plan.nextBackground()
@@ -887,9 +902,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (lockedRotation && support!=null && dCost?.good==true && support!=background &&
             ((mafNeeded && dCost.median <= (profile?.samples?.get("0110")?.median ?: 0L)) ||
                 (runtimeNeeded && dCost.median <= (profile?.samples?.get("011F")?.median ?: 0L)))) request(support)
-        if (needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds) single(singles.getValue("0110"))
-        if (needsFuel && old(flow,1100L) && flow !in background.memberIds) singles[flow]?.let(::single)
-        if (old("011F",900L) && "011F" !in background.memberIds) single(singles.getValue("011F"))
+        if (!plan.fourBundle && needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds) single(singles.getValue("0110"))
+        if (!plan.fourBundle && needsFuel && old(flow,1100L) && flow !in background.memberIds) singles[flow]?.let(::single)
+        if (!plan.fourBundle && old("011F",900L) && "011F" !in background.memberIds) single(singles.getValue("011F"))
         // Preserve other selected catalog signals.
         val covered=(plan.core+plan.background).flatMap { t -> t.memberIds.ifEmpty { listOf(t.command) } }.toSet()
         // Support reads must never advance the background cursor a second time.
@@ -953,6 +968,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             previousTest=null
             testGm=null
             exactMoving=false
+            exactTestFuel=null
         }
         val times = mutableMapOf<String,Long>()
         // Start with one conventional frame to qualify the responder, session

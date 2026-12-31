@@ -490,18 +490,20 @@ class GmPacketProbeTest {
         val selected=requireNotNull(PidPerformance.Mixed.calibrated(profile,all,all,emptySet()))
         assertTrue(selected.fourBundle)
         assertEquals(exact,(selected.core+selected.background).map { it.command }.toSet())
+        assertEquals(listOf("010C0D628E040E","014911101F052F"),selected.core.map { it.command })
+        assertEquals(listOf("221C1B1154005E","22199A1940"),selected.background.map { it.command })
         val results=all.filter { it.command in exact }.map {
             PidPerformance.Result(it.command,it.label,12,12,40,65,45,0,null,null)
         }
-        // A 300 ms sweep passes the APL management-delivery limit.
+        // A 300 ms weighted sweep passes the performance and APL limits.
         repeat(100) { i ->
             val start=i*300L
-            selected.record(start,start+300L,List(4) { j ->
-                PidPerformance.Reading(start+(j+1)*75L,75L,listOf(1.0))
+            selected.record(start,start+300L,List(3) { j ->
+                PidPerformance.Reading(start+(j+1)*100L,100L,listOf(1.0))
             })
         }
         val persisted=requireNotNull(selected.calibration(results))
-        assertTrue(persisted.capacity.contains("four-bundle qualified"))
+        assertTrue(persisted.capacity.contains("weighted four-bundle qualified"))
         assertTrue(requireNotNull(PidPerformance.Mixed.calibrated(persisted,all,all,emptySet())).fourBundle)
         val prior=profile.copy(capacity="old isolated measurements")
         assertFalse(requireNotNull(PidPerformance.Mixed.calibrated(prior,all,all,emptySet())).fourBundle)
@@ -511,8 +513,8 @@ class GmPacketProbeTest {
         val slow=requireNotNull(PidPerformance.Mixed.calibrated(profile,all,all,emptySet()))
         repeat(60) { i ->
             val start=i*500L
-            slow.record(start,start+500L,List(4) { j ->
-                PidPerformance.Reading(start+(j+1)*125L,125L,listOf(1.0))
+            slow.record(start,start+500L,List(3) { j ->
+                PidPerformance.Reading(start+(j+1)*166L,166L,listOf(1.0))
             })
         }
         assertNull(slow.calibration(results))

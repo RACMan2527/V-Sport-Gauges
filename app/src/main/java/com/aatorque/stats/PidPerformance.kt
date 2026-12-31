@@ -300,10 +300,11 @@ internal object PidPerformance {
             if (elapsed<DURATION || packs<3 || packs!=cycles || failures.isNotEmpty() ||
                 (core+background).any { (attempts[it.command] ?: 0)==0 }) return null
             val exact=fourBundle
-            // All four currently run once per sweep. Do not activate the layout
-            // if the mixed workload cannot sustain the pedal/APL timing budget.
-            if (exact && ((attempts["014911101F052F"] ?: 0)*1000L < elapsed*5L/2L || maxManagementGap>400L)) return null
-            return BundleProfile.from(results,failures,summary + if (exact) " · four-bundle qualified" else "")
+            // Protect the observed 3.27 Hz performance baseline and the
+            // 400 ms APL input window. B and C alternate at half the
+            // A/D cadence; the mixed test measures real route overhead.
+            if (exact && ((attempts["014911101F052F"] ?: 0)*100000L < elapsed*327L || maxManagementGap>400L)) return null
+            return BundleProfile.from(results,failures,summary + if (exact) " · weighted four-bundle qualified" else "")
         }
         fun report():String {
             val sorted=latency.sorted()

@@ -60,8 +60,8 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         // not just isolated reads. A persisted older calibration cannot activate it.
         val finalCommands=listOf("010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
         val exact=finalCommands.mapNotNull { cmd -> qualifiedPackets.firstOrNull { it.command==cmd } }
-        if (exact.size==4 && (capacity.isBlank() || capacity.contains("four-bundle qualified")))
-            return exact.take(3) to exact.drop(3)
+        if (exact.size==4 && (capacity.isBlank() || capacity.contains("weighted four-bundle qualified")))
+            return listOf(exact[0],exact[3]) to listOf(exact[1],exact[2])
         val packets=qualifiedPackets.filterNot { it.command=="221C1B1154005E" }
         fun members(t:ProbeTarget)=if(t.names.size==1) listOf(t.command) else t.memberIds
         fun best(ids:List<String>,mandatory:Boolean=false,alreadyCovered:Set<String> = emptySet()):List<ProbeTarget>? {
