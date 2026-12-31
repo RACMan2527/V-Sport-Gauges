@@ -15,7 +15,7 @@ class GmPacketProbeTest {
     private val last = "142AF111219D00E300E3AAAA"
 
     @Test fun onlyApprovedRequestsAndIndependentBaselines() {
-        assertEquals(setOf("221C1B1154","22199A1940","22005E009D","221C1B1154005E"),packets.keys)
+        assertEquals(setOf("221C1B199A","221C1B1154","22199A1940","22005E009D","221C1B1154005E"),packets.keys)
         packets.keys.forEach { assertTrue(ReadOnlyGuard.allowed(it)) }
         listOf("221C1B207E","22199A20D0","22005E009D00","221C1B1154\r04","2E1C1B1154")
             .forEach { assertFalse(ReadOnlyGuard.allowed(it)) }
@@ -113,7 +113,8 @@ class GmPacketProbeTest {
             trackTrip=true)
         val requested=mutableListOf<String>()
         val rejectOnce=mutableSetOf("010C0D","01628E04","01052F","22199A1940","22005E009D")
-        val standard=setOf("010C0D","01628E04","0149110E","01101F","01052F","01052F0F")
+        val standard=setOf("010C0D628E04","010C0D628E0449","010C0D628E0410","010C0D628E0411",
+            "0149110E101F","0149110E101F05","0149110E052F0F","01101F052F0F","010C0D","01628E04","0149110E","01101F","01052F","01052F0F")
         val raw=mapOf("0C" to "1000","0D" to "23","04" to "50","10" to "03E8","1F" to "0340",
             "62" to "A5","8E" to "87","63" to "0210","49" to "43","11" to "27","0E" to "88",
             "0F" to "55","05" to "70","2F" to "90","5C" to "88")
@@ -123,11 +124,14 @@ class GmPacketProbeTest {
                 ReadOnlyGuard.checkCommand(command)
                 requested.add(command)
                 now+=if(command.startsWith("AT")) 10L else 48L
+                if (command.startsWith("010C0D628E04") && command.length==14) now+=12L
+                if (command=="0149110E052F0F") now-=4L
                 if (reject && rejectOnce.remove(command)) return "NO DATA"
                 if (reject && command=="010C0D") now+=120L
                 return when(command) {
                     "ATDPN" -> "7"
                     "0100" -> "4100BE3FA813"
+                    "221C1B199A" -> "18DAF111037F2231"
                     "221C1B" -> "18DAF11104621C1B64"
                     "221154" -> "18DAF111046211548C"
                     "221940" -> "18DAF1180462194079"
@@ -143,7 +147,11 @@ class GmPacketProbeTest {
                         if (!command.startsWith("01")) return "NO DATA"
                         val body="41"+command.drop(2).chunked(2).filter { it.length==2 }
                             .joinToString("") { it+raw.getValue(it) }
-                        "18DAF1110"+(body.length/2)+body
+                        if (body.length<=14) "18DAF1110"+(body.length/2)+body else
+                            "18DAF1111"+(body.length/2).toString(16).uppercase().padStart(3,'0')+body.take(12)+
+                                body.drop(12).chunked(14).mapIndexed { i,part ->
+                                    "\r18DAF1112"+(i+1)+part.padEnd(14,'A')
+                                }.joinToString("")
                     }
                 }
             }
@@ -160,7 +168,7 @@ class GmPacketProbeTest {
         reader.saveBundleProfile={ _,data -> saved=data }
         if(reject) {
             val all=ProbeTarget.benchmarkPlan(emptyList(),plan.calculations,GmAcquisition(catalog,true,true),7)
-            val profile=BundleProfile(all.associate { it.command to BundleProfile.Cost(5,5,48,60,0,"-","") } +
+            val profile=BundleProfile(all.filter { it.standard.size<5 }.associate { it.command to BundleProfile.Cost(5,5,48,60,0,"-","") } +
                 ("221C1B1154005E" to BundleProfile.Cost(0,3,0,0,0,"-","Unsupported")),"Saved test")
             reader.loadBundleProfile={ profile.encode() }
         }
@@ -168,7 +176,7 @@ class GmPacketProbeTest {
         assertFalse(requested.any { it in packets || it in standard })
         if (fixedOnly) {
             requested.clear()
-            val initial=listOf("010C0D","01628E04","221C1B1154","0149110E","01101F","01052F0F")
+            val initial=listOf("010C0D","01628E04","221C1B1154","22199A1940","0149110E","01101F","01052F0F")
             repeat(20) { round ->
                 val before=requested.size
                 val frame=reader.read()
@@ -179,19 +187,19 @@ class GmPacketProbeTest {
                 assertNotNull(frame.fuelRate)
                 val sent=requested.drop(before).filterNot { it.startsWith("AT") }
                     .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
-                assertEquals(initial.take(3),sent.take(3))
+                assertEquals(initial.take(4),sent.take(4))
                 if (!empty) {
                     assertNotNull(frame.enhanced["engine.oil_pressure"])
                     assertTrue(frame.sampledAt.getValue("engine.oil_pressure")>frame.sampledAt.getValue("0104"))
                 }
-                if(round<3) assertEquals(initial[round+3],sent[3])
-                if(round in 3..5) assertEquals(listOf("22199A1940","22005E009D","221C1B1154005E")[round-3],sent[3])
+                if(round<3) assertEquals(initial[round+4],sent[4])
+                if(round in 3..4) assertEquals(listOf("22005E009D","221C1B1154005E")[round-3],sent[4])
             }
             val view=BundleStatus.current
             assertEquals("Initial rotation",view.title)
-            assertEquals(initial,view.rows.take(6).map { it.command })
-            assertEquals(listOf("Core A","Core B","Core GM-B","Rot. C","Rot. D","Rot. E"),view.rows.take(6).map { it.slot })
-            assertTrue(requested.containsAll(packets.keys))
+            assertEquals(initial,view.rows.take(7).map { it.command })
+            assertEquals(listOf("Core A","Core B","Core GM-B","Core GM-C","Rot. C","Rot. D","Rot. E"),view.rows.take(7).map { it.slot })
+            assertTrue(requested.containsAll(packets.keys-"221C1B199A"))
             assertEquals(1,requested.count { it=="221C1B1154005E" })
             assertTrue(view.rows.any { it.command=="221C1B1154005E" && it.status=="Fallback" })
             return
@@ -207,7 +215,7 @@ class GmPacketProbeTest {
                 val order=view.rows.filter { it.slot.startsWith("Rot.") }.map { it.command }
                 if (round==0) sequence=order
                 assertEquals(sequence,order)
-                assertEquals(listOf("010C0D","01628E04","221C1B1154",sequence[round%sequence.size]),sent.take(4))
+                assertEquals(listOf("010C0D","01628E04","221C1B1154","22199A1940",sequence[round%sequence.size]),sent.take(5))
                 assertFalse(sent.any { it in setOf("010C","010D","0162","018E","0104","01628E","0105","012F","22199A","221940") })
                 if(round==0) {
                     assertNull(frame.kph)
@@ -244,14 +252,14 @@ class GmPacketProbeTest {
             assertTrue(screen.capacity.orEmpty().contains("packs/s"))
             val report=logs.single { it.startsWith("mixed durationMs=") }
             assertTrue(report,report.substringAfter("durationMs=").substringBefore(" ").toLong()>=30000L)
-            val measuredCore=if(empty) "core=[010C0D, 01628E04]" else "core=[010C0D, 01628E04, 221C1B1154]"
+            val measuredCore=if(empty) "core=[010C0D628E04]" else "core=[010C0D628E04, 221C1B1154, 22199A1940]"
             assertTrue(report,measuredCore in report)
             assertTrue(report,"22005E009D" !in report && "221C1B1154005E" !in report && "22005E" in report)
             assertTrue(report,"failures={}" in report)
             for (cmd in standard+packets.keys) {
                 val rows=screen.results.filter { it.command==cmd }
                 assertTrue(cmd,rows.size>=2)
-                if (cmd=="221C1B1154005E") assertTrue(rows.all { it.ok==0 && it.comparison=="Unsupported" })
+                if (cmd=="221C1B1154005E" || cmd=="221C1B199A") assertTrue(rows.all { it.ok==0 && it.comparison=="Unsupported" })
                 else assertTrue(cmd,rows.all { it.ok>0 && it.ok==it.attempts })
             }
             assertTrue(logs.any { "NRC 31" in it && "batch=221C1B1154005E" in it })
@@ -275,14 +283,17 @@ class GmPacketProbeTest {
             val view=BundleStatus.current
             assertEquals("Calibrated rotation",view.title)
             assertEquals(if(empty) 0 else 12,requested.count { it=="221C1B1154" })
-            assertEquals(listOf("010C0D","01628E04"),view.rows.take(2).map { it.command })
+            assertEquals("010C0D628E04",view.rows.first().command)
+            assertEquals(if(empty) 0 else 12,requested.count { it=="22199A1940" })
+            assertTrue(logs.any { "batch=010C0D628E04 " in it && "savedVsSplitMs=48" in it })
+            assertFalse("221C1B199A" in requested)
             assertTrue(view.rows.any { it.command=="221C1B1154005E" && it.slot=="Out" })
             assertFalse("221C1B1154005E" in requested)
             assertFalse("22005E009D" in requested) // 148 ms routed vs two 48 ms reads
             assertTrue("22005E" in requested)
             assertEquals(!empty,"22199A1940" in requested)
             assertEquals(!empty,"22009D" in requested)
-            assertEquals(!empty,view.rows.any { it.command=="0149110E" && it.slot!="Out" })
+            assertEquals(!empty,view.rows.any { it.command=="0149110E052F0F" && it.slot!="Out" })
             assertTrue("01101F" in requested || "01101F1" in requested)
             PidPerformance.start()
             reader.read()
@@ -349,7 +360,7 @@ class GmPacketProbeTest {
         val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
         val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
         val good=BundleProfile.Cost(4,4,40,65,0,"-","")
-        val profile=BundleProfile(all.associate { it.command to good } + mapOf(
+        val profile=BundleProfile(all.filter { it.standard.size<5 }.associate { it.command to good } + mapOf(
             "010C0D" to good.copy(median=120,p95=150),
             "22199A1940" to good.copy(ok=3),
             "0149110E" to good.copy(mixedFailures=1), "01491104" to good.copy(ok=0),
@@ -360,7 +371,7 @@ class GmPacketProbeTest {
         assertEquals(listOf("010C","010D","01628E04"),small.first.map { it.command })
         assertEquals(listOf("01101F","01052F"),small.second.map { it.command })
         val expanded=select("0105","012F","010F","0149","0111","010E","22199A","221940")
-        assertEquals(listOf("0149","0111","010E","22199A","221940","01052F0F"),expanded.second.map { it.command })
+        assertEquals(listOf("0149","0111","010E","01052F0F","22199A","221940"),expanded.second.map { it.command })
         assertEquals(profile,BundleProfile.decode(profile.encode()))
         assertNull(BundleProfile.decode("bad data"))
         assertNull(BundleProfile.decode(profile.encode().dropLast(3)))
@@ -370,9 +381,39 @@ class GmPacketProbeTest {
         val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
         val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
         val fallback=requireNotNull(PidPerformance.Mixed.initial(all,emptyList(),setOf("01628E04","01052F0F")))
-        assertEquals(listOf("010C0D","01628E","0104","221C1B1154"),fallback.core.map { it.command })
-        assertEquals(listOf("0149110E","01101F","01052F","22199A1940",
+        assertEquals(listOf("010C0D","01628E","0104","221C1B1154","22199A1940"),fallback.core.map { it.command })
+        assertEquals(listOf("0149110E","01101F","01052F",
             "22005E009D","221C1B1154005E"),fallback.background.map { it.command })
+    }
+
+    @Test fun packedCoreRequiresDemandAndCompetitiveTimings() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
+        val good=BundleProfile.Cost(5,5,40,60,0,"-","")
+        fun select(ab:Long,six:Long):List<String> {
+            val profile=BundleProfile(all.associate { it.command to good } + mapOf(
+                "010C0D628E04" to good.copy(median=ab,p95=ab+20),
+                "010C0D628E0449" to good.copy(median=six,p95=six+20)), "Test")
+            val demand=all.filter { it.command in setOf("0149","011F") }
+            val plan=requireNotNull(profile.choose(all,demand,emptySet()))
+            if(six<=ab && six<=80) assertFalse(plan.second.any { "0149" in it.memberIds })
+            return plan.first.map { it.command }
+        }
+        assertEquals(listOf("010C0D628E0449"),select(55,55))
+        assertEquals(listOf("010C0D628E04"),select(55,65))
+        assertEquals(listOf("010C0D","01628E04"),select(90,95))
+    }
+
+    @Test fun standardMultiFrameRejectsBrokenSequenceAndMixedResponders() {
+        val first="18DAF111100C410C10000D23"
+        val last="18DAF1112162A58E870450AA"
+        fun parse(raw:String)=CanEnvelope.decode(raw,"18DAF111",12,false,"01") { body,count ->
+            assertEquals("410C10000D2362A58E870450",body)
+            GmPacketProbe.Reply(emptyList(),"OK",frames=count)
+        }
+        assertEquals(2,parse(first+" "+last).frames)
+        for (bad in listOf(first,last,first+" "+last.replace("F111","F118"), first+" "+last.replace("2162","2262"),
+            first+" "+last.dropLast(4),first+" "+last+" "+last)) assertNull(parse(bad).values)
     }
 
     @Test fun pressureKeepsCoreSlotWhenPairIsUnavailableOrSlower() {
@@ -380,10 +421,10 @@ class GmPacketProbeTest {
         val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
         val demand=all.filter { it.command in setOf("221C1B","221154","011F") }
         val initial=requireNotNull(PidPerformance.Mixed.initial(all,demand,setOf("221C1B1154")))
-        assertEquals("221C1B",initial.core.last().command)
+        assertTrue(initial.core.any { it.command=="221C1B" })
         assertTrue(initial.background.any { it.command=="221154" })
         val good=BundleProfile.Cost(5,5,40,60,0,"-","")
-        val profile=BundleProfile(all.associate { it.command to good } + mapOf(
+        val profile=BundleProfile(all.filter { it.standard.size<5 }.associate { it.command to good } + mapOf(
             "221C1B1154" to good.copy(median=55),
             "221C1B1154005E" to good.copy(median=100,p95=130)
         ),"Test")

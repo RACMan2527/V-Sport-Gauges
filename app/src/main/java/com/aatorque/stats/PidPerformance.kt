@@ -15,6 +15,12 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
             listOf(Pid.PEDAL,Pid.THROTTLE,Pid.TIMING), listOf(Pid.PEDAL,Pid.THROTTLE,Pid.LOAD), listOf(Pid.MAF,Pid.RUNTIME),
             listOf(Pid.COOLANT,Pid.FUEL), listOf(Pid.COOLANT,Pid.FUEL,Pid.INTAKE)
         )
+        private val ab=listOf(Pid.RPM,Pid.SPEED,Pid.ACTUAL,Pid.FRICTION,Pid.LOAD)
+        private val c=listOf(Pid.PEDAL,Pid.THROTTLE,Pid.TIMING)
+        private val d=listOf(Pid.MAF,Pid.RUNTIME)
+        private val e=listOf(Pid.COOLANT,Pid.FUEL,Pid.INTAKE)
+        private val extended=listOf(ab,ab+Pid.PEDAL,ab+Pid.MAF,ab+Pid.THROTTLE,
+            c+d,c+d+Pid.COOLANT,c+e,d+e)
         private val gmSignals = mapOf(
             "221C1B" to "engine.oil_pressure", "221154" to "engine.oil_temp",
             "22199A" to "transmission.gear", "221940" to "transmission.temperature",
@@ -27,7 +33,7 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
             val (individual,existing)=active.partition { it.names.size==1 }
             val singles=individual.associateBy { it.command }.toMutableMap()
             val batches=mutableListOf<ProbeTarget>()
-            for (group in groups) {
+            for (group in (if(protocol==7) groups+extended else groups)) {
                 val cmd=NativePackets.command(group)
                 if (protocol !in 6..9) {
                     batches.add(ProbeTarget(cmd,listOf("Standard batch"),skipped="Needs CAN"))
@@ -185,7 +191,7 @@ internal object PidPerformance {
                 val passed=results.filter { it.attempts>0 && it.ok==it.attempts }.map { it.command }.toSet()
                 return select(targets.filter { it.command in passed })
             }
-            // Try every permitted standard and GM group before calibration.
+            // Keep multi-frame Mode 01 and cross-controller experiments out of the initial rotation.
             // Missing catalog entries or disabled routes must never be bypassed.
             fun initial(all:List<ProbeTarget>,active:List<ProbeTarget>,failed:Set<String>):Mixed? {
                 val initial=select(all.filter { it.skipped==null && it.command !in failed }) ?: return null
@@ -210,16 +216,17 @@ internal object PidPerformance {
                 val speed=choose("010C0D","010C 010D")
                 val torque=choose("01628E04","01628E 0104","0162 018E 0104")
                 val oil=choose("221C1B1154","221C1B")
+                val gear=choose("22199A1940","22199A")
                 val temp=if(oil.singleOrNull()?.command=="221C1B1154") emptyList() else choose("221154")
                 val other=choose("0149110E","0149 0111 010E","0149","0111","010E")+
                     choose("01101F","0110 011F","0110","011F")+
                     choose("01052F0F","01052F","0105 012F","0105","012F")+
                     temp+
-                    choose("22199A1940","22199A 221940","22199A","221940")+
+                    (if (gear.singleOrNull()?.command=="22199A1940") emptyList() else choose("221940"))+
                     choose("22005E009D","22005E 22009D","22005E","22009D")+
                     choose("221C1B1154005E")
                 if (speed.isEmpty() || torque.isEmpty() || other.isEmpty()) return null
-                return Mixed(speed+torque+oil,other)
+                return Mixed(speed+torque+oil+gear,other)
             }
         }
         var elapsed=0L
@@ -392,6 +399,10 @@ internal object PidPerformance {
                     results.firstOrNull { it.command==id && it.ok==it.attempts }?.median
                 }
                 val separate=singleTimes.takeIf { it.size==members.size }?.sum()
+                val split=if (target.command.startsWith("010C0D628E04"))
+                    listOf("010C0D","01628E04").mapNotNull { cmd ->
+                        results.firstOrNull { it.command==cmd && it.ok==it.attempts }?.median
+                    }.takeIf { it.size==2 }?.sum() else null
                 val wire=all.mapNotNull { if(it.values!=null) it.packet?.wireMs else null }.sorted()
                 val wireMedian=if(wire.isEmpty()) null else (wire[(wire.size-1)/2]+wire[wire.size/2])/2
                 val failures=all.filter { it.values==null }.groupingBy { it.packet?.reason ?: "Invalid" }.eachCount()
@@ -401,6 +412,7 @@ internal object PidPerformance {
                 val example=all.firstOrNull { it.values==null }?.packet ?: all.first().packet
                 detail = " batch=${target.command} members=$members route=$route frames=$frameCount ok=${costs.size}/${all.size} " +
                     "totalMedianMs=$median wireMedianMs=$wireMedian p95Ms=$p95 singlesSumMs=$separate savedMs=$delta " +
+                    "splitABMs=$split savedVsSplitMs=${if(split!=null && median!=null && failures.isEmpty()) split-median else null} " +
                     "failures=$failures sample=${example?.raw.orEmpty()}"
                 when {
                     failures.isNotEmpty() && costs.isNotEmpty() -> "Partial"

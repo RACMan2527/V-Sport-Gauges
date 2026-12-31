@@ -367,6 +367,16 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         return result
     }
     private var qualified = false
+    private fun extendedReply(ids:List<Pid>,raw:String,graph:CalculationPlan):GmPacketProbe.Reply {
+        val id=responder?.takeIf { it.length==8 && it.startsWith("18DAF1") }
+            ?: return GmPacketProbe.Reply(null,"No engine responder")
+        return CanEnvelope.decode(raw,id,1+ids.sumOf { it.bytes+1 },false,"01") { body,frames ->
+            val decoded=NativePackets.decode(ids,body,graph)
+            if(decoded==null) GmPacketProbe.Reply(null,"Invalid PID data")
+            else GmPacketProbe.Reply(ids.map { decoded.getValue(it) },"OK",frames=frames)
+        }
+    }
+
     private fun packet(graph: CalculationPlan, ids: List<Pid>,locked:Boolean=false): Map<Pid,Double>? {
         val cmd = NativePackets.command(ids)
         if (!qualified || (!locked && cmd in failedPackets)) return null
@@ -376,7 +386,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val start = clock()
             val reply = try { send(if (counted) cmd+"1" else cmd,300L) }
                 catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { "" }
-            val values = reply.lineSequence().mapNotNull { line ->
+            val values = if(size>7) extendedReply(ids,reply,graph).values?.let { ids.zip(it).toMap() }
+            else reply.lineSequence().mapNotNull { line ->
                 payload(line,size,responder)?.let { NativePackets.decode(ids,it,graph) }
             }.distinct().toList().singleOrNull()
             recordAttempt(cmd,clock()-start,values?.values?.firstOrNull())
@@ -386,7 +397,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         // Match the measured wire request. A calibrated slot gets exactly one
         // attempt, regardless of counted shortcuts, elapsed time or reply status.
-        if (locked) return request(false)
+        if (locked || size>7) return request(false)
         val answer = if (cmd !in learned) request(false) else request(true) ?: run {
             learned.remove(cmd)
             disabled.add(cmd)
@@ -562,7 +573,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val before=clock()
                 val target=mixed?.at(rows.size) ?: initial
                 failure=null
-                val packet=target.gmPacket?.measure(clock,::exchange)
+                val packet=if (target.standard.size>=5) {
+                    val raw=exchange(target.command)
+                    val wire=clock()-before
+                    extendedReply(target.standard,raw,graph).copy(wireMs=wire,
+                        raw=raw.take(160).replace('\r',' ').replace('\n',' '))
+                } else target.gmPacket?.measure(clock,::exchange)
                 val result=if (packet!=null) packet.values else readOne(target)
                 val end=clock()
                 val outcome=if (result==null && packet==null)
@@ -687,6 +703,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     save(t,reading,clock())
                     return
                 }
+                if (lockedRotation && t.command=="22199A") {
+                    val reading=gm.pollGear(now,::exchange,trace)
+                    recordAttempt(t.command,clock()-now,reading)
+                    save(t,reading,clock())
+                    return
+                }
                 if (!schedule.ready(key,now)) return
                 val sample=when(id) {
                     NativeTrip.rateId -> gm.pollFuel(clock,::exchange,trace)?.let {
@@ -715,7 +737,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         fun request(t:ProbeTarget) {
             if (t.names.size==1) {
                 single(t)
-                if (lockedRotation && t.readsOilPressure && t.command !in fresh) missed(t,"No qualified pressure reply")
+                if (lockedRotation && t in plan.core && t.command !in fresh) missed(t,"No qualified core reply")
                 return
             }
             val before=clock()
@@ -757,8 +779,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             for (id in t.memberIds) single(singles.getValue(id))
         }
         batch=false
-        val oil=plan.core.firstOrNull { it.readsOilPressure }
-        for (t in plan.core) if (t!==oil) request(t)
+        val fastGm=plan.core.filter { it.command.startsWith("22") }
+        for (t in plan.core) if (t !in fastGm) request(t)
         val end=clock()
         val calculated=graph.evaluate(raw,end-started)
         val stamp=core.mapNotNull { times[it.command] }.minOrNull() ?: started
@@ -769,17 +791,21 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             torque=calculated["engine.crank_torque"],hp=calculated["engine.crank_horsepower"],
             extra=values,sampledAt=times.toMap()))
         // Finish crank math and publish without waiting for the GM reply.
-        if (oil!=null) {
-            request(oil)
-            if ("221C1B" in fresh && "engine.oil_pressure" in gmIds) {
-                schedule.peek("engine.oil_pressure",clock())?.let { pressure ->
+        for (t in fastGm) {
+            request(t)
+            val pressure=t.readsOilPressure
+            val id=if (pressure) "engine.oil_pressure" else "transmission.gear"
+            val cmd=if (pressure) "221C1B" else "22199A"
+            if (cmd in fresh && id in gmIds) {
+                schedule.peek(id,clock())?.let { sample ->
                     publish?.invoke(mapped,ObdFrame(null,null,
-                        enhanced=mapOf("engine.oil_pressure" to pressure.value),
-                        sampledAt=mapOf("engine.oil_pressure" to pressure.at)))
+                        enhanced=mapOf(id to sample.value),sampledAt=mapOf(id to sample.at)))
                 }
             }
         }
-        val complete=core.all { it in raw } && (oil==null || "221C1B" in fresh)
+        val complete=core.all { it in raw } && fastGm.all {
+            (if(it.readsOilPressure) "221C1B" else "22199A") in fresh
+        }
         val background=plan.nextBackground()
         request(background)
         fun old(key:String,age:Long):Boolean {

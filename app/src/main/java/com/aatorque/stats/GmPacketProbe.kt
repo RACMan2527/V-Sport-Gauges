@@ -40,12 +40,64 @@ internal data class GmPacketProbe(
     }
 
     fun decode(raw: String): Reply {
-        fun fail(reason: String) = Reply(null,reason)
+        val expected = if (routed) module.reply else "18DAF1" + module.reply.takeLast(2)
+        return CanEnvelope.decode(raw,expected,length,routed,"22") { payload,frames ->
+            decodeFields(payload,frames)
+        }
+    }
+
+    private fun decodeFields(payload:String,frames:Int):Reply {
+        fun fail(reason:String)=Reply(null,reason)
+        if (!payload.startsWith("62")) return fail("Bad service")
+        val values=mutableListOf<Double>()
+        var pos=2
+        for (field in fields) {
+            if (!payload.startsWith(field.request.drop(2),pos)) return fail("DID mismatch")
+            pos+=4
+            val bytes=IntArray(field.width) { i -> payload.substring(pos+i*2,pos+i*2+2).toInt(16) }
+            pos+=field.width*2
+            if (field.width==1 && bytes[0]==255) return fail("Invalid data")
+            val value=field.formula.evaluate(bytes)?.takeIf { it in field.min..field.max }
+                ?: return fail("Out of range")
+            if (field.request=="22005E" && NativeFuelRate.direct(value,0L,NativeFuelRate.Source.DIRECT_22005E)==null ||
+                field.request=="22009D" && value>=field.max) return fail("Invalid fuel")
+            values.add(value)
+        }
+        return Reply(values,"OK",frames=frames)
+    }
+
+    companion object {
+        data class Group(val title: String, val module: GmRoute, val ids: List<String>) {
+            val command = "22" + ids.joinToString("") { it.drop(2) }
+        }
+        val groups = listOf(
+            // Diagnostic only. Require both DIDs from the ECM in one response.
+            Group("Pressure + gear",GmRoute.ENGINE,listOf("221C1B","22199A")),
+            Group("GM oil",GmRoute.ENGINE,listOf("221C1B","221154")),
+            Group("GM trans",GmRoute.TRANSMISSION,listOf("22199A","221940")),
+            Group("GM fuel",GmRoute.ENGINE,listOf("22005E","22009D")),
+            Group("GM oil + flow",GmRoute.ENGINE,listOf("221C1B","221154","22005E"))
+        )
+        fun available(catalog: EscaladeCandidates, allowEcm: Boolean): List<GmPacketProbe> {
+            val fields=catalog.entries.filter { it.route==null || it.request in setOf("22005E","22009D")
+                && it.route==GmRoute.ENGINE }.associateBy { it.request }
+            return groups.mapNotNull { group ->
+                val selected=group.ids.map { fields[it] ?: return@mapNotNull null }
+                GmPacketProbe(group.title,group.module,selected).takeIf { !it.routed || allowEcm }
+            }
+        }
+    }
+}
+
+/** Reassemble one bounded transaction from the qualified responder only. */
+internal object CanEnvelope {
+    fun decode(raw:String,expected:String,length:Int,routed:Boolean,service:String,
+               parse:(String,Int)->GmPacketProbe.Reply):GmPacketProbe.Reply {
+        fun fail(reason: String) = GmPacketProbe.Reply(null,reason)
         if (raw.length > 512) return fail("Oversize")
         val normalized = raw.uppercase().trim()
         if (normalized in setOf("NO DATA","TIMEOUT","STOPPED","CAN ERROR","?",""))
             return fail(normalized.ifBlank { "Empty" })
-        val expected = if (routed) module.reply else "18DAF1" + module.reply.takeLast(2)
         val frames = normalized.split(Regex("[\\r\\n]+| +(?=(?:18DAF1|142AF1)[0-9A-F]{2})"))
             .map { it.replace(" ","") }.filter { it.isNotEmpty() }
         if (frames.isEmpty() || frames.size>8) return fail("Frame count")
@@ -62,7 +114,7 @@ internal data class GmPacketProbe(
             data.add(line.drop(8))
         }
         val first=data.firstOrNull() ?: return fail("Wrong ECU")
-        if (first.startsWith("037F22") && first.length>=8) return fail("NRC " + first.substring(6,8))
+        if (first.startsWith("037F$service") && first.length>=8) return fail("NRC " + first.substring(6,8))
         val payload = if (first[0]=='0') {
             if (data.size!=1 || first.take(2).toInt(16)!=length || length>7 ||
                 first.length < 2+length*2) return fail("Partial reply")
@@ -84,41 +136,6 @@ internal data class GmPacketProbe(
             if (body.length!=length*2) return fail("Incomplete")
             body.toString()
         }
-        if (!payload.startsWith("62")) return fail("Bad service")
-        val values=mutableListOf<Double>()
-        var pos=2
-        for (field in fields) {
-            if (!payload.startsWith(field.request.drop(2),pos)) return fail("DID mismatch")
-            pos+=4
-            val bytes=IntArray(field.width) { i -> payload.substring(pos+i*2,pos+i*2+2).toInt(16) }
-            pos+=field.width*2
-            if (field.width==1 && bytes[0]==255) return fail("Invalid data")
-            val value=field.formula.evaluate(bytes)?.takeIf { it in field.min..field.max }
-                ?: return fail("Out of range")
-            if (field.request=="22005E" && NativeFuelRate.direct(value,0L,NativeFuelRate.Source.DIRECT_22005E)==null ||
-                field.request=="22009D" && value>=field.max) return fail("Invalid fuel")
-            values.add(value)
-        }
-        return Reply(values,"OK",frames=data.size)
-    }
-
-    companion object {
-        data class Group(val title: String, val module: GmRoute, val ids: List<String>) {
-            val command = "22" + ids.joinToString("") { it.drop(2) }
-        }
-        val groups = listOf(
-            Group("GM oil",GmRoute.ENGINE,listOf("221C1B","221154")),
-            Group("GM trans",GmRoute.TRANSMISSION,listOf("22199A","221940")),
-            Group("GM fuel",GmRoute.ENGINE,listOf("22005E","22009D")),
-            Group("GM oil + flow",GmRoute.ENGINE,listOf("221C1B","221154","22005E"))
-        )
-        fun available(catalog: EscaladeCandidates, allowEcm: Boolean): List<GmPacketProbe> {
-            val fields=catalog.entries.filter { it.route==null || it.request in setOf("22005E","22009D")
-                && it.route==GmRoute.ENGINE }.associateBy { it.request }
-            return groups.mapNotNull { group ->
-                val selected=group.ids.map { fields[it] ?: return@mapNotNull null }
-                GmPacketProbe(group.title,group.module,selected).takeIf { !it.routed || allowEcm }
-            }
-        }
+        return parse(payload,data.size)
     }
 }

@@ -45,7 +45,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "012F" to reading(33,27,118), "22199A" to reading(23,53,98),
                 "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86),
                 "22009D" to reading(21,69,80)
-            ),"A + B + oil pressure each cycle · One rotating background read")
+            ),"A + B + pressure + gear each cycle · One rotating background read")
         }
         val core=listOf("010C","010D","0162","018E","0104")
     }
@@ -66,7 +66,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 if (left.isEmpty()) return emptyList()
                 if (left in memo) return memo[left]
                 val first=left.first()
-                val choices=options.filter { first in it.memberIds } + listOfNotNull(singles[first]?.takeIf {
+                val choices=options.filter { t -> first in t.memberIds && t.memberIds.none { it in needed && it !in left } } + listOfNotNull(singles[first]?.takeIf {
                     !mandatory || samples[first]?.good==true
                 })
                 val paths=choices.mapNotNull { t ->
@@ -82,32 +82,38 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
             }
             return solve(needed)
         }
-        val speed=best(core.take(2),true) ?: return null
-        val torque=best(core.drop(2),true) ?: return null
-        val driver=best(listOf("0149","0111","010E")) ?: return null
+        // Select the fastest complete core. On equal timing prefer more demanded
+        // values, then fewer requests. A sixth PID must earn its every-cycle slot.
+        val standard=listOf("0149","0111","010E","0110","011F","0105","012F","010F")
+        val paths=mutableListOf<List<ProbeTarget>>()
+        best(core,true)?.let { paths.add(it) }
+        for (t in packets) {
+            if (t.memberIds.containsAll(core) && t.memberIds.size==6 &&
+                t.memberIds.last() in wanted && t.memberIds.all { it in singles }) paths.add(listOf(t))
+        }
         val pair=best(listOf("0162","018E"),true)
+        val speed=best(core.take(2),true)
         val load=packets.firstOrNull { it.command=="01491104" }
-        val timing=best(listOf("010E")).orEmpty()
-        fun cost(path:List<ProbeTarget>)=path.sumOf { samples[it.command]?.median ?: 600001L }
-        val useLoad=pair!=null && load!=null && ("0149" in wanted || "0111" in wanted) &&
-            cost(pair+load+timing)<cost(torque+driver)
-        // Minimize the cost of pressure on every cycle, independently of
-        // slower temperature and fuel demand. Prefer useful companions on ties.
+        if (speed!=null && pair!=null && load!=null && ("0149" in wanted || "0111" in wanted))
+            paths.add(speed+pair+load)
+        val fast=paths.minWithOrNull(compareBy<List<ProbeTarget>>(
+            { path -> path.sumOf { samples.getValue(it.command).median } },
+            { path -> path.sumOf { samples.getValue(it.command).p95 } },
+            { path -> -path.flatMap(::members).count { it in wanted } },
+            { it.size })) ?: return null
         val gm=listOf("221C1B","221154","22005E","22009D")
-        val oil=if ("221C1B" in wanted) {
-            val choices=packets.filter { it.readsOilPressure && it.memberIds.all { id -> id in gm && id in singles } } +
-                listOfNotNull(singles["221C1B"]?.takeIf { samples[it.command]?.good==true })
-            choices.minWithOrNull(compareBy<ProbeTarget>(
+        val trans=listOf("22199A","221940")
+        fun priorityRead(ids:List<String>):ProbeTarget? {
+            val id=ids.first()
+            val choices=packets.filter { id in it.memberIds && it.memberIds.all { key -> key in ids && key in singles } } +
+                listOfNotNull(singles[id]?.takeIf { samples[id]?.good==true })
+            return choices.minWithOrNull(compareBy<ProbeTarget>(
                 { samples.getValue(it.command).median }, { samples.getValue(it.command).p95 },
-                { -members(it).count { id -> id in wanted } }, { members(it).size }
-            )) ?: return null
-        } else null
-        val priority=speed+(if(useLoad) requireNotNull(pair)+requireNotNull(load) else torque)+listOfNotNull(oil)
-        val remaining=if(oil==null) gm else gm-members(oil).toSet()
-        val background=((if(useLoad) timing else driver)+listOf(
-            listOf("0110","011F"),remaining,
-            listOf("22199A","221940"),listOf("0105","012F","010F")
-        ).flatMap { best(it) ?: return null }).sortedBy { t ->
+                { -members(it).count { key -> key in wanted } }, { members(it).size }))
+        }
+        val priority=fast+listOf(gm,trans).filter { it.first() in wanted }.map { priorityRead(it) ?: return null }
+        val covered=priority.flatMap(::members).toSet()
+        val background=listOf(standard-covered,gm-covered,trans-covered).flatMap { best(it) ?: return null }.sortedBy { t ->
             members(t).mapNotNull { singles[it]?.targetMs }.minOrNull() ?: 1000L
         }
         return if(background.isEmpty()) null else priority to background
@@ -145,7 +151,11 @@ internal object BundleStatus {
             }
             val order=letters[t.command]?.takeIf { !excluded && profile===BundleProfile.baseline }
                 ?.let { if (it.startsWith("GM") && !slot.startsWith("Core")) it else slot.substringBefore(' ')+" "+it } ?: slot
-            rows.add(Row(order,t.command,t.names.joinToString(" + "),time,status))
+            val names=if(t.standard.size>=5) t.standard.joinToString(" ") { it.command.drop(2) } else t.names.joinToString(" + ")
+            val label=if(!excluded && t.command.startsWith("010C0D628E04"))
+                if(t.standard.size==5) "Core AB" else "AB + "+t.standard.last().command.drop(2)
+                else order
+            rows.add(Row(label,t.command,names,time,status))
         }
         plan.core.forEachIndexed { i,t -> add("Core ${i+1}",t) }
         plan.background.forEachIndexed { i,t -> add("Rot. ${i+1}",t) }
