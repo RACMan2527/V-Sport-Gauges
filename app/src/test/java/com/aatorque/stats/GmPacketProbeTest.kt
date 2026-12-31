@@ -365,6 +365,7 @@ class GmPacketProbeTest {
         val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
         val fallback=requireNotNull(PidPerformance.Mixed.initial(all,emptyList(),setOf("01628E04","01052F0F")))
         assertEquals(listOf("010C0D","01628E","0104"),fallback.core.map { it.command })
-        assertEquals(listOf("0149110E","01101F","01052F"),fallback.background.map { it.command })
+        assertEquals(listOf("0149110E","01101F","01052F","221C1B1154","22199A1940",
+            "22005E009D","221C1B1154005E"),fallback.background.map { it.command })
     }
 }

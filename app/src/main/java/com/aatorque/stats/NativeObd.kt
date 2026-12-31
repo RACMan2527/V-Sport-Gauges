@@ -771,14 +771,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (old("011F",900L) && "011F" !in background.memberIds) single(singles.getValue("011F"))
         // Preserve other selected catalog signals (including the MAP/baro pair).
         val covered=(plan.core+plan.background).flatMap { t -> t.memberIds.ifEmpty { listOf(t.command) } }.toSet()
-        // Protect the existing 2 s tokens when the rotation has many singles.
-        val upcoming=plan.background.first { it.command==plan.nextCommand }
-        if (!lockedRotation && plan.background.size>1 && upcoming.memberIds.ifEmpty { listOf(upcoming.command) }.any { cmd ->
-            val id=singles[cmd]?.enhanced
-            val key=if (id!=null && id in gmIds) id else cmd
-            val sample=schedule.peek(key,clock())
-            sample!=null && clock()-sample.at>=1350L
-        }) request(plan.nextBackground())
+        // Support reads must never advance the background cursor a second time.
         for (pid in graph.requests-core-graph.session) {
             if (pid.command=="015E" || pid.command in covered || pid.command in fresh) continue
             if (pid==Pid.OIL_TEMP && !old("engine.oil_temp",1800L)) continue
