@@ -567,6 +567,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         var supportMs=gateMs
         var supportOk=false
         var supportFailures=0
+        var motionSupportFailed=false
         fun readTarget(target:ProbeTarget):PidPerformance.Reading {
             val before=clock()
             failure=null
@@ -595,15 +596,22 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             supportReads++
             supportMs+=row.ms
             supportOk=supportOk || row.values!=null
-            if(row.values==null) supportFailures++
+            if(row.values==null) {
+                supportFailures++
+                if(target.coveredIds.any { it=="010C" || it=="010D" }) motionSupportFailed=true
+            }
         }
         fun fresh(id:String,age:Long=2000L)=testSamples.sample(id,clock(),age)
         fun due(id:String,age:Long)=id !in attempted && fresh(id,age)==null
         fun supportIfDue(id:String,age:Long) {
             if(due(id,age)) singles[id]?.let(::support)
         }
-        fun motion()=(fresh("010D",500L)?.value ?: 0.0)>0.0 &&
-            (fresh("010C",500L)?.value ?: 0.0)>300.0
+        // Refresh at 500 ms, but allow the other serial motion query to
+        // finish (up to 300 ms) before judging the two genuine samples.
+        // Otherwise a 480 ms burst plus a 40 ms RPM reply can keep a
+        // previously fresh speed from ever qualifying the burst.
+        fun motion()=!motionSupportFailed && (fresh("010D",800L)?.value ?: 0.0)>0.0 &&
+            (fresh("010C",800L)?.value ?: 0.0)>300.0
         val mixed=run.mixed
         val rows=mutableListOf<PidPerformance.Reading>()
         val priorMoving=testMoving || (fresh("010D",500L)?.value ?: 0.0)>0.0
@@ -627,9 +635,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             // A solo probe can supply its own RPM or speed. Other motion
             // inputs are sampled at most once per bounded burst, as needed.
             if("010C" !in initial.coveredIds) supportIfDue("010C",500L)
+            // The RPM transaction may have aged the dispatcher speed.
+            // Refresh it only if necessary rather than skip an entire burst.
+            supportIfDue("010D",500L)
             val start=clock()
-            if((fresh("010D",500L)?.value ?: 0.0)>0.0 &&
-                ("010C" in initial.coveredIds || (fresh("010C",500L)?.value ?: 0.0)>300.0)) {
+            if(!motionSupportFailed && (fresh("010D",500L)?.value ?: 0.0)>0.0 &&
+                ("010C" in initial.coveredIds || (fresh("010C",800L)?.value ?: 0.0)>300.0)) {
                 while(!cancelled() && PidPerformance.run===run && rows.size<32 && clock()-start<450L) {
                     val row=readTarget(initial)
                     rows.add(row)
@@ -652,6 +663,14 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             // Keep both independent fuel legs within their unchanged validity
             // window. The 1100 ms renewal margin matches live fallback.
             if(mapped.rate!=null) {
+                // A rejected *experimental bundle* must not block the
+                // independent fuel leg. Refresh the standalone signal only
+                // at its existing renewal deadline; keep the failed probe
+                // result and never reissue the rejected bundle.
+                if(mixed==null && initial.coveredIds.size>1)
+                    for(id in listOf("0110",fuelKey))
+                        if(id in initial.coveredIds && fresh(id,1100L)==null)
+                            singles[id]?.let(::support)
                 if(due("0110",1100L)) deadlines.add("0110")
                 if(due(fuelKey,1100L)) deadlines.add(fuelKey)
             }

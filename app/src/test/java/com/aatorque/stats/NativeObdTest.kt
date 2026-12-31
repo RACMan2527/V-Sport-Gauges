@@ -227,7 +227,10 @@ class NativeObdTest {
             assertTrue(PidPerformance.screen.results.isEmpty())
             moving=true
             var passes=0
-            while(PidPerformance.screen.active && passes++<250) {
+            val began=now
+            // One actual sweep per mixed frame; completion is a measured time
+            // bound, not an arbitrary number of worker invocations.
+            while(PidPerformance.screen.active && now-began<120000L && passes++<1000) {
                 val sample=reader.read()
                 assertTrue(reader.testing)
                 assertNotNull(sample.fuelRate)
@@ -235,6 +238,7 @@ class NativeObdTest {
                 assertNull(sample.hp)
             }
             assertEquals("Complete",PidPerformance.screen.message)
+            assertTrue("Benchmark must finish within two simulated minutes",now-began<120000L)
             assertEquals(PidPerformance.screen.results.size,entries.count { !it.startsWith("mixed ") })
             assertEquals(3,entries.count { "status=SKIPPED reason=Needs P7" in it })
             assertTrue(entries.any { it.startsWith("mixed durationMs=") && "core=[010C, 010D, 01628E, 0104]" in it })
