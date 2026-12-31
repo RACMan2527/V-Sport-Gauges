@@ -60,7 +60,24 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         // not just isolated reads. A persisted older calibration cannot activate it.
         val finalCommands=listOf("010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
         val exact=finalCommands.mapNotNull { cmd -> qualifiedPackets.firstOrNull { it.command==cmd } }
-        if (exact.size==4 && (capacity.isBlank() || capacity.contains("weighted four-bundle qualified")))
+        // Compare full transaction costs, not the wire-only reply or bundle count.
+        // A routed ECM triple may cost more than the qualified Auto oil pair
+        // plus standalone fuel. Keep the faster complete split in that case.
+        val combined=samples["221C1B1154005E"]?.takeIf { it.good }
+        val splitCosts=listOf(
+            listOf("221C1B1154","22005E"),
+            listOf("221C1B","221154","22005E")
+        ).mapNotNull { commands ->
+            if (commands.any { cmd -> candidates.none { it.command==cmd } }) return@mapNotNull null
+            val costs=commands.mapNotNull { samples[it]?.takeIf { c -> c.good } }
+            if (costs.size==commands.size) costs.sumOf { it.median } to costs.sumOf { it.p95 } else null
+        }
+        val fastestSplit=splitCosts.minWithOrNull(compareBy<Pair<Long,Long>>({ it.first },{ it.second }))
+        val combinedCompetitive=combined!=null && (fastestSplit==null ||
+            combined.median<fastestSplit.first ||
+            (combined.median==fastestSplit.first && combined.p95<=fastestSplit.second))
+        if (exact.size==4 && combinedCompetitive &&
+            (capacity.isBlank() || capacity.contains("weighted four-bundle qualified")))
             return listOf(exact[0],exact[3]) to listOf(exact[1],exact[2])
         val packets=qualifiedPackets.filterNot { it.command=="221C1B1154005E" }
         fun members(t:ProbeTarget)=if(t.names.size==1) listOf(t.command) else t.memberIds

@@ -113,7 +113,7 @@ class GmPacketProbeTest {
         val requested=mutableListOf<String>()
         val rejectOnce=mutableSetOf("010C0D","01628E04","01052F","22199A1940")
         val standard=setOf("010C0D628E04","010C0D628E0449","010C0D628E0410","010C0D628E0411",
-            "0149110E101F","0149110E101F05","0149110E052F","010C0D628E040E","014911101F052F","010C0D","01628E04","0149110E","01101F","01052F")
+            "0149110E101F","0149110E101F05","0149110E052F","010C0D628E040E","014911101F052F","01110E101F052F","010C0D","01628E04","0149110E","01101F","01052F")
         val raw=mapOf("0C" to "1000","0D" to "23","04" to "50","10" to "03E8","1F" to "0340",
             "62" to "A5","8E" to "87","63" to "0210","49" to "43","11" to "27","0E" to "88",
             "0F" to "55","05" to "70","2F" to "90","5C" to "88")
@@ -520,6 +520,54 @@ class GmPacketProbeTest {
         assertEquals(setOf("0149110E052F","01101F","22005E"),plan.second.map { it.command }.toSet())
         assertFalse((plan.first+plan.second).any { it.command in setOf("221C1B199A","22005E009D","221C1B1154005E","015C") })
     }
+    @Test fun afternoonMeasuredCostsPreferSplitGmAndQualifyFiveBundlesOnlyWhenFaster() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
+        fun cost(n:Int,median:Long,tail:Long)=BundleProfile.Cost(n,n,median,tail,0,"-","")
+        // Dec 31 12:30-12:32 moving test: combined three-DID GM request
+        // authenticated every field, but its total transaction cost was 180 ms.
+        val costs=mapOf(
+            "010C" to cost(36,43,67),"010D" to cost(24,58,77),
+            "0162" to cost(30,42,135),"018E" to cost(33,43,67),"0104" to cost(18,72,209),
+            "010C0D" to cost(21,61,116),"01628E04" to cost(24,58,87),
+            "010C0D628E04" to cost(18,77,146),"010C0D628E0449" to cost(16,81,153),
+            "010C0D628E040E" to cost(19,77,102),"010C0D628E0411" to cost(18,80,99),
+            "010C0D628E0410" to cost(15,96,189),
+            "0149" to cost(26,56,76),"0111" to cost(45,24,48),"010E" to cost(25,52,88),
+            "0110" to cost(33,42,87),"011F" to cost(36,43,67),"01101F" to cost(30,43,95),
+            "0105" to cost(23,57,81),"012F" to cost(21,60,137),"01052F" to cost(33,43,82),
+            "0149110E" to cost(34,43,65),"0149110E101F" to cost(18,73,183),
+            "0149110E101F05" to cost(16,79,206),"0149110E052F" to cost(16,77,163),
+            "014911101F052F" to cost(17,78,169),
+            "221C1B" to cost(23,50,99),"221154" to cost(27,56,74),"22005E" to cost(24,58,68),
+            "221C1B1154" to cost(21,54,86),"221C1B1154005E" to cost(9,180,203),
+            "22199A" to cost(24,50,81),"221940" to cost(26,51,78),"22199A1940" to cost(20,76,118)
+        )
+        val demand=all.filter { it.names.size==1 && it.command in costs }
+        // A successful standalone response is not evidence that a routed bundle is faster.
+        val original=requireNotNull(BundleProfile(costs,"").choose(all,demand,emptySet()))
+        assertEquals(listOf("010C0D628E0449","221C1B1154","22199A1940"),original.first.map { it.command })
+        assertTrue(original.second.any { it.command=="22005E" })
+        assertFalse((original.first+original.second).any { it.command=="221C1B1154005E" })
+        assertFalse((original.first+original.second).any { it.command=="01110E101F052F" })
+        // Five-bundle packing is eligible only after all six management PIDs
+        // return a validated response at competitive measured total cost.
+        val management="01110E101F052F"
+        val five=requireNotNull(BundleProfile(costs+(management to cost(18,80,150)),"")
+            .choose(all,demand,emptySet()))
+        assertEquals(listOf("010C0D628E0449","221C1B1154","22199A1940"),five.first.map { it.command })
+        assertEquals(setOf(management,"22005E"),five.second.map { it.command }.toSet())
+        val failed=requireNotNull(BundleProfile(costs+(management to cost(18,80,150).copy(ok=17)),"")
+            .choose(all,demand,emptySet()))
+        assertFalse((failed.first+failed.second).any { it.command==management })
+        val slower=requireNotNull(BundleProfile(costs+(management to cost(18,200,220)),"")
+            .choose(all,demand,emptySet()))
+        assertFalse((slower.first+slower.second).any { it.command==management })
+        // A stale saved four-bundle marker cannot override slower current costs.
+        val saved=requireNotNull(BundleProfile(costs,"weighted four-bundle qualified").choose(all,demand,emptySet()))
+        assertFalse((saved.first+saved.second).any { it.command=="221C1B1154005E" })
+    }
+
     @Test fun fourBundleTargetRequiresFullMixedQualificationAndSafeRoute() {
         val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
         val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
@@ -557,6 +605,8 @@ class GmPacketProbeTest {
             })
         }
         assertNull(slow.calibration(results))
+        assertTrue(slow.shouldTestSplit())
+        assertFalse(selected.shouldTestSplit())
     }
 
 }

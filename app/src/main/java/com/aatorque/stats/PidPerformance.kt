@@ -20,7 +20,8 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
         private val d=listOf(Pid.MAF,Pid.RUNTIME)
         private val e=listOf(Pid.COOLANT,Pid.FUEL)
         private val extended=listOf(ab,ab+Pid.PEDAL,ab+Pid.MAF,ab+Pid.THROTTLE,ab+Pid.TIMING,
-            c+d,c+d+Pid.COOLANT,c+e,listOf(Pid.PEDAL,Pid.THROTTLE)+d+e)
+            c+d,c+d+Pid.COOLANT,c+e,listOf(Pid.PEDAL,Pid.THROTTLE)+d+e,
+            listOf(Pid.THROTTLE,Pid.TIMING)+d+e)
         private val gmSignals = mapOf(
             "221C1B" to "engine.oil_pressure", "221154" to "engine.oil_temp",
             "22199A" to "transmission.gear", "221940" to "transmission.temperature",
@@ -296,14 +297,20 @@ internal object PidPerformance {
                 }
             }
         }
+        private fun completeWithoutFailures()=elapsed>=DURATION && packs>=3 && packs==cycles &&
+            failures.isEmpty() && (core+background).all { (attempts[it.command] ?: 0)>0 }
+
+        // Only a clean but slow weighted run may automatically retry the split.
+        // Actual request failures retain the existing fail-closed policy.
+        fun shouldTestSplit()=fourBundle && completeWithoutFailures() &&
+            ((attempts["014911101F052F"] ?: 0)*100000L < elapsed*327L || maxManagementGap>400L)
         fun calibration(results:List<Result>):BundleProfile? {
-            if (elapsed<DURATION || packs<3 || packs!=cycles || failures.isNotEmpty() ||
-                (core+background).any { (attempts[it.command] ?: 0)==0 }) return null
+            if (!completeWithoutFailures()) return null
             val exact=fourBundle
             // Protect the observed 3.27 Hz performance baseline and the
             // 400 ms APL input window. B and C alternate at half the
             // A/D cadence; the mixed test measures real route overhead.
-            if (exact && ((attempts["014911101F052F"] ?: 0)*100000L < elapsed*327L || maxManagementGap>400L)) return null
+            if (shouldTestSplit()) return null
             return BundleProfile.from(results,failures,summary + if (exact) " · weighted four-bundle qualified" else "")
         }
         fun report():String {
@@ -357,7 +364,23 @@ internal object PidPerformance {
             if (!more) log(m.report())
             synchronized(PidPerformance) {
                 if (run!==this) return
-                if (!more) completedProfile=m.calibration(results)
+                if (!more) {
+                    completedProfile=m.calibration(results)
+                    // A clean four-bundle run that misses cadence is not a reason to
+                    // throw away all the isolated measurements. Qualify the fastest
+                    // split plan as a second workload before replacing production.
+                    val demand=calibrationDemand
+                    if (completedProfile==null && m.shouldTestSplit() && demand!=null) {
+                        val split=Mixed.calibrated(BundleProfile.from(results,emptyMap(),"split candidate"),
+                            list,demand,emptySet())
+                        if (split!=null && !split.fourBundle) {
+                            mixed=split
+                            log("mixed status=RETRY_SPLIT reason=Weighted cadence gate core=${split.core.map { it.command }} background=${split.background.map { it.command }}")
+                            show(this,Screen(true,"Mixed split workload · 0 / 30 s",index,list.size,results.toList()))
+                            return
+                        }
+                    }
+                }
                 val caption=if(!more && completedProfile==null) "Plan unchanged · "+m.summary else m.summary
                 show(this,Screen(more,if (more) "Mixed workload · ${m.elapsed/1000} / 30 s" else "Complete",
                     index,list.size,results.toList(),caption))
