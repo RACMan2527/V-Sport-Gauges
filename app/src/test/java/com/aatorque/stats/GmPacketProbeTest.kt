@@ -103,7 +103,8 @@ class GmPacketProbeTest {
     @Test fun fixedRotationBeforeCalibration() = movingRun(false,fixedOnly=true)
     @Test fun initialFiveRunEvenOnEmptyDashboard() = movingRun(true,fixedOnly=true)
     @Test fun unsupportedStandardOilDoesNotStarveCalibratedGmOil() = movingRun(false,oilFallback=true)
-    private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false,oilFallback:Boolean=false) {
+    @Test fun weightedProductionUsesThreeLogicalRequestsPerSweepAndRetainsFuelBlend() = movingRun(false,weightedOnly=true)
+    private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false,oilFallback:Boolean=false,weightedOnly:Boolean=false) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
             "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
@@ -140,7 +141,7 @@ class GmPacketProbeTest {
                     "221C1B1154" -> "18DAF11107621C1B6411548C"
                     "22199A1940" -> "18DAF1180762199A06194079"
                     "22005E009D" -> first+"\r"+last
-                    "221C1B1154005E" -> "142AF111037F2231"
+                    "221C1B1154005E" -> if(weightedOnly) first+"\r"+last else "142AF111037F2231"
                     else -> {
                         if (command.startsWith("AT")) return "OK"
                         if (!command.startsWith("01")) return "NO DATA"
@@ -180,8 +181,46 @@ class GmPacketProbeTest {
                     "015C" to cost.copy(ok=0,median=0,p95=0)), "Oil fallback")
             reader.loadBundleProfile={ profile.encode() }
         }
+        if(weightedOnly) {
+            val all=ProbeTarget.benchmarkPlan(ProbeTarget.plan(plan,requireNotNull(reader.rules),
+                GmAcquisition(catalog,true,true),true),plan.calculations,GmAcquisition(catalog,true,true),7)
+            val good=BundleProfile.Cost(12,12,48,65,0,"-","")
+            val profile=BundleProfile(all.filter { it.skipped==null }.associate { it.command to good },
+                "3.5 packs/s · weighted four-bundle qualified")
+            reader.loadBundleProfile={ profile.encode() }
+        }
         reader.read()
         assertFalse(requested.any { it in packets || it in standard })
+        if (weightedOnly) {
+            requested.clear()
+            var lastFuelAt:Long?=null
+            repeat(12) { round ->
+                val before=requested.size
+                val frame=reader.read()
+                val sent=requested.drop(before).filterNot { it.startsWith("AT") }
+                val gm=if(round%2==0) "221C1B1154005E" else "22199A1940"
+                assertEquals(listOf("010C0D628E040E","014911101F052F",gm),sent)
+                assertNotNull(frame.hp)
+                assertNotNull(frame.extra["010E"])
+                assertNotNull(frame.extra["0149"])
+                assertNotNull(frame.extra["0111"])
+                assertEquals(NativeFuelRate.Source.BLEND,frame.fuelRate?.source)
+                val at=frame.ecuFuelRate!!.at
+                if(round%2==1) assertEquals(lastFuelAt,at)
+                else if(lastFuelAt!=null) assertTrue(at>lastFuelAt!!)
+                lastFuelAt=at
+                if(round>=1) {
+                    assertNotNull(frame.enhanced["engine.oil_pressure"])
+                    assertNotNull(frame.enhanced["engine.oil_temp"])
+                    assertNotNull(frame.enhanced["transmission.gear"])
+                    assertNotNull(frame.enhanced["transmission.temperature"])
+                }
+            }
+            assertEquals(6,requested.count { it=="221C1B1154005E" })
+            assertEquals(6,requested.count { it=="22199A1940" })
+            assertFalse(requested.any { it in setOf("015C","010F","010B","0133","22009D","22199A","22005E") })
+            return
+        }
         if (oilFallback) {
             requested.clear()
             var oilReads=0
