@@ -109,8 +109,7 @@ class NativeAcquisitionTest {
         assertNull(NativePackets.decode(pair,"41628B8E",graph))
         assertNull(NativePackets.decode(pair,"4162FF8E8A",graph))
         assertTrue(rules.packets(graph,listOf(Pid.LOAD,Pid.COOLANT)).isEmpty())
-        assertEquals(setOf(Pid.LOAD,Pid.THROTTLE),rules.packets(graph,
-            listOf(Pid.THROTTLE,Pid.LOAD,Pid.SPEED)).single().toSet())
+        assertTrue(rules.packets(graph,listOf(Pid.THROTTLE,Pid.LOAD,Pid.SPEED)).isEmpty())
     }
 
     @Test fun incrementalPowerDoesNotRetimestampSpeedOrRepublishAtRoundEnd() {

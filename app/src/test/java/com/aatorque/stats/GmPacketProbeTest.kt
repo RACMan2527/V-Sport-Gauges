@@ -198,7 +198,7 @@ class GmPacketProbeTest {
         }
         if (fixedOnly) {
             requested.clear()
-            val initial=listOf("010C0D","01628E04","221C1B1154","22199A1940","0149110E","01101F")
+            val initial=listOf("010C0D","01628E04","221C1B1154","22199A1940","0149110E","01101F","01052F")
             repeat(20) { round ->
                 val before=requested.size
                 val frame=reader.read()
@@ -337,15 +337,15 @@ class GmPacketProbeTest {
                 assertEquals(target,run.next(plan,true,1000L))
                 val rows=(0..2).map { i ->
                     if (target.gmPacket==null) PidPerformance.Reading(1000L+i*60,60L,listOf(1.0))
-                    else PidPerformance.Reading(1000L+i*90,90L,listOf(1.0,i.toDouble()),
-                        GmPacketProbe.Reply(listOf(1.0,i.toDouble()),"OK",42L,2))
+                    else PidPerformance.Reading(1000L+i*90,90L,listOf(1.0,i.toDouble(),i*2.0),
+                        GmPacketProbe.Reply(listOf(1.0,i.toDouble(),i*2.0),"OK",42L,2))
                 }
                 run.finish(rows,true) { line -> log.add(line) }
             }
-            val pair=PidPerformance.screen.results.takeLast(2)
-            assertEquals(listOf(0,6),pair.map { it.changes })
-            assertTrue(pair.all { it.comparison=="Save 30 ms" })
-            assertEquals(1,log.count { "wireMedianMs=42" in it && "singlesSumMs=120" in it })
+            val triple=PidPerformance.screen.results.takeLast(3)
+            assertEquals(listOf(0,6,6),triple.map { it.changes })
+            assertTrue(triple.all { it.comparison=="Save 90 ms" })
+            assertEquals(1,log.count { "wireMedianMs=42" in it && "singlesSumMs=180" in it })
         } finally { PidPerformance.stop("cleanup") }
     }
 

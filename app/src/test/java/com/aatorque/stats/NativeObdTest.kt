@@ -236,7 +236,7 @@ class NativeObdTest {
             }
             assertEquals("Complete",PidPerformance.screen.message)
             assertEquals(PidPerformance.screen.results.size,entries.count { !it.startsWith("mixed ") })
-            assertEquals(5,entries.count { "status=SKIPPED reason=Needs P7" in it })
+            assertEquals(3,entries.count { "status=SKIPPED reason=Needs P7" in it })
             assertTrue(entries.any { it.startsWith("mixed durationMs=") && "core=[010C, 010D, 01628E, 0104]" in it })
             assertTrue(PidPerformance.screen.results.any { it.command=="010C0D" && it.comparison=="NO DATA" })
             assertTrue(entries.any { it.startsWith("pid=0163 ") })

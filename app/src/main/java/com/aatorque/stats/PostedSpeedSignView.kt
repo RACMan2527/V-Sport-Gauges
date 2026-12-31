@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.AttributeSet
@@ -26,6 +27,7 @@ class PostedSpeedSignView @JvmOverloads constructor(
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private val glyphBounds = Rect()
     private var limit: Int? = null
     private var dataUnavailable = false
     private var fallback = false
@@ -208,11 +210,14 @@ class PostedSpeedSignView @JvmOverloads constructor(
             paint.color = Color.rgb(198, 40, 40)
             paint.alpha = textAlpha
             paint.textSize = numberSize
-            canvas.drawText(it.toString(), extra / 2f, h * .48f - paint.descent(), paint)
+            val digits = it.toString()
+            paint.getTextBounds(digits,0,digits.length,glyphBounds)
+            canvas.drawText(digits,extra/2f,h*.29f-(glyphBounds.top+glyphBounds.bottom)/2f,paint)
             paint.color = Color.BLACK
             paint.alpha = textAlpha
             paint.textSize = h * .40f
-            canvas.drawText("MPH", extra / 2f, h * .91f - paint.descent(), paint)
+            paint.getTextBounds("MPH",0,3,glyphBounds)
+            canvas.drawText("MPH",extra/2f,h*.79f-(glyphBounds.top+glyphBounds.bottom)/2f,paint)
             paint.alpha = 255
             canvas.restoreToCount(saved)
         }
