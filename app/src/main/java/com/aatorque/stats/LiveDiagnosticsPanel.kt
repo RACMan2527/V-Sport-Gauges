@@ -44,12 +44,17 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     }
     private val overviewTab=tab("Overview") { select(0) }
     private val acquisitionTab=tab("Acquisition") { select(1) }
+    private val bundlesTab=tab("Bundles") { select(3) }
     private val testTab=tab("PID Performance Test") { select(2) }
     private val content=Content(context)
     private val testButton=tab("Start test") { activate() }
     private val nextButton=tab("Next") { advance() }
     private fun pages(): Int {
-        val count=if(page==2) PidPerformance.screen.results.size else NativeRates.latest.physical.size
+        val count=when(page) {
+            2 -> PidPerformance.screen.results.size
+            3 -> BundleStatus.current.rows.size
+            else -> NativeRates.latest.physical.size
+        }
         return ((count+4)/5).coerceAtLeast(1)
     }
     private fun controls() {
@@ -69,17 +74,19 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         overviewTab.isSelected=index==0
         acquisitionTab.isSelected=index==1
         testTab.isSelected=index==2
+        bundlesTab.isSelected=index==3
         controls()
     }
     fun rotate(direction: Int): Boolean {
         if (!native) return false
+        val tabs=listOf(0,1,3,2)
         if (direction<0 && page==2 && !PidPerformance.screen.active && pages()>1) advance()
-        else if(direction!=0) select((page + (if(direction<0) 1 else -1)).coerceIn(0,2))
+        else if(direction!=0) select(tabs[(tabs.indexOf(page)+(if(direction<0) 1 else -1)).coerceIn(0,tabs.lastIndex)])
         return true
     }
     fun activate(): Boolean {
         if (!native || page==0) return false
-        if (page==1) { advance(); return true }
+        if (page==1 || page==3) { advance(); return true }
         notice=""
         when {
             PidPerformance.screen.active -> PidPerformance.stop("Stopped")
@@ -111,7 +118,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
         addView(content, LayoutParams(1,1))
         addView(backView, LayoutParams(1,1))
         if (native) {
-            addView(overviewTab); addView(acquisitionTab); addView(testTab)
+            addView(overviewTab); addView(acquisitionTab); addView(bundlesTab); addView(testTab)
             for(button in listOf(testButton,nextButton)) {
                 button.background=QuickControlsTheme.surface(context,QuickControlsTheme.SELECTED,6)
                 addView(button,LayoutParams(1,1))
@@ -135,9 +142,10 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             }
             place(content,0,0,1280,555)
             place(backView,16,10,125,54)
-            place(overviewTab,164,10,176,54)
-            place(acquisitionTab,350,10,205,54)
-            place(testTab,565,10,300,54)
+            place(overviewTab,151,10,155,54)
+            place(acquisitionTab,311,10,183,54)
+            place(bundlesTab,499,10,147,54)
+            place(testTab,651,10,310,54)
             place(testButton,1020,83,225,60)
             place(nextButton,1050,485,205,60)
             super.onMeasure(widthMeasureSpec,heightMeasureSpec)
@@ -202,7 +210,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             content.contentDescription = "Native OBD. $engineLabel. $ignitionLabel. " +
                 "Session invalid ${history.invalid}, missing replies ${history.missing}, faults ${history.faults}, recovered ${history.recovered}. " +
                 if (NativeFeed.standby) "Standby. Monitoring ignition and RPM." else "${h.responding} of ${h.active} responding. " +
-                if(page==2) PidPerformance.screen.message else summary.physical.joinToString(". ") {
+                if(page==3) BundleStatus.current.let { b -> b.title+". "+b.rows.joinToString(". ") { "${it.slot} ${it.members} ${it.command} ${it.status}" } }
+                else if(page==2) PidPerformance.screen.message else summary.physical.joinToString(". ") {
                     it.name+" "+number(it.hz)+" per second "+it.status
                 }
             controls()
@@ -346,14 +355,34 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
             val parked = NativeFeed.standby && d.connected
             fun value(v:Double?)=if(d.connected && !parked) number(v) else "—"
             box(0,0,1280,555,BG,0)
-            val tabX=listOf(164,350,565)[page]
-            val tabW=listOf(176,205,300)[page]
+            val tabX=listOf(151,311,651,499)[page]
+            val tabW=listOf(155,183,310,147)[page]
             box(tabX,10,tabW,54)
             box(tabX+12,60,tabW-24,4,ICE)
-            label(885,37,"Native",100,24,ICE,true)
             label(988,37,if(d.connected) "● BT" else "BT —",85,24,if(d.connected) GREEN else MUTED)
             label(1080,37,if(d.connected) "● ECU online" else "ECU offline",182,24,if(d.connected) GREEN else MUTED)
-            if(page==2) {
+            if(page==3) {
+                val b=BundleStatus.current
+                box(16,77,1248,73)
+                label(34,113,when { !d.connected -> "ECU offline"; parked -> "Standby"; else -> b.title },380,28,ICE,true)
+                label(438,113,b.caption,800,23,Color.WHITE)
+                label(34,180,"Order",112,22,ICE,true)
+                label(161,180,"Request",190,22,ICE,true)
+                label(367,180,"Signals",506,22,ICE,true)
+                label(904,180,"Test ms",155,22,ICE,true)
+                label(1090,180,"Status",160,22,ICE,true)
+                b.rows.drop(5*offset).take(5).forEachIndexed { i,row ->
+                    val y=225+i*55
+                    val color=if(row.slot=="Out") YELLOW else if(row.slot.startsWith("Core")) GREEN else ICE
+                    box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
+                    label(34,y,row.slot,112,22,color,true)
+                    label(161,y,row.command,190,21,Color.WHITE,true)
+                    label(367,y,row.members,515,23,Color.WHITE)
+                    label(904,y,row.time,160,22,Color.WHITE)
+                    label(1090,y,row.status,160,21,color,true)
+                }
+                label(34,515,"Core every cycle · One rotating request · Test ms = median / 95th percentile",990,22,MUTED)
+            } else if(page==2) {
                 val t=PidPerformance.screen
                 box(16,77,1248,73)
                 label(36,113,notice.ifEmpty { t.message },720,30,ICE,true)

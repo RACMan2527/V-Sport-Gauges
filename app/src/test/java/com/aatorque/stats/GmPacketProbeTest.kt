@@ -103,7 +103,8 @@ class GmPacketProbeTest {
 
     @Test fun productionUsesBundlesWithoutTestAndFallsBackOnRejection() = movingRun(false,true)
 
-    private fun movingRun(empty: Boolean, reject:Boolean=false) {
+    @Test fun fixedRotationBeforeCalibration() = movingRun(false,fixedOnly=true)
+    private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
             "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
@@ -120,7 +121,7 @@ class GmPacketProbeTest {
                 ReadOnlyGuard.checkCommand(command)
                 requested.add(command)
                 now+=if(command.startsWith("AT")) 10L else 48L
-                if (reject && command in setOf("010C0D","01628E04","01052F0F","22199A1940","22005E009D")) return "NO DATA"
+                if (reject && command in setOf("010C0D","01628E04","01052F","22199A1940","22005E009D")) return "NO DATA"
                 return when(command) {
                     "ATDPN" -> "7"
                     "0100" -> "4100BE3FA813"
@@ -152,8 +153,35 @@ class GmPacketProbeTest {
         reader.rules=AcquisitionRules(asset("pids/acquisition.psv"))
         val logs=mutableListOf<String>()
         reader.performanceLog={ logs.add(it) }
+        var saved:String?=null
+        reader.saveBundleProfile={ _,data -> saved=data }
+        if(reject) {
+            val all=ProbeTarget.benchmarkPlan(emptyList(),plan.calculations,GmAcquisition(catalog,true,true),7)
+            val profile=BundleProfile(all.associate { it.command to BundleProfile.Cost(5,5,48,60,0,"-","") } +
+                ("221C1B1154005E" to BundleProfile.Cost(0,3,0,0,0,"-","Unsupported")),"Saved test")
+            reader.loadBundleProfile={ profile.encode() }
+        }
         reader.read()
         assertFalse(requested.any { it in packets || it in standard })
+        if (fixedOnly) {
+            requested.clear()
+            repeat(20) {
+                val before=requested.size
+                val frame=reader.read()
+                assertFalse(reader.testing)
+                assertEquals(35.0,frame.kph!!,0.001)
+                assertNotNull(frame.load)
+                assertNotNull(frame.hp)
+                assertNotNull(frame.fuelRate)
+                val sent=requested.drop(before).filterNot { it.startsWith("AT") }
+                    .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
+                assertEquals(listOf("010C","010D","01628E","01491104"),sent.take(4))
+            }
+            assertEquals("Initial rotation",BundleStatus.current.title)
+            assertFalse(requested.any { it in packets || it in standard })
+            assertTrue(requested.containsAll(listOf("221C1B","22199A","22005E","22009D")))
+            return
+        }
         if (reject) {
             requested.clear()
             repeat(25) {
@@ -164,9 +192,9 @@ class GmPacketProbeTest {
                 assertEquals(35.0,frame.kph!!,0.001)
                 assertNotNull(frame.fuelRate)
             }
-            for (cmd in listOf("010C0D","01628E04","01052F0F","22199A1940","22005E009D"))
+            for (cmd in listOf("010C0D","01628E04","01052F","22199A1940","22005E009D"))
                 assertEquals(cmd,1,requested.count { it==cmd })
-            assertTrue("01052F" in requested)
+            assertTrue("0105" in requested && "012F" in requested)
             assertTrue("22199A" in requested && "221940" in requested)
             assertTrue("22005E" in requested && "22009D" in requested)
             assertFalse(requested.any { it.startsWith("22207E") || it.startsWith("2220D0") })
@@ -188,7 +216,7 @@ class GmPacketProbeTest {
             val report=logs.single { it.startsWith("mixed durationMs=") }
             assertTrue(report,report.substringAfter("durationMs=").substringBefore(" ").toLong()>=30000L)
             assertTrue(report,"core=[010C0D, 01628E04]" in report)
-            assertTrue(report,"22005E009D" in report && "221C1B1154005E" !in report)
+            assertTrue(report,"22005E009D" !in report && "221C1B1154005E" !in report && "22005E" in report)
             assertTrue(report,"failures={}" in report)
             for (cmd in standard+packets.keys) {
                 val rows=screen.results.filter { it.command==cmd }
@@ -204,25 +232,33 @@ class GmPacketProbeTest {
                     screen.results.indexOfFirst { it.command==id && it.ok>0 } in
                         0 until screen.results.indexOfFirst { it.command==cmd })
             }
+            val measured=requireNotNull(BundleProfile.decode(saved))
+            assertEquals("Unsupported",measured.samples.getValue("221C1B1154005E").reason)
             requested.clear()
-            val order=listOf("0149110E","01101F","01052F0F","221C1B1154","22199A1940","22005E009D","221C1B1154005E")
-            for ((i,cmd) in order.withIndex()) {
-                val before=requested.size
+            repeat(12) {
                 val frame=reader.read()
                 assertFalse(reader.testing)
-                assertEquals(35.0,frame.kph!!,0.001)
                 assertNotNull(frame.load)
-                if (!empty) assertNotNull(frame.hp)
                 assertNotNull(frame.fuelRate)
-                val sent=requested.drop(before).filterNot { it.startsWith("AT") }
-                    .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
-                assertEquals(listOf("010C0D","01628E04",cmd),sent.take(3))
-                if (!empty && i==3) assertNotNull(frame.enhanced["engine.oil_pressure"])
-                if (!empty && i==4) assertEquals(6.0,frame.enhanced["transmission.gear"]!!,0.001)
-                if (i==5) assertEquals(12.75,frame.ecuFuelRate!!.litersPerHour,0.001)
+                if(!empty) assertNotNull(frame.hp)
             }
-            repeat(10) { reader.read() }
-            assertEquals(1,requested.count { it=="221C1B1154005E" })
+            val view=BundleStatus.current
+            assertEquals("Calibrated rotation",view.title)
+            assertEquals(listOf("010C0D","01628E04"),view.rows.take(2).map { it.command })
+            assertTrue(view.rows.any { it.command=="221C1B1154005E" && it.slot=="Out" })
+            assertFalse("221C1B1154005E" in requested)
+            assertFalse("22005E009D" in requested) // 148 ms routed vs two 48 ms reads
+            assertTrue("22005E" in requested)
+            assertEquals(!empty,"22199A1940" in requested)
+            assertEquals(!empty,"22009D" in requested)
+            assertEquals(!empty,view.rows.any { it.command=="0149110E" && it.slot!="Out" })
+            assertTrue("01101F" in requested || "01101F1" in requested)
+            PidPerformance.start()
+            reader.read()
+            PidPerformance.stop("Stopped")
+            reader.read()
+            assertEquals(measured,BundleProfile.decode(saved))
+            assertEquals("Calibrated rotation",BundleStatus.current.title)
         } finally { PidPerformance.stop("cleanup") }
     }
 
@@ -276,5 +312,26 @@ class GmPacketProbeTest {
         val mixed=requireNotNull(PidPerformance.Mixed.qualified(targets,results))
         assertEquals(listOf("010C","010D","0162","018E","0104"),mixed.core.map { it.command })
         assertNull(PidPerformance.Mixed.qualified(targets,results.drop(1)))
+    }
+
+    @Test fun calibrationReplansForDemandAndIgnoresUnverifiedOrSlowerBundles() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
+        val good=BundleProfile.Cost(4,4,40,65,0,"-","")
+        val profile=BundleProfile(all.associate { it.command to good } + mapOf(
+            "010C0D" to good.copy(median=120,p95=150),
+            "22199A1940" to good.copy(ok=3),
+            "0149110E" to good.copy(mixedFailures=1), "01491104" to good.copy(ok=0),
+            "221C1B1154005E" to good.copy(ok=0)), "3.5 packs/s")
+        fun select(vararg ids:String)=requireNotNull(profile.choose(all,
+            all.filter { it.command in ids },emptySet()))
+        val small=select("011F","0110","0105","012F")
+        assertEquals(listOf("010C","010D","01628E04"),small.first.map { it.command })
+        assertEquals(listOf("01101F","01052F"),small.second.map { it.command })
+        val expanded=select("0105","012F","010F","0149","0111","010E","22199A","221940")
+        assertEquals(listOf("0149","0111","010E","22199A","221940","01052F0F"),expanded.second.map { it.command })
+        assertEquals(profile,BundleProfile.decode(profile.encode()))
+        assertNull(BundleProfile.decode("bad data"))
+        assertNull(BundleProfile.decode(profile.encode().dropLast(3)))
     }
 }

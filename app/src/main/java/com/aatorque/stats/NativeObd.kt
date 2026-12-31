@@ -573,7 +573,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val speed=if(rows.isEmpty() || cancelled()) firstSpeed else support(Pid.SPEED)
         val moving=!stopped && (speed ?: 0.0)>0 && !cancelled()
         if (mixed==null) run.finish(rows,moving,performanceLog)
-        else run.finishMixed(rows,moving,roundStart,clock(),performanceLog)
+        else {
+            run.finishMixed(rows,moving,roundStart,clock(),performanceLog)
+            run.completedProfile?.let(::applyCalibration)
+        }
         val flow=fuelSelector.select(direct,estimated,clock())
         return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf),
             sampledAt=times,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
@@ -581,6 +584,32 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
 
     // Escalade live reads share the test's A/B/background sequence. Keep the
     // current frame's core separate from the timestamped background cache.
+    var loadBundleProfile:(String)->String?={ null }
+    var saveBundleProfile:(String,String)->Unit={ _,_ -> }
+    private var profile:BundleProfile?=null
+    private var profileScope:String?=null
+    private fun scope()="${identity.trim()}|$protocol|$responder|$firstPage"
+    private fun restoreBundles() {
+        val key=scope()
+        if (key==profileScope) return
+        profileScope=key
+        profile=BundleProfile.decode(loadBundleProfile(key))
+        rotation=null
+    }
+    private fun applyCalibration(candidate:BundleProfile) {
+        if(protocol!=7 || cancelled()) return
+        val stillFailed=failedPackets.filterTo(mutableSetOf()) { candidate.samples[it]?.good!=true }
+        if (candidate.choose(testTargets,targets,stillFailed)==null) {
+            performanceLog("calibration retained previous plan; no complete core")
+            return
+        }
+        profileScope=scope()
+        profile=candidate
+        failedPackets.retainAll(stillFailed)
+        rotation=null
+        saveBundleProfile(scope(),candidate.encode())
+        performanceLog("calibration accepted ${candidate.capacity}")
+    }
     private var rotation: PidPerformance.Mixed? = null
     private var rotationMisses = -1
     private var rotationAt = 0L
@@ -590,10 +619,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private fun fixedPlan(): PidPerformance.Mixed? {
         if (rotation==null || rotationMisses!=failedPackets.size) {
             val prior=rotation?.nextCommand
-            rotation=PidPerformance.Mixed.live(testTargets,failedPackets)
+            val calibrated=profile?.let { PidPerformance.Mixed.calibrated(it,testTargets,targets,failedPackets) }
+            rotation=calibrated ?: PidPerformance.Mixed.calibrated(BundleProfile.baseline,testTargets,targets,failedPackets)
             rotationMisses=failedPackets.size
             rotation?.let { next ->
                 if (prior!=null) next.resumeBackground(prior)
+                BundleStatus.publish(next,if(calibrated!=null) profile else BundleProfile.baseline,failedPackets,testTargets)
                 trace("ROTATION","core=${next.core.map { it.command }} background=${next.background.map { it.command }}")
             }
         }
@@ -686,11 +717,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 }
             }
             // Never publish a partial packet. Retry complete, approved members.
-            if (t.command=="01628E04" && "01628E" !in failedPackets) {
+            if (t.command=="01628E04" && "01628E" !in failedPackets && profile?.samples?.get("01628E")?.good!=false) {
                 val pair=testTargets.firstOrNull { it.command=="01628E" }
                 if (pair!=null) { request(pair); single(singles.getValue("0104")); return }
             }
-            if (t.command=="01052F0F" && "01052F" !in failedPackets) {
+            if (t.command=="01052F0F" && "01052F" !in failedPackets && profile?.samples?.get("01052F")?.good!=false) {
                 request(testTargets.first { it.command=="01052F" })
                 if (Pid.INTAKE in graph.requests) single(singles.getValue("010F"))
                 return
@@ -721,7 +752,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (needsFuel && old(flow,1100L) && flow !in background.memberIds) singles[flow]?.let(::single)
         if (old("011F",900L) && "011F" !in background.memberIds) single(singles.getValue("011F"))
         // Preserve other selected catalog signals (including the MAP/baro pair).
-        val covered=plan.background.flatMap { it.memberIds }.toSet()
+        val covered=(plan.core+plan.background).flatMap { t -> t.memberIds.ifEmpty { listOf(t.command) } }.toSet()
+        // Protect the existing 2 s tokens when the rotation has many singles.
+        val upcoming=plan.background.first { it.command==plan.nextCommand }
+        if (plan.background.size>1 && upcoming.memberIds.ifEmpty { listOf(upcoming.command) }.any { cmd ->
+            val id=singles[cmd]?.enhanced
+            val key=if (id!=null && id in gmIds) id else cmd
+            val sample=schedule.peek(key,clock())
+            sample!=null && clock()-sample.at>=1350L
+        }) request(plan.nextBackground())
         for (pid in graph.requests-core-graph.session) {
             if (pid.command=="015E" || pid.command in covered || pid.command in fresh) continue
             if (pid==Pid.OIL_TEMP && !old("engine.oil_temp",1800L)) continue
@@ -774,6 +813,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             rotation=null
             measuredPlan=mapped
         }
+        if (protocol==7 && ready && !extendedPending) restoreBundles()
         val wasTesting=testing
         testing=false
         if (wasTesting && run==null) {
@@ -794,6 +834,10 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending) {
             val list=if (gmHeadersReady && ignitionAllowed()) testTargets +
                 ProbeTarget("22F085",listOf("Ignition"),enhanced="ignition") else testTargets
+            if (protocol==7) {
+                if (run.calibrationDemand==null) run.calibrationDemand=targets
+                else if (run.calibrationDemand!=targets) PidPerformance.stop("PID selection changed")
+            }
             val target=run.next(list,(speed ?: 0.0)>0.0,clock(),performanceLog)
             if (target!=null && PidPerformance.run===run) {
                 testing=true

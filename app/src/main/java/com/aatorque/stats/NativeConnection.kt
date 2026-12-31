@@ -268,11 +268,26 @@ internal object NativeConnection {
             val rules = AcquisitionRules(requireNotNull(appContext).assets.open("pids/acquisition.psv").bufferedReader().use { it.readText() })
             val rates = NativeRates(rules)
             NativeRates.reset()
+            BundleStatus.current=BundleStatus.Snapshot()
             reader.cancelled = { task.cancelled }
             reader.ignitionAllowed = { ignitionRecovery.allowed(SystemClock.elapsedRealtime()) }
             reader.ignitionFailed = { ignitionRecovery.failed(SystemClock.elapsedRealtime()) }
             reader.fuelPreview = { ecu,maf ->
                 if (!task.cancelled) AcquisitionStatus.preview = AcquisitionStatus.FuelInputs(ecu,maf)
+            }
+            val context=requireNotNull(appContext)
+            val adapterAddress=prefs(context).getString("address",null)
+            val calibration=context.getSharedPreferences("native_bundle_profile",Context.MODE_PRIVATE)
+            if (!adapterAddress.isNullOrBlank()) {
+                reader.loadBundleProfile={ scope ->
+                    if (calibration.getString("scope",null)=="$adapterAddress|$scope")
+                        calibration.getString("measurements",null) else null
+                }
+                reader.saveBundleProfile={ scope,measurements ->
+                    if (!task.cancelled && prefs(context).getString("address",null)==adapterAddress)
+                        calibration.edit().putString("scope","$adapterAddress|$scope")
+                            .putString("measurements",measurements).apply()
+                }
             }
             reader.rules = rules
             reader.rates = rates
@@ -456,6 +471,7 @@ internal object NativeConnection {
             NativeFeed.standby = false
             if (!expectedOff) trip.acquisitionGap(endedAt,"connection_ended:$result") else trip.gap()
             NativeRates.reset()
+            BundleStatus.current=BundleStatus.Snapshot()
             AcquisitionStatus.preview = null
             NativeSource.batch = null
             NativeSource.batchCycleMs = null

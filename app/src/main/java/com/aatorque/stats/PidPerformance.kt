@@ -10,8 +10,8 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
     val label get() = gmPacket?.title ?: if (names.size == 1) names.first() else "Batch " + command
     companion object {
         private val groups = listOf(
-            listOf(Pid.RPM,Pid.SPEED), listOf(Pid.ACTUAL,Pid.FRICTION,Pid.LOAD),
-            listOf(Pid.PEDAL,Pid.THROTTLE,Pid.TIMING), listOf(Pid.MAF,Pid.RUNTIME),
+            listOf(Pid.RPM,Pid.SPEED), listOf(Pid.ACTUAL,Pid.FRICTION,Pid.LOAD), listOf(Pid.ACTUAL,Pid.FRICTION),
+            listOf(Pid.PEDAL,Pid.THROTTLE,Pid.TIMING), listOf(Pid.PEDAL,Pid.THROTTLE,Pid.LOAD), listOf(Pid.MAF,Pid.RUNTIME),
             listOf(Pid.COOLANT,Pid.FUEL), listOf(Pid.COOLANT,Pid.FUEL,Pid.INTAKE)
         )
         private val gmSignals = mapOf(
@@ -187,6 +187,10 @@ internal object PidPerformance {
             fun live(targets:List<ProbeTarget>, failed:Set<String>): Mixed? =
                 select(targets.filter { it.skipped==null && it.command !in failed })
 
+            fun calibrated(profile:BundleProfile,all:List<ProbeTarget>,active:List<ProbeTarget>,
+                           failed:Set<String>):Mixed? =
+                profile.choose(all,active,failed)?.let { Mixed(it.first,it.second) }
+
             private fun select(targets:List<ProbeTarget>): Mixed? {
                 val available=targets.associateBy { it.command }
                 fun choose(vararg options:String): List<ProbeTarget> {
@@ -270,6 +274,11 @@ internal object PidPerformance {
                 }
             }
         }
+        fun calibration(results:List<Result>):BundleProfile? {
+            if (elapsed<DURATION || packs<3 || packs!=cycles || failures.isNotEmpty() ||
+                (core+background).any { (attempts[it.command] ?: 0)==0 }) return null
+            return BundleProfile.from(results,failures,summary)
+        }
         fun report():String {
             val sorted=latency.sorted()
             fun percentile(p:Int)=if(sorted.isEmpty()) null else sorted[(sorted.size*p-1)/100]
@@ -288,16 +297,21 @@ internal object PidPerformance {
         private val results=mutableListOf<Result>()
         private val samples=mutableListOf<List<Reading>>()
         private var since: Long?=null
+        var completedProfile:BundleProfile?=null
+            private set
         var mixed: Mixed?=null
             private set
 
+        var calibrationDemand:List<ProbeTarget>?=null
         private fun beginMixed(log:(String)->Unit) {
             // Short standalone decoder tests have no performance workload.
             if (list.none { it.command=="010C0D" }) {
                 show(this,Screen(false,"Complete",index,list.size,results.toList()))
                 return
             }
-            val next=Mixed.qualified(list,results)
+            val demand=calibrationDemand
+            val next=if (demand==null) Mixed.qualified(list,results) else
+                Mixed.calibrated(BundleProfile.from(results,emptyMap(),""),list,demand,emptySet())
             mixed=next
             if (next==null) {
                 log("mixed status=SKIPPED reason=Insufficient qualified core or background reads")
@@ -314,8 +328,13 @@ internal object PidPerformance {
             m.record(start,end,rows)
             val more=m.elapsed<Mixed.DURATION
             if (!more) log(m.report())
-            show(this,Screen(more,if (more) "Mixed workload · ${m.elapsed/1000} / 30 s" else "Complete",
-                index,list.size,results.toList(),m.summary))
+            synchronized(PidPerformance) {
+                if (run!==this) return
+                if (!more) completedProfile=m.calibration(results)
+                val caption=if(!more && completedProfile==null) "Plan unchanged · "+m.summary else m.summary
+                show(this,Screen(more,if (more) "Mixed workload · ${m.elapsed/1000} / 30 s" else "Complete",
+                    index,list.size,results.toList(),caption))
+            }
         }
         fun next(targets: List<ProbeTarget>,moving: Boolean,now: Long,log: (String)->Unit = {}): ProbeTarget? {
             if (run!==this) return null

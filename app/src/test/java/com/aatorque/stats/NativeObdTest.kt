@@ -206,7 +206,7 @@ class NativeObdTest {
                 cmd=="010D" -> if(moving) "7E803410D20" else "7E803410D00"
                 cmd=="01628E" || cmd=="01628E1" -> "7E8054162A58E87"
                 cmd in setOf("0149","0111","010E","012F","010F","010C0D","01628E04",
-                    "0149110E","01101F","01052F","01052F0F") -> "NO DATA"
+                    "0149110E","01491104","01101F","01052F","01052F0F") -> "NO DATA"
                 cmd.length==5 && cmd.endsWith("1") -> elm.exchange(cmd.dropLast(1),1000L)
                 else -> null
             }

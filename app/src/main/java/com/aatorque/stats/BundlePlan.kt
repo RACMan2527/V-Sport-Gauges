@@ -1,0 +1,133 @@
+package com.aatorque.stats
+
+/** Measurements never supply wire commands. Only the current reader's approved
+ * targets may be selected, and routing restrictions are reapplied on every build. */
+internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:String) {
+    data class Cost(val ok:Int,val attempts:Int,val median:Long,val p95:Long,val mixedFailures:Int,
+                    val changes:String,val reason:String) {
+        val good get()=attempts>=3 && ok==attempts && mixedFailures==0 && median>0 && p95>=median
+    }
+    fun encode()=listOf("v1",capacity,samples.entries.joinToString("\n") { (cmd,c) ->
+        listOf(cmd,c.ok,c.attempts,c.median,c.p95,c.mixedFailures,c.changes,c.reason).joinToString("|")
+    }).joinToString("\n")
+    companion object {
+        fun decode(raw:String?):BundleProfile?=runCatching {
+            val lines=requireNotNull(raw).lines()
+            require(lines.size in 3..512 && lines.first()=="v1")
+            val samples=lines.drop(2).associate { line ->
+                val a=line.split('|')
+                require(a.size==8 && a[0].matches(Regex("[0-9A-F]{4,16}")))
+                val c=Cost(a[1].toInt(),a[2].toInt(),a[3].toLong(),a[4].toLong(),a[5].toInt(),a[6],a[7])
+                require(c.ok in 0..c.attempts && c.attempts<=96 && c.mixedFailures>=0 &&
+                    c.median in 0L..600000L && c.p95 in 0L..600000L)
+                a[0] to c
+            }
+            require(samples.size==lines.size-2)
+            BundleProfile(samples,lines[1])
+        }.getOrNull()
+        fun from(rows:List<PidPerformance.Result>,failures:Map<String,Int>,capacity:String)=
+            BundleProfile(rows.groupBy { it.command }.mapValues { (cmd,items) ->
+                val r=items.first()
+                Cost(r.ok,r.attempts,r.median ?: 0L,r.p95 ?: 0L,failures[cmd] ?: 0,
+                    items.joinToString(",") { it.changeInterval?.toString() ?: "-" },
+                    if(r.ok==r.attempts && r.ok>0) "" else r.comparison.orEmpty().replace('|',' '))
+            },capacity)
+        // Escalade 2026-12-30 12:33 moving test. Counts, median and p95 in ms.
+        val baseline by lazy {
+            fun reading(n:Int,ms:Long,tail:Long)=Cost(n,n,ms,tail,0,"","")
+            BundleProfile(mapOf(
+                "010C" to reading(34,41,74), "010D" to reading(21,72,101),
+                "0162" to reading(23,55,99), "018E" to reading(24,53,76),
+                "0104" to reading(31,42,73), "01628E" to reading(33,41,84),
+                "01491104" to reading(27,43,104), "0149" to reading(42,27,62),
+                "0111" to reading(24,51,75), "010E" to reading(32,42,83),
+                "0110" to reading(33,42,78), "011F" to reading(34,43,72),
+                "012F" to reading(33,27,118), "22199A" to reading(23,53,98),
+                "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86),
+                "22009D" to reading(21,69,80)
+            ),"Dec 30 Escalade data · Run PID Performance Test to calibrate")
+        }
+        val core=listOf("010C","010D","0162","018E","0104")
+    }
+
+    // Compare complete alternatives within each small compatible family. A
+    // single read remains available for new demand without a new calibration.
+    fun choose(all:List<ProbeTarget>,active:List<ProbeTarget>,failed:Set<String>):Pair<List<ProbeTarget>,List<ProbeTarget>>? {
+        val candidates=all.filter { it.skipped==null && it.command !in failed }
+        val singles=candidates.filter { it.names.size==1 }.associateBy { it.command }
+        val wanted=active.filter { it.names.size==1 }.map { it.command }.toSet()
+        val packets=candidates.filter { it.names.size>1 && samples[it.command]?.good==true }
+        fun members(t:ProbeTarget)=if(t.names.size==1) listOf(t.command) else t.memberIds
+        fun best(ids:List<String>,mandatory:Boolean=false):List<ProbeTarget>? {
+            val needed=ids.filter { mandatory || it in wanted }
+            val options=packets.filter { t -> t.memberIds.all { it in ids && it in singles } }
+            val memo=mutableMapOf<List<String>,List<ProbeTarget>?>()
+            fun solve(left:List<String>):List<ProbeTarget>? {
+                if (left.isEmpty()) return emptyList()
+                if (left in memo) return memo[left]
+                val first=left.first()
+                val choices=options.filter { first in it.memberIds } + listOfNotNull(singles[first]?.takeIf {
+                    !mandatory || samples[first]?.good==true
+                })
+                val paths=choices.mapNotNull { t ->
+                    solve(left-members(t).toSet())?.let { listOf(t)+it }
+                }
+                val chosen=paths.minWithOrNull(compareBy<List<ProbeTarget>>(
+                    { path -> path.sumOf { t -> samples[t.command]?.takeIf { it.good }?.median ?: 600001L } },
+                    { path -> path.sumOf { t -> samples[t.command]?.p95 ?: 600001L } },
+                    { path -> path.sumOf { t -> members(t).size } },
+                    { it.size }))
+                memo[left]=chosen
+                return chosen
+            }
+            return solve(needed)
+        }
+        val speed=best(core.take(2),true) ?: return null
+        val torque=best(core.drop(2),true) ?: return null
+        val driver=best(listOf("0149","0111","010E")) ?: return null
+        val pair=best(listOf("0162","018E"),true)
+        val load=packets.firstOrNull { it.command=="01491104" }
+        val timing=best(listOf("010E")).orEmpty()
+        fun cost(path:List<ProbeTarget>)=path.sumOf { samples[it.command]?.median ?: 600001L }
+        val useLoad=pair!=null && load!=null && ("0149" in wanted || "0111" in wanted) &&
+            cost(pair+load+timing)<cost(torque+driver)
+        val priority=speed+if(useLoad) requireNotNull(pair)+requireNotNull(load) else torque
+        val background=((if(useLoad) timing else driver)+listOf(
+            listOf("0110","011F"),listOf("221C1B","221154","22005E","22009D"),
+            listOf("22199A","221940"),listOf("0105","012F","010F")
+        ).flatMap { best(it) ?: return null }).sortedBy { t ->
+            members(t).mapNotNull { singles[it]?.targetMs }.minOrNull() ?: 1000L
+        }
+        return if(background.isEmpty()) null else priority to background
+    }
+}
+
+internal object BundleStatus {
+    data class Row(val slot:String,val command:String,val members:String,val time:String,val status:String)
+    data class Snapshot(val title:String="Waiting for live rotation",val caption:String="",
+                        val rows:List<Row> = emptyList())
+    @Volatile var current=Snapshot()
+    fun publish(plan:PidPerformance.Mixed,profile:BundleProfile?,failed:Set<String>,inventory:List<ProbeTarget>) {
+        val rows=mutableListOf<Row>()
+        fun add(slot:String,t:ProbeTarget,excluded:Boolean=false) {
+            val cost=profile?.samples?.get(t.command)
+            val time=if(cost!=null && cost.median>0) "${cost.median} / ${cost.p95}" else "—"
+            val status=when {
+                t.command in failed -> "Fallback"
+                excluded && cost?.mixedFailures!=null && cost.mixedFailures>0 -> "Mixed error"
+                excluded -> cost?.reason?.ifBlank { "Unqualified" } ?: "Unavailable"
+                profile==null -> "Fixed"
+                profile===BundleProfile.baseline && cost!=null -> "Dec 30"
+                cost?.good==true -> "Measured"
+                else -> "Single"
+            }
+            rows.add(Row(slot,t.command,t.names.joinToString(" + "),time,status))
+        }
+        plan.core.forEachIndexed { i,t -> add("Core ${i+1}",t) }
+        plan.background.forEachIndexed { i,t -> add("Rot. ${i+1}",t) }
+        inventory.filter { it.command in failed || it.names.size>1 && profile?.samples?.get(it.command)?.good==false }
+            .distinctBy { it.command }.forEach { add("Out",it,true) }
+        current=Snapshot(when { profile==null -> "Fixed rotation"; profile===BundleProfile.baseline -> "Initial rotation"; else -> "Calibrated rotation" },
+            profile?.capacity ?: "Run PID Performance Test to calibrate",rows)
+    }
+}
