@@ -68,10 +68,19 @@ class BackgroundFuelService : Service() {
                     externalPower = readExternalPower()
                     BatteryStats.sample(this@BackgroundFuelService, true, lastState != "ECU_CONNECTED")
                     if (before != externalPower) {
+                        logPower(before)
                         requestCheck("power_changed")
                     }
                 }
             }
+        }
+    }
+    private fun logPower(before: Boolean?) {
+        runCatching {
+            val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            EngineStartDiagnostics.power(before, externalPower,
+                battery?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, -1),
+                battery?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1))
         }
     }
     private fun readExternalPower(): Boolean =
@@ -266,6 +275,7 @@ class BackgroundFuelService : Service() {
             }
             else if (changed) contactJournal.disconnected(System.currentTimeMillis(), state)
             if (connected || changed) monitorEngine(connected, now)
+            if (connected || changed) runCatching { EngineStartDiagnostics.sample(SharedRoadGps.rollingStationary()) }
             IgnitionDiagnostics.tick(if (connected && !NativeFeed.active) api else null)
             val indicator = RecoveryLinkStatus.indicator
             if (!connected) {
@@ -360,6 +370,7 @@ class BackgroundFuelService : Service() {
         lifecyclePrefs.edit().putBoolean("running", true).putString("run_id", serviceRunId).commit()
         try {
             externalPower = readExternalPower()
+            logPower(null)
             NativeConnection.batteryMonitorOnly(false)
             wakeUntil = SystemClock.elapsedRealtime() + 5_000L
             FuelMonitor.connectionChanged(false)

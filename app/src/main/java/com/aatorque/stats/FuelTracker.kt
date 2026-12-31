@@ -1258,6 +1258,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
                 "epoch=$connectionEpoch runtimeSeconds=${runtime.seconds} startWall=${runtime.startWall} " +
                     "firstMode=$firstPowerMode startupAllowed=$startupAllowed firstFuelToken=$runtimeFuelToken beforeConnectionMs=$beforeConnection gapMs=$gap " +
                     "motion=${runtimeStartupMotion.motion} motionQualified=$runtimeMotionQualified stationary=$stationary stationaryAtFuel=${runtimeStartupMotion.stationaryAtFuel} corroborated=${runtime.increasing} eligibleWindow=$eligibleWindow provisionalGallons=$proposed qualification=$qualification priorRunningAt=${remotePrior.runningAt} priorStoppedAt=${remotePrior.stoppedAt} sawOff=$remoteSawOff confirmed=${confirmed != null}")
+            runCatching { EngineStartDiagnostics.sample(obdStationary ?: gpsStationary, confirmed != null) }
             if (confirmed != null && connectionEpoch == remoteEpoch &&
                 connectionEpoch > state.optLong("remoteStartLastAppliedEpoch")) {
                 remoteCandidate = confirmed
