@@ -377,13 +377,25 @@ class GmPacketProbeTest {
         PidPerformance.start()
         try {
             var rounds=0
-            while(PidPerformance.screen.active && rounds++<250) {
+            var mixedSweeps=0
+            while(PidPerformance.screen.active && rounds++<600) {
+                val mixed=PidPerformance.run?.mixed
+                val start=requested.size
                 val frame=reader.read()
+                if(mixed!=null) {
+                    mixedSweeps++
+                    val sent=requested.drop(start).filterNot { it.startsWith("AT") }
+                        .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
+                    assertEquals(mixed.core.map { it.command },sent.take(mixed.core.size))
+                    assertFalse("No duplicate motion probes in mixed sweeps: $sent",sent.any { it=="010C" || it=="010D" })
+                    assertTrue("A scheduled fuel read must not be duplicated",sent.count { it=="22005E" }<=1)
+                }
                 assertTrue(reader.testing)
                 assertTrue(frame.enhanced.isEmpty())
                 assertNull(frame.hp)
                 assertEquals(1.6,frame.ecuFuelRate!!.litersPerHour,0.001)
             }
+            assertTrue(mixedSweeps>0)
             val screen=PidPerformance.screen
             assertEquals("Complete",screen.message)
             assertTrue(screen.capacity.orEmpty().contains("packs/s"))
@@ -393,6 +405,7 @@ class GmPacketProbeTest {
             assertTrue(report,measuredCore in report)
             assertTrue(report,"22005E009D" !in report && "221C1B1154005E" !in report && "22005E" in report)
             assertTrue(report,"failures={}" in report)
+            assertTrue(report,"supportReads=" in report && "workerGapMs=" in report)
             for (cmd in standard+packets.keys) {
                 val rows=screen.results.filter { it.command==cmd }
                 assertTrue(cmd,rows.size>=2)

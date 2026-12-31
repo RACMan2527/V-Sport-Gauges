@@ -37,6 +37,38 @@ class NativeAcquisitionTest {
         assertFalse("221940,1981320" in requireNotNull(source.nativePlan).bindings)
     }
 
+    @Test fun probeSamplesKeepRealTimestampsAndDoNotRefreshOnMissingReplies() {
+        val cache=ProbeSamples()
+        val pack=ProbeTarget("010C0D",listOf("RPM","Speed"),listOf(Pid.RPM,Pid.SPEED))
+        cache.capture(pack,listOf(1500.0,35.0),100L)
+        assertEquals(100L,cache.sample("010D",600L,500L)!!.at)
+        assertNull(cache.sample("010D",601L,500L))
+        cache.capture(pack,null,700L)
+        assertEquals(100L,cache.sample("010C",800L)!!.at)
+        assertNull(cache.sample("010C",2101L))
+        cache.capture(pack,listOf(0.0,0.0),2200L)
+        assertEquals(0.0,cache.sample("010D",2200L)!!.value,0.0)
+        cache.clear()
+        assertNull(cache.sample("010C",2200L))
+    }
+
+    @Test fun supportPlannerUsesMeasuredPackWithoutRepeatingAttemptedSlots() {
+        val maf=ProbeTarget("0110",listOf("MAF"),listOf(Pid.MAF))
+        val runtime=ProbeTarget("011F",listOf("Runtime"),listOf(Pid.RUNTIME))
+        val d=ProbeTarget("01101F",listOf("MAF","Runtime"),listOf(Pid.MAF,Pid.RUNTIME))
+        val singles=listOf(maf,runtime).associateBy { it.command }
+        val profile=BundleProfile.baseline
+        assertEquals(listOf(d),BundleSupport.choose(listOf("0110","011F"),listOf(d),singles,profile,emptySet()))
+        assertEquals(emptyList<ProbeTarget>(),BundleSupport.choose(listOf("0110","011F"),listOf(d),singles,profile,
+            setOf("0110","011F")))
+        // A cheaper pack can include an extra value, but no pack is selected
+        // just because it has more members or an unqualified timing.
+        assertEquals(listOf(d),BundleSupport.choose(listOf("0110"),listOf(d),singles,profile,emptySet()))
+        assertEquals(listOf(maf,runtime),BundleSupport.choose(listOf("0110","011F"),listOf(d),singles,null,emptySet()))
+        val expensive=profile.copy(samples=profile.samples+("01101F" to BundleProfile.Cost(3,3,300,350,0,"","")))
+        assertEquals(listOf(maf,runtime),BundleSupport.choose(listOf("0110","011F"),listOf(d),singles,expensive,emptySet()))
+    }
+
     @Test fun replyStatusSeparatesLatencyExpiryAndTransportFailure() {
         val meter = ReplyMeter()
         meter.configure(listOf(ProbeTarget("0105",listOf("Coolant"))))

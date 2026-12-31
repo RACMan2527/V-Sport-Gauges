@@ -479,7 +479,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         disabled.clear()
         failedPackets.clear()
         missedBundles.clear()
-        rotation=null; rotationAt=0L; completedPacks=0; attemptedPacks=0
+        rotation=null; rotationAt=0L; completedPacks=0; attemptedPacks=0; liveSupportSlots=0; liveSupportMs=0L
         previousRound = 0L
         lastPerformance = 0L
         rates?.resume(clock())
@@ -487,20 +487,25 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
 
     private var previousTest: PidPerformance.Run? = null
     private var testGm: GmAcquisition? = null
-    private var exactMoving=false
-    private var exactTestFuel:NativeFuelRate.Sample?=null
+    private var testMoving=false
+    private val testSamples=ProbeSamples()
+    private var gateReads=0
+    private var gateMs=0L
+
+    private fun prepareTest(run:PidPerformance.Run) {
+        if(previousTest===run) return
+        previousTest=run
+        testMoving=false
+        testSamples.clear()
+        testGm=gm?.isolatedReader()
+    }
 
     // Test traffic uses the existing serial worker. Do not teach production packet
     // fallback, response costs or peak/trigger consumers from experimental reads.
     private fun benchmark(run: PidPerformance.Run, initial: ProbeTarget, roundStart:Long,
                           mapped: DashboardAssociations): ObdFrame {
         val graph=mapped.calculations
-        if (previousTest!==run) {
-            previousTest=run
-            exactMoving=false
-            exactTestFuel=null
-            testGm=gm?.isolatedReader()
-        }
+        prepareTest(run)
         fun exchange(cmd: String): String = try {
             link.exchange(cmd,if(cmd.startsWith("AT")) 150L else 300L)
         } catch(e: com.aatorque.stats.obd.AdapterTimeoutException) {
@@ -508,6 +513,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             "TIMEOUT"
         }
         var failure: String?=null
+        var sampledAt:Long?=null
         fun readOne(target:ProbeTarget): List<Double>? {
             val ids=target.standard
             if (ids.isNotEmpty()) {
@@ -543,7 +549,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val reader=testGm ?: return null
             val quiet: (String,String)->Unit={ _,_-> }
             val v=when(id) {
-                NativeTrip.rateId -> reader.pollFuel(clock,::exchange,quiet)?.litersPerHour
+                NativeTrip.rateId -> reader.pollFuel(clock,::exchange,quiet)?.let { sampledAt=it.at; it.litersPerHour }
                 "transmission.gear" -> reader.pollGear(clock(),::exchange,quiet)
                 else -> {
                     var decoded: Double?=null
@@ -554,105 +560,145 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             return v?.let { listOf(it) }
         }
 
-        // The definitive four-bundle mixed test measures the actual production
-        // workload, not a duplicate set of individual RPM/speed/fuel support
-        // queries. Its own A/D/B replies supply motion and the two fuel legs.
-        val exact=run.mixed?.takeIf { it.fourBundle }
-        if (exact!=null) {
-            val rows=mutableListOf<PidPerformance.Reading>()
-            val values=mutableMapOf<String,Double>()
-            val stamps=mutableMapOf<String,Long>()
-            val start=clock()
-            repeat(exact.core.size+1) { i ->
-                if (cancelled() || PidPerformance.run!==run ||
-                    (i>0 && values["010D"]?.let { it<=0.0 }==true)) return@repeat
-                val t=exact.at(i)
-                val before=clock()
-                val response=t.gmPacket?.measure(clock,::exchange) ?: kotlin.run {
-                    val reply=exchange(t.command)
-                    extendedReply(t.standard,reply,graph).copy(wireMs=clock()-before)
-                }
-                val at=clock()
-                rows.add(PidPerformance.Reading(at,at-before,response.values,response))
-                response.values?.let { decoded ->
-                    t.memberIds.forEachIndexed { j,id -> values[id]=decoded[j]; stamps[id]=at }
+        val singles=testTargets.filter { it.names.size==1 && it.skipped==null }.associateBy { it.command }
+        val attempted=mutableSetOf<String>()
+        val cycleValues=mutableMapOf<String,Double>()
+        var supportReads=gateReads
+        var supportMs=gateMs
+        var supportOk=false
+        var supportFailures=0
+        fun readTarget(target:ProbeTarget):PidPerformance.Reading {
+            val before=clock()
+            failure=null
+            sampledAt=null
+            attempted.addAll(target.coveredIds)
+            val packet=if (target.standard.size>=5) {
+                val raw=exchange(target.command)
+                val wire=clock()-before
+                extendedReply(target.standard,raw,graph).copy(wireMs=wire,
+                    raw=raw.take(160).replace('\r',' ').replace('\n',' '))
+            } else target.gmPacket?.let { gmPacket ->
+                gmPacket.measure(clock) { cmd ->
+                    exchange(cmd).also { if(cmd==gmPacket.command) sampledAt=clock() }
                 }
             }
-            testResponseOk=rows.any { it.values!=null }
-            val speed=values["010D"]
-            val rpm=values["010C"]
-            exactMoving=(speed ?: 0.0)>0.0 && (rpm ?: 0.0)>300.0
-            // A missing core reply is a failed moving attempt, not a successful
-            // pause that could disguise an intermittent bundle failure.
-            val motion=exactMoving || speed==null && rows.isNotEmpty()
-            run.finishMixed(rows,motion,start,clock(),performanceLog)
-            run.completedProfile?.let(::applyCalibration)
-            values[NativeFuelRate.GM_REQUEST]?.let {
-                exactTestFuel=NativeFuelRate.direct(it,stamps[NativeFuelRate.GM_REQUEST],NativeFuelRate.Source.DIRECT_22005E)
-            }
-            val direct=exactTestFuel?.takeIf { it.fresh(clock()) }
-            val maf=values["0110"]
-            val estimated=if (exactMoving) NativeFuelRate.estimate(maf,stamps["0110"]) else null
-            val flow=fuelSelector.select(direct,estimated,clock())
-            return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf),
-                sampledAt=stamps,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
+            val result=if(packet!=null) packet.values else readOne(target)
+            val at=clock()
+            testSamples.capture(target,result,sampledAt ?: at)
+            if(result!=null) target.coveredIds.forEachIndexed { i,id -> cycleValues[id]=result[i] }
+            val outcome=if(result==null && packet==null)
+                GmPacketProbe.Reply(null,failure ?: "No valid reply") else packet
+            return PidPerformance.Reading(at,at-before,result,outcome)
         }
-
-        val times=mutableMapOf<String,Long>()
-        fun support(p: Pid): Double? {
-            val result=try { value(p,300L,graph.signals[p]) }
-                catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
-            if(result!=null) times[p.command]=clock()
-            return result
+        fun support(target:ProbeTarget) {
+            val row=readTarget(target)
+            supportReads++
+            supportMs+=row.ms
+            supportOk=supportOk || row.values!=null
+            if(row.values==null) supportFailures++
         }
-        val rpm=support(Pid.RPM)
-        val maf=if(mapped.rate!=null) support(Pid.MAF) else null
-        val estimated=if((rpm ?: 0.0)>300.0) NativeFuelRate.estimate(maf,times["0110"]) else null
-        val direct=when {
-            mapped.rate==null -> null
-            protocol==7 -> gm?.pollFuel(clock,::exchange,trace)
-            else -> graph.requests.firstOrNull { it.command=="015E" }?.let {
-                NativeFuelRate.direct(support(it),times[it.command])
-            }
+        fun fresh(id:String,age:Long=2000L)=testSamples.sample(id,clock(),age)
+        fun due(id:String,age:Long)=id !in attempted && fresh(id,age)==null
+        fun supportIfDue(id:String,age:Long) {
+            if(due(id,age)) singles[id]?.let(::support)
         }
-        val firstSpeed=support(Pid.SPEED)
+        fun motion()=(fresh("010D",500L)?.value ?: 0.0)>0.0 &&
+            (fresh("010C",500L)?.value ?: 0.0)>300.0
         val mixed=run.mixed
         val rows=mutableListOf<PidPerformance.Reading>()
-        val start=clock()
+        val priorMoving=testMoving || (fresh("010D",500L)?.value ?: 0.0)>0.0
         var stopped=false
-        if ((firstSpeed ?: 0.0)>0 && (rpm ?: 0.0)>300) {
-            while (!cancelled() && PidPerformance.run===run && rows.size<32 && clock()-start<450L) {
-                val before=clock()
-                val target=mixed?.at(rows.size) ?: initial
-                failure=null
-                val packet=if (target.standard.size>=5) {
-                    val raw=exchange(target.command)
-                    val wire=clock()-before
-                    extendedReply(target.standard,raw,graph).copy(wireMs=wire,
-                        raw=raw.take(160).replace('\r',' ').replace('\n',' '))
-                } else target.gmPacket?.measure(clock,::exchange)
-                val result=if (packet!=null) packet.values else readOne(target)
-                val end=clock()
-                val outcome=if (result==null && packet==null)
-                    GmPacketProbe.Reply(null,failure ?: "No valid reply") else packet
-                rows.add(PidPerformance.Reading(end,end-before,result,outcome))
-                val speedIndex=target.standard.indexOf(Pid.SPEED)
-                if (speedIndex>=0 && result!=null && result[speedIndex]<=0) stopped=true
-                if (mixed==null && target.command=="010D" && result==null) stopped=true
-                if (stopped || result==null || target.enhanced=="ignition") break
+        if(mixed!=null) {
+            // Every mixed layout includes RPM/speed in its own core. Use
+            // the scheduled replies, including the split layout's fuel/MAF.
+            // Never insert a duplicate motion probe between core slots.
+            repeat(mixed.core.size+1) { i ->
+                if(cancelled() || PidPerformance.run!==run || stopped) return@repeat
+                val t=mixed.at(i)
+                rows.add(readTarget(t))
+                stopped=cycleValues["010D"]?.let { it<=0.0 }==true ||
+                    cycleValues["010C"]?.let { it<=300.0 }==true
+            }
+            testMoving=!stopped && (cycleValues["010D"] ?: 0.0)>0.0 &&
+                (cycleValues["010C"] ?: 0.0)>300.0
+            // A missing core reply while moving is a failure, not a pause.
+            // Fully stopped or cancelled sweeps are not scored.
+        } else {
+            // A solo probe can supply its own RPM or speed. Other motion
+            // inputs are sampled at most once per bounded burst, as needed.
+            if("010C" !in initial.coveredIds) supportIfDue("010C",500L)
+            val start=clock()
+            if((fresh("010D",500L)?.value ?: 0.0)>0.0 &&
+                ("010C" in initial.coveredIds || (fresh("010C",500L)?.value ?: 0.0)>300.0)) {
+                while(!cancelled() && PidPerformance.run===run && rows.size<32 && clock()-start<450L) {
+                    val row=readTarget(initial)
+                    rows.add(row)
+                    stopped=cycleValues["010D"]?.let { it<=0.0 }==true ||
+                        cycleValues["010C"]?.let { it<=300.0 }==true
+                    if(stopped || row.values==null || initial.enhanced=="ignition") break
+                }
+            }
+            // A long isolated transaction may outlast the motion window.
+            // Refresh only the missing qualifying signal, never a fresh one.
+            if(!stopped && !cancelled()) {
+                if(fresh("010D",500L)==null) singles["010D"]?.let(::support)
+                if(fresh("010C",500L)==null) singles["010C"]?.let(::support)
+            }
+            testMoving=!stopped && motion()
+        }
+        val fuelKey=if(protocol==7) NativeFuelRate.GM_REQUEST else "015E"
+        if(!cancelled() && !stopped) {
+            val deadlines=mutableListOf<String>()
+            // Keep both independent fuel legs within their unchanged validity
+            // window. The 1100 ms renewal margin matches live fallback.
+            if(mapped.rate!=null) {
+                if(due("0110",1100L)) deadlines.add("0110")
+                if(due(fuelKey,1100L)) deadlines.add(fuelKey)
+            }
+            if(mixed!=null && !mixed.fourBundle) {
+                // Match live fallback deadlines without stealing rotation slots.
+                for((p,age) in listOf(Pid.PEDAL to 300L,Pid.TIMING to 300L,Pid.THROTTLE to 500L))
+                    if(p in graph.requests && due(p.command,age)) deadlines.add(p.command)
+                if(due("011F",900L)) deadlines.add("011F")
+            }
+            // The exact four-bundle workload has its own fuel cadence. Keep
+            // its qualification honest: no rescue requests hide a failed slot.
+            if(mixed?.fourBundle!=true) {
+                val candidates=BundleSupport.choose(deadlines,mixed?.background.orEmpty(),
+                    singles,run.isolatedProfile,attempted)
+                for(t in candidates) if(!cancelled()) support(t)
             }
         }
-        testResponseOk=rows.any { it.values!=null }
-        val speed=if(rows.isEmpty() || cancelled()) firstSpeed else support(Pid.SPEED)
-        val moving=!stopped && (speed ?: 0.0)>0 && !cancelled()
-        if (mixed==null) run.finish(rows,moving,performanceLog)
+        // An unsupported isolated PID is not a lost ECU. Prove liveness
+        // with one other real motion reply only if the burst and its support
+        // yielded no valid replies. Do not mask a failed mixed core.
+        if(mixed==null && rows.none { it.values!=null } && !supportOk && gateReads==0 && !cancelled()) {
+            listOf("010D","010C").firstOrNull { it !in attempted }?.let { singles[it]?.let(::support) }
+        }
+        testResponseOk=rows.any { it.values!=null } || supportOk
+        val now=clock()
+        val rpm=if(mixed!=null) cycleValues["010C"] else fresh("010C")?.value
+        val speed=if(mixed!=null) cycleValues["010D"] else fresh("010D")?.value
+        val stamps=mutableMapOf<String,Long>()
+        if(rpm!=null) fresh("010C")?.let { stamps["010C"]=it.at }
+        if(speed!=null) fresh("010D")?.let { stamps["010D"]=it.at }
+        val maf=if(mapped.rate!=null) fresh("0110") else null
+        maf?.let { stamps["0110"]=it.at }
+        val direct=if(mapped.rate!=null) fresh(fuelKey)?.let {
+            NativeFuelRate.direct(it.value,it.at,if(protocol==7) NativeFuelRate.Source.DIRECT_22005E
+                else NativeFuelRate.Source.DIRECT_015E)
+        } else null
+        val estimated=if((rpm ?: 0.0)>300.0) NativeFuelRate.estimate(maf?.value,maf?.at) else null
+        val flow=fuelSelector.select(direct,estimated,now)
+        if(mixed==null) run.finish(rows,testMoving && !cancelled(),performanceLog)
         else {
-            run.finishMixed(rows,moving,roundStart,clock(),performanceLog)
+            val moving=!stopped && !cancelled() && (testMoving ||
+                (priorMoving && rows.isNotEmpty() && (rpm==null || speed==null)))
+            run.finishMixed(rows,moving,roundStart,now,performanceLog,supportReads,supportMs,supportFailures)
             run.completedProfile?.let(::applyCalibration)
         }
-        val flow=fuelSelector.select(direct,estimated,clock())
-        return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf),
-            sampledAt=times,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
+        return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf.value),
+            sampledAt=stamps,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
     }
 
     // Escalade live reads share the test's A/B/background sequence. Keep the
@@ -691,6 +737,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var rotationAt = 0L
     private var completedPacks = 0
     private var attemptedPacks = 0
+    private var liveSupportSlots = 0
+    private var liveSupportMs = 0L
 
     private fun fixedPlan(): PidPerformance.Mixed? {
         if (rotation==null || rotationMisses!=failedPackets.size) {
@@ -725,6 +773,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val needsFuel=graph.requests.any { it.command=="015E" }
         val gmIds=mapped.gmDemand
         val fresh=mutableSetOf<String>()
+        val attemptedMembers=mutableSetOf<String>()
         fun exchange(cmd:String):String = try {
             send(cmd,if (cmd.startsWith("AT")) 150L else 300L,false)
         } catch(e:com.aatorque.stats.obd.AdapterTimeoutException) {
@@ -744,6 +793,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (v!=null) fresh.add(t.command)
         }
         fun single(t:ProbeTarget) {
+            attemptedMembers.add(t.command)
             val pid=t.standard.singleOrNull()
             val id=t.enhanced
             val now=clock()
@@ -791,6 +841,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if(count==1 || count%10==0) trace(t.command,"Missed calibrated slot count=$count reason=$reason; rotation retained")
         }
         fun request(t:ProbeTarget) {
+            attemptedMembers.addAll(t.coveredIds)
             if (t.names.size==1) {
                 single(t)
                 if (lockedRotation && t in plan.core && t.command !in fresh) missed(t,"No qualified core reply")
@@ -893,46 +944,29 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val now=clock()
             return schedule.peek(key,now)?.let { now-it.at>=age } ?: true
         }
-        // APL pedal and timing are fast; throttle is HIGH (500 ms).
-        // A calibrated final four-bundle sweep needs no support requests.
-        // During fallback, reuse an already-selected group before considering
-        // an individual read, without advancing the rotation cursor.
-        val managementDue=listOf(Pid.PEDAL to 300L,Pid.TIMING to 300L,Pid.THROTTLE to 500L)
-            .filter { (p,age) -> p in graph.requests && p.command !in fresh &&
-                plan.core.none { p.command in it.memberIds } && p.command !in background.memberIds &&
-                old(p.command,age) }.map { it.first.command }.toMutableSet()
-        while (managementDue.isNotEmpty()) {
-            val id=managementDue.first()
-            val group=plan.background.filter { t -> t!=background && t.names.size>1 && id in t.memberIds }
-                .maxByOrNull { t -> t.memberIds.count { it in managementDue } }
-            if (group!=null) {
-                request(group)
-                managementDue.removeAll(group.memberIds.toSet())
-            } else {
-                singles[id]?.let(::single)
-                managementDue.remove(id)
-            }
+        // Protect APL, fuel, runtime and selected-channel deadlines without
+        // reissuing an already attempted slot or advancing the rotation twice.
+        val due=mutableListOf<String>()
+        for((p,age) in listOf(Pid.PEDAL to 300L,Pid.TIMING to 300L,Pid.THROTTLE to 500L))
+            if(p in graph.requests && p.command !in attemptedMembers && old(p.command,age))
+                due.add(p.command)
+        if(!plan.fourBundle) {
+            if(needsFuel && old("0110",1100L)) due.add("0110")
+            if(needsFuel && old(flow,1100L)) due.add(flow)
+            if(old("011F",900L)) due.add("011F")
         }
-        // Protect the existing two-second fuel window during fallback.
-        val mafNeeded=needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds
-        val runtimeNeeded=old("011F",900L) && "011F" !in background.memberIds
-        // The moving test qualified D at 20 ms median versus 98 ms for
-        // its singles. Reuse that measured packet for scheduled support;
-        // never add a second background rotation or change fuel rules.
-        val support=plan.background.firstOrNull { it.command=="01101F" }
-        val dCost=profile?.samples?.get("01101F")
-        if (lockedRotation && support!=null && dCost?.good==true && support!=background &&
-            ((mafNeeded && dCost.median <= (profile?.samples?.get("0110")?.median ?: 0L)) ||
-                (runtimeNeeded && dCost.median <= (profile?.samples?.get("011F")?.median ?: 0L)))) request(support)
-        if (!plan.fourBundle && needsFuel && "0110" !in fresh && old("0110",1100L) && "0110" !in background.memberIds) single(singles.getValue("0110"))
-        if (!plan.fourBundle && needsFuel && old(flow,1100L) && flow !in background.memberIds) singles[flow]?.let(::single)
-        if (!plan.fourBundle && old("011F",900L) && "011F" !in background.memberIds) single(singles.getValue("011F"))
-        // Preserve other selected catalog signals.
-        val covered=(plan.core+plan.background).flatMap { t -> t.memberIds.ifEmpty { listOf(t.command) } }.toSet()
-        // Support reads must never advance the background cursor a second time.
-        for (pid in graph.requests-core-graph.session) {
-            if (pid.command=="015E" || pid.command in covered || pid.command in fresh) continue
-            if (old(pid.command,500L)) singles[pid.command]?.let(::single)
+        val covered=(plan.core+plan.background).flatMap { it.coveredIds }.toSet()
+        for(pid in graph.requests-core-graph.session) {
+            if(pid.command=="015E" || pid.command in covered || pid.command in attemptedMembers) continue
+            if(old(pid.command,500L)) due.add(pid.command)
+        }
+        val support=BundleSupport.choose(due,plan.background,singles,
+            if(lockedRotation) profile else BundleProfile.baseline,attemptedMembers)
+        for(t in support) {
+            val before=clock()
+            request(t)
+            liveSupportSlots++
+            liveSupportMs+=clock()-before
         }
         val now=clock()
         val extra=values.toMutableMap()
@@ -955,8 +989,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         attemptedPacks++
         if (complete) completedPacks++
         if (now-rotationAt>=30000L) {
-            trace("ROTATION","live durationMs=${now-rotationAt} packs=$completedPacks/$attemptedPacks packsPerSec=${completedPacks*1000.0/(now-rotationAt)}")
-            rotationAt=now; completedPacks=0; attemptedPacks=0
+            trace("ROTATION","live durationMs=${now-rotationAt} packs=$completedPacks/$attemptedPacks packsPerSec=${completedPacks*1000.0/(now-rotationAt)} supportSlots=$liveSupportSlots supportMs=$liveSupportMs")
+            rotationAt=now; completedPacks=0; attemptedPacks=0; liveSupportSlots=0; liveSupportMs=0L
         }
         return ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],raw[Pid.RUNTIME],raw[Pid.LOAD],
             calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
@@ -986,11 +1020,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         testResponseOk=false
         if (wasTesting && run==null) {
             rates?.resume(roundStart)
-            rotationAt=0L; completedPacks=0; attemptedPacks=0
+            rotationAt=0L; completedPacks=0; attemptedPacks=0; liveSupportSlots=0; liveSupportMs=0L
             previousTest=null
             testGm=null
-            exactMoving=false
-            exactTestFuel=null
+            testMoving=false
+            testSamples.clear()
         }
         val times = mutableMapOf<String,Long>()
         // Start with one conventional frame to qualify the responder, session
@@ -998,18 +1032,29 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val fixed=if (run==null && drive && live && ready && protocol==7 && qualified &&
             gmHeadersReady && !extendedPending && policy!=null && mapped!=null &&
             sessionCatalog===graph?.catalog) fixedPlan() else null
-        val exactTest=run?.mixed?.fourBundle==true && exactMoving
-        val speed = if (fixed!=null || exactTest) null else try { value(Pid.SPEED) }
+        val canTest=run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending
+        if(canTest) prepareTest(requireNotNull(run))
+        val mixedMotion=canTest && run?.mixed!=null && testMoving
+        val cachedSpeed=if(canTest && !mixedMotion && testMoving) testSamples.sample("010D",clock(),500L)
+            ?.takeIf { it.value>0.0 } else null
+        gateReads=0; gateMs=0L
+        val gateStart=clock()
+        val speed = if (fixed!=null || mixedMotion) null else cachedSpeed?.value ?: try { value(Pid.SPEED) }
             catch (_: com.aatorque.stats.obd.AdapterTimeoutException) { null }
-        if (speed != null) times[Pid.SPEED.command] = clock()
-        if (run!=null && live && drive && ready && mapped!=null && policy!=null && !extendedPending) {
+        if (speed != null) times[Pid.SPEED.command] = cachedSpeed?.at ?: clock()
+        if(canTest && !mixedMotion && cachedSpeed==null) {
+            gateReads=1; gateMs=clock()-gateStart
+            if(speed==null) testSamples.forget("010D")
+            else testSamples.remember("010D",speed,times.getValue("010D"))
+        }
+        if (run!=null && canTest && mapped!=null && policy!=null) {
             val list=if (gmHeadersReady && ignitionAllowed()) testTargets +
                 ProbeTarget("22F085",listOf("Ignition"),enhanced="ignition") else testTargets
             if (protocol==7) {
                 if (run.calibrationDemand==null) run.calibrationDemand=targets
                 else if (run.calibrationDemand!=targets) PidPerformance.stop("PID selection changed")
             }
-            val target=run.next(list,exactTest || (speed ?: 0.0)>0.0,clock(),performanceLog)
+            val target=run.next(list,mixedMotion || (speed ?: 0.0)>0.0,clock(),performanceLog)
             if (target!=null && PidPerformance.run===run) {
                 testing=true
                 if (!wasTesting) rates?.resume(clock())

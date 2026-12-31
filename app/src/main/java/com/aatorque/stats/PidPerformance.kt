@@ -7,6 +7,7 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
                                val enhanced: String? = null, val targetMs: Long = 1000L,
                                val gmPacket: GmPacketProbe? = null, val skipped: String? = null) {
     val memberIds get() = gmPacket?.fields?.map { it.request } ?: standard.map { it.command }
+    val coveredIds get() = memberIds.ifEmpty { listOf(command) }
     val readsOilPressure get() = command=="221C1B" || "221C1B" in memberIds
     val label get() = gmPacket?.title ?: if (names.size == 1) names.first() else "Batch " + command
     companion object {
@@ -112,6 +113,23 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
                 target.copy(targetMs = if (rule?.group == "Performance") 200L else rule?.period ?: 1000L)
             } + batches
         }
+    }
+}
+
+/** A test-local cache only. Keep physical timestamps, never substitute cached
+ * values into a measured packet, and never extend the fuel validity window. */
+internal class ProbeSamples {
+    private val values=mutableMapOf<String,NativeSchedule.Sample>()
+    fun clear()=values.clear()
+    fun remember(id:String,value:Double?,at:Long) {
+        if (value!=null) values[id]=NativeSchedule.Sample(value,at)
+    }
+    fun forget(id:String) { values.remove(id) }
+    fun sample(id:String,now:Long,maxAge:Long=2000L)=
+        values[id]?.takeIf { now-it.at in 0L..maxAge }
+    fun capture(target:ProbeTarget,read:List<Double>?,at:Long) {
+        if (read!=null && read.size==target.coveredIds.size)
+            target.coveredIds.forEachIndexed { i,id -> remember(id,read[i],at) }
     }
 }
 
@@ -258,13 +276,16 @@ internal object PidPerformance {
         private var cycles=0
         private var values=0
         private var work=0L
+        private var supportReads=0
+        private var supportMs=0L
+        private var supportFailures=0
         private val latency=mutableListOf<Long>()
         private val attempts=linkedMapOf<String,Int>()
         private val failures=linkedMapOf<String,Int>()
         private var lastManagementAt:Long?=null
         private var maxManagementGap=0L
         private fun rate(count:Int)=String.format(java.util.Locale.US,"%.2f",1000.0*count/elapsed.coerceAtLeast(1))
-        val summary get()="${rate(packs)} packs/s · ${rate(latency.size)} reads/s · ${rate(values)} values/s · ${failures.values.sum()} failed"
+        val summary get()="${rate(packs)} packs/s · ${rate(latency.size)} reads/s · ${rate(values)} values/s · ${failures.values.sum()+supportFailures} failed"
         val nextCommand get()=background[rotation].command
         fun resumeBackground(command:String) {
             rotation=background.indexOfFirst { it.command==command }.coerceAtLeast(0)
@@ -287,7 +308,10 @@ internal object PidPerformance {
             val width=core.size+1
             return core.getOrNull(index%width) ?: background[(rotation+index/width)%background.size]
         }
-        fun record(start:Long,end:Long,rows:List<Reading>) {
+        fun record(start:Long,end:Long,rows:List<Reading>,extraReads:Int=0,extraMs:Long=0L,extraFailures:Int=0) {
+            supportReads+=extraReads
+            supportMs+=extraMs
+            supportFailures+=extraFailures
             elapsed+=(end-(lastEnd ?: start)).coerceAtLeast(0L)
             lastEnd=end
             for (row in rows) {
@@ -317,7 +341,7 @@ internal object PidPerformance {
             }
         }
         private fun completeWithoutFailures()=elapsed>=DURATION && packs>=3 && packs==cycles &&
-            failures.isEmpty() && (core+background).all { (attempts[it.command] ?: 0)>0 }
+            failures.isEmpty() && supportFailures==0 && (core+background).all { (attempts[it.command] ?: 0)>0 }
 
         // Only a clean but slow weighted run may automatically retry the split.
         // Actual request failures retain the existing fail-closed policy.
@@ -340,6 +364,7 @@ internal object PidPerformance {
             return "mixed durationMs=$elapsed packs=$packs/$cycles packsPerSec=${rate(packs)} " +
                 "readsPerSec=${rate(latency.size)} valuesPerSec=${rate(values)} medianMs=${percentile(50)} " +
                 "p95Ms=${percentile(95)} workloadMs=$work supportAndGapMs=${elapsed-work} " +
+                "supportReads=$supportReads supportMs=$supportMs supportFailures=$supportFailures workerGapMs=${(elapsed-work-supportMs).coerceAtLeast(0L)} " +
                 "core=${core.map { it.command }} background=${background.map { it.command }} " +
                 "attempts=$attempts failures=$failures managementMaxGapMs=$maxManagementGap"
         }
@@ -358,6 +383,8 @@ internal object PidPerformance {
             private set
 
         var calibrationDemand:List<ProbeTarget>?=null
+        var isolatedProfile:BundleProfile?=null
+            private set
         private fun beginMixed(log:(String)->Unit) {
             // Short standalone decoder tests have no performance workload.
             if (list.none { it.command=="010C0D" }) {
@@ -365,8 +392,9 @@ internal object PidPerformance {
                 return
             }
             val demand=calibrationDemand
+            isolatedProfile=BundleProfile.from(results,emptyMap(),"")
             val next=if (demand==null) Mixed.qualified(list,results) else
-                Mixed.calibrated(BundleProfile.from(results,emptyMap(),""),list,demand,emptySet())
+                Mixed.calibrated(requireNotNull(isolatedProfile),list,demand,emptySet())
             mixed=next
             if (next==null) {
                 log("mixed status=SKIPPED reason=Insufficient qualified core or background reads")
@@ -376,11 +404,12 @@ internal object PidPerformance {
                 show(this,Screen(true,"Mixed workload · 0 / 30 s",index,list.size,results.toList()))
             }
         }
-        fun finishMixed(rows:List<Reading>,moving:Boolean,start:Long,end:Long,log:(String)->Unit) {
+        fun finishMixed(rows:List<Reading>,moving:Boolean,start:Long,end:Long,log:(String)->Unit,
+                        extraReads:Int=0,extraMs:Long=0L,extraFailures:Int=0) {
             val m=mixed ?: return
             if (run!==this) return
             if (!moving || rows.isEmpty()) { m.pause(); return }
-            m.record(start,end,rows)
+            m.record(start,end,rows,extraReads,extraMs,extraFailures)
             val more=m.elapsed<Mixed.DURATION
             if (!more) log(m.report())
             synchronized(PidPerformance) {

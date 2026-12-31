@@ -199,6 +199,37 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
     }
 }
 
+/** Select supplemental requests only for uncovered deadlines. A previously
+ * qualified group earns a support slot only when its total measured cost
+ * is no greater than the separate required reads. Never advance the rotation. */
+internal object BundleSupport {
+    fun choose(due:Collection<String>,background:List<ProbeTarget>,singles:Map<String,ProbeTarget>,
+               measured:BundleProfile?,attempted:Set<String>):List<ProbeTarget> {
+        val costs=measured?.samples.orEmpty()
+        val pending=due.filterTo(linkedSetOf()) { it !in attempted && it in singles }
+        val selected=mutableListOf<ProbeTarget>()
+        while(pending.isNotEmpty()) {
+            val first=pending.first()
+            val group=background.filter { t ->
+                t.skipped==null && t.names.size>1 && first in t.coveredIds &&
+                    t.coveredIds.all { it in singles }
+            }.mapNotNull { t ->
+                val cost=costs[t.command]?.takeIf { it.good } ?: return@mapNotNull null
+                val members=t.coveredIds.filter { it in pending }
+                val singleCosts=members.mapNotNull { id -> costs[id]?.takeIf { it.good } }
+                if(singleCosts.size!=members.size) return@mapNotNull null
+                val saving=singleCosts.sumOf { it.median }-cost.median
+                if(saving<0 || (saving==0L && members.size==1 &&
+                        cost.p95>singleCosts.single().p95)) null else Triple(t,saving,members.size)
+            }.maxWithOrNull(compareBy<Triple<ProbeTarget,Long,Int>>({ it.second },{ it.third }))?.first
+            val next=group ?: singles.getValue(first)
+            selected.add(next)
+            pending.removeAll(next.coveredIds.toSet())
+        }
+        return selected
+    }
+}
+
 internal object BundleStatus {
     data class Row(val slot:String,val command:String,val members:String,val time:String,val status:String)
     data class Snapshot(val title:String="Waiting for live rotation",val caption:String="",
