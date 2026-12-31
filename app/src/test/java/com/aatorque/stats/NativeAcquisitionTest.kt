@@ -52,6 +52,24 @@ class NativeAcquisitionTest {
         assertEquals("Responding",status(2200L))
     }
 
+    @Test fun acquiredButBelowTargetIsNotAnOverdueReply() {
+        val meter=ReplyMeter()
+        meter.configure(listOf(ProbeTarget("010C",listOf("RPM"),targetMs=200L),
+            ProbeTarget("0163",listOf("Reference"),targetMs=0L)))
+        repeat(20) { meter.attempt("010C",100L+it*320L,75L,null) }
+        meter.attempt("0163",100L,45L,null)
+        fun rpm(at:Long)=meter.rows(at).first()
+        val last=100L+19*320L
+        assertEquals("Below target",rpm(last+220).status)
+        assertEquals("Below target",rpm(last+320).status)
+        assertEquals("Overdue",rpm(last+481).status)
+        assertEquals("Expired",rpm(last+2001).status)
+        assertEquals("Session",meter.rows(last+12000).last().status)
+        meter.attempt("010C",last+2100,50L,"Missing")
+        assertEquals("Missing",rpm(last+2100).status)
+        assertEquals("Missing",rpm(last+15000).status)
+    }
+
     @Test fun promotionHonorsRetryAndProtectsOlderSamples() {
         val schedule = NativeSchedule()
         schedule.record("hidden",1.0,100L,2000L)
@@ -148,7 +166,7 @@ class NativeAcquisitionTest {
         }
         meter.attempt("010E1",12010L,300L,"Missing")
         assertEquals("Missing",meter.rows(12010L).single { it.command=="010E" }.status)
-        assertEquals("No requests",meter.rows(23000L).single { it.command=="0104" }.status)
+        assertEquals("Expired",meter.rows(23000L).single { it.command=="0104" }.status)
     }
 
     @Test fun fixedPerformanceSecondsIncludeSkippedEvaluationWindows() {

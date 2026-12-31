@@ -438,6 +438,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                     val color=when(row.status) {
                         "Responding","Session" -> GREEN
                         "Overdue" -> YELLOW
+                        "Below target" -> ICE
                         "Missing","Invalid","Expired" -> RED
                         else -> MUTED
                     }

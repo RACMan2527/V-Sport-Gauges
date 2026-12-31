@@ -68,6 +68,16 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
                 batches.add(if (reason==null) ProbeTarget(group.command,names,gmPacket=packet)
                     else ProbeTarget(group.command,listOf(group.title),skipped=reason))
             }
+            // Same read-only command, independently qualified routes. Only the
+            // packet's actual command reaches the transport; the key labels its result.
+            val triple=batches.firstOrNull { it.command=="221C1B1154005E" && it.skipped==null }
+            triple?.gmPacket?.let { p ->
+                val idx=batches.indexOf(triple)
+                val auto=p.copy(title="GM oil + flow (Auto)",mode=GmPacketProbe.Route.AUTO)
+                val physical=p.copy(title="GM oil + flow (Physical)",mode=GmPacketProbe.Route.PHYSICAL)
+                batches.add(idx,triple.copy(command=auto.key,gmPacket=auto))
+                batches.add(idx+1,triple.copy(command=physical.key,gmPacket=physical))
+            }
             return singles.values.toList() + (batches+existing).distinctBy { it.command }
         }
 
@@ -140,13 +150,19 @@ internal class ReplyMeter {
         val good=window.filter { it.error==null }
         val interval=if(good.size<2) null else (good.last().at-good.first().at).toDouble()/(good.size-1)
         val age=q?.lastOrNull { it.error==null && it.at<=now }?.let { now-it.at }
+        // Target cadence and a missing expected update are different conditions.
+        // Preserve the two-second validity limit and explicit failures. A healthy
+        // slower rotation is below target, not intermittently overdue each cycle.
+        val expected=maxOf(target.targetMs.toDouble(),(interval ?: 0.0)*1.5)
+        val lastAttempt=q?.lastOrNull { it.at<=now }
         val status=when {
-            q==null -> "Awaiting"
-            window.isEmpty() -> "No requests"
-            window.last().error != null -> requireNotNull(window.last().error)
+            lastAttempt==null -> "Awaiting"
+            lastAttempt.error != null -> lastAttempt.error
             target.targetMs == 0L -> "Session"
             age != null && age > 2000L -> "Expired"
-            age != null && age > target.targetMs -> "Overdue"
+            window.isEmpty() -> "No requests"
+            age != null && age > expected -> "Overdue"
+            interval != null && interval > target.targetMs -> "Below target"
             else -> "Responding"
         }
         Row(target.command,target.label,interval,good.map { it.cost }.sorted().let { if(it.isEmpty()) null else
@@ -227,7 +243,7 @@ internal object PidPerformance {
                 return Mixed(speed+torque+oil+gear,other)
             }
         }
-        val fourBundle get()=(core+background).map { it.command }.toSet()==setOf(
+        val fourBundle get()=(core+background).map { it.gmPacket?.command ?: it.command }.toSet()==setOf(
             "010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
         var elapsed=0L
             private set
@@ -302,8 +318,9 @@ internal object PidPerformance {
 
         // Only a clean but slow weighted run may automatically retry the split.
         // Actual request failures retain the existing fail-closed policy.
-        fun shouldTestSplit()=fourBundle && completeWithoutFailures() &&
-            ((attempts["014911101F052F"] ?: 0)*100000L < elapsed*327L || maxManagementGap>400L)
+        fun shouldTestSplit()=fourBundle && elapsed>=DURATION &&
+            ((completeWithoutFailures() && ((attempts["014911101F052F"] ?: 0)*100000L < elapsed*327L || maxManagementGap>400L)) ||
+                background.any { it.gmPacket?.command=="221C1B1154005E" && (failures[it.command] ?: 0)>0 })
         fun calibration(results:List<Result>):BundleProfile? {
             if (!completeWithoutFailures()) return null
             val exact=fourBundle
@@ -311,7 +328,8 @@ internal object PidPerformance {
             // 400 ms APL input window. B and C alternate at half the
             // A/D cadence; the mixed test measures real route overhead.
             if (shouldTestSplit()) return null
-            return BundleProfile.from(results,failures,summary + if (exact) " · weighted four-bundle qualified" else "")
+            return BundleProfile.from(results,failures,summary + if (exact) " · weighted four-bundle qualified route=" +
+                background.first { it.gmPacket?.command=="221C1B1154005E" || it.command=="221C1B1154005E" }.command else "")
         }
         fun report():String {
             val sorted=latency.sorted()
@@ -366,7 +384,7 @@ internal object PidPerformance {
                 if (run!==this) return
                 if (!more) {
                     completedProfile=m.calibration(results)
-                    // A clean four-bundle run that misses cadence is not a reason to
+                    // A four-bundle run that misses cadence or rejects the new GM route is not a reason to
                     // throw away all the isolated measurements. Qualify the fastest
                     // split plan as a second workload before replacing production.
                     val demand=calibrationDemand
@@ -375,7 +393,7 @@ internal object PidPerformance {
                             list,demand,emptySet())
                         if (split!=null && !split.fourBundle) {
                             mixed=split
-                            log("mixed status=RETRY_SPLIT reason=Weighted cadence gate core=${split.core.map { it.command }} background=${split.background.map { it.command }}")
+                            log("mixed status=RETRY_SPLIT reason=Weighted cadence or GM route failure core=${split.core.map { it.command }} background=${split.background.map { it.command }}")
                             show(this,Screen(true,"Mixed split workload · 0 / 30 s",index,list.size,results.toList()))
                             return
                         }
@@ -441,7 +459,7 @@ internal object PidPerformance {
                 val wireMedian=if(wire.isEmpty()) null else (wire[(wire.size-1)/2]+wire[wire.size/2])/2
                 val failures=all.filter { it.values==null }.groupingBy { it.packet?.reason ?: "Invalid" }.eachCount()
                 val delta=if (median!=null && separate!=null && failures.isEmpty()) separate-median else null
-                val route=when (target.gmPacket?.routed) { true -> "ECM"; false -> "Auto"; null -> "Mode01" }
+                val route=target.gmPacket?.routeLabel ?: "Mode01"
                 val frameCount=all.mapNotNull { it.packet?.frames?.takeIf { count -> count>0 } }.distinct()
                 val example=all.firstOrNull { it.values==null }?.packet ?: all.first().packet
                 detail = " batch=${target.command} members=$members route=$route frames=$frameCount ok=${costs.size}/${all.size} " +

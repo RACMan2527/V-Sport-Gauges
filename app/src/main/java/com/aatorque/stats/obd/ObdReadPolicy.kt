@@ -81,6 +81,23 @@ internal enum class GmRoute(val header: String, val reply: String) {
         }
     }
 
+    /** Standard 29-bit physical ECM address at the already-restored priority 18.
+     * Keep default automatic flow control/filter. Restore even on a failed setup/read. */
+    fun readPhysical(protocol:Int, request:String, exchange:(String)->String):String {
+        require(protocol==7 && this==ENGINE && request=="221C1B1154005E")
+        ReadOnlyGuard.checkCommand(request)
+        fun configure(cmd:String) {
+            ReadOnlyGuard.checkCommand(cmd)
+            if (exchange(cmd).trim()!="OK") throw java.io.IOException("Adapter rejected $cmd")
+        }
+        try {
+            configure("ATSHDA11F1")
+            return exchange(request)
+        } finally {
+            if (runCatching { configure("ATSHDB33F1") }.isFailure) throw RestoreException()
+        }
+    }
+
     fun data(request: String, raw: String, length: Int): IntArray? {
         require(length in 1..4 && request.startsWith("22") && ReadOnlyGuard.allowed(request))
         val prefix = reply+"0"+(length+3)+"62"+request.drop(2)

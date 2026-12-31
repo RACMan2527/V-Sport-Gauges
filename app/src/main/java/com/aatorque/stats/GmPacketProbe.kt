@@ -3,15 +3,24 @@ package com.aatorque.stats
 import com.aatorque.stats.obd.GmRoute
 import java.io.IOException
 
-/** Shared live and diagnostic Mode 22 requests. Short pairs use the normal automatic header.
- * Longer replies require the existing ECM address/filter and adapter flow control.
- * The full timed call includes restoration to the functional header. */
+/** Shared live and diagnostic Mode 22 requests. The route is a measured capability,
+ * not a consequence of payload length. The full timed call includes any restoration. */
 internal data class GmPacketProbe(
-    val title: String, val module: GmRoute, val fields: List<EscaladeCandidates.Candidate>
+    val title: String, val module: GmRoute, val fields: List<EscaladeCandidates.Candidate>,
+    val mode: Route = if (1 + fields.sumOf { 2 + it.width } > 7) Route.DEDICATED else Route.AUTO
 ) {
+    enum class Route { AUTO, PHYSICAL, DEDICATED }
+    val routeLabel get() = when(mode) { Route.AUTO -> "Auto"; Route.PHYSICAL -> "Physical"; Route.DEDICATED -> "ECM" }
+
     val command = "22" + fields.joinToString("") { it.request.drop(2) }
     val length = 1 + fields.sumOf { 2 + it.width }
-    val routed get() = length > 7
+    val routed get() = mode == Route.DEDICATED
+    // Diagnostic/profile identifiers are deliberately NOT adapter commands.
+    val key get() = when {
+        length <= 7 || routed -> command
+        mode == Route.AUTO -> command + "-AUTO"
+        else -> command + "-PHYS"
+    }
     data class Reply(val values: List<Double>?, val reason: String, val wireMs: Long? = null,
                      val frames: Int = 0, val raw: String = "")
 
@@ -23,7 +32,11 @@ internal data class GmPacketProbe(
             return exchange(cmd).also { wire = clock() - start }
         }
         val raw = try {
-            if (routed) module.read(7,command,::send) else send(command)
+            when(mode) {
+                Route.AUTO -> send(command)
+                Route.PHYSICAL -> module.readPhysical(7,command,::send)
+                Route.DEDICATED -> module.read(7,command,::send)
+            }
         } catch (e: GmRoute.RestoreException) {
             // A failed ECM restore must use the existing ECM reconnect path.
             throw GmAcquisition.FuelRouteRestoreException(e)

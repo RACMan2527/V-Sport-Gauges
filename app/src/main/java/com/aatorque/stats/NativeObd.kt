@@ -398,7 +398,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         // Match the measured wire request. A calibrated slot gets exactly one
         // attempt, regardless of counted shortcuts, elapsed time or reply status.
-        if (locked || size>7) return request(false)
+        if (locked || size>7) {
+            val result=request(false)
+            if(!locked && result==null) failedPackets.add(cmd)
+            return result
+        }
         val answer = if (cmd !in learned) request(false) else request(true) ?: run {
             learned.remove(cmd)
             disabled.add(cmd)
@@ -691,14 +695,19 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private fun fixedPlan(): PidPerformance.Mixed? {
         if (rotation==null || rotationMisses!=failedPackets.size) {
             val prior=rotation?.nextCommand
-            val calibrated=profile?.let { PidPerformance.Mixed.calibrated(it,testTargets,targets,emptySet()) }
+            val routeFailures=failedPackets.filterTo(mutableSetOf()) { it.startsWith("221C1B1154005E-") }
+            val calibrated=profile?.let { PidPerformance.Mixed.calibrated(it,testTargets,targets,routeFailures) }
+            val seedDemand=(targets+testTargets.filter { it.names.size==1 &&
+                BundleProfile.baseline.samples[it.command]?.good==true }).distinctBy { it.command }
+            val seed=if(calibrated==null) PidPerformance.Mixed.calibrated(BundleProfile.baseline,
+                testTargets,seedDemand,failedPackets) else null
             lockedRotation=calibrated!=null
-            rotation=calibrated ?: PidPerformance.Mixed.initial(testTargets,targets,failedPackets)
+            rotation=calibrated ?: seed ?: PidPerformance.Mixed.initial(testTargets,targets,failedPackets)
             rotationMisses=failedPackets.size
             rotation?.let { next ->
                 if (prior!=null) next.resumeBackground(prior)
                 BundleStatus.publish(next,if(lockedRotation) profile else BundleProfile.baseline,
-                    if(lockedRotation) emptySet() else failedPackets,testTargets)
+                    if(lockedRotation) routeFailures else failedPackets,testTargets)
                 if (lockedRotation) missedBundles.forEach { (cmd,count) -> BundleStatus.missed(cmd,count) }
                 trace("ROTATION","core=${next.core.map { it.command }} background=${next.background.map { it.command }}")
             }
@@ -792,12 +801,25 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             if (gmPacket!=null) {
                 var received=before
                 val response=gmPacket.measure(clock) { cmd ->
-                    exchange(cmd).also { if(cmd==t.command) received=clock() }
+                    exchange(cmd).also { if(cmd==gmPacket.command) received=clock() }
                 }
                 rates?.meter?.packet(t)
                 recordAttempt(t.command,clock()-before,response.values?.firstOrNull())
                 if (response.values!=null) {
                     t.memberIds.forEachIndexed { i,id -> save(singles.getValue(id),response.values[i],received) }
+                    return
+                }
+                // A newly-qualified low-overhead route is never retried blindly
+                // in production. Immediately recover the known split data, then
+                // exclude the route for this connection. Other locked slots keep
+                // their prior missed-slot behavior.
+                if (gmPacket.command=="221C1B1154005E" && gmPacket.mode!=GmPacketProbe.Route.DEDICATED) {
+                    missed(t,response.reason)
+                    failedPackets.add(t.command)
+                    val pair=testTargets.firstOrNull { it.command=="221C1B1154" }
+                    if(pair!=null) request(pair)
+                    for(id in t.memberIds) if(id !in fresh) single(singles.getValue(id))
+                    trace(t.command,"Low-overhead GM route rejected; restored and using split fallback for this connection")
                     return
                 }
                 if (lockedRotation) { missed(t,response.reason); return }

@@ -16,7 +16,8 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
             require(lines.size in 3..512 && lines.first()=="v1")
             val samples=lines.drop(2).associate { line ->
                 val a=line.split('|')
-                require(a.size==8 && a[0].matches(Regex("[0-9A-F]{4,16}")))
+                require(a.size==8 && (a[0].matches(Regex("[0-9A-F]{4,16}")) ||
+                    a[0] in setOf("221C1B1154005E-AUTO","221C1B1154005E-PHYS")))
                 val c=Cost(a[1].toInt(),a[2].toInt(),a[3].toLong(),a[4].toLong(),a[5].toInt(),a[6],a[7])
                 require(c.ok in 0..c.attempts && c.attempts<=96 && c.mixedFailures>=0 &&
                     c.median in 0L..600000L && c.p95 in 0L..600000L)
@@ -32,19 +33,51 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                     items.joinToString(",") { it.changeInterval?.toString() ?: "-" },
                     if(r.ok==r.attempts && r.ok>0) "" else r.comparison.orEmpty().replace('|',' '))
             },capacity)
-        // Escalade 2026-12-30 12:33 moving test. Counts, median and p95 in ms.
+        // Escalade 2026-12-31 13:44-13:46 moving test, 3.46.1. All
+        // measured candidates below succeeded. This is the split fallback seed,
+        // not qualification of a combined route or an untested mixed workload.
         val baseline by lazy {
             fun reading(n:Int,ms:Long,tail:Long)=Cost(n,n,ms,tail,0,"","")
             BundleProfile(mapOf(
-                "010C" to reading(34,41,74), "010D" to reading(21,72,101),
-                "0162" to reading(23,55,99), "018E" to reading(24,53,76),
-                "0104" to reading(31,42,73), "01628E" to reading(33,41,84),
-                "01491104" to reading(27,43,104), "0149" to reading(42,27,62),
-                "0111" to reading(24,51,75), "010E" to reading(32,42,83),
-                "0110" to reading(33,42,78), "011F" to reading(34,43,72),
-                "012F" to reading(33,27,118), "22199A" to reading(23,53,98),
-                "221C1B" to reading(22,63,94), "22005E" to reading(21,72,86)
-            ),"A + B + pressure + gear each cycle · One rotating background read")
+                "0162" to reading(37,43,50),
+                "018E" to reading(36,42,67),
+                "010C" to reading(40,42,47),
+                "0111" to reading(40,41,49),
+                "012F" to reading(23,59,78),
+                "010D" to reading(26,49,78),
+                "0149" to reading(23,62,79),
+                "0104" to reading(25,56,75),
+                "010E" to reading(25,57,64),
+                "0105" to reading(25,57,75),
+                "011F" to reading(45,40,44),
+                "0110" to reading(40,42,47),
+                "221C1B" to reading(25,50,87),
+                "22199A" to reading(24,53,80),
+                "221940" to reading(23,58,83),
+                "221154" to reading(25,51,76),
+                "22005E" to reading(26,52,77),
+                "010C0D" to reading(24,55,75),
+                "01628E04" to reading(26,50,77),
+                "01628E" to reading(50,20,44),
+                "0149110E" to reading(58,20,48),
+                "01491104" to reading(24,59,70),
+                "01101F" to reading(45,28,44),
+                "01052F" to reading(36,42,54),
+                "010C0D628E04" to reading(18,77,106),
+                "010C0D628E0449" to reading(16,90,109),
+                "010C0D628E0410" to reading(17,82,128),
+                "010C0D628E0411" to reading(18,79,124),
+                "010C0D628E040E" to reading(17,87,105),
+                "0149110E101F" to reading(19,77,92),
+                "0149110E101F05" to reading(18,78,121),
+                "0149110E052F" to reading(20,75,87),
+                "014911101F052F" to reading(18,86,106),
+                "01110E101F052F" to reading(19,77,100),
+                "221C1B1154" to reading(22,57,79),
+                "22199A1940" to reading(25,52,77),
+                "221C1B1154005E" to reading(9,176,201),
+                "014904" to reading(34,42,63)
+            ),"Dec 31 measured split fallback")
         }
         val core=listOf("010C","010D","0162","018E","0104")
     }
@@ -58,12 +91,20 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         val qualifiedPackets=candidates.filter { it.names.size>1 && samples[it.command]?.good==true }
         // The new four-packet layout must pass the complete mixed workload,
         // not just isolated reads. A persisted older calibration cannot activate it.
-        val finalCommands=listOf("010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
+        val triple="221C1B1154005E"
+        val tripleOptions=qualifiedPackets.filter { t -> t.gmPacket?.command==triple || t.command==triple }
+            .filter { t -> capacity.isBlank() || (capacity.contains("weighted four-bundle qualified") &&
+                (capacity.contains("route=${t.command}") && (t.command!=triple || !capacity.contains("route=$triple-")) ||
+                    !capacity.contains("route=") && t.command==triple)) }
+        val tripleChoice=tripleOptions.minWithOrNull(compareBy<ProbeTarget>(
+            { samples.getValue(it.command).median }, { samples.getValue(it.command).p95 },
+            { if(it.gmPacket?.mode==GmPacketProbe.Route.AUTO) 0 else 1 }))
+        val finalCommands=listOf("010C0D628E040E",tripleChoice?.command ?: triple,"22199A1940","014911101F052F")
         val exact=finalCommands.mapNotNull { cmd -> qualifiedPackets.firstOrNull { it.command==cmd } }
         // Compare full transaction costs, not the wire-only reply or bundle count.
         // A routed ECM triple may cost more than the qualified Auto oil pair
         // plus standalone fuel. Keep the faster complete split in that case.
-        val combined=samples["221C1B1154005E"]?.takeIf { it.good }
+        val combined=tripleChoice?.let { samples[it.command] }?.takeIf { it.good }
         val splitCosts=listOf(
             listOf("221C1B1154","22005E"),
             listOf("221C1B","221154","22005E")
@@ -79,7 +120,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
         if (exact.size==4 && combinedCompetitive &&
             (capacity.isBlank() || capacity.contains("weighted four-bundle qualified")))
             return listOf(exact[0],exact[3]) to listOf(exact[1],exact[2])
-        val packets=qualifiedPackets.filterNot { it.command=="221C1B1154005E" }
+        val packets=qualifiedPackets.filterNot { it.gmPacket?.command==triple || it.command==triple }
         fun members(t:ProbeTarget)=if(t.names.size==1) listOf(t.command) else t.memberIds
         fun best(ids:List<String>,mandatory:Boolean=false,alreadyCovered:Set<String> = emptySet()):List<ProbeTarget>? {
             val needed=ids.filter { mandatory || it in wanted }
@@ -143,7 +184,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
             // effectively the same pressure latency. Retain single gear policy.
             if (id=="22199A") choices.firstOrNull { it.command=="22199A1940" }?.let { return it }
             return choices.firstOrNull { t -> t.command=="221C1B1154" &&
-                "221154" in wanted && samples.getValue(t.command).median<=samples.getValue(fastest.command).median+5L
+                "221154" in wanted && samples.getValue(t.command).median<=samples.getValue(fastest.command).median+10L
             } ?: fastest
         }
         val priority=fast+listOf(gm,trans).filter { it.first() in wanted }.map { priorityRead(it) ?: return null }
@@ -182,8 +223,7 @@ internal object BundleStatus {
                 excluded && cost?.mixedFailures!=null && cost.mixedFailures>0 -> "Mixed error"
                 excluded -> cost?.reason?.ifBlank { "Unqualified" } ?: "Unavailable"
                 profile==null -> "Fixed"
-                profile===BundleProfile.baseline && t.command in letters -> "Initial"
-                profile===BundleProfile.baseline && cost!=null -> "Dec 30"
+                profile===BundleProfile.baseline && cost!=null -> "Dec 31"
                 cost?.good==true -> "Measured"
                 else -> "Single"
             }
@@ -191,7 +231,7 @@ internal object BundleStatus {
                 ?.let { if (it.startsWith("GM") && !slot.startsWith("Core")) it else slot.substringBefore(' ')+" "+it } ?: slot
             val names=if(t.standard.size>=5) t.standard.joinToString(" ") { it.command.drop(2) } else t.names.joinToString(" + ")
             val label=if(!excluded && t.command=="010C0D628E040E") "Performance"
-                else if(!excluded && t.command=="221C1B1154005E") "GM Oil/Fuel"
+                else if(!excluded && t.gmPacket?.command=="221C1B1154005E") "GM Oil/Fuel"
                 else if(!excluded && t.command=="22199A1940" && profile?.capacity?.contains("four-bundle qualified")==true) "GM Transmission"
                 else if(!excluded && t.command=="014911101F052F") "Engine Mgmt"
                 else if(!excluded && t.command.startsWith("010C0D628E04"))
@@ -203,7 +243,7 @@ internal object BundleStatus {
         plan.background.forEachIndexed { i,t -> add("Rot. ${i+1}",t) }
         inventory.filter { it.command in failed || it.names.size>1 && profile?.samples?.get(it.command)?.good==false }
             .distinctBy { it.command }.forEach { add("Out",it,true) }
-        current=Snapshot(when { profile==null -> "Fixed rotation"; profile===BundleProfile.baseline -> "Initial rotation"; else -> "Calibrated rotation" },
+        current=Snapshot(when { profile==null -> "Fixed rotation"; profile===BundleProfile.baseline -> "Measured fallback"; else -> "Calibrated rotation" },
             if (failed.isNotEmpty()) "Fallback active · See excluded requests below" else profile?.capacity ?: "Run PID Performance Test to calibrate",rows)
     }
 }

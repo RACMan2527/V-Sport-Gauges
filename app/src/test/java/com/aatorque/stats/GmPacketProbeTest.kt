@@ -95,6 +95,58 @@ class GmPacketProbeTest {
         } catch (_: GmAcquisition.FuelRouteRestoreException) {}
     }
 
+    @Test fun autoAndPhysicalUseOneAndThreeCommandsAndRejectIncompletePackets() {
+        val raw=(first+"\r"+last).replace("142AF111","18DAF111")
+        for (mode in listOf(GmPacketProbe.Route.AUTO,GmPacketProbe.Route.PHYSICAL)) {
+            val probe=fuel.copy(mode=mode)
+            val sent=mutableListOf<String>(); var now=0L
+            val r=probe.measure({ now }) { cmd ->
+                assertTrue(ReadOnlyGuard.allowed(cmd)); sent.add(cmd)
+                now+=if(cmd==fuel.command) 75 else 10
+                if(cmd==fuel.command) raw else "OK"
+            }
+            assertEquals(2,r.frames); assertEquals(75L,r.wireMs!!)
+            assertEquals(58.015,r.values!![0],0.0001)
+            assertEquals(100.0,r.values!![1],0.0001)
+            assertEquals(12.75,r.values!![2],0.0001)
+            assertNull(probe.decode(raw.replace("18DAF11121","18DAF11821")).values)
+            assertNull(probe.decode(raw.substringBefore('\r')).values)
+            assertEquals(if(mode==GmPacketProbe.Route.AUTO) listOf(fuel.command) else
+                listOf("ATSHDA11F1",fuel.command,"ATSHDB33F1"),sent)
+            assertFalse(ReadOnlyGuard.allowed(probe.key))
+        }
+        val phys=fuel.copy(mode=GmPacketProbe.Route.PHYSICAL)
+        try {
+            phys.measure({ 0L }) { if(it=="ATSHDB33F1") "?" else if(it==fuel.command) raw else "OK" }
+            fail("Physical restore failure must reconnect")
+        } catch (_:GmAcquisition.FuelRouteRestoreException) {}
+    }
+
+    @Test fun lowOverheadRouteNeedsItsOwnMeasurementAndMixedQualification() {
+        val graph=CalculationPlan(UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET)),emptyList())
+        val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
+        val seed=BundleProfile.baseline
+        val demand=all.filter { it.names.size==1 && seed.samples[it.command]?.good==true }
+        val split=requireNotNull(seed.choose(all,demand,emptySet()))
+        assertTrue(split.first.any { it.command=="221C1B1154" })
+        assertTrue(split.second.any { it.command=="22005E" })
+        val auto=fuel.copy(mode=GmPacketProbe.Route.AUTO).key
+        val phys=fuel.copy(mode=GmPacketProbe.Route.PHYSICAL).key
+        val cost=BundleProfile.Cost(20,20,75,95,0,"","")
+        val measured=BundleProfile(seed.samples+mapOf(auto to cost,phys to cost.copy(median=95,p95=115)),"")
+        val next=requireNotNull(measured.choose(all,demand,emptySet()))
+        assertEquals(auto,next.second.first().command)
+        val qualified=measured.copy(capacity="weighted four-bundle qualified route=$auto")
+        assertEquals(qualified,BundleProfile.decode(qualified.encode()))
+        assertEquals(auto,requireNotNull(qualified.choose(all,demand,emptySet())).second.first().command)
+        val failed=requireNotNull(qualified.choose(all,demand,setOf(auto)))
+        assertTrue(failed.first.any { it.command=="221C1B1154" })
+        assertTrue(failed.second.any { it.command=="22005E" })
+        assertFalse((failed.first+failed.second).any { it.gmPacket?.command==fuel.command })
+        val rejected=measured.copy(samples=measured.samples+(auto to cost.copy(ok=19)))
+        assertEquals(phys,requireNotNull(rejected.choose(all,demand,emptySet())).second.first().command)
+    }
+
     @Test fun movingProtocolSevenRunTestsNewPacketsWithoutPublishingThem() = movingRun(false)
     @Test fun emptyDashboardStillQualifiesAllPackets() = movingRun(true)
 
@@ -104,7 +156,8 @@ class GmPacketProbeTest {
     @Test fun initialFiveRunEvenOnEmptyDashboard() = movingRun(true,fixedOnly=true)
     @Test fun unsupportedStandardOilDoesNotStarveCalibratedGmOil() = movingRun(false,oilFallback=true)
     @Test fun weightedProductionUsesThreeLogicalRequestsPerSweepAndRetainsFuelBlend() = movingRun(false,weightedOnly=true)
-    private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false,oilFallback:Boolean=false,weightedOnly:Boolean=false) {
+    @Test fun optimizedAutoRouteFallsBackImmediatelyAndStaysSplitAfterFailure() = movingRun(false,optimizedOnly=true)
+    private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false,oilFallback:Boolean=false,weightedOnly:Boolean=false,optimizedOnly:Boolean=false) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
             "fuel.level","engine.timing","engine.pedal_d","engine.throttle","transmission.gear",
@@ -118,6 +171,7 @@ class GmPacketProbeTest {
             "62" to "A5","8E" to "87","63" to "0210","49" to "43","11" to "27","0E" to "88",
             "0F" to "55","05" to "70","2F" to "90","5C" to "88")
         var now=10000L
+        var optimizedAttempts=0
         val link=object : com.aatorque.stats.obd.ObdTransport by OfflineElm() {
             override fun exchange(command:String,timeoutMs:Long):String {
                 ReadOnlyGuard.checkCommand(command)
@@ -141,7 +195,9 @@ class GmPacketProbeTest {
                     "221C1B1154" -> "18DAF11107621C1B6411548C"
                     "22199A1940" -> "18DAF1180762199A06194079"
                     "22005E009D" -> first+"\r"+last
-                    "221C1B1154005E" -> if(weightedOnly) first+"\r"+last else "142AF111037F2231"
+                    "221C1B1154005E" -> if(optimizedOnly) {
+                        if(++optimizedAttempts==1) (first+"\r"+last).replace("142AF111","18DAF111") else "NO DATA"
+                    } else if(weightedOnly) first+"\r"+last else "142AF111037F2231"
                     else -> {
                         if (command.startsWith("AT")) return "OK"
                         if (!command.startsWith("01")) return "NO DATA"
@@ -181,16 +237,37 @@ class GmPacketProbeTest {
                     "015C" to cost.copy(ok=0,median=0,p95=0)), "Oil fallback")
             reader.loadBundleProfile={ profile.encode() }
         }
-        if(weightedOnly) {
+        if(weightedOnly || optimizedOnly) {
             val all=ProbeTarget.benchmarkPlan(ProbeTarget.plan(plan,requireNotNull(reader.rules),
                 GmAcquisition(catalog,true,true),true),plan.calculations,GmAcquisition(catalog,true,true),7)
             val good=BundleProfile.Cost(12,12,48,65,0,"-","")
-            val profile=BundleProfile(all.filter { it.skipped==null }.associate { it.command to good },
-                "3.5 packs/s · weighted four-bundle qualified")
+            val costs=all.filter { it.skipped==null && '-' !in it.command }.associate { it.command to good }
+            val profile=if(optimizedOnly) BundleProfile(costs+(fuel.copy(mode=GmPacketProbe.Route.AUTO).key to good),
+                "3.5 packs/s · weighted four-bundle qualified route=221C1B1154005E-AUTO")
+                else BundleProfile(costs,"3.5 packs/s · weighted four-bundle qualified")
             reader.loadBundleProfile={ profile.encode() }
         }
         reader.read()
         assertFalse(requested.any { it in packets || it in standard })
+        if (optimizedOnly) {
+            requested.clear()
+            repeat(3) { round ->
+                val before=requested.size
+                val frame=reader.read()
+                val sent=requested.drop(before)
+                assertNotNull(frame.hp); assertNotNull(frame.fuelRate)
+                assertFalse(sent.any { it.startsWith("ATCP14") || it.startsWith("ATFCSM1") })
+                if(round==0) assertTrue("221C1B1154005E" in sent)
+                if(round==2) {
+                    assertEquals(2,optimizedAttempts)
+                    assertTrue("221C1B1154" in sent)
+                    assertTrue("22005E" in sent)
+                }
+            }
+            repeat(8) { assertNotNull(reader.read().hp) }
+            assertEquals(2,optimizedAttempts)
+            return
+        }
         if (weightedOnly) {
             requested.clear()
             var lastFuelAt:Long?=null
@@ -237,7 +314,12 @@ class GmPacketProbeTest {
         }
         if (fixedOnly) {
             requested.clear()
-            val initial=listOf("010C0D","01628E04","221C1B1154","22199A1940","0149110E","01101F","01052F")
+            val all=ProbeTarget.benchmarkPlan(ProbeTarget.plan(plan,requireNotNull(reader.rules),
+                GmAcquisition(catalog,true,true),true),plan.calculations,GmAcquisition(catalog,true,true),7)
+            val demand=all.filter { it.names.size==1 && BundleProfile.baseline.samples[it.command]?.good==true }
+            val initial=requireNotNull(BundleProfile.baseline.choose(all,demand,emptySet()))
+            assertEquals(listOf("010C0D628E04","221C1B1154","22199A1940"),initial.first.map { it.command })
+            val expected=initial.first.map { it.command }
             repeat(20) { round ->
                 val before=requested.size
                 val frame=reader.read()
@@ -248,21 +330,15 @@ class GmPacketProbeTest {
                 assertNotNull(frame.fuelRate)
                 val sent=requested.drop(before).filterNot { it.startsWith("AT") }
                     .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
-                assertEquals(initial.take(4),sent.take(4))
-                if (!empty) {
-                    assertNotNull(frame.enhanced["engine.oil_pressure"])
-                    assertTrue(frame.sampledAt.getValue("engine.oil_pressure")>frame.sampledAt.getValue("0104"))
-                }
-                if(round<3) assertEquals(initial[round+4],sent[4])
-                if(round%4==3) assertTrue("22005E" in sent || empty)
+                assertEquals(expected,sent.take(expected.size))
+                if (!empty) assertNotNull(frame.enhanced["engine.oil_pressure"])
+                assertFalse("Unqualified combined route must never be sent", "221C1B1154005E" in sent)
             }
             val view=BundleStatus.current
-            assertEquals("Initial rotation",view.title)
-            assertEquals(initial,view.rows.take(7).map { it.command })
-            assertEquals(listOf("Core A","Core B","Core GM-B","Core GM-C","Rot. C","Rot. D","Rot. E"),view.rows.take(7).map { it.slot })
-            assertTrue(requested.containsAll(packets.keys-"221C1B1154005E"))
-            assertEquals(0,requested.count { it=="221C1B1154005E" })
-            assertFalse(view.rows.any { it.command=="221C1B1154005E" })
+            assertEquals("Measured fallback",view.title)
+            assertTrue(view.rows.any { it.command=="221C1B1154" })
+            assertTrue(view.rows.any { it.command=="22005E" })
+            assertFalse(view.rows.any { it.command.startsWith("221C1B1154005E") })
             return
         }
         if (reject) {
@@ -573,7 +649,7 @@ class GmPacketProbeTest {
         val all=ProbeTarget.benchmarkPlan(emptyList(),graph,GmAcquisition(catalog,true,true),7)
         val exact=setOf("010C0D628E040E","221C1B1154005E","22199A1940","014911101F052F")
         val good=BundleProfile.Cost(12,12,40,65,0,"-","")
-        val profile=BundleProfile(all.filter { it.skipped==null }.associate { it.command to good },"")
+        val profile=BundleProfile(all.filter { it.skipped==null && '-' !in it.command }.associate { it.command to good },"")
         val selected=requireNotNull(PidPerformance.Mixed.calibrated(profile,all,all,emptySet()))
         assertTrue(selected.fourBundle)
         assertEquals(exact,(selected.core+selected.background).map { it.command }.toSet())
