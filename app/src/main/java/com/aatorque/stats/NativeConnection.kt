@@ -436,7 +436,7 @@ internal object NativeConnection {
                     DiagnosticLog.event("NATIVE_ACQUISITION","${measured.copy(physical=emptyList())} history=${SessionDeliveryHistory.process.snapshot()} testing=${reader.testing}")
                     if (!reader.testing) measured.physical.chunked(5).forEach { rows ->
                         DiagnosticLog.event("NATIVE_DELIVERY",rows.joinToString(" ") { row ->
-                            "${row.command}(${row.name}) ok=${row.replies} failed=${row.failures} intervalMs=${row.interval} medianReplyMs=${row.response} ageMs=${row.age} status=${row.status}"
+                            "${row.command}(${row.name}) ok=${row.replies} failed=${row.failures} intervalMs=${row.interval} medianReplyMs=${row.response} ageMs=${row.age} targetHz=${row.targetHz} status=${row.status}"
                         })
                     }
                     nextLog = now + 5000L

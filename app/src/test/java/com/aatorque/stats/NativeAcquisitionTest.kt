@@ -275,7 +275,41 @@ class NativeAcquisitionTest {
             monitor.tick(second*1000L,true)
         }
         assertFalse(NativeRates.latest.alert)
-        assertFalse(monitor.pressure)
+        NativeRates.reset()
+    }
+
+    @Test fun measuredScheduleTargetsAreFixedAndRealMissesRemainVisible() {
+        val seed=BundleProfile.baseline
+        val all=ProbeTarget.benchmarkPlan(emptyList(),plan.calculations,
+            GmAcquisition(EscaladeCandidates.load(asset(EscaladeCandidates.DATA),asset(EscaladeCandidates.CASES)),true,true),7)
+        val restored=requireNotNull(BundleProfile.decode(seed.encode()))
+        assertEquals(seed,restored)
+        val rotation=requireNotNull(PidPerformance.Mixed.calibrated(restored,all,emptyList(),setOf("010C0D628E0449")))
+        assertEquals(listOf("010C0D628E0449","221C1B1154","22199A1940"),rotation.core.map { it.command })
+        assertEquals(listOf("01110E101F052F","22005E"),rotation.background.map { it.command })
+        val monitor=NativeRates(rules)
+        val ids=setOf("engine.rpm","engine.actual_torque_percent","engine.friction_torque_percent")
+        monitor.configure(ids,0L)
+        monitor.meter.configure(all.filter { it.command in setOf("010C","0110") })
+        monitor.setPlan(rotation,restored.reportedHz,plan.calculations,0L)
+        repeat(60) { i ->
+            val now=i*300L
+            monitor.accept(ids,now)
+            monitor.meter.attempt("010C",now,74L,null)
+            if(i%2==0) monitor.meter.attempt("0110",now,78L,null)
+            monitor.tick(now,true)
+        }
+        val result=NativeRates.latest
+        assertEquals(3.41,result.performanceGoal,0.001)
+        assertEquals(3,result.minimumSets)
+        assertFalse(result.alert)
+        assertEquals("Responding",result.physical.first { it.command=="010C" }.status)
+        assertEquals(1.705,result.physical.first { it.command=="0110" }.targetHz!!,0.001)
+        monitor.meter.attempt("010C",18000L,300L,"Missing")
+        assertEquals("Missing",monitor.meter.rows(18000L).first { it.command=="010C" }.status)
+        assertEquals("Expired",monitor.meter.rows(21001L).first { it.command=="0110" }.status)
+        for(i in 18..30) monitor.tick(i*1000L,true)
+        assertTrue(NativeRates.latest.alert)
         NativeRates.reset()
     }
 }

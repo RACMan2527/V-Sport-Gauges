@@ -2,19 +2,55 @@ package com.aatorque.stats
 
 /** Measurements never supply wire commands. Only the current reader's approved
  * targets may be selected, and routing restrictions are reapplied on every build. */
-internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:String) {
+internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:String,
+                                 val frozen:Frozen?=null) {
+    /** Exact qualified order and mixed-workload averages, never recomputed by live diagnostics. */
+    data class Frozen(val core:List<String>,val background:List<String>,val hz:Double,val valuesHz:Double,
+                      val averageMs:Map<String,Long> = emptyMap()) {
+        val commands get()=core+background
+        fun encode()=listOf(core.joinToString(","),background.joinToString(","),hz,valuesHz,
+            averageMs.entries.joinToString(",") { (cmd,ms) -> "$cmd:$ms" }).joinToString("|")
+        fun resolve(all:List<ProbeTarget>,samples:Map<String,Cost>):Pair<List<ProbeTarget>,List<ProbeTarget>>? {
+            val approved=all.filter { it.skipped==null }.associateBy { it.command }
+            if(commands.any { it !in approved || samples[it]?.good!=true }) return null
+            return core.map { approved.getValue(it) } to background.map { approved.getValue(it) }
+        }
+        fun rate(t:ProbeTarget)=if(t.command in core) hz else hz/background.size
+        companion object {
+            fun decode(raw:String):Frozen {
+                val a=raw.split('|')
+                require(a.size==5)
+                val core=a[0].split(','); val background=a[1].split(',')
+                val hz=a[2].toDouble(); val values=a[3].toDouble()
+                require(core.all { it.isNotBlank() } && background.all { it.isNotBlank() } &&
+                    (core+background).distinct().size==core.size+background.size &&
+                    hz.isFinite() && hz>0 && hz<=1000 && values.isFinite() && values>0 && values<=10000)
+                val avg=if(a[4].isBlank()) emptyMap() else a[4].split(',').associate {
+                    val b=it.split(':'); require(b.size==2 && b[0] in core+background)
+                    val n=b[1].toLong(); require(n in 0L..600000L); b[0] to n
+                }
+                return Frozen(core,background,hz,values,avg)
+            }
+        }
+    }
+    // Legacy v1 profiles can be read, but all new tests store the exact tested sequence.
+    val reportedHz get()=frozen?.hz ?: capacity.substringBefore(" packs/s").toDoubleOrNull()
+    val reportedValuesHz get()=frozen?.valuesHz ?: capacity.substringBefore(" values/s").substringAfterLast(" ").toDoubleOrNull()
+
     data class Cost(val ok:Int,val attempts:Int,val median:Long,val p95:Long,val mixedFailures:Int,
                     val changes:String,val reason:String) {
         val good get()=attempts>=3 && ok==attempts && mixedFailures==0 && median>0 && p95>=median
     }
-    fun encode()=listOf("v1",capacity,samples.entries.joinToString("\n") { (cmd,c) ->
+    fun encode()=(listOf(if(frozen==null) "v1" else "v2",capacity)+listOfNotNull(frozen?.encode())+listOf(samples.entries.joinToString("\n") { (cmd,c) ->
         listOf(cmd,c.ok,c.attempts,c.median,c.p95,c.mixedFailures,c.changes,c.reason).joinToString("|")
-    }).joinToString("\n")
+    })).joinToString("\n")
     companion object {
         fun decode(raw:String?):BundleProfile?=runCatching {
             val lines=requireNotNull(raw).lines()
-            require(lines.size in 3..512 && lines.first()=="v1")
-            val samples=lines.drop(2).associate { line ->
+            require(lines.size in 3..512 && lines.first() in setOf("v1","v2"))
+            val frozen=if(lines.first()=="v2") Frozen.decode(lines[2]) else null
+            val start=if(frozen==null) 2 else 3
+            val samples=lines.drop(start).associate { line ->
                 val a=line.split('|')
                 require(a.size==8 && (a[0].matches(Regex("[0-9A-F]{4,16}")) ||
                     a[0] in setOf("221C1B1154005E-AUTO","221C1B1154005E-PHYS")))
@@ -23,8 +59,9 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                     c.median in 0L..600000L && c.p95 in 0L..600000L)
                 a[0] to c
             }
-            require(samples.size==lines.size-2)
-            BundleProfile(samples,lines[1])
+            require(samples.size==lines.size-start)
+            require(frozen==null || frozen.commands.all { samples[it]?.good==true })
+            BundleProfile(samples,lines[1],frozen)
         }.getOrNull()
         fun from(rows:List<PidPerformance.Result>,failures:Map<String,Int>,capacity:String)=
             BundleProfile(rows.groupBy { it.command }.mapValues { (cmd,items) ->
@@ -33,9 +70,9 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                     items.joinToString(",") { it.changeInterval?.toString() ?: "-" },
                     if(r.ok==r.attempts && r.ok>0) "" else r.comparison.orEmpty().replace('|',' '))
             },capacity)
-        // Escalade 2026-12-31 13:44-13:46 moving test, 3.46.1. All
-        // measured candidates below succeeded. This is the split fallback seed,
-        // not qualification of a combined route or an untested mixed workload.
+        // Escalade 2026-12-31 17:42 moving test (3.46.3): 103/103 complete cycles,
+        // 3.41 cycles/s, 46.08 values/s; five-bundle live sequence then delivered
+        // 3,403/3,403 complete cycles. Retain older isolated measurements for compatibility.
         val baseline by lazy {
             fun reading(n:Int,ms:Long,tail:Long)=Cost(n,n,ms,tail,0,"","")
             BundleProfile(mapOf(
@@ -55,7 +92,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "22199A" to reading(24,53,80),
                 "221940" to reading(23,58,83),
                 "221154" to reading(25,51,76),
-                "22005E" to reading(26,52,77),
+                "22005E" to reading(24,52,78),
                 "010C0D" to reading(24,55,75),
                 "01628E04" to reading(26,50,77),
                 "01628E" to reading(50,20,44),
@@ -64,7 +101,7 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "01101F" to reading(45,28,44),
                 "01052F" to reading(36,42,54),
                 "010C0D628E04" to reading(18,77,106),
-                "010C0D628E0449" to reading(16,90,109),
+                "010C0D628E0449" to reading(21,74,84),
                 "010C0D628E0410" to reading(17,82,128),
                 "010C0D628E0411" to reading(18,79,124),
                 "010C0D628E040E" to reading(17,87,105),
@@ -72,12 +109,14 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
                 "0149110E101F05" to reading(18,78,121),
                 "0149110E052F" to reading(20,75,87),
                 "014911101F052F" to reading(18,86,106),
-                "01110E101F052F" to reading(19,77,100),
-                "221C1B1154" to reading(22,57,79),
-                "22199A1940" to reading(25,52,77),
+                "01110E101F052F" to reading(18,78,99),
+                "221C1B1154" to reading(24,50,78),
+                "22199A1940" to reading(24,53,78),
                 "221C1B1154005E" to reading(9,176,201),
                 "014904" to reading(34,42,63)
-            ),"Dec 31 measured split fallback")
+            ),"3.41 packs/s · 13.63 reads/s · 46.08 values/s · 0 failed",
+                Frozen(listOf("010C0D628E0449","221C1B1154","22199A1940"),
+                    listOf("01110E101F052F","22005E"),3.41,46.08))
         }
         val core=listOf("010C","010D","0162","018E","0104")
     }
@@ -85,6 +124,8 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
     // Compare complete alternatives within each small compatible family. A
     // single read remains available for new demand without a new calibration.
     fun choose(all:List<ProbeTarget>,active:List<ProbeTarget>,failed:Set<String>):Pair<List<ProbeTarget>,List<ProbeTarget>>? {
+        // The stored wire sequence is authoritative, even after an individual missed reply.
+        if(frozen!=null) return frozen.resolve(all,samples)
         val candidates=all.filter { it.skipped==null && it.command !in failed }
         val singles=candidates.filter { it.names.size==1 }.associateBy { it.command }
         val wanted=active.filter { it.names.size==1 }.map { it.command }.toSet()

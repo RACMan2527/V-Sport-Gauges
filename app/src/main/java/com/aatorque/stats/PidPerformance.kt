@@ -136,13 +136,15 @@ internal class ProbeSamples {
 /** Rolling physical reply times. Never infer sensor changes from receipt timestamps. */
 internal class ReplyMeter {
     data class Row(val command: String, val name: String, val interval: Double?, val response: Long?,
-                   val age: Long?, val status: String, val replies: Int, val failures: Int) {
+                   val age: Long?, val status: String, val replies: Int, val failures: Int, val targetHz:Double?=null) {
         val hz get() = interval?.takeIf { it > 0 }?.let { 1000.0/it }
     }
     private data class Attempt(val at: Long,val cost: Long,val error: String?)
     private val history = linkedMapOf<String,java.util.ArrayDeque<Attempt>>()
     private var targets = emptyList<ProbeTarget>()
     private val requests = mutableMapOf<String,List<String>>()
+    private var expectedPeriods:Map<String,Double> = emptyMap()
+    fun setPeriods(periods:Map<String,Double>) { expectedPeriods=periods }
     fun configure(plan: List<ProbeTarget>) {
         targets=plan.filter { it.names.size==1 }
         val keys=targets.map { it.command }.toSet()
@@ -174,20 +176,25 @@ internal class ReplyMeter {
         // Target cadence and a missing expected update are different conditions.
         // Preserve the two-second validity limit and explicit failures. A healthy
         // slower rotation is below target, not intermittently overdue each cycle.
-        val expected=maxOf(target.targetMs.toDouble(),(interval ?: 0.0)*1.5)
+        val calibrated=expectedPeriods[target.command]
+        val targetPeriod=calibrated ?: target.targetMs.toDouble()
+        // A fixed measured cadence is the reference, not an aspirational PID policy.
+        // Keep late-reply and 2-second expiry reporting independent of target attainment.
+        val expected=if(calibrated!=null) calibrated*1.5 else maxOf(targetPeriod,(interval ?: 0.0)*1.5)
+        val acceptable=targetPeriod*(if(calibrated!=null) 1.15 else 1.0)
         val lastAttempt=q?.lastOrNull { it.at<=now }
         val status=when {
-            lastAttempt==null -> "Awaiting"
-            lastAttempt.error != null -> lastAttempt.error
+            lastAttempt?.error != null -> lastAttempt.error
             target.targetMs == 0L -> "Session"
+            lastAttempt==null -> "Awaiting"
             age != null && age > 2000L -> "Expired"
             window.isEmpty() -> "No requests"
             age != null && age > expected -> "Overdue"
-            interval != null && interval > target.targetMs -> "Below target"
+            interval != null && interval > acceptable -> "Below target"
             else -> "Responding"
         }
         Row(target.command,target.label,interval,good.map { it.cost }.sorted().let { if(it.isEmpty()) null else
-            (it[(it.size-1)/2]+it[it.size/2])/2 },age,status,good.size,window.size-good.size)
+            (it[(it.size-1)/2]+it[it.size/2])/2 },age,status,good.size,window.size-good.size, targetPeriod.takeIf { it>0 }?.let { 1000.0/it })
     }
 }
 
@@ -197,7 +204,10 @@ internal object PidPerformance {
                       val median: Long?,val p95: Long?,val interval: Long?,val changes: Int,
                       val changeInterval: Long?,val normal: Long?,val comparison: String? = null)
     data class Screen(val active: Boolean=false,val message: String="Ready",val index: Int=0,
-                      val count: Int=0,val results: List<Result> = emptyList(),val capacity:String?=null)
+                      val count: Int=0,val results: List<Result> = emptyList(),val capacity:String?=null,
+                      val schedule:List<ScheduleRow> = emptyList())
+    data class ScheduleRow(val command:String,val members:String,val slot:String,val hz:Double,
+                           val averageMs:Long?,val median:Long?,val p95:Long?)
     data class Reading(val at: Long, val ms: Long, val values: List<Double>?, val packet: GmPacketProbe.Reply? = null)
     @Volatile var screen=Screen()
         private set
@@ -212,6 +222,10 @@ internal object PidPerformance {
         if (run==null) return
         run=null
         screen=screen.copy(active=false,message=reason)
+    }
+    @Synchronized fun calibrationOutcome(accepted:Boolean) {
+        if(!screen.active && screen.schedule.isNotEmpty())
+            screen=screen.copy(message=if(accepted) "Complete · Schedule saved" else "Complete · Previous schedule retained")
     }
     @Synchronized private fun show(owner: Run, next: Screen) {
         if (run!==owner) return
@@ -280,6 +294,10 @@ internal object PidPerformance {
         private var supportMs=0L
         private var supportFailures=0
         private val latency=mutableListOf<Long>()
+        private val latencySum=mutableMapOf<String,Long>()
+        private val slotLatency=mutableMapOf<String,MutableList<Long>>()
+        private val lastSignalAt=mutableMapOf<String,Long>()
+        private val maxSignalGap=mutableMapOf<String,Long>()
         private val attempts=linkedMapOf<String,Int>()
         private val failures=linkedMapOf<String,Int>()
         private var lastManagementAt:Long?=null
@@ -299,6 +317,7 @@ internal object PidPerformance {
         fun pause() {
             lastEnd=null
             lastManagementAt=null
+            lastSignalAt.clear()
             position=0
             valid=true
         }
@@ -325,6 +344,13 @@ internal object PidPerformance {
                         lastManagementAt=row.at
                     }
                     latency.add(row.ms)
+                    latencySum[cmd]=(latencySum[cmd] ?: 0L)+row.ms
+                    slotLatency.getOrPut(cmd) { mutableListOf() }.add(row.ms)
+                    for(id in current.coveredIds) {
+                        lastSignalAt.put(id,row.at)?.let { prior ->
+                            maxSignalGap[id]=maxOf(maxSignalGap[id] ?: 0L,row.at-prior)
+                        }
+                    }
                     values+=row.values.size
                 }
                 if (position<core.size) {
@@ -348,6 +374,21 @@ internal object PidPerformance {
         fun shouldTestSplit()=fourBundle && elapsed>=DURATION &&
             ((completeWithoutFailures() && ((attempts["014911101F052F"] ?: 0)*100000L < elapsed*327L || maxManagementGap>400L)) ||
                 background.any { it.gmPacket?.command=="221C1B1154005E" && (failures[it.command] ?: 0)>0 })
+        private fun measuredRate(count:Int)=1000.0*count/elapsed.coerceAtLeast(1)
+        fun scheduleRows():List<ScheduleRow> =
+            (core+background).map { t ->
+                val sorted=slotLatency[t.command].orEmpty().sorted()
+                fun percentile(p:Int)=if(sorted.isEmpty()) null else sorted[(sorted.size*p-1)/100]
+                val n=sorted.size
+                val shortNames=mapOf("010C" to "RPM","010D" to "Speed","0162" to "Torque",
+                    "018E" to "Friction","0104" to "Load","0149" to "Pedal","0111" to "Throttle",
+                    "010E" to "Timing","0110" to "MAF","011F" to "Runtime","0105" to "Coolant",
+                    "012F" to "Fuel level","221C1B" to "Oil pressure","221154" to "Oil temp",
+                    "22199A" to "Gear","221940" to "Trans temp","22005E" to "Fuel rate")
+                ScheduleRow(t.command,t.coveredIds.mapIndexed { i,id -> shortNames[id] ?: t.names.getOrElse(i) { id } }.joinToString(" + "),
+                    if(t in core) "Every cycle" else "Rotate "+(background.indexOf(t)+1),
+                    measuredRate(n),latencySum[t.command]?.let { if(n>0) it/n else null },percentile(50),percentile(95))
+            }
         fun calibration(results:List<Result>):BundleProfile? {
             if (!completeWithoutFailures()) return null
             val exact=fourBundle
@@ -355,8 +396,18 @@ internal object PidPerformance {
             // 400 ms APL input window. B and C alternate at half the
             // A/D cadence; the mixed test measures real route overhead.
             if (shouldTestSplit()) return null
-            return BundleProfile.from(results,failures,summary + if (exact) " · weighted four-bundle qualified route=" +
+            // Fixed schedules must qualify without routine deadline rescue reads.
+            // Preserve the established fuel validity and APL trigger age.
+            if(listOf("010C","0104","0149").any { (maxSignalGap[it] ?: 0L)>400L } ||
+                listOf("0110","011F","22005E").any { (maxSignalGap[it] ?: 0L)>2000L }) return null
+            val result=BundleProfile.from(results,failures,summary + if (exact) " · weighted four-bundle qualified route=" +
                 background.first { it.gmPacket?.command=="221C1B1154005E" || it.command=="221C1B1154005E" }.command else "")
+            val frozen=BundleProfile.Frozen(core.map { it.command },background.map { it.command },
+                measuredRate(packs),measuredRate(values),scheduleRows().mapNotNull { r ->
+                    r.averageMs?.let { r.command to it }
+                }.toMap())
+            if(frozen.commands.any { result.samples[it]?.good!=true }) return null
+            return result.copy(frozen=frozen)
         }
         fun report():String {
             val sorted=latency.sorted()
@@ -393,8 +444,11 @@ internal object PidPerformance {
             }
             val demand=calibrationDemand
             isolatedProfile=BundleProfile.from(results,emptyMap(),"")
-            val next=if (demand==null) Mixed.qualified(list,results) else
-                Mixed.calibrated(requireNotNull(isolatedProfile),list,demand,emptySet())
+            val measured=requireNotNull(isolatedProfile)
+            val candidate=if (demand==null) Mixed.qualified(list,results) else
+                Mixed.calibrated(measured,list,demand,emptySet())
+            val next=if(candidate?.fourBundle==true || demand==null) candidate
+                else preferredSplit(measured,demand) ?: candidate
             mixed=next
             if (next==null) {
                 log("mixed status=SKIPPED reason=Insufficient qualified core or background reads")
@@ -403,6 +457,16 @@ internal object PidPerformance {
                 log("mixed status=START core=${next.core.map { it.command }} background=${next.background.map { it.command }}")
                 show(this,Screen(true,"Mixed workload · 0 / 30 s",index,list.size,results.toList()))
             }
+        }
+        private fun preferredSplit(profile:BundleProfile,demand:List<ProbeTarget>):Mixed? {
+            val seed=requireNotNull(BundleProfile.baseline.frozen)
+            // When all five real requests pass isolation, benchmark the owner-approved
+            // compact split as a workload, rather than choosing many cheap isolated reads.
+            if(!demand.any { it.command=="221C1B" } || !demand.any { it.command=="22199A" }) return null
+            val resolved=seed.resolve(list,profile.samples) ?: return null
+            val covered=(resolved.first+resolved.second).flatMap { it.coveredIds }.toSet()
+            if(demand.any { it.names.size==1 && it.targetMs>0 && it.command !in covered }) return null
+            return Mixed.calibrated(profile.copy(frozen=seed),list,demand,emptySet())
         }
         fun finishMixed(rows:List<Reading>,moving:Boolean,start:Long,end:Long,log:(String)->Unit,
                         extraReads:Int=0,extraMs:Long=0L,extraFailures:Int=0) {
@@ -421,8 +485,8 @@ internal object PidPerformance {
                     // split plan as a second workload before replacing production.
                     val demand=calibrationDemand
                     if (completedProfile==null && m.shouldTestSplit() && demand!=null) {
-                        val split=Mixed.calibrated(BundleProfile.from(results,emptyMap(),"split candidate"),
-                            list,demand,emptySet())
+                        val measured=BundleProfile.from(results,emptyMap(),"split candidate")
+                        val split=preferredSplit(measured,demand) ?: Mixed.calibrated(measured,list,demand,emptySet())
                         if (split!=null && !split.fourBundle) {
                             mixed=split
                             log("mixed status=RETRY_SPLIT reason=Weighted cadence or GM route failure core=${split.core.map { it.command }} background=${split.background.map { it.command }}")
@@ -433,7 +497,7 @@ internal object PidPerformance {
                 }
                 val caption=if(!more && completedProfile==null) "Plan unchanged · "+m.summary else m.summary
                 show(this,Screen(more,if (more) "Mixed workload · ${m.elapsed/1000} / 30 s" else "Complete",
-                    index,list.size,results.toList(),caption))
+                    index,list.size,results.toList(),caption,if(more) emptyList() else m.scheduleRows()))
             }
         }
         fun next(targets: List<ProbeTarget>,moving: Boolean,now: Long,log: (String)->Unit = {}): ProbeTarget? {

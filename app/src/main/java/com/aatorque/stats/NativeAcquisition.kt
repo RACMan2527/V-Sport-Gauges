@@ -50,12 +50,41 @@ internal class NativeRates(private val rules: AcquisitionRules) {
     data class Row(val name: String, val target: Double, val hz: Double?, val interval: Double?, val adaptive: Boolean)
     data class Snapshot(val rows: List<Row> = emptyList(), val fresh: Double? = null,
         val achieved: Double? = null, val alert: Boolean = false,
-        val physical: List<ReplyMeter.Row> = emptyList())
+        val physical: List<ReplyMeter.Row> = emptyList(),
+        val performanceGoal:Double=5.0,val minimumSets:Int=5,val calibrated:Boolean=false)
     companion object {
         @Volatile var latest = Snapshot()
         fun reset() { latest = Snapshot() }
     }
     val meter = ReplyMeter()
+    private var fixedHz:Double?=null
+    private var fixedPeriods:Map<String,Double> = emptyMap()
+    private val minimumSets get()=(fixedHz?.toInt() ?: 5).coerceAtLeast(1)
+    fun setPlan(plan:PidPerformance.Mixed?,hz:Double?,graph:CalculationPlan,now:Long) {
+        val valid=hz?.takeIf { it.isFinite() && it>0 }
+        val periods=if(plan!=null && valid!=null) {
+            val frequencies=mutableMapOf<String,Double>()
+            for(t in plan.core+plan.background) for(id in t.coveredIds)
+                frequencies[id]=(frequencies[id] ?: 0.0)+
+                    if(t in plan.core) valid else valid/plan.background.size
+            frequencies.mapValues { 1000.0/it.value }
+        } else emptyMap()
+        meter.setPeriods(periods)
+        val bySignal=periods.mapNotNull { (cmd,period) ->
+            val signal=graph.signals.entries.firstOrNull { it.key.command==cmd }?.value?.id
+                ?: (plan?.core.orEmpty()+plan?.background.orEmpty()).firstOrNull { it.command==cmd }?.enhanced
+                ?: when(cmd) {
+                    "221C1B" -> "engine.oil_pressure"; "221154" -> "engine.oil_temp"
+                    "22199A" -> "transmission.gear"; "221940" -> "transmission.temperature"
+                    "22005E" -> NativeTrip.rateId; else -> null
+                }
+            signal?.let { it to period }
+        }.toMap()
+        if(fixedHz==valid && fixedPeriods==bySignal) return
+        fixedHz=valid; fixedPeriods=bySignal
+        met=0; total=0
+        resume(now)
+    }
     private var binStart: Long? = null
     private var binCount = 0
     private fun score(time: Long) {
@@ -63,7 +92,7 @@ internal class NativeRates(private val rules: AcquisitionRules) {
         val bins=(time-startAt)/1000L
         if (bins<=0L) return
         total+=bins.toInt()
-        if (binCount>=5) met++
+        if (binCount>=minimumSets) met++
         binCount=0
         binStart=startAt+bins*1000L
     }
@@ -80,8 +109,6 @@ internal class NativeRates(private val rules: AcquisitionRules) {
     private var fresh = 0
     private var start = 0L
     private var last = 0L
-    var pressure = false
-        private set
     fun resume(now: Long) {
         meter.clear()
         binStart=null
@@ -89,8 +116,9 @@ internal class NativeRates(private val rules: AcquisitionRules) {
         pending.clear()
         groups.keys.forEach { groupStart[it] = now }
         start=now; last=now; next=now+1000; fresh=0
-        bad=0; good=0; pressure=false; alert=false
-        latest = Snapshot(achieved=latest.achieved)
+        bad=0; good=0; alert=false
+        latest = Snapshot(achieved=if(total>0) met*100.0/total else null,
+            performanceGoal=fixedHz ?: 5.0,minimumSets=minimumSets,calibrated=fixedHz!=null)
     }
 
     fun configure(ids: Set<String>, now: Long) {
@@ -108,7 +136,7 @@ internal class NativeRates(private val rules: AcquisitionRules) {
             last=now; next=now+1000; fresh=0
         }
         if ("Performance" !in unchanged) {
-            start=now; bad=0; good=0; alert=false; pressure=false
+            start=now; bad=0; good=0; alert=false
             binStart=null
         }
         groups = active
@@ -138,8 +166,8 @@ internal class NativeRates(private val rules: AcquisitionRules) {
             val q = samples[name]?.filter { it>now-10000L }.orEmpty()
             val avg = if (q.size>=2) (q.last()-q.first()).toDouble()/(q.size-1) else null
             val base = ids.maxOf { rules.entries.getValue(it).period }
-            val adaptive = pressure && base>=1000L
-            val target = if (name=="Performance") 5.0 else 1000.0/(if (adaptive) 1250L else base)
+            val measured=ids.mapNotNull { fixedPeriods[it] }.maxOrNull()
+            val target = if (name=="Performance") fixedHz ?: 5.0 else 1000.0/(measured ?: base.toDouble())
             val age = now-groupStart.getValue(name)
             val hz=when {
                 age<1000L -> null
@@ -147,17 +175,16 @@ internal class NativeRates(private val rules: AcquisitionRules) {
                 avg==null || avg<=0.0 -> null
                 else -> 1000.0/avg
             }
-            Row(name,target,hz,avg,adaptive)
+            Row(name,target,hz,avg,false)
         }.sortedBy { if(it.name=="Performance") 0 else 1 }
         if (running && groups.containsKey("Performance") && now-start>=1000L) {
-            val ok = (samples["Performance"]?.count { it>now-1000L } ?: 0)>=5
+            val ok = (samples["Performance"]?.count { it>now-1000L } ?: 0)>=minimumSets
             if (ok) { good++; bad=0 } else { bad++; good=0 }
-            if (bad>=3) pressure=true
             if (bad>=10) alert=true
-            if (good>=5) { alert=false; pressure=false }
-        } else { bad=0; good=0; alert=false; pressure=false }
+            if (good>=5) { alert=false }
+        } else { bad=0; good=0; alert=false }
         latest=Snapshot(rows,fresh*1000.0/(now-last).coerceAtLeast(1L),
-            if(total>0) met*100.0/total else null,alert,meter.rows(now))
+            if(total>0) met*100.0/total else null,alert,meter.rows(now),fixedHz ?: 5.0,minimumSets,fixedHz!=null)
         fresh=0; last=now; next=now+1000L
     }
 }

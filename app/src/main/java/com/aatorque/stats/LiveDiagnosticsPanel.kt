@@ -34,6 +34,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     private var page = 0
     private var offset = 0
     private var notice = ""
+    private var testWasActive=false
     private fun tab(label: String, action: () -> Unit) = TextView(context).apply {
         text=label
         gravity=Gravity.CENTER
@@ -51,7 +52,11 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     private val nextButton=tab("Next") { advance() }
     private fun pages(): Int {
         val count=when(page) {
-            2 -> PidPerformance.screen.results.size
+            2 -> PidPerformance.screen.let {
+                if(!it.active && it.schedule.isNotEmpty())
+                    return ((it.schedule.size+4)/5+(it.results.size+4)/5).coerceAtLeast(1)
+                it.results.size
+            }
             3 -> BundleStatus.current.rows.size
             else -> NativeRates.latest.physical.size
         }
@@ -60,6 +65,8 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
     private fun controls() {
         val test=PidPerformance.screen
         val pages=pages()
+        if(page==2 && testWasActive && !test.active) offset=0
+        testWasActive=test.active
         offset=if(page==2 && test.active) pages-1 else offset.coerceIn(0,pages-1)
         testButton.visibility=if(page==2) View.VISIBLE else View.GONE
         testButton.text=if(test.active) "Stop test" else if(test.results.isEmpty()) "Start test" else "Run again"
@@ -211,7 +218,11 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 "Session PID incidents: invalid ${history.invalidIncidents}, missing ${history.missingIncidents}. Invalid replies ${history.invalid}, missing replies ${history.missing}, faults ${history.faults}, recovered ${history.recovered}. " +
                 if (NativeFeed.standby) "Standby. Monitoring ignition and RPM." else "${h.responding} of ${h.active} responding. " +
                 if(page==3) BundleStatus.current.let { b -> b.title+". "+b.rows.joinToString(". ") { "${it.slot} ${it.members} ${it.command} ${it.status}" } }
-                else if(page==2) PidPerformance.screen.message else summary.physical.joinToString(". ") {
+                else if(page==2) PidPerformance.screen.let { test ->
+                    test.message+". "+test.capacity.orEmpty()+". "+test.schedule.joinToString(". ") {
+                        it.slot+" "+it.command+" "+it.members+" "+number(it.hz)+" Hz average "+it.averageMs+" ms"
+                    }
+                } else summary.physical.joinToString(". ") {
                     it.name+" "+number(it.hz)+" per second "+it.status
                 }
             controls()
@@ -393,12 +404,34 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                     label(36,326,"Speed, RPM, ignition and fuel continue. Other gauges and APL may miss data.",1190,25,MUTED)
                     label(36,380,"A new reply can contain the same value. ECU sample time is unknown.",1190,25,MUTED)
                     label(36,442,"Leaving this tab stops the run. Results are logged automatically.",1190,25,ICE)
+                } else if(!t.active && t.schedule.isNotEmpty() && offset<(t.schedule.size+4)/5) {
+                    val cols=listOf(35,194,400,854,1035,1242)
+                    listOf("Schedule","Request","Signals","Rate Hz","Avg ms","P95 ms").forEachIndexed { i,v ->
+                        label(cols[i],183,v,if(i==2) 350 else 155,22,ICE,true,i>=3)
+                    }
+                    t.schedule.drop(5*offset).take(5).forEachIndexed { i,row ->
+                        val y=226+i*55
+                        box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
+                        label(35,y,row.slot,150,21,if(row.slot=="Every cycle") GREEN else ICE,true)
+                        label(194,y,row.command,198,20,Color.WHITE,true)
+                        val members=row.members.split(" + ")
+                        if(members.size>3) {
+                            label(400,y-11,members.take(3).joinToString(" · "),365,22,Color.WHITE)
+                            label(400,y+12,members.drop(3).joinToString(" · "),365,22,Color.WHITE)
+                        } else label(400,y,members.joinToString(" · "),365,22,Color.WHITE)
+                        label(854,y,number(row.hz),90,25,Color.WHITE,true,true)
+                        label(1035,y,row.averageMs?.toString() ?: "—",150,25,Color.WHITE,false,true)
+                        label(1242,y,row.p95?.toString() ?: "—",155,25,Color.WHITE,false,true)
+                    }
+                    label(35,497,t.capacity ?: "Mixed workload",990,22,ICE)
+                    label(35,530,"Every-cycle + one rotating request · Mixed average / P95",990,21,MUTED)
                 } else {
+                    val schedulePages=if(t.active) 0 else (t.schedule.size+4)/5
                     val cols=listOf(35,441,604,758,916,1080,1242)
                     listOf("PID / request","OK / tries","Normal","Test","Reply","Changes","Δ value").forEachIndexed { i,v ->
                         label(cols[i],183,v,if(i==0) 268 else 143,24,ICE,true,i>0)
                     }
-                    t.results.drop(5*offset).take(5).forEachIndexed { i,row ->
+                    t.results.drop(5*(offset-schedulePages).coerceAtLeast(0)).take(5).forEachIndexed { i,row ->
                         val y=226+i*55
                         box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
                         label(35,y-10,row.name,268,23,Color.WHITE,true)
@@ -414,10 +447,10 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 box(16,77,1248,73)
                 label(36,114,"PERFORMANCE",214,24,ICE,true)
                 label(261,114,value(perf?.hz)+" sets/s",198,32,active,true)
-                label(471,114,"Minimum  5/s",193,25,MUTED)
-                label(1243,114,"5+ sets in "+percent(rates.achieved)+" of measured seconds",550,25,Color.WHITE,true,true)
+                label(471,114,"Target "+number(rates.performanceGoal)+"/s",225,25,MUTED)
+                label(1243,114,rates.minimumSets.toString()+"+ sets in "+percent(rates.achieved)+" of seconds",500,25,Color.WHITE,true,true)
                 val cols=listOf(35,464,651,815,981,1240)
-                listOf("Physical PID","Replies/s","Interval","Reply","Age","Status").forEachIndexed { i,v ->
+                listOf("Physical PID","Hz / Target","Interval","Reply","Age","Status").forEachIndexed { i,v ->
                     label(cols[i],182,v,if(i==0) 274 else 155,24,ICE,true,i>0)
                 }
                 if(parked) label(36,245,"Standby · Monitoring ignition and RPM",900,27,MUTED)
@@ -427,7 +460,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                     box(16,y-25,1248,51,if(i%2==0) BOX else BG,5)
                     label(35,y-10,row.name,275,23,Color.WHITE,true)
                     label(35,y+13,row.command,275,20,ICE)
-                    label(464,y,number(row.hz),134,26,Color.WHITE,false,true)
+                    label(464,y,number(row.hz)+" / "+number(row.targetHz),164,24,Color.WHITE,false,true)
                     label(651,y,row.interval?.roundToInt()?.toString() ?: "—",154,26,Color.WHITE,false,true)
                     label(815,y,row.response?.toString() ?: "—",138,26,Color.WHITE,false,true)
                     label(981,y,row.age?.toString() ?: "—",140,26,Color.WHITE,false,true)
@@ -447,7 +480,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                 val apl=AplStatus.recorderStats()
                 val readiness=if(AplStatus.state()==AplRecorder.State.RECORDING) "Recording"
                     else if(apl?.triggerReady==true) "Ready" else apl?.reason ?: "Inactive"
-                label(35,499,"ms · Mean interval · Median reply · Age at last update · 10 s window",975,22,MUTED)
+                label(35,499,(if(rates.calibrated) "Measured test targets" else "Uncalibrated policy targets")+" · Interval / reply / age in ms · 10 s window",995,22,MUTED)
                 label(35,531,"APL trigger · $readiness",975,23,ICE)
             } else {
                 for(x in listOf(16,646)) { box(x,77,618,169); box(x,257,618,204) }

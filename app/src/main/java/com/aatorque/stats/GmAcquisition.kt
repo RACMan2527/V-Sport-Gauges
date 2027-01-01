@@ -110,7 +110,12 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
      * normal responder qualification and validation on every attempt. */
     fun calibratedPressure(demand:Set<String>,now:Long,exchange:(String)->String,
                            log:(String,String)->Unit):Double? {
-        val id="engine.oil_pressure"
+        return calibratedSensor("engine.oil_pressure",demand,now,exchange,log)
+    }
+
+    /** The fixed slot defines retry timing; keep responder validation. */
+    fun calibratedSensor(id:String,demand:Set<String>,now:Long,exchange:(String)->String,
+                         log:(String,String)->Unit):Double? {
         retry.remove(id)
         return poll(demand+id,now,exchange,log,only=id)[id]
     }

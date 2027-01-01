@@ -156,7 +156,7 @@ class GmPacketProbeTest {
     @Test fun initialFiveRunEvenOnEmptyDashboard() = movingRun(true,fixedOnly=true)
     @Test fun unsupportedStandardOilDoesNotStarveCalibratedGmOil() = movingRun(false,oilFallback=true)
     @Test fun weightedProductionUsesThreeLogicalRequestsPerSweepAndRetainsFuelBlend() = movingRun(false,weightedOnly=true)
-    @Test fun optimizedAutoRouteFallsBackImmediatelyAndStaysSplitAfterFailure() = movingRun(false,optimizedOnly=true)
+    @Test fun optimizedAutoRouteRetainsFixedSlotAfterFailure() = movingRun(false,optimizedOnly=true)
     private fun movingRun(empty: Boolean, reject:Boolean=false,fixedOnly:Boolean=false,oilFallback:Boolean=false,weightedOnly:Boolean=false,optimizedOnly:Boolean=false) {
         val signals=UniversalPidCatalog.parse(asset(UniversalPidCatalog.ASSET))
         val plan=DashboardAssociations(signals,if (empty) emptySet() else setOf("engine.crank_horsepower","engine.coolant",
@@ -260,12 +260,14 @@ class GmPacketProbeTest {
                 if(round==0) assertTrue("221C1B1154005E" in sent)
                 if(round==2) {
                     assertEquals(2,optimizedAttempts)
-                    assertTrue("221C1B1154" in sent)
-                    assertTrue("22005E" in sent)
+                    assertTrue("221C1B1154005E" in sent)
+                    assertFalse("221C1B1154" in sent)
+                    assertFalse("22005E" in sent)
                 }
             }
             repeat(8) { assertNotNull(reader.read().hp) }
-            assertEquals(2,optimizedAttempts)
+            assertEquals(6,optimizedAttempts)
+            assertTrue(BundleStatus.current.rows.any { it.command=="221C1B1154005E-AUTO" && it.status.startsWith("Missed") })
             return
         }
         if (weightedOnly) {
@@ -318,7 +320,7 @@ class GmPacketProbeTest {
                 GmAcquisition(catalog,true,true),true),plan.calculations,GmAcquisition(catalog,true,true),7)
             val demand=all.filter { it.names.size==1 && BundleProfile.baseline.samples[it.command]?.good==true }
             val initial=requireNotNull(BundleProfile.baseline.choose(all,demand,emptySet()))
-            assertEquals(listOf("010C0D628E04","221C1B1154","22199A1940"),initial.first.map { it.command })
+            assertEquals(listOf("010C0D628E0449","221C1B1154","22199A1940"),initial.first.map { it.command })
             val expected=initial.first.map { it.command }
             repeat(20) { round ->
                 val before=requested.size
@@ -330,7 +332,7 @@ class GmPacketProbeTest {
                 assertNotNull(frame.fuelRate)
                 val sent=requested.drop(before).filterNot { it.startsWith("AT") }
                     .map { if(it.startsWith("01") && it.length%2==1) it.dropLast(1) else it }
-                assertEquals(expected,sent.take(expected.size))
+                assertEquals(expected+initial.second[round%initial.second.size].command,sent)
                 if (!empty) assertNotNull(frame.enhanced["engine.oil_pressure"])
                 assertFalse("Unqualified combined route must never be sent", "221C1B1154005E" in sent)
             }
@@ -397,11 +399,11 @@ class GmPacketProbeTest {
             }
             assertTrue(mixedSweeps>0)
             val screen=PidPerformance.screen
-            assertEquals("Complete",screen.message)
+            assertTrue(screen.message,screen.message.startsWith("Complete"))
             assertTrue(screen.capacity.orEmpty().contains("packs/s"))
             val report=logs.single { it.startsWith("mixed durationMs=") }
             assertTrue(report,report.substringAfter("durationMs=").substringBefore(" ").toLong()>=30000L)
-            val measuredCore=if(empty) "core=[010C0D628E04]" else "core=[010C0D628E04, 221C1B1154, 22199A1940]"
+            val measuredCore="core=[010C0D628E0449, 221C1B1154, 22199A1940]"
             assertTrue(report,measuredCore in report)
             assertTrue(report,"22005E009D" !in report && "221C1B1154005E" !in report && "22005E" in report)
             assertTrue(report,"failures={}" in report)
@@ -422,6 +424,9 @@ class GmPacketProbeTest {
             }
             val measured=requireNotNull(BundleProfile.decode(saved))
             assertEquals("Unsupported",measured.samples.getValue("221C1B1154005E").reason)
+            assertNotNull(measured.frozen)
+            assertEquals(requireNotNull(measured.frozen).commands,screen.schedule.map { it.command })
+            assertTrue(screen.schedule.all { it.hz>0 && it.averageMs!=null && it.p95!=null })
             requested.clear()
             repeat(12) {
                 val frame=reader.read()
@@ -432,19 +437,19 @@ class GmPacketProbeTest {
             }
             val view=BundleStatus.current
             assertEquals("Calibrated rotation",view.title)
-            assertEquals(if(empty) 0 else 12,requested.count { it=="221C1B1154" })
-            assertEquals("010C0D628E04",view.rows.first().command)
-            assertEquals(if(empty) 0 else 12,requested.count { it=="22199A1940" })
+            assertEquals(12,requested.count { it=="221C1B1154" })
+            assertEquals("010C0D628E0449",view.rows.first().command)
+            assertEquals(12,requested.count { it=="22199A1940" })
             assertTrue(logs.any { "batch=010C0D628E04 " in it && "savedVsSplitMs=48" in it })
             assertFalse("221C1B199A" in requested)
             assertTrue(view.rows.any { it.command=="221C1B1154005E" && it.slot=="Out" })
             assertFalse("221C1B1154005E" in requested)
             assertFalse("22005E009D" in requested) // 148 ms routed vs two 48 ms reads
             assertTrue("22005E" in requested)
-            assertEquals(!empty,"22199A1940" in requested)
+            assertTrue("22199A1940" in requested)
             assertFalse("22009D" in requested)
             assertFalse(view.rows.any { it.command.contains("0F") && it.command.startsWith("01") })
-            assertTrue("01101F" in requested || "01101F1" in requested)
+            assertTrue("01101F" in requested || "01110E101F052F" in requested)
             PidPerformance.start()
             reader.read()
             PidPerformance.stop("Stopped")
