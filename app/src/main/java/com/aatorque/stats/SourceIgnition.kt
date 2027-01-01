@@ -55,6 +55,10 @@ internal object SourceIgnition {
 
     // An Off byte by itself is insufficient. A running remote-start engine
     // or a moving vehicle must continue normal telemetry.
+    fun checkPower(frame: PhysicalFrame) = (frame.rpm ?: 0.0) == 0.0 && (frame.kph ?: 0.0) == 0.0
+    fun active(frame: PhysicalFrame) = (frame.rpm ?: 0.0) > 300.0 || (frame.kph ?: 0.0) > 0.0
+    fun pollPower(frame: PhysicalFrame) = (frame.rpm ?: 0.0) > 0.0 || (frame.kph ?: 0.0) > 0.0
+
     fun standby(power: PowerSample?, now: Long, rpm: Double?, kph: Double?): Boolean =
         power != null && power.fresh(now) && power.byte == 0 &&
             (rpm == null || rpm == 0.0) && (kph == null || kph == 0.0)

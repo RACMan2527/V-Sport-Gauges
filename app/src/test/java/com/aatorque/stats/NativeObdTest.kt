@@ -271,7 +271,8 @@ class NativeObdTest {
         val pulses=mutableListOf<ObdFrame>()
         reader.rules=AcquisitionRules(listOf("src/main/assets/","app/src/main/assets/")
             .map { java.io.File(it+"pids/acquisition.psv") }.first { it.isFile }.readText())
-        reader.publish={ _,frame -> if(frame.hp!=null) pulses.add(frame) }
+        val processing = PidProcessing()
+        reader.publish={ _,raw -> processing.process(raw).let { if(it.hp!=null) pulses.add(it) } }
         repeat(4) { now+=600; reader.read() }
         assertTrue("01628E1" in link.calls)
         assertTrue(pulses.size>4)

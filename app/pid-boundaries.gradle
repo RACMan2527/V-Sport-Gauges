@@ -1,0 +1,26 @@
+def pidSources = file('src/main/java/com/aatorque/stats')
+def rules = [
+    'NativeObd.kt': ['ObdFrame','NativeTrip','NativeFuelRate','NativeFuelAverages',
+        'PidProcessing','PidDataManager','NativeDistribution','SourceBatch','FuelTracker',
+        'EngineState','evaluate','engine.crank_torque','engine.crank_horsepower'],
+    'NativeConnection.kt': ['NativeTrip','NativeFuelRate','NativeFuelAverages','SourceBatch','nativePublished',
+        'evaluate','observe','PidProcessing'],
+    'PidProcessing.kt': ['ObdTransport','BluetoothTransport','exchange','SourceBatch','nativePublished'],
+    'NativeDistribution.kt': ['ObdTransport','BluetoothTransport','exchange','PidProcessing',
+        'NativeTrip','NativeFuelRate','evaluate']
+]
+def verifyPidBoundaries = tasks.register('verifyPidBoundaries') {
+    inputs.files(rules.keySet().collect { new File(pidSources,it) })
+    doLast {
+        rules.each { name, forbidden ->
+            def source = new File(pidSources,name).getText('UTF-8')
+            forbidden.each { token ->
+                def pattern = java.util.regex.Pattern.compile('\\b' + java.util.regex.Pattern.quote(token) + '\\b')
+                if (pattern.matcher(source).find()) {
+                    throw new GradleException("PID boundary violation in ${name} involving ${token}")
+                }
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn(verifyPidBoundaries) }

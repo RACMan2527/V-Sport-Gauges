@@ -4,21 +4,6 @@ import com.aatorque.stats.obd.ObdTransport
 import java.io.IOException
 import com.aatorque.stats.obd.SupportedPages
 
-/** Physical values in native units. Scheduled samples retain their original token and expire at the existing validity limit. */
-internal data class ObdFrame(val rpm: Double?, val kph: Double?, val seconds: Double? = null,
-    val load: Double? = null, val torque: Double? = null, val hp: Double? = null,
-    val extra: Map<String,Double> = emptyMap(),
-    val enhanced: Map<String,Double> = emptyMap(),
-    val sampledAt: Map<String,Long> = emptyMap(),
-    val sessionAt: Map<String,Long> = emptyMap(),
-    val trip: Map<String,Double> = emptyMap(),
-    val fuelRate: NativeFuelRate.Sample? = null,
-    val fuelGapCause: String? = null,
-    val ecuFuelRate: NativeFuelRate.Sample? = null,
-    val mafFuelRate: NativeFuelRate.Sample? = null)
-
-internal interface ObdSource { fun read(): ObdFrame }
-
 internal class NativeObd(private val link: ObdTransport, private val live: Boolean,
     private val clock: () -> Long,
     private val rejected: (String,String) -> Unit = { _,_ -> },
@@ -29,7 +14,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
     private val gm: GmAcquisition? = null,
-    private val report: (String, Long, Double?) -> Unit) : ObdSource {
+    private val report: (String, Long, Double?) -> Unit) {
     data class Pid private constructor(val command: String, val bytes: Int) {
         companion object {
             val SUPPORTED = Pid("0100",4)
@@ -129,8 +114,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     }
 
     private var schedule = NativeSchedule()
-    private val fuelSelector = NativeFuelRate.Selector()
-    var fuelPreview: ((NativeFuelRate.Sample?, NativeFuelRate.Sample?) -> Unit)? = null
+    var testIgnition: ((SourceIgnition.PowerSample) -> Unit)? = null
+    var preview: ((FuelInputs, Double?) -> Unit)? = null
     // Each fuel method has its own dedicated due slot and bounded backoff.
     val schedulerDeferred get() = schedule.deferred
     val expiredSamples get() = schedule.expired
@@ -172,7 +157,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var batch = false
     private val failedPackets = mutableSetOf<String>()
     var rules: AcquisitionRules? = null
-    var publish: ((DashboardAssociations,ObdFrame) -> Unit)? = null
+    var publish: ((DashboardAssociations,PhysicalFrame) -> Unit)? = null
     var rates: NativeRates? = null
     private var measuredPlan: DashboardAssociations? = null
     private var targets = emptyList<ProbeTarget>()
@@ -503,7 +488,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     // Test traffic uses the existing serial worker. Do not teach production packet
     // fallback, response costs or peak/trigger consumers from experimental reads.
     private fun benchmark(run: PidPerformance.Run, initial: ProbeTarget, roundStart:Long,
-                          mapped: DashboardAssociations): ObdFrame {
+                          mapped: DashboardAssociations): PhysicalFrame {
         val graph=mapped.calculations
         prepareTest(run)
         fun exchange(cmd: String): String = try {
@@ -543,13 +528,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                         throw IOException("Test ignition route restore failed",e)
                     }
                 if (power==null || power===prior) return null
-                NativeFeed.ignition=power
+                testIgnition?.invoke(power)
                 return listOf(power.byte.toDouble())
             }
             val reader=testGm ?: return null
             val quiet: (String,String)->Unit={ _,_-> }
             val v=when(id) {
-                NativeTrip.rateId -> reader.pollFuel(clock,::exchange,quiet)?.let { sampledAt=it.at; it.litersPerHour }
+                "fuel.engine_rate" -> reader.pollFuel(clock,::exchange,quiet)?.let { sampledAt=it.at; it.litersPerHour }
                 "transmission.gear" -> reader.pollGear(clock(),::exchange,quiet)
                 else -> {
                     var decoded: Double?=null
@@ -657,7 +642,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
             testMoving=!stopped && motion()
         }
-        val fuelKey=if(protocol==7) NativeFuelRate.GM_REQUEST else "015E"
+        val fuelKey=if(protocol==7) "22005E" else "015E"
         if(mixed==null && !cancelled() && !stopped) {
             val deadlines=mutableListOf<String>()
             // Keep both independent fuel legs within their unchanged validity
@@ -693,12 +678,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if(speed!=null) fresh("010D")?.let { stamps["010D"]=it.at }
         val maf=if(mapped.rate!=null) fresh("0110") else null
         maf?.let { stamps["0110"]=it.at }
-        val direct=if(mapped.rate!=null) fresh(fuelKey)?.let {
-            NativeFuelRate.direct(it.value,it.at,if(protocol==7) NativeFuelRate.Source.DIRECT_22005E
-                else NativeFuelRate.Source.DIRECT_015E)
-        } else null
-        val estimated=if((rpm ?: 0.0)>300.0) NativeFuelRate.estimate(maf?.value,maf?.at) else null
-        val flow=fuelSelector.select(direct,estimated,now)
+        val direct=if(mapped.rate!=null) fresh(fuelKey) else null
         if(mixed==null) run.finish(rows,testMoving && !cancelled(),performanceLog)
         else {
             val moving=!stopped && !cancelled() && (testMoving ||
@@ -706,8 +686,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             run.finishMixed(rows,moving,roundStart,now,performanceLog,supportReads,supportMs,supportFailures)
             run.completedProfile?.let(::applyCalibration)
         }
-        return ObdFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf.value),
-            sampledAt=stamps,fuelRate=flow,ecuFuelRate=direct,mafFuelRate=estimated)
+        return PhysicalFrame(rpm,speed,extra=if(maf==null) emptyMap() else mapOf("0110" to maf.value),
+            sampledAt=stamps, fuel=FuelInputs(direct,maf,protocol==7,now,test=true))
     }
 
     // Escalade live reads share the test's A/B/background sequence. Keep the
@@ -797,12 +777,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     }
 
     private fun fixedFrame(mapped:DashboardAssociations, plan:PidPerformance.Mixed,
-                           raw:MutableMap<Pid,Double>, times:MutableMap<String,Long>):ObdFrame {
+                           raw:MutableMap<Pid,Double>, times:MutableMap<String,Long>):PhysicalFrame {
         val graph=mapped.calculations
         val started=clock()
         val singles=testTargets.filter { it.names.size==1 && it.skipped==null }.associateBy { it.command }
         val core=setOf(Pid.RPM,Pid.SPEED,Pid.ACTUAL,Pid.FRICTION,Pid.LOAD)
-        val flow=NativeFuelRate.GM_REQUEST
+        val flow="22005E"
         val needsFuel=graph.requests.any { it.command=="015E" }
         val gmIds=mapped.gmDemand
         val fresh=mutableSetOf<String>()
@@ -847,7 +827,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     return
                 }
                 val sample=when(id) {
-                    NativeTrip.rateId -> gm.pollFuel(clock,::exchange,trace)?.let {
+                    "fuel.engine_rate" -> gm.pollFuel(clock,::exchange,trace)?.let {
                         NativeSchedule.Sample(it.litersPerHour,it.at)
                     }
                     "transmission.gear" -> {
@@ -901,18 +881,17 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val management=plan.core.singleOrNull { plan.fourBundle && it.command=="014911101F052F" }
         for (t in plan.core) if (t !in fastGm && t!=management) request(t)
         val end=clock()
-        val calculated=graph.evaluate(raw,end-started)
         val stamp=core.mapNotNull { times[it.command] }.minOrNull() ?: started
-        calculated.keys.forEach { times[it]=stamp }
+        val group=PhysicalGroup(graph,raw.toMap(),end-started,stamp)
         val promoted=plan.core.flatMap { it.standard }.filter { it !in core && it.command in fresh }
         for (pid in promoted) schedule.peek(pid.command,end)?.let {
             raw[pid]=it.value
             times[pid.command]=it.at
         }
-        val values=calculated+(core+promoted).mapNotNull { p -> raw[p]?.let { p.command to it } }.toMap()
+        val values=(core+promoted).mapNotNull { p -> raw[p]?.let { p.command to it } }.toMap()
         rates?.accept(core.filter { it in raw }.mapNotNull { graph.signals[it]?.id },end)
-        publish?.invoke(mapped,ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],load=raw[Pid.LOAD],
-            torque=calculated["engine.crank_torque"],hp=calculated["engine.crank_horsepower"],
+        publish?.invoke(mapped,PhysicalFrame(raw[Pid.RPM],raw[Pid.SPEED],load=raw[Pid.LOAD],
+            group=group,
             extra=values,sampledAt=times.toMap()))
         // Publish fresh management values immediately after their shared
         // response, before the slower alternating GM controller request.
@@ -921,11 +900,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val samples=t.memberIds.filter { it in fresh }.mapNotNull { cmd ->
                 schedule.peek(cmd,clock())?.let { cmd to it }
             }.toMap()
-            if (samples.isNotEmpty()) publish?.invoke(mapped,ObdFrame(null,null,
+            if (samples.isNotEmpty()) publish?.invoke(mapped,PhysicalFrame(null,null,
                 seconds=samples["011F"]?.value,extra=samples.mapValues { it.value.value },
                 sampledAt=samples.mapValues { it.value.at }))
         }
-        // Finish crank math and publish without waiting for the GM reply.
+        // Publish each fast GM response immediately.
         for (t in fastGm) {
             request(t)
             val pressure=t.readsOilPressure
@@ -933,16 +912,15 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val cmd=if (pressure) "221C1B" else "22199A"
             if (cmd in fresh && id in gmIds) {
                 schedule.peek(id,clock())?.let { sample ->
-                    publish?.invoke(mapped,ObdFrame(null,null,
+                    publish?.invoke(mapped,PhysicalFrame(null,null,
                         enhanced=mapOf(id to sample.value),sampledAt=mapOf(id to sample.at)))
                 }
             }
         }
-        val complete=core.all { it in raw } && (management==null || management.memberIds.all { it in fresh }) && fastGm.all {
-            (if(it.readsOilPressure) "221C1B" else "22199A") in fresh
-        }
         val background=plan.nextBackground()
         request(background)
+        val complete = core.all { it in raw } && plan.core.all { fresh.containsAll(it.coveredIds) } &&
+            fresh.containsAll(background.coveredIds)
         // No age-based insertion or alternative selection in production.
         // Every request is attempted once in the fixed sequence.
         val now=clock()
@@ -955,13 +933,9 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             raw[pid]?.let { extra[pid.command]=it }
         }
         for (id in gmIds) cached(id)?.let { enhanced[id]=it.value }
-        val running=(raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
-        val ecu=if (needsFuel) cached(flow)?.let {
-            NativeFuelRate.direct(it.value,it.at,NativeFuelRate.Source.DIRECT_22005E)
-        } else null
-        val maf=if (needsFuel && running) NativeFuelRate.estimate(raw[Pid.MAF],times["0110"]) else null
-        val fuel=if(needsFuel) fuelSelector.select(ecu,maf,now) else null
-        if (needsFuel && running) fuelPreview?.invoke(ecu,maf)
+        val fuel=if(needsFuel) FuelInputs(cached(flow),raw[Pid.MAF]?.let { value ->
+            times["0110"]?.let { NativeSchedule.Sample(value,it) }
+        },true,now,schedule.unavailableReason(flow,now)) else null
         if (rotationAt==0L) rotationAt=started
         attemptedPacks++
         if (complete) completedPacks++
@@ -969,13 +943,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             trace("ROTATION","live durationMs=${now-rotationAt} packs=$completedPacks/$attemptedPacks packsPerSec=${completedPacks*1000.0/(now-rotationAt)} supportSlots=0 supportMs=0")
             rotationAt=now; completedPacks=0; attemptedPacks=0
         }
-        return ObdFrame(raw[Pid.RPM],raw[Pid.SPEED],raw[Pid.RUNTIME],raw[Pid.LOAD],
-            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
-            fuelRate=fuel,ecuFuelRate=ecu,mafFuelRate=maf,
-            fuelGapCause=if (running && needsFuel && fuel==null) schedule.unavailableReason(flow,now) else null)
+        return PhysicalFrame(raw[Pid.RPM],raw[Pid.SPEED],raw[Pid.RUNTIME],raw[Pid.LOAD],
+            extra,enhanced,times,sessionTimes.toMap(),group,fuel)
     }
 
-    override fun read(): ObdFrame {
+    fun acquire(): PhysicalFrame {
         invalidReplies = 0
         missingReplies = 0
         lastReply = null
@@ -1050,7 +1022,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         rounds++
         if (graph != null && mapped != null && policy != null) {
             val ids = (graph.requests + Pid.RUNTIME + Pid.SPEED + Pid.LOAD).mapNotNull { graph.signals[it]?.id }.toSet() + mapped.gmDemand +
-                if (NativeTrip.rateId in graph.requests.map { graph.signals[it]?.id }) setOf("engine.maf") else emptySet()
+                if ("fuel.engine_rate" in graph.requests.map { graph.signals[it]?.id }) setOf("engine.maf") else emptySet()
             rates?.configure(ids.filterTo(linkedSetOf()) {
                 policy.entries[it]?.group!="Performance" || graph.group.any { p -> graph.signals[p]?.id==it }
             },clock())
@@ -1090,7 +1062,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         if (fixed!=null && mapped!=null) return fixedFrame(mapped,fixed,raw,times)
         // Each performance pass has its own dependency values and source times.
         // Session inputs survive. Other groups cannot refresh this calculation.
-        fun readGroup(): Map<String,Double> {
+        fun readGroup(): PhysicalGroup? {
             val start = clock()
             collect(Pid.RPM)
             val group = graph?.group.orEmpty()
@@ -1109,26 +1081,26 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
             group.forEach(::collect)
             qualified = ready && !responder.isNullOrEmpty() && group.all { it in raw } && Pid.RPM in raw
-            val result = graph?.evaluate(raw,clock()-start).orEmpty()
+            val elapsed = clock()-start
             val end = clock()
             val stamp = (group + Pid.RPM).mapNotNull { times[it.command] }.minOrNull() ?: start
-            result.keys.forEach { times[it] = stamp }
+            val result = graph?.let { PhysicalGroup(it,raw.toMap(),elapsed,stamp) }
             lastPerformance = end
             // Aim for five complete sets/s. Choose the nearest request boundary.
             budget = (200L - (end-start)).coerceIn(25L,190L)
-            if (result.isNotEmpty() && qualified && graph!=null && graph.group.isNotEmpty()) {
+            if (qualified && graph!=null && graph.group.isNotEmpty()) {
                 rates?.accept((group + Pid.RPM).mapNotNull { graph.signals[it]?.id },end)
                 rates?.tick(end,(raw[Pid.RPM] ?: 0.0)>300.0)
-                val values = result + group.mapNotNull { id -> raw[id]?.let { id.command to it } }.toMap()
-                if (mapped!=null) publish?.invoke(mapped,ObdFrame(raw[Pid.RPM],null,
-                    torque=result["engine.crank_torque"],hp=result["engine.crank_horsepower"],
+                val values = group.mapNotNull { id -> raw[id]?.let { id.command to it } }.toMap()
+                if (mapped!=null) publish?.invoke(mapped,PhysicalFrame(raw[Pid.RPM],null,
+                    group=result,
                     extra=values,sampledAt=times.filterKeys { it in values || it==Pid.RPM.command }))
             }
             return result
         }
         val lateGroup = drive && live && ready && graph != null && !extendedPending
         val interleave = lateGroup && publish != null && graph!=null && graph.group.isNotEmpty()
-        var calculated = if (lateGroup && !interleave) emptyMap<String,Double>() else readGroup()
+        var inputs = if (lateGroup && !interleave) null else readGroup()
         fun checkpoint(anticipated: Long = 45L) {
             val elapsed = clock()-lastPerformance
             // Leave margin for the existing two-second trip/fuel validity window.
@@ -1137,13 +1109,12 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             for (p in graph.group + Pid.RPM) {
                 attempted.remove(p); raw.remove(p); times.remove(p.command)
             }
-            calculated.keys.forEach { times.remove(it) }
-            calculated = readGroup()
+            inputs = readGroup()
         }
         fun observed(id: String, key: String, v: Double?, at: Long) {
             if (v==null || mapped==null || policy==null) return
             rates?.accept(listOf(id),at)
-            publish?.invoke(mapped,ObdFrame(if(key==Pid.RPM.command) v else null,
+            publish?.invoke(mapped,PhysicalFrame(if(key==Pid.RPM.command) v else null,
                 if(key==Pid.SPEED.command) v else null, if(key==Pid.RUNTIME.command) v else null,
                 if(key==Pid.LOAD.command) v else null, extra=mapOf(key to v),
                 enhanced=if(key==id) mapOf(id to v) else emptyMap(), sampledAt=mapOf(key to at)))
@@ -1152,10 +1123,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val extra = mutableMapOf<String,Double>()
         val enhanced = mutableMapOf<String,Double>()
         val directFuel = graph?.requests?.firstOrNull { it.command == "015E" }
-        var fuelRate: NativeFuelRate.Sample? = null
-        var fuelGapCause: String? = null
-        var ecuFuelRate: NativeFuelRate.Sample? = null
-        var mafFuelRate: NativeFuelRate.Sample? = null
+        var fuel: FuelInputs? = null
         if (drive && live && graph != null) {
             if (!lateGroup) collect(Pid.LOAD)
             // Keep the existing standard binding/consumer ID, but do not poll 015E
@@ -1173,7 +1141,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
                     !(gmFuel && it == directFuel) }
             val runtime = Pid.RUNTIME.command
-            val fuelKey = NativeFuelRate.GM_REQUEST
+            val fuelKey = "22005E"
             schedule.retain(optional.map { it.command }.toSet() + demandGm + runtime +
                 if (gmFuel) setOf(fuelKey) else emptySet())
 
@@ -1203,20 +1171,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val began = clock()
                 val sample = gm.pollFuel(clock,::ecmExchange,trace)
                 recordAttempt(fuelKey,clock()-began,sample?.litersPerHour)
-                if (sample!=null) rates?.accept(listOf(NativeTrip.rateId),sample.at)
+                if (sample!=null) rates?.accept(listOf("fuel.engine_rate"),sample.at)
                 schedule.record(fuelKey,sample?.litersPerHour,sample?.at ?: clock(),gm.fuelPeriodMs)
             }
-            // Let diagnostics see fresh inputs without synthesizing a trip frame.
-            if (directFuel != null && (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0) {
-                fuelPreview?.let { preview ->
-                    val at = clock()
-                    val ecu = schedule.peek(if (gmFuel) fuelKey else directFuel.command,at)?.let {
-                        NativeFuelRate.direct(it.value,it.at,if (gmFuel) NativeFuelRate.Source.DIRECT_22005E
-                            else NativeFuelRate.Source.DIRECT_015E)
-                    }
-                    val maf = schedule.peek(Pid.MAF.command,at)?.let { NativeFuelRate.estimate(it.value,it.at) }
-                    preview(ecu,maf)
-                }
+            if (directFuel != null) preview?.let { emit ->
+                val at = clock()
+                emit(FuelInputs(schedule.peek(if (gmFuel) fuelKey else directFuel.command,at),
+                    schedule.peek(Pid.MAF.command,at),gmFuel,at),raw[Pid.RPM])
             }
             val packed = mutableSetOf<Pid>()
             if (lateGroup && policy!=null && qualified) {
@@ -1303,7 +1264,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 }
             }
             if (lateGroup) {
-                if (!interleave) calculated = readGroup()
+                if (!interleave) inputs = readGroup()
                 if (Pid.LOAD !in packed) {
                     checkpoint()
                     collect(Pid.LOAD)
@@ -1316,10 +1277,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 for (p in graph.group + Pid.RPM) {
                     attempted.remove(p); raw.remove(p); times.remove(p.command)
                 }
-                calculated.keys.forEach { times.remove(it) }
-                calculated = readGroup()
+                inputs = readGroup()
             }
-            val running = (raw[Pid.RPM] ?: 0.0) in 301.0..7000.0
             val now = clock()
             for (pid in optional + Pid.RUNTIME) {
                 if (pid in attempted) continue
@@ -1329,16 +1288,13 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 }
             }
             if (directFuel != null) {
-                ecuFuelRate = if (gmFuel) {
-                    schedule.sample(fuelKey,now)?.let {
-                        NativeFuelRate.direct(it.value,it.at,NativeFuelRate.Source.DIRECT_22005E)
-                    }
-                } else NativeFuelRate.direct(raw[directFuel],times[directFuel.command])?.takeIf { it.fresh(now) }
-                mafFuelRate = if (running) NativeFuelRate.estimate(raw[Pid.MAF],times[Pid.MAF.command])?.takeIf { it.fresh(now) } else null
-                fuelRate = fuelSelector.select(ecuFuelRate,mafFuelRate,now)
-                if (fuelRate == null && running)
-                    fuelGapCause = (fuelMethods.map { it.command } + if (gmFuel) listOf(fuelKey) else emptyList())
-                        .joinToString(";") { it + ":" + schedule.unavailableReason(it,now) }
+                fun sample(pid: Pid) = raw[pid]?.let { value ->
+                    times[pid.command]?.let { NativeSchedule.Sample(value,it) }
+                }
+                val direct = if (gmFuel) schedule.sample(fuelKey,now) else sample(directFuel)
+                val reason = (fuelMethods.map { it.command } + if (gmFuel) listOf(fuelKey) else emptyList())
+                    .joinToString(";") { it + ":" + schedule.unavailableReason(it,now) }
+                fuel = FuelInputs(direct,sample(Pid.MAF),gmFuel,now,reason)
                 // Preserve independent physical readings (never replace raw MAF).
                 raw[Pid.MAF]?.let { extra[Pid.MAF.command] = it }
             }
@@ -1351,7 +1307,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             collect(Pid.LOAD)
             graph?.remaining?.forEach(::collect)
         }
-        extra.putAll(calculated)
         if (graph != null) {
             for (pid in graph.requests) raw[pid]?.let { extra[pid.command] = it }
         } else if (drive) {
@@ -1362,8 +1317,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
         }
         previousRound=clock()-roundStart
-        return ObdFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
-            calculated["engine.crank_torque"],calculated["engine.crank_horsepower"],extra,enhanced,times,sessionTimes.toMap(),
-            trip=emptyMap(),fuelRate=fuelRate,fuelGapCause=fuelGapCause,ecuFuelRate=ecuFuelRate,mafFuelRate=mafFuelRate)
+        return PhysicalFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
+            extra,enhanced,times,sessionTimes.toMap(),inputs,fuel)
     }
 }

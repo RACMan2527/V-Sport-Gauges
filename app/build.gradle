@@ -211,3 +211,6 @@ repositories {
     jcenter()
     maven { url 'https://jitpack.io' }
 }
+
+// Run for both signed and debug builds, including workflows that skip unit tests.
+apply from: 'pid-boundaries.gradle'

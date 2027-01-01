@@ -36,3 +36,10 @@ Before proposing README or User Guide prose, check each proposed paragraph again
 
 15. These are default project-wide instructions, not permission to make unrelated changes. Follow the owner's explicit requirements for the current task, and seek clarification for genuine conflicts rather than inventing an answer.
 16. A repository instruction file is a durable reference, not a guarantee that every AI client automatically reads it. Any assistant working on this project should explicitly consult this file at the start of repository work.
+
+## PID boundaries
+
+- Acquisition owns the adapter, fixed requests, protocol decoding, physical timestamps and transport status. Freeze the calibrated schedule until the owner runs PID Test again. Never put application corrections or consumer work on the reader thread.
+- Processing owns validation, correction, derived values, fuel selection and accounting. Preserve physical timestamps. Only the engine controller decides vehicle state and requests standby or wake.
+- Distribution stores processed samples and notifies subscribers. Consumers display, record or report. Consumers must never initiate adapter reads.
+- Before release run verifyPidBoundaries and the PID regressions. Require explicit owner approval for exceptions. Preserve operating modes, calibration, gauge behavior and trip continuity.
