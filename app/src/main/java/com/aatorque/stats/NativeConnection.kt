@@ -172,7 +172,6 @@ internal object NativeConnection {
                     Thread.sleep(delay)
                     if (task.cancelled) throw java.io.IOException("Cancelled")
                 }, drive = true, plan = { SourceCatalog.process.nativePlan },
-                demand = { PidDataManager.process.activeGaugePids() },
                 gm = SourceCatalog.process.gmCandidates?.let { GmAcquisition(it, !transmissionRouteBlocked, !fuelRouteBlocked) },
                 trace = { cmd,reply -> DiagnosticLog.event("NATIVE_ROUTE","cmd=$cmd response=$reply") }
             ) { cmd,elapsed,value ->

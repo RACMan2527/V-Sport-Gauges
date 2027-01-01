@@ -9,7 +9,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private val rejected: (String,String) -> Unit = { _,_ -> },
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val drive: Boolean = false,
-    private val demand: () -> Set<String> = { emptySet() },
     private val plan: () -> DashboardAssociations? = { null },
     private val preferred: Int? = null,
     private val trace: (String,String) -> Unit = { _,_ -> },
@@ -173,7 +172,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
     private var lastPerformance = 0L
     private var budget = 80L
     private var previousRound = 500L
-    private var previousVisible = emptySet<String>()
+
     private val costs = mutableMapOf<String,Double>()
     val speedMode get() = when {
         batch -> "Batch"
@@ -1134,9 +1133,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val gmFuel = directFuel != null && ready && protocol == 7
             val fuelMethods = listOfNotNull(directFuel?.takeUnless { gmFuel },
                 Pid.MAF.takeIf { directFuel != null && it in graph.signals }).toSet()
-            val visible = demand().mapNotNull { mapped?.bindings?.get(it)?.signal?.id }.toSet()
-            val promoted = visible - previousVisible
-            previousVisible = visible
             val demandGm = if (gm != null && ready && gmHeadersReady) requireNotNull(mapped).gmDemand else emptySet()
             val eligible = gm?.eligible(demandGm,clock()).orEmpty() +
                 if (gm?.gearEligible(demandGm,clock()) == true) listOf("transmission.gear") else emptyList()
@@ -1208,11 +1204,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val pressure = "engine.oil_pressure"
             val fast = pressure.takeIf { it in eligible && schedule.ready(it,clock()) }
             val candidates = eligible.filterNot { it == pressure } + slower.keys
-            fun signalFor(key: String) = slower[key]?.let { graph.signals[it]?.id } ?: key
-            val foreground = candidates.filterTo(mutableSetOf()) { signalFor(it) in visible }
-            schedule.promote(foreground.filterTo(mutableSetOf()) { signalFor(it) in promoted },clock())
             // Include the next round's queue and route latency in the expiry guard.
-            val slowKeys = if (interleave) schedule.protect(candidates,clock(),previousRound+250L,foreground)
+            val slowKeys = if (interleave) schedule.protect(candidates,clock(),previousRound+250L)
                 else schedule.slowReads(candidates,clock())
             // Combine only selected due standard reads. Enhanced routes remain isolated.
             if (policy!=null && qualified) {
@@ -1224,7 +1217,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     for ((id,v) in values) {
                         packed.add(id)
                         val entry = graph.signals.getValue(id)
-                        val period = if (entry.id in visible) 300L else policy.entries.getValue(entry.id).period
+                        val period = policy.entries.getValue(entry.id).period
                         schedule.record(id.command,v,at,period)
                         observed(entry.id,id.command,v,at)
                     }
@@ -1236,7 +1229,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val pid = slower[next]
                 if (pid != null) {
                     val slow = graph.signals[pid]?.priority == UniversalPidCatalog.Priority.SLOW
-                    scheduled(pid,if (slow && next !in foreground) 1000L else 300L)
+                    scheduled(pid,if (slow) 1000L else 300L)
                 } else if (gm != null && next == "transmission.gear") {
                     val began = clock()
                     val result = gm.pollGear(began,{ cmd ->
@@ -1259,7 +1252,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     val period = when {
                         result[next] == null -> 0L
                         next == "engine.oil_pressure" -> 0L
-                        next in foreground -> 300L
                         else -> 1000L
                     }
                     observed(next,next,result[next],clock())
@@ -1312,12 +1304,6 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         }
         if (graph != null) {
             for (pid in graph.requests) raw[pid]?.let { extra[pid.command] = it }
-        } else if (drive) {
-            for (key in demand().map(NativeFeed::key).distinct()) {
-                val request = NativeFeed.additional[key] ?: continue
-                collect(request)
-                raw[request]?.let { extra[key] = it }
-            }
         }
         previousRound=clock()-roundStart
         return PhysicalFrame(raw[Pid.RPM],speed,raw[Pid.RUNTIME],raw[Pid.LOAD],
