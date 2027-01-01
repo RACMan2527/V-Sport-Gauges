@@ -32,7 +32,7 @@ class FuelTracker(context: Context, service: TelemetryService) {
     private var fuelCursor = GaugePidCursor()
     private var state = load().also { migrateLegacyFuelAccounting(it); writeHistory(it) }
     private var lastSampleMs = 0L
-    private val rollingMpg = RollingMpg()
+    private val rollingMpg = RollingMpg(smoothDisplay = true)
 
     @Synchronized fun rollingValue(id: String): Double? {
         val recent = rollingMpg.value(SystemClock.elapsedRealtime()) ?: return null

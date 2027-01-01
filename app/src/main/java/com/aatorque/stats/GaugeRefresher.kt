@@ -314,8 +314,12 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             val slot = entry.key
             val gaugeData = entry.value
             // Physical gauges are driven exclusively by PidDataManager.
-            if (VirtualPid.find(gaugeData.display.pid) == null) return@forEachIndexed
-            val period = if (VirtualPid.isSpeedLimitDelta(gaugeData.display.pid)) 250L else SAMPLE_INTERVAL
+            val virtual = VirtualPid.find(gaugeData.display.pid) ?: return@forEachIndexed
+            val period = when {
+                VirtualPid.isSpeedLimitDelta(gaugeData.display.pid) -> 250L
+                VirtualPid.isRollingFuel(virtual.id) -> Mpg60Window.SLOT_MS
+                else -> SAMPLE_INTERVAL
+            }
             val refreshOffset = (period / data.size) * index
             if (gaugeData.pid != null) {
                 if (gaugeData.refreshTimer == null) {

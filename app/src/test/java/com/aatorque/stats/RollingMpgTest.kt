@@ -2,14 +2,21 @@ package com.aatorque.stats
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
-class RollingMpgTest {
+@RunWith(Parameterized::class)
+class RollingMpgTest(private val smoothDisplay: Boolean) {
+    companion object {
+        @JvmStatic @Parameterized.Parameters(name = "smoothDisplay={0}")
+        fun modes() = listOf(arrayOf(false), arrayOf(true))
+    }
     private fun RollingMpg.add(ms: Long, miles: Double, gallons: Double,
                                stationary: Boolean = false, fresh: Boolean = true) =
         observe(ms, miles, fresh, gallons, stationary)
 
     @Test fun progressivelyFillsWindowAndUsesDistanceOverFuel() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         r.add(0, 0.0, 0.0, stationary = true)
         assertEquals(0.0, r.value(0)!!, 0.0)
         for (i in 1..30) {
@@ -20,7 +27,7 @@ class RollingMpgTest {
     }
 
     @Test fun stationaryClearsDrivingWindowAndResumesFromLatestAnchor() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         for (i in 0..30) r.add(i * 2000L, i / 30.0, i / 600.0)
         assertEquals(20.0, r.value(60_000L)!!, 0.000001)
         r.add(62_000L, 1.0, 0.0504, stationary = true, fresh = false)
@@ -37,7 +44,7 @@ class RollingMpgTest {
     }
 
     @Test fun shortStopAlsoDiscardsPreviousDrivingEconomy() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         r.add(0, 0.0, 0.0, stationary = true)
         r.add(2000, 0.02, 0.002)
         assertEquals(10.0, r.value(2000)!!, 0.000001)
@@ -48,7 +55,7 @@ class RollingMpgTest {
     }
 
     @Test fun startupIdleWithPriorTripDistanceRebasesOnFirstMovement() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         for (i in 0..30) r.add(i * 2000L, 20.0, i * 0.0004, stationary = true, fresh = false)
         assertEquals(0.0, r.value(60_000L)!!, 0.0)
         r.observe(62_000L, 0.01, true, 0.013, false, 2.0)
@@ -56,7 +63,7 @@ class RollingMpgTest {
     }
 
     @Test fun staleDistanceWhileMovingOrMissingFuelIsUnavailable() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         r.add(0, 0.0, 0.0, stationary = true)
         r.add(2000, 0.02, 0.001)
         assertEquals(20.0, r.value(2000)!!, 0.000001)
@@ -69,7 +76,7 @@ class RollingMpgTest {
     }
 
     @Test fun rejectsChangedStaleDistanceAndImplausibleFuel() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         r.add(0, 0.0, 0.0, stationary = true)
         r.add(2000, 0.1, 0.001, stationary = true, fresh = false)
         assertNull(r.value(2000))
@@ -78,7 +85,7 @@ class RollingMpgTest {
     }
 
     @Test fun rejectsZeroFuelWhileMovingAndResetsOnGapOrCounterReset() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         r.add(0, 0.0, 0.0)
         r.add(2000, 0.02, 0.0)
         assertNull(r.value(2000))
@@ -95,7 +102,7 @@ class RollingMpgTest {
     }
 
     @Test fun interpolatesWindowBoundary() {
-        val r = RollingMpg()
+        val r = RollingMpg(smoothDisplay)
         for (i in 0..21) r.add(i * 3000L, i * 0.05, i * 0.0025)
         r.add(65_000L, 1.15, 0.06)
         assertEquals((1.15 - 0.05 * 5 / 3) / (0.06 - 0.0025 * 5 / 3),

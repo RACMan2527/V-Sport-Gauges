@@ -4,7 +4,8 @@ import java.util.ArrayDeque
 
 /** Rolling distance / cumulative fuel, independent of persisted trip accounting.
  * All access is serialized by FuelTracker. */
-internal class RollingMpg {
+internal class RollingMpg(smoothDisplay: Boolean = false) {
+    private val displayWindow = if (smoothDisplay) Mpg60Window() else null
     private data class Sample(val ms: Long, val miles: Double, val gallons: Double,
                               val stationary: Boolean)
     private val samples = ArrayDeque<Sample>()
@@ -16,6 +17,7 @@ internal class RollingMpg {
 
     fun clear() {
         samples.clear()
+        displayWindow?.clear()
         lastRawMiles = null
         freshDistanceSeen = false
         available = false
@@ -69,7 +71,12 @@ internal class RollingMpg {
             samples.clear()
             increment = 0.0
         }
-        val miles = (samples.peekLast()?.miles ?: 0.0) + increment
+        val anchor = samples.peekLast()
+        // Keep the native trip output on its original measured-only window.
+        // Only the display owns the independent 100 ms rolling projection.
+        if (anchor == null) displayWindow?.seed(now)
+        else displayWindow?.observe(now, increment, gallons - anchor.gallons)
+        val miles = (anchor?.miles ?: 0.0) + increment
         samples.addLast(Sample(now, miles, gallons, stationary))
         lastRawMiles = rawMiles
         freshDistanceSeen = freshDistanceSeen || distanceFresh
@@ -89,6 +96,7 @@ internal class RollingMpg {
         val first = samples.peekFirst() ?: return null
         if (now - last.ms !in 0L..maxGapMs) return null
         if (samples.size == 1) return if (last.stationary) 0.0 else null
+        if (displayWindow != null) return displayWindow.value(now)
         val iterator = samples.iterator()
         iterator.next()
         val next = iterator.next()
