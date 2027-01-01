@@ -369,11 +369,9 @@ internal object PidPerformance {
         private fun completeWithoutFailures()=elapsed>=DURATION && packs>=3 && packs==cycles &&
             failures.isEmpty() && supportFailures==0 && (core+background).all { (attempts[it.command] ?: 0)>0 }
 
-        // Only a clean but slow weighted run may automatically retry the split.
-        // Actual request failures retain the existing fail-closed policy.
-        fun shouldTestSplit()=fourBundle && elapsed>=DURATION &&
-            ((completeWithoutFailures() && ((attempts["014911101F052F"] ?: 0)*100000L < elapsed*327L || maxManagementGap>400L)) ||
-                background.any { it.gmPacket?.command=="221C1B1154005E" && (failures[it.command] ?: 0)>0 })
+        // Retry a split only after an unsuccessful combined workload. A clean
+        // run is measured, not rejected by a consumer deadline or a single gap.
+        fun shouldTestSplit()=fourBundle && elapsed>=DURATION && !completeWithoutFailures()
         private fun measuredRate(count:Int)=1000.0*count/elapsed.coerceAtLeast(1)
         fun scheduleRows():List<ScheduleRow> =
             (core+background).map { t ->
@@ -392,14 +390,9 @@ internal object PidPerformance {
         fun calibration(results:List<Result>):BundleProfile? {
             if (!completeWithoutFailures()) return null
             val exact=fourBundle
-            // Protect the observed 3.27 Hz performance baseline and the
-            // 400 ms APL input window. B and C alternate at half the
-            // A/D cadence; the mixed test measures real route overhead.
-            if (shouldTestSplit()) return null
-            // Fixed schedules must qualify without routine deadline rescue reads.
-            // Preserve the established fuel validity and APL trigger age.
-            if(listOf("010C","0104","0149").any { (maxSignalGap[it] ?: 0L)>400L } ||
-                listOf("0110","011F","22005E").any { (maxSignalGap[it] ?: 0L)>2000L }) return null
+            // All scheduled replies must succeed. Acquisition records the actual
+            // cadence and gaps; downstream validity rules must not veto a
+            // faster clean schedule. Compare against the retained plan once.
             val result=BundleProfile.from(results,failures,summary + if (exact) " · weighted four-bundle qualified route=" +
                 background.first { it.gmPacket?.command=="221C1B1154005E" || it.command=="221C1B1154005E" }.command else "")
             val frozen=BundleProfile.Frozen(core.map { it.command },background.map { it.command },
@@ -417,7 +410,7 @@ internal object PidPerformance {
                 "p95Ms=${percentile(95)} workloadMs=$work supportAndGapMs=${elapsed-work} " +
                 "supportReads=$supportReads supportMs=$supportMs supportFailures=$supportFailures workerGapMs=${(elapsed-work-supportMs).coerceAtLeast(0L)} " +
                 "core=${core.map { it.command }} background=${background.map { it.command }} " +
-                "attempts=$attempts failures=$failures managementMaxGapMs=$maxManagementGap"
+                "attempts=$attempts failures=$failures managementMaxGapMs=$maxManagementGap signalMaxGapMs=$maxSignalGap"
         }
     }
 
@@ -480,16 +473,15 @@ internal object PidPerformance {
                 if (run!==this) return
                 if (!more) {
                     completedProfile=m.calibration(results)
-                    // A four-bundle run that misses cadence or rejects the new GM route is not a reason to
-                    // throw away all the isolated measurements. Qualify the fastest
-                    // split plan as a second workload before replacing production.
+                    // A failed four-bundle workload may try the qualified split.
+                    // A clean workload is compared with the retained profile exactly once.
                     val demand=calibrationDemand
                     if (completedProfile==null && m.shouldTestSplit() && demand!=null) {
                         val measured=BundleProfile.from(results,emptyMap(),"split candidate")
                         val split=preferredSplit(measured,demand) ?: Mixed.calibrated(measured,list,demand,emptySet())
                         if (split!=null && !split.fourBundle) {
                             mixed=split
-                            log("mixed status=RETRY_SPLIT reason=Weighted cadence or GM route failure core=${split.core.map { it.command }} background=${split.background.map { it.command }}")
+                            log("mixed status=RETRY_SPLIT reason=Mixed request failure or incomplete workload core=${split.core.map { it.command }} background=${split.background.map { it.command }}")
                             show(this,Screen(true,"Mixed split workload · 0 / 30 s",index,list.size,results.toList()))
                             return
                         }

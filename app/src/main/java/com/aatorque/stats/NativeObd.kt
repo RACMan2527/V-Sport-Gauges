@@ -741,11 +741,8 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val previous=rotationProfile ?: profile ?: BundleProfile.baseline
         val old=rotation ?: PidPerformance.Mixed.calibrated(previous,testTargets,targets,emptySet())
         fun coverage(p:PidPerformance.Mixed)=(p.core+p.background).flatMap { it.coveredIds }.toSet()
-        val current=previous.reportedHz
-        val currentValues=previous.reportedValuesHz
         if(old!=null && (!coverage(next).containsAll(coverage(old)) ||
-            (coverage(old)==coverage(next) && current!=null && currentValues!=null &&
-            (candidate.frozen.hz+0.005<current || candidate.frozen.valuesHz+0.005<currentValues)))) {
+            (coverage(old)==coverage(next) && !candidate.noSlowerThan(previous)))) {
             performanceLog("calibration retained previous plan; candidate "+candidate.capacity+" below prior "+previous.capacity)
             PidPerformance.calibrationOutcome(false)
             return

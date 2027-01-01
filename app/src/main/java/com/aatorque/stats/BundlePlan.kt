@@ -37,6 +37,15 @@ internal data class BundleProfile(val samples: Map<String,Cost>,val capacity:Str
     val reportedHz get()=frozen?.hz ?: capacity.substringBefore(" packs/s").toDoubleOrNull()
     val reportedValuesHz get()=frozen?.valuesHz ?: capacity.substringBefore(" values/s").substringAfterLast(" ").toDoubleOrNull()
 
+    /** Compare elapsed mixed-workload measurements, not an isolated maximum gap. */
+    fun noSlowerThan(previous:BundleProfile):Boolean {
+        val hz=reportedHz ?: return false
+        val values=reportedValuesHz ?: return false
+        val priorHz=previous.reportedHz ?: return true
+        val priorValues=previous.reportedValuesHz ?: return true
+        return hz+0.005>=priorHz && values+0.005>=priorValues
+    }
+
     data class Cost(val ok:Int,val attempts:Int,val median:Long,val p95:Long,val mixedFailures:Int,
                     val changes:String,val reason:String) {
         val good get()=attempts>=3 && ok==attempts && mixedFailures==0 && median>0 && p95>=median

@@ -676,7 +676,7 @@ class GmPacketProbeTest {
         val results=all.filter { it.command in exact }.map {
             PidPerformance.Result(it.command,it.label,12,12,40,65,45,0,null,null)
         }
-        // A 300 ms weighted sweep passes the performance and APL limits.
+        // A clean mixed sweep qualifies independently of downstream APL limits.
         repeat(100) { i ->
             val start=i*300L
             selected.record(start,start+300L,List(3) { j ->
@@ -698,9 +698,52 @@ class GmPacketProbeTest {
                 PidPerformance.Reading(start+(j+1)*166L,166L,listOf(1.0))
             })
         }
-        assertNull(slow.calibration(results))
-        assertTrue(slow.shouldTestSplit())
+        val slowProfile=requireNotNull(slow.calibration(results))
+        // A slow clean workload is still measurable; the final comparison
+        // retains the faster profile without a downstream cadence veto.
+        assertFalse(slowProfile.noSlowerThan(persisted))
+        assertFalse(slow.shouldTestSplit())
         assertFalse(selected.shouldTestSplit())
+
+        // Reproduce the Dec 31 rejection: about 4.24 cycles/s except for one
+        // 421 ms management gap. Full replies and higher measured throughput
+        // must qualify, including the automatic route, without supplementals.
+        val triple="221C1B1154005E-AUTO"
+        val autoProfile=profile.copy(samples=profile.samples+(triple to good))
+        val auto=requireNotNull(PidPerformance.Mixed.calibrated(autoProfile,all,all,emptySet()))
+        assertTrue(auto.fourBundle)
+        // Auto wins a tie against a routed ECM request.
+        assertTrue(auto.background.any { it.command==triple })
+        val autoResults=(auto.core+auto.background).map {
+            PidPerformance.Result(it.command,it.label,12,12,40,65,45,0,null,null)
+        }
+        var start=0L
+        repeat(128) { i ->
+            val span=if(i==50) 421L else 235L
+            val targets=(0..auto.core.size).map { auto.at(it) }
+            auto.record(start,start+span,targets.mapIndexed { j,t ->
+                val offsets=listOf(60L,140L,span)
+                PidPerformance.Reading(start+offsets[j],offsets[j]-(offsets.getOrNull(j-1) ?: 0L),
+                    List(t.coveredIds.size) { 1.0 })
+            })
+            start+=span
+        }
+        val fast=requireNotNull(auto.calibration(autoResults))
+        assertTrue(fast.noSlowerThan(BundleProfile.baseline))
+        assertTrue(requireNotNull(fast.reportedHz)>4.0)
+        assertTrue(requireNotNull(fast.reportedValuesHz)>60.0)
+        assertTrue(auto.report().contains("supportReads=0"))
+        assertTrue(auto.report().contains("managementMaxGapMs=421"))
+        assertFalse(auto.shouldTestSplit())
+        val failed=requireNotNull(PidPerformance.Mixed.calibrated(autoProfile,all,all,emptySet()))
+        repeat(100) { i ->
+            val t=i*300L
+            failed.record(t,t+300L,List(3) { j ->
+                PidPerformance.Reading(t+(j+1)*100L,100L,if(i==50 && j==2) null else listOf(1.0))
+            })
+        }
+        assertNull(failed.calibration(autoResults))
+        assertTrue(failed.shouldTestSplit())
     }
 
 }
