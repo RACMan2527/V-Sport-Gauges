@@ -635,6 +635,11 @@ class SettingsActivity : AppCompatActivity(),
                         (supportFragmentManager.findFragmentById(R.id.settings_fragment) as? RoadDataSettingsFragment)
                             ?.syncOptionsFromStorage()
                     }
+                    // The owner's one-time layout migration must also see a restored
+                    // dashboard after a fresh installation, once import options are saved.
+                    withContext(Dispatchers.IO) {
+                        Trip3DashboardUpgrade.runOnce(applicationContext)
+                    }
                     Toast.makeText(baseContext, R.string.file_imported_successfully, Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to import dashboard settings")

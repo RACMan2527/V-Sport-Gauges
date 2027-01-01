@@ -67,7 +67,7 @@ class App : Application() {
                 SourceCatalog.process.configureDashboards(configured)
             }
         }
-        applicationScope.launch { com.aatorque.prefs.ThrottleDashboardUpgrade.runOnce(this@App) }
+        applicationScope.launch { com.aatorque.prefs.Trip3DashboardUpgrade.runOnce(this@App) }
         AplRecordingStatsStore.initialize(this)
         RoadDataManager.initialize(this)
         BatterySamplingWorker.schedule(this)
