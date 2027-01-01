@@ -1,0 +1,21 @@
+plugins {
+    id 'com.android.application' version '8.2.2'
+}
+android {
+    namespace 'com.aatorque.tirelinc.test'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.aatorque.tirelinc.test'
+        minSdk 28
+        targetSdk 34
+        versionCode 1
+        versionName '0.1-probe'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
