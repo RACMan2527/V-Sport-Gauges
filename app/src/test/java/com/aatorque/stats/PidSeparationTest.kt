@@ -7,7 +7,8 @@ import org.junit.Test
 
 class PidSeparationTest {
     @Test fun physicalFrameHasNoDerivedChannels() {
-        val names = PhysicalFrame::class.java.declaredFields.map { it.name }.toSet()
+        val names = PhysicalFrame::class.java.declaredFields
+            .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet()
         assertEquals(setOf("rpm","kph","seconds","load","extra","enhanced","sampledAt",
             "sessionAt","group","fuel"),names)
         assertEquals(PhysicalFrame::class.java,NativeObd::class.java.getDeclaredMethod("acquire").returnType)

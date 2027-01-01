@@ -186,7 +186,7 @@ internal object NativeConnection {
                     val values = when {
                         value==null -> 0
                         cmd.startsWith("01") -> cmd.length/2-1
-                        cmd.startsWith("22") -> (cmd.length-2)/4
+                        cmd.startsWith("22") -> (cmd.substringBefore('-').length-2)/4
                         else -> 1
                     }
                     received += values

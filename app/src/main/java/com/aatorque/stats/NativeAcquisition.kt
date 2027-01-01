@@ -76,7 +76,7 @@ internal class NativeRates(private val rules: AcquisitionRules) {
                 ?: when(cmd) {
                     "221C1B" -> "engine.oil_pressure"; "221154" -> "engine.oil_temp"
                     "22199A" -> "transmission.gear"; "221940" -> "transmission.temperature"
-                    "22005E" -> NativeTrip.rateId; else -> null
+                    "22005E" -> FuelSignal.id; else -> null
                 }
             signal?.let { it to period }
         }.toMap()

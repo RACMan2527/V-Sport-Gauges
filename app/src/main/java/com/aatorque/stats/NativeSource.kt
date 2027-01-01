@@ -98,11 +98,7 @@ internal class NativeSource(private val epoch: Long) : TelemetrySource {
     private val catalog get() = SourceCatalog.process
     private val active get() = NativeFeed.active && epoch == NativeFeed.epoch
     override fun asBinder(): IBinder = binder
-    override fun isConnectedToECU(): Boolean {
-        if (!active) return false
-        if (batch == null) NativeConnection.ensureReading()
-        return batch != null
-    }
+    override fun isConnectedToECU(): Boolean = active && batch != null
     override fun getPIDValuesAsDouble(ids: Array<out String>): DoubleArray {
         paired.remove()
         val snapshot = batch?.takeIf { active } ?: return DoubleArray(ids.size) { Double.NaN }

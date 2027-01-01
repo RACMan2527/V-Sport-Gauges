@@ -265,6 +265,9 @@ class BackgroundFuelService : Service() {
                 telemetry.startTelemetry(this@BackgroundFuelService)
             }
             val api = telemetry.sourceApi
+            // Connection ownership stays with the service, even with no visible gauges.
+            if (api != null && NativeFeed.active && NativeSource.batch == null)
+                NativeConnection.ensureReading()
             val state = when {
                 api == null -> "SOURCE_UNAVAILABLE"
                 try { api.isConnectedToECU } catch (_: Exception) { false } -> "ECU_CONNECTED"

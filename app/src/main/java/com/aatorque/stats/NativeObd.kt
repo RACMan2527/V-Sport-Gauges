@@ -534,7 +534,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             val reader=testGm ?: return null
             val quiet: (String,String)->Unit={ _,_-> }
             val v=when(id) {
-                "fuel.engine_rate" -> reader.pollFuel(clock,::exchange,quiet)?.let { sampledAt=it.at; it.litersPerHour }
+                FuelSignal.id -> reader.pollFuel(clock,::exchange,quiet)?.let { sampledAt=it.at; it.litersPerHour }
                 "transmission.gear" -> reader.pollGear(clock(),::exchange,quiet)
                 else -> {
                     var decoded: Double?=null
@@ -642,7 +642,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
             }
             testMoving=!stopped && motion()
         }
-        val fuelKey=if(protocol==7) "22005E" else "015E"
+        val fuelKey=if(protocol==7) FuelSignal.request else "015E"
         if(mixed==null && !cancelled() && !stopped) {
             val deadlines=mutableListOf<String>()
             // Keep both independent fuel legs within their unchanged validity
@@ -782,7 +782,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val started=clock()
         val singles=testTargets.filter { it.names.size==1 && it.skipped==null }.associateBy { it.command }
         val core=setOf(Pid.RPM,Pid.SPEED,Pid.ACTUAL,Pid.FRICTION,Pid.LOAD)
-        val flow="22005E"
+        val flow=FuelSignal.request
         val needsFuel=graph.requests.any { it.command=="015E" }
         val gmIds=mapped.gmDemand
         val fresh=mutableSetOf<String>()
@@ -827,7 +827,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                     return
                 }
                 val sample=when(id) {
-                    "fuel.engine_rate" -> gm.pollFuel(clock,::exchange,trace)?.let {
+                    FuelSignal.id -> gm.pollFuel(clock,::exchange,trace)?.let {
                         NativeSchedule.Sample(it.litersPerHour,it.at)
                     }
                     "transmission.gear" -> {
@@ -958,8 +958,11 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         val run = PidPerformance.run
         if (mapped!=null && policy!=null && measuredPlan!==mapped) {
             targets=ProbeTarget.plan(mapped,policy,gm,protocol==7)
-            rates?.meter?.configure(targets)
             testTargets=ProbeTarget.benchmarkPlan(targets,mapped.calculations,gm,protocol)
+            // Meter the complete fixed inventory, including sensors with no visible gauge.
+            val inventory = if (protocol==7) testTargets.filter { it.names.size==1 &&
+                BundleProfile.baseline.samples[it.command]?.good==true } else emptyList()
+            rates?.meter?.configure((targets+inventory).distinctBy { it.command })
             // Dashboard selections never change the fixed wire sequence.
             if(rotation?.let { p -> (p.core+p.background).any { old ->
                 testTargets.none { it.command==old.command && it.skipped==null }
@@ -1009,7 +1012,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val demand=(targets+testTargets.filter { it.names.size==1 &&
                     seed.samples[it.command]?.good==true }).distinctBy { it.command }
                 if (run.calibrationDemand==null) run.calibrationDemand=demand
-                else if (run.calibrationDemand!=demand) PidPerformance.stop("PID selection changed")
+                else if (run.calibrationDemand?.map { it.command }?.toSet()!=demand.map { it.command }.toSet()) PidPerformance.stop("PID selection changed")
             }
             val target=run.next(list,mixedMotion || (speed ?: 0.0)>0.0,clock(),performanceLog)
             if (target!=null && PidPerformance.run===run) {
@@ -1022,7 +1025,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
         rounds++
         if (graph != null && mapped != null && policy != null) {
             val ids = (graph.requests + Pid.RUNTIME + Pid.SPEED + Pid.LOAD).mapNotNull { graph.signals[it]?.id }.toSet() + mapped.gmDemand +
-                if ("fuel.engine_rate" in graph.requests.map { graph.signals[it]?.id }) setOf("engine.maf") else emptySet()
+                if (FuelSignal.id in graph.requests.map { graph.signals[it]?.id }) setOf("engine.maf") else emptySet()
             rates?.configure(ids.filterTo(linkedSetOf()) {
                 policy.entries[it]?.group!="Performance" || graph.group.any { p -> graph.signals[p]?.id==it }
             },clock())
@@ -1141,7 +1144,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 .filter { it !in attempted && it != Pid.RUNTIME && it != Pid.RPM && it != Pid.LOAD &&
                     !(gmFuel && it == directFuel) }
             val runtime = Pid.RUNTIME.command
-            val fuelKey = "22005E"
+            val fuelKey = FuelSignal.request
             schedule.retain(optional.map { it.command }.toSet() + demandGm + runtime +
                 if (gmFuel) setOf(fuelKey) else emptySet())
 
@@ -1171,7 +1174,7 @@ internal class NativeObd(private val link: ObdTransport, private val live: Boole
                 val began = clock()
                 val sample = gm.pollFuel(clock,::ecmExchange,trace)
                 recordAttempt(fuelKey,clock()-began,sample?.litersPerHour)
-                if (sample!=null) rates?.accept(listOf("fuel.engine_rate"),sample.at)
+                if (sample!=null) rates?.accept(listOf(FuelSignal.id),sample.at)
                 schedule.record(fuelKey,sample?.litersPerHour,sample?.at ?: clock(),gm.fuelPeriodMs)
             }
             if (directFuel != null) preview?.let { emit ->

@@ -20,3 +20,12 @@ internal data class FuelInputs(
     val direct: NativeSchedule.Sample?, val maf: NativeSchedule.Sample?,
     val gm: Boolean, val at: Long, val missing: String? = null, val test: Boolean = false
 )
+
+/** Wire identity and valid physical range, shared by individual and bundled decoders. */
+internal object FuelSignal {
+    const val id = "fuel.engine_rate"
+    const val request = "22005E"
+    const val maximum = 302.83294272
+    data class Reading(val litersPerHour: Double, val at: Long)
+    fun valid(value: Double?) = value != null && value in 0.0..maximum
+}

@@ -22,7 +22,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
             it.route == null && it.request == "22199A"
     }
     fun commandFor(id: String): String? = when (id) {
-        NativeTrip.rateId -> fuel?.request
+        FuelSignal.id -> fuel?.request
         "transmission.gear" -> gear?.request
         else -> sensors.firstOrNull { it.signal == id }?.request
     }
@@ -54,7 +54,7 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     // The published 2022 Escalade fuel-rate vectors use the dedicated ECM
     // route. Try automatic addressing first to avoid unnecessary header churn.
     private val fuel = catalog.entries.singleOrNull { it.origin == "ESC_FUEL_RATE_DA11" &&
-        it.route == com.aatorque.stats.obd.GmRoute.ENGINE && it.request == NativeFuelRate.GM_REQUEST }
+        it.route == com.aatorque.stats.obd.GmRoute.ENGINE && it.request == FuelSignal.request }
     private var useFuelRoute = false
     private var lastFuelTrace: String? = null
     class FuelRouteRestoreException(cause: Throwable) :
@@ -63,11 +63,12 @@ internal class GmAcquisition(catalog: EscaladeCandidates, private val allowTcm: 
     val fuelPeriodMs get() = if (useFuelRoute && allowFuelRoute) 750L else 0L
 
     fun pollFuel(clock: () -> Long, exchange: (String) -> String,
-                 log: (String,String) -> Unit): NativeFuelRate.Sample? {
+                 log: (String,String) -> Unit): FuelSignal.Reading? {
         val candidate = fuel ?: return null
         val routed = useFuelRoute && allowFuelRoute
         val reading = readEcm(candidate,routed,clock,exchange,log)
-        val result = NativeFuelRate.direct(reading.value,reading.at,NativeFuelRate.Source.DIRECT_22005E)
+        val result = if (reading.value != null && reading.at != null && FuelSignal.valid(reading.value))
+            FuelSignal.Reading(reading.value,reading.at) else null
         if (result == null) useFuelRoute = !routed && allowFuelRoute
         val state = "${if (routed) "GM ECM" else "Auto"}:${result != null}"
         if (lastFuelTrace != state) {

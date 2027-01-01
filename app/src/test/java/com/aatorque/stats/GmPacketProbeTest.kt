@@ -500,6 +500,7 @@ class GmPacketProbeTest {
         assertEquals("1.00 packs/s · 5.00 reads/s · 12.00 values/s · 2 failed",mixed.summary)
         assertTrue("packs=1/2" in mixed.report())
         assertTrue("supportAndGapMs=700" in mixed.report())
+        assertEquals("Test requests 30.0% · Support 0.0% · Other time 70.0%",mixed.duty)
     }
 
     @Test fun mixedFallsBackToSinglesAndDeclinesIncompleteCore() {

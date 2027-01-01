@@ -4,7 +4,7 @@ package com.aatorque.stats
 internal class NativeTrip(private val accounting: NativeAccounting? = null,
     private val reportGap: (String) -> Unit = {}) {
     companion object {
-        const val rateId = "fuel.engine_rate"
+        const val rateId = FuelSignal.id
         const val rollingId = "native.rolling_mpg"
         val outputs = setOf("trip.distance","trip.time","trip.fuel","trip.mpg","fuel.flow","fuel.instant_mpg")
         private const val MPG = 3.785411784 / 1.609344

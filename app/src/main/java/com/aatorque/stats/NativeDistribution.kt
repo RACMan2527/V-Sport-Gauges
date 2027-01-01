@@ -13,6 +13,7 @@ internal object NativeDistribution {
         if ((partial || testing) && old == null) return
         val updated = SourceBatch(plan,completed,old,partial || testing)
         NativeSource.batch = updated
-        PidDataManager.process.nativePublished(updated.changes(old))
+        // Test support readings keep engine and trip monitoring alive without gauge pushes.
+        if (!testing) PidDataManager.process.nativePublished(updated.changes(old))
     }
 }

@@ -72,7 +72,7 @@ internal data class GmPacketProbe(
             if (field.width==1 && bytes[0]==255) return fail("Invalid data")
             val value=field.formula.evaluate(bytes)?.takeIf { it in field.min..field.max }
                 ?: return fail("Out of range")
-            if (field.request=="22005E" && NativeFuelRate.direct(value,0L,NativeFuelRate.Source.DIRECT_22005E)==null) return fail("Invalid fuel")
+            if (field.request=="22005E" && !FuelSignal.valid(value)) return fail("Invalid fuel")
             values.add(value)
         }
         return Reply(values,"OK",frames=frames)

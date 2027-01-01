@@ -4,8 +4,8 @@ package com.aatorque.stats
  * acquire GM 22005E (015E on other protocols) and standard MAF 0110; average the available valid rates.
  * Gasoline reference constants; real blend and enrichment can differ. */
 internal object NativeFuelRate {
-    const val GM_REQUEST = "22005E"
-    const val MAX = 302.83294272
+    const val GM_REQUEST = FuelSignal.request
+    const val MAX = FuelSignal.maximum
     const val GASOLINE_AFR = 14.7
     const val GASOLINE_GRAMS_PER_LITER = 745.0
     enum class Source { DIRECT_015E, DIRECT_22005E, ESTIMATED_MAF_0110, BLEND }

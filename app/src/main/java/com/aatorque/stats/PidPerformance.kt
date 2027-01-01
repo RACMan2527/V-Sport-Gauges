@@ -26,7 +26,7 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
         private val gmSignals = mapOf(
             "221C1B" to "engine.oil_pressure", "221154" to "engine.oil_temp",
             "22199A" to "transmission.gear", "221940" to "transmission.temperature",
-            "22005E" to NativeTrip.rateId
+            "22005E" to FuelSignal.id
         )
 
         // Shared candidate inventory. Diagnostics also exercises each baseline independently.
@@ -91,11 +91,11 @@ internal data class ProbeTarget(val command: String, val names: List<String>, va
             fun name(p: Pid) = graph.signals[p]?.label ?: p.command
             val singles = active.map { ProbeTarget(it.command,listOf(name(it)),listOf(it)) }.toMutableList()
             if (p7 && gm != null) {
-                val ids = plan.gmDemand + listOfNotNull(NativeTrip.rateId.takeIf { fuel != null })
+                val ids = plan.gmDemand + listOfNotNull(FuelSignal.id.takeIf { fuel != null })
                 for (id in ids) {
                     val cmd = gm.commandFor(id) ?: continue
                     val label = when(id) {
-                        NativeTrip.rateId -> "ECU fuel rate"
+                        FuelSignal.id -> "ECU fuel rate"
                         else -> graph.catalog.resolve(id)?.label ?: id
                     }
                     singles.add(ProbeTarget(cmd,listOf(label),enhanced=id))
@@ -205,7 +205,7 @@ internal object PidPerformance {
                       val changeInterval: Long?,val normal: Long?,val comparison: String? = null)
     data class Screen(val active: Boolean=false,val message: String="Ready",val index: Int=0,
                       val count: Int=0,val results: List<Result> = emptyList(),val capacity:String?=null,
-                      val schedule:List<ScheduleRow> = emptyList())
+                      val schedule:List<ScheduleRow> = emptyList(),val duty:String?=null)
     data class ScheduleRow(val command:String,val members:String,val slot:String,val hz:Double,
                            val averageMs:Long?,val median:Long?,val p95:Long?)
     data class Reading(val at: Long, val ms: Long, val values: List<Double>?, val packet: GmPacketProbe.Reply? = null)
@@ -304,6 +304,11 @@ internal object PidPerformance {
         private var maxManagementGap=0L
         private fun rate(count:Int)=String.format(java.util.Locale.US,"%.2f",1000.0*count/elapsed.coerceAtLeast(1))
         val summary get()="${rate(packs)} packs/s · ${rate(latency.size)} reads/s · ${rate(values)} values/s · ${failures.values.sum()+supportFailures} failed"
+        val duty get(): String {
+            fun share(ms:Long) = String.format(java.util.Locale.US,"%.1f%%",100.0*ms/elapsed.coerceAtLeast(1L))
+            val gap = (elapsed-work-supportMs).coerceAtLeast(0L)
+            return "Test requests ${share(work)} · Support ${share(supportMs)} · Other time ${share(gap)}"
+        }
         val nextCommand get()=background[rotation].command
         fun resumeBackground(command:String) {
             rotation=background.indexOfFirst { it.command==command }.coerceAtLeast(0)
@@ -489,7 +494,7 @@ internal object PidPerformance {
                 }
                 val caption=if(!more && completedProfile==null) "Plan unchanged · "+m.summary else m.summary
                 show(this,Screen(more,if (more) "Mixed workload · ${m.elapsed/1000} / 30 s" else "Complete",
-                    index,list.size,results.toList(),caption,if(more) emptyList() else m.scheduleRows()))
+                    index,list.size,results.toList(),caption,if(more) emptyList() else m.scheduleRows(),if(more) null else m.duty))
             }
         }
         fun next(targets: List<ProbeTarget>,moving: Boolean,now: Long,log: (String)->Unit = {}): ProbeTarget? {

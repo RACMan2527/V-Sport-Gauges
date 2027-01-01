@@ -424,7 +424,7 @@ internal class LiveDiagnosticsPanel(context: Context, back: () -> Unit) : FrameL
                         label(1242,y,row.p95?.toString() ?: "—",155,25,Color.WHITE,false,true)
                     }
                     label(35,497,t.capacity ?: "Mixed workload",990,22,ICE)
-                    label(35,530,"Every-cycle + one rotating request · Mixed average / P95",990,21,MUTED)
+                    label(35,530,t.duty ?: "Every-cycle + one rotating request · Mixed average / P95",990,21,MUTED)
                 } else {
                     val schedulePages=if(t.active) 0 else (t.schedule.size+4)/5
                     val cols=listOf(35,441,604,758,916,1080,1242)

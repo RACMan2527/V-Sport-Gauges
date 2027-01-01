@@ -9,6 +9,13 @@ def rules = [
     'NativeDistribution.kt': ['ObdTransport','BluetoothTransport','exchange','PidProcessing',
         'NativeTrip','NativeFuelRate','evaluate']
 ]
+['NativeAcquisition','GmAcquisition','GmPacketProbe','PidPerformance','BundlePlan'].each { name ->
+    rules[name + '.kt'] = ['NativeTrip','NativeFuelRate','NativeFuelAverages','FuelTracker',
+        'PidProcessing','PidDataManager','nativePublished','NativeDistribution']
+}
+['NativeSource','LiveDiagnosticsPanel','GaugeRefresher','AplRecorder','FuelTracker','PidDataManager'].each { name ->
+    rules[name + '.kt'] = ['ObdTransport','BluetoothTransport','exchange','NativeConnection','NativeObd']
+}
 def verifyPidBoundaries = tasks.register('verifyPidBoundaries') {
     inputs.files(rules.keySet().collect { new File(pidSources,it) })
     doLast {
