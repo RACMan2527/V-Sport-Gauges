@@ -100,8 +100,8 @@ class HorizontalGauge : DashboardRenderFragment() {
         gauge.showDailyMin = mode == MaxControl.MIN || mode == MaxControl.BOTH
         gauge.setRange(minimum.toFloat(), maximum.toFloat())
         currentGaugeData = data
-        lastRenderedParked = InstrumentLifecycle.isParked
-        gauge.setProgress(if (lastRenderedParked) 0f else if (data.hasReceivedReading) data.presentationValue.toFloat() else minimum.toFloat())
+        lastRenderedParked = InstrumentLifecycle.isParked && !TireLincPids.isTrailer(data.display.pid)
+        gauge.setProgress(if (lastRenderedParked) 0f else if (data.hasReceivedReading && data.presentationValue.isFinite()) data.presentationValue.toFloat() else minimum.toFloat())
         val gpsUnavailable = !lastRenderedParked && speedLimitUnavailable(data)
         if (gpsUnavailable) gauge.clearProgress()
         gauge.setDailyPeak(DailyPeakStore.get(requireContext(), data.display)?.toFloat())
@@ -110,7 +110,7 @@ class HorizontalGauge : DashboardRenderFragment() {
         valueText.text = if (gpsUnavailable) unavailableReading() else if (lastRenderedParked) formatReading(0.0) else if (data.hasReceivedReading) formatReading(data.presentationValue) else "--"
         updateModifierValueColor(data)
         data.notifyUpdate = {
-            val parked = InstrumentLifecycle.isParked
+            val parked = InstrumentLifecycle.isParked && !TireLincPids.isTrailer(it.display.pid)
             val wasParked = lastRenderedParked
             lastRenderedParked = parked
             val value = if (parked) 0.0 else it.presentationValue
@@ -128,7 +128,7 @@ class HorizontalGauge : DashboardRenderFragment() {
     }
 
     private fun speedLimitUnavailable(data: GaugeData): Boolean =
-        data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) &&
+        TireLincPids.isPair(data.display.pid) || data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) &&
             (!data.hasReceivedReading || SpeedLimitController.current()?.deltaMph == null))
 
     private fun unavailableReading(): String = if (displayUnit.isBlank()) "--" else "-- $displayUnit"
@@ -148,7 +148,7 @@ class HorizontalGauge : DashboardRenderFragment() {
             if (allTimeEnabled) gauge.setAllTimePeak(AllTimePeakStore.get(requireContext(), display)?.toFloat())
             return
         }
-        if (!data.hasReceivedReading || !value.isFinite() || display.pid.isBlank() || data.modifierWindowIncomplete) return
+        if (TireLincPids.isTrailer(display.pid) || !data.hasReceivedReading || !value.isFinite() || display.pid.isBlank() || data.modifierWindowIncomplete) return
         val saved = AllTimePeakStore.get(requireContext(), display)
         if (saved == null || value > saved) {
             AllTimePeakStore.set(requireContext(), display, value)

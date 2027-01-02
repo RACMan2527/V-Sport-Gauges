@@ -281,7 +281,8 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         cache.getOrPut(screen) {
             HashMap()
         }[pos] = gaugeData
-        if (VirtualPid.isSpeedLimitDelta(query.pid) || VirtualPid.find(query.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) gaugeData.invalidateGpsReading()
+        if (TireLincPids.isTrailer(query.pid)) gaugeData.updateTrailer(null)
+        else if (VirtualPid.isSpeedLimitDelta(query.pid) || VirtualPid.find(query.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) gaugeData.invalidateGpsReading()
         // Cached gauges retain their statistical samples until a fresh source update.
         data[pos] = gaugeData
         slotScreens[pos] = screen
@@ -315,6 +316,8 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             val gaugeData = entry.value
             // Physical gauges are driven exclusively by PidDataManager.
             val virtual = VirtualPid.find(gaugeData.display.pid) ?: return@forEachIndexed
+            // Trailer readings use the foreground display tick and a passive snapshot.
+            if (TireLincPids.isTrailer(gaugeData.display.pid)) return@forEachIndexed
             val period = when {
                 VirtualPid.isSpeedLimitDelta(gaugeData.display.pid) -> 250L
                 VirtualPid.isRollingFuel(virtual.id) -> Mpg60Window.SLOT_MS
@@ -347,6 +350,17 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             } else {
                 Timber.i("No reason to schedule item in position $index")
             }
+        }
+    }
+
+    /** Main-thread display tick; no physical reads or OBD health/records. */
+    internal fun refreshTrailerViews() {
+        if (!pollingEnabled || pollingOwner != "foreground") return
+        val slots = data.values.filter { it.pid != null && TireLincPids.isTrailer(it.display.pid) }
+        if (slots.isEmpty()) return
+        val samples = TireLincForeground.samples(android.os.SystemClock.elapsedRealtime())
+        for (gauge in slots) {
+            if (gauge.updateTrailer(TireLincPids.value(gauge.display.pid, samples))) gauge.sendNotifyUpdate()
         }
     }
 
@@ -807,7 +821,8 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         Timber.i("Telling Torque refreshers to stop")
         for (td in data.values) {
             td.pauseModifierHistory()
-            if (VirtualPid.isSpeedLimitDelta(td.display.pid) || VirtualPid.find(td.display.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) td.invalidateGpsReading()
+            if (TireLincPids.isTrailer(td.display.pid)) td.updateTrailer(null)
+            else if (VirtualPid.isSpeedLimitDelta(td.display.pid) || VirtualPid.find(td.display.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) td.invalidateGpsReading()
             td.stopRefreshing()
         }
     }

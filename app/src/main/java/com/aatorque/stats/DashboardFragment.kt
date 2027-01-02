@@ -95,6 +95,7 @@ open class DashboardFragment : CarFragment() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
             gaugeRefresher.reconcileStartupConnection(telemetryService)
             renderHeaderStatus()
+            gaugeRefresher.refreshTrailerViews()
             val settings = OverspeedSettings.read(requireContext())
             val sign = SpeedLimitController.signState(settings.assumedLimitEnabled)
             val limit = sign.reading
@@ -124,6 +125,7 @@ open class DashboardFragment : CarFragment() {
     private var lastHeaderConnectionDiagnostic: String? = null
     private fun renderHeaderStatus() {
         val now = android.os.SystemClock.elapsedRealtime()
+        binding.tireLincIndicator.visibility = if (TireLincForeground.connected) View.VISIBLE else View.GONE
         val clock = binding.dashboardClock
         val badge = AcquisitionStatus.color
         if ((clock.compoundDrawablesRelative[0]?.level ?: 0) != (badge and 0xffff)) {
@@ -1220,6 +1222,7 @@ open class DashboardFragment : CarFragment() {
         PerformancePollingOwnership.foregroundOpened()
         Timber.d("onResume")
         super.onResume()
+        TireLincForeground.enter(this, requireActivity())
         headerConnection.reset()
         queenObserver?.cancel()
         queenObserver = viewLifecycleOwner.lifecycleScope.launch {
@@ -1267,6 +1270,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     override fun onPause() {
+        TireLincForeground.leave(this)
         overspeedDisplayPolicy.reset()
         queenObserver?.cancel()
         queenObserver = null
@@ -1289,6 +1293,7 @@ open class DashboardFragment : CarFragment() {
     }
 
     override fun onDestroyView() {
+        TireLincForeground.leave(this)
         statusIconManager?.close()
         statusIconManager = null
         sourceStartupHandler.removeCallbacks(sourceStartupTimeout)

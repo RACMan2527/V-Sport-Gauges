@@ -302,7 +302,7 @@ class RoundGauge : DashboardRenderFragment() {
         setMinMax(data.display.minValue, data.display.maxValue)
         // Apply the new gauge range before restoring saved values, or setSpeedAt() may clamp them to the previous range.
         binding.executePendingBindings()
-        lastRenderedParked = InstrumentLifecycle.isParked
+        lastRenderedParked = InstrumentLifecycle.isParked && !TireLincPids.isTrailer(data.display.pid)
         val initialPosition = if (lastRenderedParked) mClock.scalePosition(0f) else mClock.minSpeed
         mClock.setSpeedAt(initialPosition)
         mMax.setSpeedAt(mMax.minSpeed)
@@ -456,10 +456,10 @@ class RoundGauge : DashboardRenderFragment() {
 
     private fun onUpdate(data: GaugeData) {
         currentGaugeData = data
-        val parked = InstrumentLifecycle.isParked
+        val parked = InstrumentLifecycle.isParked && !TireLincPids.isTrailer(data.display.pid)
         val wasParked = lastRenderedParked
         lastRenderedParked = parked
-        val unavailable = !parked && (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading))
+        val unavailable = TireLincPids.isPair(data.display.pid) || !parked && (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading))
         setGpsUnavailable(unavailable)
         updateModifierValueColor(data)
         if (unavailable) {

@@ -115,6 +115,12 @@ class ViewDisplay : DashboardRenderFragment() {
     @SuppressLint("SetTextI18n")
     fun onUpdate(data: GaugeData) {
         currentDisplayData = data
+        if (TireLincPids.isTrailer(data.display.pid)) {
+            binding.value = if (data.hasReceivedReading) data.presentationString + data.formattedUnit
+                else if (TireLincPids.isPair(data.display.pid)) "-- / --" else "--"
+            binding.valueElement.setTextColor(android.graphics.Color.WHITE)
+            return
+        }
         val presentation = data.presentationValue
         val bounded = ViewRange.bound(presentation, data.display.minValue, data.display.maxValue)
         val number = if (data.hasReceivedReading && presentation.isFinite()) {
