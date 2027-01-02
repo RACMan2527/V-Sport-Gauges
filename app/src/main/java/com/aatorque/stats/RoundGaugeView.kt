@@ -20,7 +20,6 @@ class RoundGaugeView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : ImageSpeedometer(context, attrs, defStyleAttr) {
 
-    internal var accessoryDecimalPlaces: Int? = null
     internal var scaleCenter = 0.0
     internal var centerZero = true
     internal var scaleCounts = GaugeScaleSettings.Counts(11, 3)

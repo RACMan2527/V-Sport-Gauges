@@ -34,8 +34,8 @@ class GaugeData(var display: Display) {
     // Modifier notation is presentation-only; persisted PID units remain unchanged.
     val formattedUnit: String
         get() {
-            val unit = if (AccessoryPids.owns(display.pid)) VirtualPid.find(display.pid)?.unit.orEmpty() else display.unit.trim()
-            if (AccessoryPids.owns(display.pid)) return unit
+            val unit = if (AccessoryPids.isText(display.pid)) VirtualPid.find(display.pid)?.unit.orEmpty() else display.unit.trim()
+            if (AccessoryPids.isText(display.pid)) return unit
             return if (!display.modifierEnabled || unit.isEmpty()) unit else when (display.modifierType) {
                 1 -> "Δ$unit"
                 2 -> "[$unit]"
@@ -286,7 +286,7 @@ class GaugeData(var display: Display) {
     // The protobuf fields travel with each Display through dashboard export/import.
     // Legacy dashboards have modifierEnabled=false and retain their original readings.
     init {
-        if (display.modifierEnabled && !AccessoryPids.owns(display.pid)) {
+        if (display.modifierEnabled && !AccessoryPids.isText(display.pid)) {
             val seconds = display.modifierWindowSeconds.takeIf { it in 1..3600 } ?: 30
             when (display.modifierType) {
                 1 -> selectTrend(seconds)
@@ -296,9 +296,35 @@ class GaugeData(var display: Display) {
         }
     }
 
-    /** Accessory Views can be text without any fabricated scalar statistics.
-     * Independent BLE readings bypass ECU validation, history and alarms. */
+    private var lastAccessoryValue: AccessoryValue? = null
+
+    /** Numeric accessories use ordinary conversion, modifiers and alarms; text remains text.
+     * Cached repeats do not masquerade as fresh physical samples. */
     internal fun updateAccessory(value: AccessoryValue?): Boolean {
+        if (!AccessoryPids.isText(display.pid)) {
+            if (value == null || value.number == null) {
+                val changed = hasReceivedReading || lastDataStr != "--"
+                if (changed) resetStatisticalHistory()
+                lastAccessoryValue = null
+                hasReceivedReading = false
+                hasReceivedNonZero = false
+                lastData = Double.NaN
+                lastDataStr = "--"
+                if (currentAlarm.value != null) currentAlarm.postValue(null)
+                return changed
+            }
+            if (lastAccessoryValue == value) return false
+            lastAccessoryValue = value
+            modifierAwaitingFreshSample = false
+            val prior = hasReceivedNonZero
+            hasReceivedNonZero = true
+            if (!updateReading(value.number, value.sourceTimes.maxOrNull())) {
+                hasReceivedNonZero = prior
+                return false
+            }
+            hasReceivedReading = true
+            return true
+        }
         val available = value != null
         val text = value?.text ?: AccessoryPids.missingText(display.pid)
         val number = value?.number ?: Double.NaN
@@ -313,7 +339,7 @@ class GaugeData(var display: Display) {
 
     // Accept only finite raw and converted readings. Rejected samples leave the
     // last valid display value, min/max, and alarm state unchanged.
-    fun updateReading(value: Double): Boolean {
+    fun updateReading(value: Double, sourceTimeMs: Long? = null): Boolean {
         if (!value.isFinite() || kotlin.math.abs(value) >= Float.MAX_VALUE.toDouble()) {
             Timber.w("Rejected non-finite PID reading $value for ${display.label}")
             return false
@@ -347,7 +373,7 @@ class GaugeData(var display: Display) {
                 return false
             }
             pendingInitialZero = false
-            val nowMs = SystemClock.elapsedRealtime()
+            val nowMs = sourceTimeMs ?: SystemClock.elapsedRealtime()
             when (modifier) {
                 StatisticalModifier.NONE -> converted.first
                 StatisticalModifier.TREND -> trendValue(converted.first, nowMs)

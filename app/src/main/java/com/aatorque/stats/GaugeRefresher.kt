@@ -262,6 +262,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         }
         data[pos]?.let { old ->
             clearPeak(old, "gauge_replaced")
+            accessoryPeaks.remove(old)
             synchronized(pendingMinimums) {
                 pendingMinimums.remove(old)?.let { pending ->
                     DiagnosticLog.event("MIN_CANCEL", "id=${pending.id} ${diagnosticPid(old)} reason=gauge_replaced")
@@ -316,7 +317,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
             val gaugeData = entry.value
             // Physical gauges are driven exclusively by PidDataManager.
             val virtual = VirtualPid.find(gaugeData.display.pid) ?: return@forEachIndexed
-            // Accessory readings use the foreground display tick and passive snapshots.
+            // Accessories publish independently; no virtual or physical OBD timer.
             if (AccessoryPids.owns(gaugeData.display.pid)) return@forEachIndexed
             val period = when {
                 VirtualPid.isSpeedLimitDelta(gaugeData.display.pid) -> 250L
@@ -353,19 +354,74 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         }
     }
 
-    /** Main-thread display tick; no physical reads or OBD health/records. */
-    internal fun refreshAccessoryViews() {
-        if (pollingOwner != "foreground") return
-        val slots = data.values.filter { it.pid != null && AccessoryPids.owns(it.display.pid) }
-        if (slots.isEmpty()) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        val tireSamples by lazy { TireLincForeground.samples(now) }
-        val levelSamples by lazy { LevelMateForeground.samples(now) }
-        for (gauge in slots) {
+    private val accessoryPeaks = HashMap<GaugeData, PeakCandidate>()
+    private var accessoryUnsubscribe: (() -> Unit)? = null
+    private var accessorySubscriptionGeneration = 0L
+
+    /** Subscribe independently of OBD service health, polling, and selected dashboard. */
+    internal fun startAccessoryViews() {
+        if (pollingOwner != "foreground" || accessoryUnsubscribe != null) return
+        val generation = ++accessorySubscriptionGeneration
+        accessoryUnsubscribe = AccessoryDistribution.subscribe { snapshot ->
+            handler.post {
+                if (accessorySubscriptionGeneration == generation && accessoryUnsubscribe != null) {
+                    consumeAccessorySnapshot(snapshot)
+                }
+            }
+        }
+    }
+
+    internal fun stopAccessoryViews() {
+        ++accessorySubscriptionGeneration
+        accessoryUnsubscribe?.invoke()
+        accessoryUnsubscribe = null
+        accessoryPeaks.clear()
+        data.values.filter { AccessoryPids.owns(it.display.pid) }.forEach {
+            it.updateAccessory(null)
+            accessoryPeaks.remove(it)
+        }
+    }
+
+    private fun consumeAccessorySnapshot(snapshot: AccessoryDistribution.Snapshot) {
+        for ((slot, gauge) in data) {
             val pid = gauge.display.pid
-            val value = if (LevelMatePids.isLevelMate(pid)) LevelMatePids.value(pid, levelSamples)
-                else TireLincPids.value(pid, tireSamples)?.let { AccessoryValue(it.number, it.text) }
-            if (gauge.updateAccessory(value)) gauge.sendNotifyUpdate()
+            if (gauge.pid == null || !snapshot.source.owns(pid)) continue
+            val value = snapshot.value(pid)
+            if (!gauge.updateAccessory(value)) continue
+            if (value == null) accessoryPeaks.remove(gauge)
+            else if (value.number != null && !gauge.modifierWindowIncomplete) {
+                // Numeric accessory records use source-validated samples, not ECU reads
+                // or repeated copies of the last BLE notification.
+                val display = gauge.display
+                val horizontal = slot == 7
+                val mode = display.maxMarksActive
+                val legacyMax = horizontal && mode == MaxControl.OFF &&
+                    (!display.hasHorizontalDailyMaxEnabled() || display.horizontalDailyMaxEnabled)
+                if (mode == MaxControl.MAX || mode == MaxControl.BOTH || legacyMax)
+                    DailyPeakStore.recordMaximum(appContext, display, gauge.lastData, horizontalBar = horizontal)
+                if (mode == MaxControl.MIN || mode == MaxControl.BOTH)
+                    DailyPeakStore.recordMinimum(appContext, display, gauge.lastData, LocalDate.now().toString())
+                if (slot in 0..2) {
+                    val at = value.sourceTimes.maxOrNull()
+                    if (at != null) {
+                        val previous = AllTimePeakStore.get(appContext, display)
+                        val candidate = accessoryPeaks[gauge]
+                        if (previous == null || gauge.lastData > previous) {
+                            if (candidate != null && at - candidate.token in 1L..2_000L) {
+                                val confirmed = minOf(candidate.value, gauge.lastData)
+                                accessoryPeaks.remove(gauge)
+                                synchronized(AllTimePeakStore) {
+                                    val latest = AllTimePeakStore.get(appContext, display)
+                                    if (latest == null || confirmed > latest)
+                                        AllTimePeakStore.set(appContext, display, confirmed)
+                                }
+                            } else if (candidate == null || at > candidate.token)
+                                accessoryPeaks[gauge] = PeakCandidate(gauge.lastData, at, at)
+                        } else accessoryPeaks.remove(gauge)
+                    }
+                }
+            }
+            gauge.sendNotifyUpdate()
         }
     }
 
@@ -825,9 +881,9 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         activeService = null
         Timber.i("Telling Torque refreshers to stop")
         for (td in data.values) {
+            if (AccessoryPids.owns(td.display.pid)) continue
             td.pauseModifierHistory()
-            if (AccessoryPids.owns(td.display.pid)) td.updateAccessory(null)
-            else if (VirtualPid.isSpeedLimitDelta(td.display.pid) || VirtualPid.find(td.display.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) td.invalidateGpsReading()
+            if (VirtualPid.isSpeedLimitDelta(td.display.pid) || VirtualPid.find(td.display.pid)?.let { VirtualPid.nativeOnly(it.id) } == true) td.invalidateGpsReading()
             td.stopRefreshing()
         }
     }
@@ -843,6 +899,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
         val old = data.remove(pos) ?: return
         retireGaugeTarget(pos)
         clearPeak(old, "gauge_removed")
+        accessoryPeaks.remove(old)
         synchronized(pendingMinimums) { pendingMinimums.remove(old)?.task?.cancel(false) }
         old.pauseModifierHistory()
         old.stopRefreshing(true)

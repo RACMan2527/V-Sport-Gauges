@@ -165,7 +165,7 @@ class GaugeChart: DashboardRenderFragment() {
     }
 
     fun notifyUpdate(data: GaugeData, binding: LegendBinding) {
-        if (AccessoryPids.owns(data.display.pid)) {
+        if (AccessoryPids.isText(data.display.pid) || (AccessoryPids.owns(data.display.pid) && !data.hasReceivedReading)) {
             binding.value.value = if (data.hasReceivedReading) data.presentationString + data.formattedUnit
                 else AccessoryPids.missingText(data.display.pid)
             // Do not graph the pair or repeated cache reads as numerical samples.

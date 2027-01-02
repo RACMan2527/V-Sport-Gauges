@@ -95,7 +95,6 @@ open class DashboardFragment : CarFragment() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
             gaugeRefresher.reconcileStartupConnection(telemetryService)
             renderHeaderStatus()
-            gaugeRefresher.refreshAccessoryViews()
             val settings = OverspeedSettings.read(requireContext())
             val sign = SpeedLimitController.signState(settings.assumedLimitEnabled)
             val limit = sign.reading
@@ -1245,6 +1244,7 @@ open class DashboardFragment : CarFragment() {
         AplStatus.requestService(requireContext())
         aplIndicatorHandler.removeCallbacks(aplIndicatorCheck)
         aplIndicatorHandler.post(aplIndicatorCheck)
+        gaugeRefresher.startAccessoryViews()
         tankSummaryHandler.removeCallbacks(tankSummaryCheck)
         tankSummaryHandler.post(tankSummaryCheck)
         if (currentConnectionStatus == ConnectStatus.CONNECTING_SOURCE && !sourceStartupTimedOut) {
@@ -1292,11 +1292,13 @@ open class DashboardFragment : CarFragment() {
         dismissAplPlayback(false)
         closeQuickControls()
         super.onPause()
+        gaugeRefresher.stopAccessoryViews()
         gaugeRefresher.stopExecutors()
         PerformancePollingOwnership.foregroundClosed()
     }
 
     override fun onDestroyView() {
+        gaugeRefresher.stopAccessoryViews()
         statusIconManager?.close()
         statusIconManager = null
         sourceStartupHandler.removeCallbacks(sourceStartupTimeout)

@@ -12,7 +12,8 @@ import java.util.Locale
 internal class LevelMateData {
     enum class Channel { SIDE, FRONT, TEMPERATURE }
     private data class Reading(val value: Double, val receivedAt: Long)
-    data class Snapshot(val sideIn: Double?, val frontIn: Double?, val tempF: Double?) {
+    data class Snapshot(val sideIn: Double?, val frontIn: Double?, val tempF: Double?,
+                        val sideAt: Long? = null, val frontAt: Long? = null, val tempAt: Long? = null) {
         /** FL, FR, RL, RR, relative to the highest corner. Positive means raise. */
         fun corners(): List<Double>? {
             val s = sideIn ?: return null
@@ -39,8 +40,11 @@ internal class LevelMateData {
     @Synchronized fun snapshot(now: Long): Snapshot {
         fun fresh(channel: Channel) = readings[channel]?.takeIf {
             now >= it.receivedAt && now - it.receivedAt <= FRESH_MS
-        }?.value
-        return Snapshot(fresh(Channel.SIDE), fresh(Channel.FRONT), fresh(Channel.TEMPERATURE))
+        }
+        val side = fresh(Channel.SIDE)
+        val front = fresh(Channel.FRONT)
+        val temp = fresh(Channel.TEMPERATURE)
+        return Snapshot(side?.value, front?.value, temp?.value, side?.receivedAt, front?.receivedAt, temp?.receivedAt)
     }
     companion object {
         const val FRESH_MS = 20_000L
@@ -49,7 +53,7 @@ internal class LevelMateData {
 }
 
 /** Shared presentation contract for accessory telemetry, not ECU PIDs. */
-internal data class AccessoryValue(val number: Double?, val text: String)
+internal data class AccessoryValue(val number: Double?, val text: String, val sourceTimes: List<Long> = emptyList())
 
 internal object LevelMatePids {
     const val PREFIX = "VS_LVL_"
@@ -66,26 +70,25 @@ internal object LevelMatePids {
     )
     fun isLevelMate(selection: String) = selection.removePrefix(VirtualPid.PREFIX).startsWith(PREFIX)
     fun isText(selection: String) = isLevelMate(selection) && selection.endsWith("_RAISE")
-    fun decimals(selection: String): Int? = if (!isLevelMate(selection)) null else if (selection.endsWith("_TEMP")) 1 else 2
     fun value(selection: String, sample: LevelMateData.Snapshot): AccessoryValue? {
         val id = selection.removePrefix(VirtualPid.PREFIX).removePrefix(PREFIX)
         fun format(value: Double) = String.format(Locale.US, "%.2f", value)
-        fun numeric(value: Double?) = value?.let { AccessoryValue(it, format(it)) }
-        fun raise(value: Double?, positive: String, negative: String) = value?.let {
+        fun numeric(value: Double?, vararg at: Long?) = value?.let { AccessoryValue(it, format(it), at.filterNotNull()) }
+        fun raise(value: Double?, positive: String, negative: String, at: Long?) = value?.let {
             val text = when {
                 it > 0 -> positive + " " + format(it)
                 it < 0 -> negative + " " + format(-it)
                 else -> "LEVEL " + format(0.0)
             }
-            AccessoryValue(null, text)
+            AccessoryValue(null, text, listOfNotNull(at))
         }
         return when (id) {
-            "SIDE" -> numeric(sample.sideIn)  // positive = raise right
-            "END" -> numeric(sample.frontIn)  // positive = raise front
-            "TEMP" -> sample.tempF?.let { AccessoryValue(it, String.format(Locale.US,"%.1f",it)) }
-            "SIDE_RAISE" -> raise(sample.sideIn, "R", "L")
-            "END_RAISE" -> raise(sample.frontIn, "F", "REAR")
-            "FL", "FR", "RL", "RR" -> numeric(sample.corners()?.get(listOf("FL","FR","RL","RR").indexOf(id)))
+            "SIDE" -> numeric(sample.sideIn, sample.sideAt)  // positive = raise right
+            "END" -> numeric(sample.frontIn, sample.frontAt)  // positive = raise front
+            "TEMP" -> sample.tempF?.let { AccessoryValue(it, String.format(Locale.US,"%.1f",it), listOfNotNull(sample.tempAt)) }
+            "SIDE_RAISE" -> raise(sample.sideIn, "R", "L", sample.sideAt)
+            "END_RAISE" -> raise(sample.frontIn, "F", "REAR", sample.frontAt)
+            "FL", "FR", "RL", "RR" -> numeric(sample.corners()?.get(listOf("FL","FR","RL","RR").indexOf(id)), sample.sideAt, sample.frontAt)
             else -> null
         }
     }

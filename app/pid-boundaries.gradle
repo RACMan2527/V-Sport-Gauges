@@ -21,6 +21,10 @@ rules['LevelMateForeground.kt'] = ['NativeObd','NativeConnection','NativeFeed','
     'BluetoothTransport','PidDataManager','PidProcessing','NativeDistribution','EngineState','writeCharacteristic']
 rules['LevelMateData.kt'] = ['NativeObd','NativeConnection','NativeFeed','ObdTransport',
     'BluetoothTransport','PidDataManager','PidProcessing','NativeDistribution','EngineState','BluetoothGatt']
+rules['TireLincForeground.kt'] = ['NativeObd','NativeConnection','NativeFeed','ObdTransport',
+    'BluetoothTransport','PidDataManager','PidProcessing','NativeDistribution','EngineState']
+rules['AccessoryDistribution.kt'] = ['NativeObd','NativeConnection','NativeFeed','ObdTransport',
+    'BluetoothTransport','PidDataManager','PidProcessing','NativeDistribution','EngineState','BluetoothGatt','GaugeData']
 def verifyPidBoundaries = tasks.register('verifyPidBoundaries') {
     inputs.files(rules.keySet().collect { new File(pidSources,it) })
     doLast {

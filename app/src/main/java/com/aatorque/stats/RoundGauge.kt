@@ -313,12 +313,11 @@ class RoundGauge : DashboardRenderFragment() {
         turnMinMaxMarksEnabled(data.display.maxMarksActive)
         mMax.indicator.color = requireContext().theme.obtainStyledAttributes(intArrayOf(R.attr.themedNeedleColor)).getColor(0, Color.RED)
         turnRaysEnabled(data.display.highVisActive)
-        mClock.accessoryDecimalPlaces = LevelMatePids.decimals(data.display.pid)
         turnWholeNumbers(data.display.wholeNumbers)
         hidePeakLabelRunnable?.let(peakLabelHandler::removeCallbacks)
         hidePeakLabelRunnable = null
         binding.textAllTimePeak.visibility = View.GONE
-        allTimePeakEnabled = data.display.allTimePeakActive && !LevelMatePids.isLevelMate(data.display.pid)
+        allTimePeakEnabled = data.display.allTimePeakActive
         allTimePeakKey = data.display.pid.takeIf { it.isNotBlank() }?.let { AllTimePeakStore.key(it) }
         allTimePeakSeen = null
         mAllTime.visibility = View.INVISIBLE
@@ -440,8 +439,8 @@ class RoundGauge : DashboardRenderFragment() {
     }
 
     private fun updateDailyMarkers(display: com.aatorque.datastore.Display) {
-        val showMax = !LevelMatePids.isLevelMate(display.pid) && (display.maxMarksActive == MaxControl.MAX || display.maxMarksActive == MaxControl.BOTH)
-        val showMin = !LevelMatePids.isLevelMate(display.pid) && (display.maxMarksActive == MaxControl.MIN || display.maxMarksActive == MaxControl.BOTH)
+        val showMax = display.maxMarksActive == MaxControl.MAX || display.maxMarksActive == MaxControl.BOTH
+        val showMin = display.maxMarksActive == MaxControl.MIN || display.maxMarksActive == MaxControl.BOTH
         val dailyMax = if (showMax) DailyPeakStore.get(requireContext(), display) else null
         val dailyMin = if (showMin) DailyPeakStore.get(requireContext(), display, true) else null
         mMax.visibility = if (dailyMax != null) View.VISIBLE else View.INVISIBLE

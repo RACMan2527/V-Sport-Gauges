@@ -88,6 +88,7 @@ internal object LevelMateForeground {
     }
     private fun closeLink() {
         connected = false
+        AccessoryDistribution.stop(AccessoryDistribution.Source.LEVEL)
         data.clear()
         val old = gatt
         gatt = null
@@ -172,6 +173,11 @@ internal object LevelMateForeground {
                 private var reading = false
                 private var expected: UUID? = null
                 private var operation = 0L
+                private var readCycleStarted = 0L
+                private fun startReadCycle(link: BluetoothGatt) {
+                    readCycleStarted = SystemClock.elapsedRealtime()
+                    reading = true; index = 0; advance(link)
+                }
                 private fun active(link: BluetoothGatt) = gatt === link && current == epoch && wanted()
                 private fun fail(link: BluetoothGatt, reason: String) {
                     if (gatt !== link || current != epoch) return
@@ -214,16 +220,19 @@ internal object LevelMateForeground {
                         expected = null
                         if (!reading) {
                             connected = true
+                            AccessoryDistribution.start(AccessoryDistribution.Source.LEVEL) {
+                                AccessoryDistribution.Snapshot.level(samples(SystemClock.elapsedRealtime()))
+                            }
                             prefs(ctx).edit().putString("device",device.address).apply()
                             DiagnosticLog.event("LEVELMATE","connected; read-only subscriptions active")
-                            reading=true; index=0; advance(link)
+                            startReadCycle(link)
                         } else {
                             reading=false
                             main.postDelayed({
                                 if (active(link) && connected && expected == null) {
-                                    reading=true; index=0; advance(link)
+                                    startReadCycle(link)
                                 }
-                            },5_000L)
+                            },(readCycleStarted + AccessoryDistribution.PERIOD_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                         }
                         return
                     }

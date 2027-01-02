@@ -58,6 +58,7 @@ internal object TireLincForeground {
     }
     private fun closeLink() {
         connected = false
+        AccessoryDistribution.stop(AccessoryDistribution.Source.TIRE)
         data.clear()
         val old = gatt
         gatt = null
@@ -159,6 +160,9 @@ internal object TireLincForeground {
                         if (!active(link) || descriptor.uuid != CCCD || descriptor.characteristic.uuid != RX) return@post
                         if (status != BluetoothGatt.GATT_SUCCESS) { fail(link,"descriptor $status"); return@post }
                         connected = true
+                        AccessoryDistribution.start(AccessoryDistribution.Source.TIRE) {
+                            AccessoryDistribution.Snapshot.tires(samples(SystemClock.elapsedRealtime()))
+                        }
                         ctx.getSharedPreferences("tirelinc",Context.MODE_PRIVATE).edit()
                             .putString("repeater",device.address).apply()
                         DiagnosticLog.event("TIRELINC","connected; subscribed")

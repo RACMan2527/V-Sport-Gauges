@@ -334,7 +334,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 }
                 enableItems(true)
                 refreshAllTimePeakPreference(newValue as String)
-                if (AccessoryPids.owns(selected)) {
+                if (AccessoryPids.isText(selected)) {
                     showLabelPref.isChecked = true
                     modifierEnabledPref.isChecked = false
                     runcustomScriptPref.isChecked = false
@@ -399,7 +399,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 jsPref.setValue(display.customScript)
                 if (pidPref.value.startsWith("torque") || VirtualPid.find(pidPref.value) != null) {
                     enableItems(true)
-                    if (AccessoryPids.owns(pidPref.value)) disableAccessoryOptions()
+                    if (AccessoryPids.isText(pidPref.value)) disableAccessoryOptions()
                 }
             }
         }
@@ -553,7 +553,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         ).setChartColor(
             colorPref.colorValue
         )
-        if (AccessoryPids.owns(display.pid)) {
+        if (AccessoryPids.isText(display.pid)) {
             display.setUnit(VirtualPid.find(display.pid)?.unit.orEmpty())
                 .setModifierEnabled(false).setEnableScript(false).setWholeNumbers(TireLincPids.isTrailer(display.pid))
                 .setMaxMarksActive(MaxControl.OFF).setAllTimePeakActive(false).clearAlarms()

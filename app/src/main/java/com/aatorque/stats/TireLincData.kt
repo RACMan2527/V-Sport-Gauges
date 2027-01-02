@@ -63,20 +63,20 @@ internal object TireLincPids {
         VirtualPid.Definition(PREFIX+"MAX_TEMP","TRL MAX TEMP","°F",185))
     fun isTrailer(selection: String) = selection.removePrefix(VirtualPid.PREFIX).startsWith(PREFIX)
     fun isPair(selection: String) = isTrailer(selection) && selection.endsWith("_PAIR")
-    data class Value(val number: Double?, val text: String)
+    data class Value(val number: Double?, val text: String, val sourceTimes: List<Long> = emptyList())
     fun value(selection: String, samples: Map<String,TireLincData.Reading>): Value? {
         val id = selection.removePrefix(VirtualPid.PREFIX).removePrefix(PREFIX)
         if (id == "MIN_PSI" || id == "MAX_TEMP") {
             // Aggregate is not valid unless every configured wheel is fresh.
             if (samples.size != 4 || !samples.keys.containsAll(positions)) return null
             val n = if (id == "MIN_PSI") samples.values.minOf { it.psi } else samples.values.maxOf { it.temperatureF }
-            return Value(n.toDouble(),n.toString())
+            return Value(n.toDouble(),n.toString(),positions.map { samples.getValue(it).receivedAt })
         }
         val reading = samples[id.substringBefore('_')] ?: return null
         return when (id.substringAfter('_')) {
-            "PAIR" -> Value(null,"${reading.psi} / ${reading.temperatureF}")
-            "PSI" -> Value(reading.psi.toDouble(),reading.psi.toString())
-            "TEMP" -> Value(reading.temperatureF.toDouble(),reading.temperatureF.toString())
+            "PAIR" -> Value(null,"${reading.psi} / ${reading.temperatureF}",listOf(reading.receivedAt))
+            "PSI" -> Value(reading.psi.toDouble(),reading.psi.toString(),listOf(reading.receivedAt))
+            "TEMP" -> Value(reading.temperatureF.toDouble(),reading.temperatureF.toString(),listOf(reading.receivedAt))
             else -> null
         }
     }
