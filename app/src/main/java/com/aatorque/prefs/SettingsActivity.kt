@@ -701,6 +701,7 @@ class SettingsActivity : AppCompatActivity(),
 
     override fun onResume() {
         super.onResume()
+        com.aatorque.stats.TireLincForeground.enter(this, applicationContext)
         if (!QueenInstaller.resumeAfterPermission(this) &&
             !QueenInstaller.isAwaitingPermission(this)
         ) {
@@ -721,6 +722,11 @@ class SettingsActivity : AppCompatActivity(),
 
     }
 
+
+    override fun onPause() {
+        com.aatorque.stats.TireLincForeground.leave(this)
+        super.onPause()
+    }
 
     override fun onPreferenceStartFragment(
         caller: PreferenceFragmentCompat,

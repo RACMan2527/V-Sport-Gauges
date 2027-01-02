@@ -144,20 +144,6 @@
                 app:layout_constraintStart_toEndOf="@id/dashboardClock"
                 app:layout_constraintTop_toTopOf="@id/dashboardClock" />
 
-            <ImageView
-                android:id="@+id/tireLincIndicator"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_marginStart="6dp"
-                android:src="@drawable/tirelinc_connected"
-                android:tint="#00D86C"
-                android:scaleType="fitCenter"
-                android:contentDescription="TireLinc connected"
-                android:visibility="gone"
-                app:layout_constraintStart_toEndOf="@id/dashboardDirection"
-                app:layout_constraintTop_toTopOf="@id/dashboardDirection"
-                app:layout_constraintBottom_toBottomOf="@id/dashboardDirection" />
-
             <TextView
                 android:id="@+id/connectionIndicatorSeparator"
                 android:layout_width="wrap_content"

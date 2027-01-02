@@ -355,7 +355,7 @@ class GaugeRefresher(private val pollingOwner: String = "foreground") {
 
     /** Main-thread display tick; no physical reads or OBD health/records. */
     internal fun refreshTrailerViews() {
-        if (!pollingEnabled || pollingOwner != "foreground") return
+        if (pollingOwner != "foreground") return
         val slots = data.values.filter { it.pid != null && TireLincPids.isTrailer(it.display.pid) }
         if (slots.isEmpty()) return
         val samples = TireLincForeground.samples(android.os.SystemClock.elapsedRealtime())
