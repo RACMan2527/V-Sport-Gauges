@@ -302,7 +302,7 @@ class RoundGauge : DashboardRenderFragment() {
         setMinMax(data.display.minValue, data.display.maxValue)
         // Apply the new gauge range before restoring saved values, or setSpeedAt() may clamp them to the previous range.
         binding.executePendingBindings()
-        lastRenderedParked = InstrumentLifecycle.isParked && !TireLincPids.isTrailer(data.display.pid)
+        lastRenderedParked = InstrumentLifecycle.isParked && !AccessoryPids.owns(data.display.pid)
         val initialPosition = if (lastRenderedParked) mClock.scalePosition(0f) else mClock.minSpeed
         mClock.setSpeedAt(initialPosition)
         mMax.setSpeedAt(mMax.minSpeed)
@@ -313,11 +313,12 @@ class RoundGauge : DashboardRenderFragment() {
         turnMinMaxMarksEnabled(data.display.maxMarksActive)
         mMax.indicator.color = requireContext().theme.obtainStyledAttributes(intArrayOf(R.attr.themedNeedleColor)).getColor(0, Color.RED)
         turnRaysEnabled(data.display.highVisActive)
+        mClock.accessoryDecimalPlaces = LevelMatePids.decimals(data.display.pid)
         turnWholeNumbers(data.display.wholeNumbers)
         hidePeakLabelRunnable?.let(peakLabelHandler::removeCallbacks)
         hidePeakLabelRunnable = null
         binding.textAllTimePeak.visibility = View.GONE
-        allTimePeakEnabled = data.display.allTimePeakActive
+        allTimePeakEnabled = data.display.allTimePeakActive && !LevelMatePids.isLevelMate(data.display.pid)
         allTimePeakKey = data.display.pid.takeIf { it.isNotBlank() }?.let { AllTimePeakStore.key(it) }
         allTimePeakSeen = null
         mAllTime.visibility = View.INVISIBLE
@@ -439,8 +440,8 @@ class RoundGauge : DashboardRenderFragment() {
     }
 
     private fun updateDailyMarkers(display: com.aatorque.datastore.Display) {
-        val showMax = display.maxMarksActive == MaxControl.MAX || display.maxMarksActive == MaxControl.BOTH
-        val showMin = display.maxMarksActive == MaxControl.MIN || display.maxMarksActive == MaxControl.BOTH
+        val showMax = !LevelMatePids.isLevelMate(display.pid) && (display.maxMarksActive == MaxControl.MAX || display.maxMarksActive == MaxControl.BOTH)
+        val showMin = !LevelMatePids.isLevelMate(display.pid) && (display.maxMarksActive == MaxControl.MIN || display.maxMarksActive == MaxControl.BOTH)
         val dailyMax = if (showMax) DailyPeakStore.get(requireContext(), display) else null
         val dailyMin = if (showMin) DailyPeakStore.get(requireContext(), display, true) else null
         mMax.visibility = if (dailyMax != null) View.VISIBLE else View.INVISIBLE
@@ -456,10 +457,10 @@ class RoundGauge : DashboardRenderFragment() {
 
     private fun onUpdate(data: GaugeData) {
         currentGaugeData = data
-        val parked = InstrumentLifecycle.isParked && !TireLincPids.isTrailer(data.display.pid)
+        val parked = InstrumentLifecycle.isParked && !AccessoryPids.owns(data.display.pid)
         val wasParked = lastRenderedParked
         lastRenderedParked = parked
-        val unavailable = TireLincPids.isPair(data.display.pid) || !parked && (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading))
+        val unavailable = AccessoryPids.isText(data.display.pid) || !parked && (data.presentationUnavailable || (VirtualPid.isSpeedLimitDelta(data.display.pid) && !data.hasReceivedReading))
         setGpsUnavailable(unavailable)
         updateModifierValueColor(data)
         if (unavailable) {

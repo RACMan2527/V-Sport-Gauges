@@ -37,7 +37,7 @@ object VirtualPid {
         Definition(FUEL_FLOW_AVG, "Fuel Flow Average", "L/h", 303),
         Definition(FUEL_FLOW_DELTA, "Fuel Flow Delta", "L/h", 19, -19),
         Definition(SPEED_LIMIT_DELTA, "Speed Limit Delta", "mph", 30, -70)
-    ) + TireLincPids.definitions
+    ) + TireLincPids.definitions + LevelMatePids.definitions
     fun find(selection: String): Definition? =
         definitions.firstOrNull { selection == PREFIX + it.id }
 }

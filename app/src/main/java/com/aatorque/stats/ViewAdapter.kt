@@ -70,7 +70,9 @@ fun setBackground(view: ImageSpeedometer, tickNumber: Int) {
 fun wholeNumbers(view: ImageSpeedometer, wholeNumbers: Boolean) {
     view.speedTextListener = { speed ->
         val actual = if (view is RoundGaugeView) view.actualValue(speed) else speed
-        if (wholeNumbers) actual.roundToInt().toString() else "%.1f".format(view.locale, actual)
+        val decimals = (view as? RoundGaugeView)?.accessoryDecimalPlaces
+        if (decimals != null) "%.${decimals}f".format(view.locale, actual)
+        else if (wholeNumbers) actual.roundToInt().toString() else "%.1f".format(view.locale, actual)
     }
 }
 

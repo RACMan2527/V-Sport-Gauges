@@ -16,6 +16,11 @@ def rules = [
 ['NativeSource','LiveDiagnosticsPanel','GaugeRefresher','AplRecorder','FuelTracker','PidDataManager'].each { name ->
     rules[name + '.kt'] = ['ObdTransport','BluetoothTransport','exchange','NativeConnection','NativeObd']
 }
+// BLE accessories must never acquire ECU data or write LevelMate configuration.
+rules['LevelMateForeground.kt'] = ['NativeObd','NativeConnection','NativeFeed','ObdTransport',
+    'BluetoothTransport','PidDataManager','PidProcessing','NativeDistribution','EngineState','writeCharacteristic']
+rules['LevelMateData.kt'] = ['NativeObd','NativeConnection','NativeFeed','ObdTransport',
+    'BluetoothTransport','PidDataManager','PidProcessing','NativeDistribution','EngineState','BluetoothGatt']
 def verifyPidBoundaries = tasks.register('verifyPidBoundaries') {
     inputs.files(rules.keySet().collect { new File(pidSources,it) })
     doLast {

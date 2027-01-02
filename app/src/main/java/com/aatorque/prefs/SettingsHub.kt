@@ -9,6 +9,7 @@ import com.aatorque.stats.AplStatus
 import com.aatorque.stats.BuildConfig
 import com.aatorque.stats.NativeConnection
 import com.aatorque.stats.NativeFeed
+import com.aatorque.stats.LevelMateForeground
 import com.aatorque.stats.R
 
 internal fun Preference.vsRow(symbol: Int, arrow: Boolean = false) {
@@ -87,6 +88,7 @@ class SettingsHub : PreferenceFragmentCompat() {
             "home" -> {
                 group = root.section("Vehicle")
                 destination("obd","OBD connection","Choose a paired adapter",R.drawable.vs_bluetooth,SettingsHub::class.java)
+                destination("levelmate","LevelMate","Trailer leveling",R.drawable.levelmate_connected,SettingsHub::class.java)
                 destination("dash","Dashboards","Configure gauges and readouts",R.drawable.vs_layoutdashboard,SettingsFragment::class.java)
                 destination("look","Appearance","Theme, font, background and refresh",R.drawable.vs_palette,SettingsFragment::class.java)
                 group = root.section("Driving")
@@ -108,6 +110,28 @@ class SettingsHub : PreferenceFragmentCompat() {
                 tools.entry("retry","Reconnect adapter","Retry the selected Bluetooth device",R.drawable.vs_refreshcw) { NativeConnection.retry(requireContext()) }
                 tools.entry("cadence","PID polling","Automatic · Native OBD",R.drawable.vs_timer)
                 root.section("Adapter details").entry("details","Connection status","",R.drawable.vs_info)
+            }
+            "levelmate" -> {
+                val accessory = root.section("LevelMate Bluetooth")
+                accessory.addPreference(SwitchPreferenceCompat(requireContext()).apply {
+                    key = "levelmateEnabled"
+                    isPersistent = false
+                    title = "Enable LevelMate"
+                    summary = "Connect only while V-Sport is in the foreground"
+                    vsRow(R.drawable.levelmate_connected)
+                    isChecked = LevelMateForeground.enabled(context)
+                    setOnPreferenceChangeListener { _, value ->
+                        val enabled = value as Boolean
+                        LevelMateForeground.setEnabled(context,enabled)
+                        if (enabled && !LevelMateForeground.permitted(context))
+                            requestPermissions(LevelMateForeground.permissions(), 4118)
+                        true
+                    }
+                })
+                accessory.entry("levelmateStatus","Connection",LevelMateForeground.status(requireContext()),R.drawable.vs_bluetooth)
+                accessory.entry("levelmateForget","Forget saved LevelMate","Allow a different leveling sensor",R.drawable.vs_rotateccw) {
+                    LevelMateForeground.forget(requireContext())
+                }
             }
             "apl" -> root.section("Automatic performance logging").addPreference(SwitchPreferenceCompat(requireContext()).apply {
                 key = "aplEnabled"
@@ -152,6 +176,12 @@ class SettingsHub : PreferenceFragmentCompat() {
         override fun run() {
             val surface = view ?: return
             if (!isResumed) return
+            findPreference<Preference>("levelmate")?.summary = LevelMateForeground.status(requireContext())
+            findPreference<Preference>("levelmateStatus")?.summary = LevelMateForeground.status(requireContext())
+            if (page == "levelmate") {
+                surface.postDelayed(this,1000L)
+                return
+            }
             val name = NativeConnection.adapter(requireContext())
             val now = SystemClock.elapsedRealtime()
             val frame = NativeFeed.fresh(now)
@@ -167,8 +197,13 @@ class SettingsHub : PreferenceFragmentCompat() {
     }
     override fun onResume() {
         super.onResume()
-        if (page == "home" || page == "obd") refresh.run()
+        if (page == "home" || page == "obd" || page == "levelmate") refresh.run()
         if (page == "apl") findPreference<SwitchPreferenceCompat>("aplEnabled")?.isChecked = AplStatus.enabled(requireContext())
+    }
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4118) LevelMateForeground.resumeIfEnabled()
     }
     override fun onPause() { view?.removeCallbacks(refresh); super.onPause() }
 }

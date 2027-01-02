@@ -95,7 +95,7 @@ open class DashboardFragment : CarFragment() {
             if (!isAdded || !isResumed || !::binding.isInitialized) return
             gaugeRefresher.reconcileStartupConnection(telemetryService)
             renderHeaderStatus()
-            gaugeRefresher.refreshTrailerViews()
+            gaugeRefresher.refreshAccessoryViews()
             val settings = OverspeedSettings.read(requireContext())
             val sign = SpeedLimitController.signState(settings.assumedLimitEnabled)
             val limit = sign.reading
@@ -258,6 +258,9 @@ open class DashboardFragment : CarFragment() {
         if (TireLincForeground.connected)
             candidates.add(StatusIconManager.Item("TireLinc", R.drawable.tirelinc_connected,
                 Color.rgb(0,216,108), 1f, "TireLinc repeater connected"))
+        if (LevelMateForeground.connected)
+            candidates.add(StatusIconManager.Item("LevelMate", R.drawable.levelmate_connected,
+                Color.rgb(0,216,108), 1f, "LevelMate connected"))
         binding.connectionIndicatorSeparator.visibility = View.GONE
         val manager = statusIconManager ?: StatusIconManager(binding.connectionIndicatorSlot,
             listOf(binding.statusIndicator, binding.statusIndicatorSecond, binding.statusIndicatorThird)).also {

@@ -165,9 +165,9 @@ class GaugeChart: DashboardRenderFragment() {
     }
 
     fun notifyUpdate(data: GaugeData, binding: LegendBinding) {
-        if (TireLincPids.isTrailer(data.display.pid)) {
+        if (AccessoryPids.owns(data.display.pid)) {
             binding.value.value = if (data.hasReceivedReading) data.presentationString + data.formattedUnit
-                else if (TireLincPids.isPair(data.display.pid)) "-- / --" else "--"
+                else AccessoryPids.missingText(data.display.pid)
             // Do not graph the pair or repeated cache reads as numerical samples.
             return
         }

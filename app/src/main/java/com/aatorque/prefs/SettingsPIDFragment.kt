@@ -2,6 +2,7 @@ package com.aatorque.prefs
 
 import com.aatorque.stats.DiagnosticLog
 import com.aatorque.stats.VirtualPid
+import com.aatorque.stats.AccessoryPids
 import com.aatorque.stats.TireLincPids
 import com.aatorque.stats.TireLincForeground
 
@@ -99,7 +100,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         val names = pids.map { entry ->
             NativePidPicker.selectorLabel(entry.first, entry.second)
         }.toTypedArray()
-        val available = VirtualPid.definitions.filter { !isClock || !TireLincPids.isPair(it.id) }
+        val available = VirtualPid.definitions.filter { !isClock || !AccessoryPids.isText(it.id) }
         pidPref.entryValues = arrayOf("") + valuesQuery +
             available.map { VirtualPid.PREFIX + it.id }.toTypedArray()
         pidPref.entries = arrayOf(getString(R.string.element_none)) + names +
@@ -281,7 +282,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }
         pidPref.setOnPreferenceChangeListener { _, newValue ->
             val selectedId = (newValue as String).removePrefix("torque_")
-            if (isClock && TireLincPids.isPair(selectedId)) return@setOnPreferenceChangeListener false
+            if (isClock && AccessoryPids.isText(selectedId)) return@setOnPreferenceChangeListener false
             if (TireLincPids.isTrailer(selectedId) && android.os.Build.VERSION.SDK_INT >= 31 &&
                 !TireLincForeground.permitted(requireContext())) {
                 // Ask only after the owner explicitly selects a TireLinc PID.
@@ -333,14 +334,14 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 }
                 enableItems(true)
                 refreshAllTimePeakPreference(newValue as String)
-                if (TireLincPids.isTrailer(selected)) {
+                if (AccessoryPids.owns(selected)) {
                     showLabelPref.isChecked = true
                     modifierEnabledPref.isChecked = false
                     runcustomScriptPref.isChecked = false
-                    wholeNumberPref.isChecked = true
+                    wholeNumberPref.isChecked = TireLincPids.isTrailer(selected)
                     maxMarksActivePref.value = "0"
                     allTimePeakActivePref.isChecked = false
-                    disableTrailerOptions()
+                    disableAccessoryOptions()
                 }
                 refreshScaleChoices(selectedPid = newValue)
             }
@@ -398,7 +399,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
                 jsPref.setValue(display.customScript)
                 if (pidPref.value.startsWith("torque") || VirtualPid.find(pidPref.value) != null) {
                     enableItems(true)
-                    if (TireLincPids.isTrailer(pidPref.value)) disableTrailerOptions()
+                    if (AccessoryPids.owns(pidPref.value)) disableAccessoryOptions()
                 }
             }
         }
@@ -458,7 +459,7 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         }
     }
 
-    private fun disableTrailerOptions() {
+    private fun disableAccessoryOptions() {
         unitPref.isEnabled = false
         modifierEnabledPref.isEnabled = false
         modifierTypePref.isEnabled = false
@@ -552,9 +553,9 @@ class SettingsPIDFragment:  PreferenceFragmentCompat() {
         ).setChartColor(
             colorPref.colorValue
         )
-        if (TireLincPids.isTrailer(display.pid)) {
+        if (AccessoryPids.owns(display.pid)) {
             display.setUnit(VirtualPid.find(display.pid)?.unit.orEmpty())
-                .setModifierEnabled(false).setEnableScript(false).setWholeNumbers(true)
+                .setModifierEnabled(false).setEnableScript(false).setWholeNumbers(TireLincPids.isTrailer(display.pid))
                 .setMaxMarksActive(MaxControl.OFF).setAllTimePeakActive(false).clearAlarms()
         }
         if (isClock) {

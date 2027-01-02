@@ -245,6 +245,7 @@ class MainCarActivity : CarActivity() {
     override fun onResume() {
         super.onResume()
         TireLincForeground.enter(this, applicationContext)
+        LevelMateForeground.enter(this, applicationContext)
         AutoLaunchDisplayHistory.activityResumed(applicationContext, autoLaunchDisplayToken)
         inBg = false
         awaitingTheme?.let(this::recreateWithTheme)
@@ -253,6 +254,7 @@ class MainCarActivity : CarActivity() {
 
     override fun onPause() {
         TireLincForeground.leave(this)
+        LevelMateForeground.leave(this)
         AutoLaunchDisplayHistory.activityPaused(applicationContext, autoLaunchDisplayToken)
         super.onPause()
     }

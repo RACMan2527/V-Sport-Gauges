@@ -34,8 +34,8 @@ class GaugeData(var display: Display) {
     // Modifier notation is presentation-only; persisted PID units remain unchanged.
     val formattedUnit: String
         get() {
-            val unit = if (TireLincPids.isTrailer(display.pid)) VirtualPid.find(display.pid)?.unit.orEmpty() else display.unit.trim()
-            if (TireLincPids.isTrailer(display.pid)) return unit
+            val unit = if (AccessoryPids.owns(display.pid)) VirtualPid.find(display.pid)?.unit.orEmpty() else display.unit.trim()
+            if (AccessoryPids.owns(display.pid)) return unit
             return if (!display.modifierEnabled || unit.isEmpty()) unit else when (display.modifierType) {
                 1 -> "Δ$unit"
                 2 -> "[$unit]"
@@ -87,7 +87,7 @@ class GaugeData(var display: Display) {
     val presentationString: String get() = lastDataStr
     val virtualRollingUnavailable: Boolean get() = display.modifierEnabled && display.modifierType == 2 && VirtualPid.find(display.pid) != null
     val presentationUnavailable: Boolean get() = !hasReceivedReading &&
-        (TireLincPids.isTrailer(display.pid) || VirtualPid.retired(display.pid) || virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) || VirtualPid.isFuelComparison(it.id) || VirtualPid.nativeOnly(it.id) } == true)
+        (AccessoryPids.owns(display.pid) || VirtualPid.retired(display.pid) || virtualRollingUnavailable || VirtualPid.find(display.pid)?.let { VirtualPid.isRollingFuel(it.id) || VirtualPid.isFuelComparison(it.id) || VirtualPid.nativeOnly(it.id) } == true)
 
     var lastData: Double = 0.0
         private set
@@ -286,7 +286,7 @@ class GaugeData(var display: Display) {
     // The protobuf fields travel with each Display through dashboard export/import.
     // Legacy dashboards have modifierEnabled=false and retain their original readings.
     init {
-        if (display.modifierEnabled && !TireLincPids.isTrailer(display.pid)) {
+        if (display.modifierEnabled && !AccessoryPids.owns(display.pid)) {
             val seconds = display.modifierWindowSeconds.takeIf { it in 1..3600 } ?: 30
             when (display.modifierType) {
                 1 -> selectTrend(seconds)
@@ -296,11 +296,11 @@ class GaugeData(var display: Display) {
         }
     }
 
-    /** Trailer pair values are text, never fabricated scalar statistics.
-     * All TPMS readings bypass ECU validation, history and alarms. */
-    internal fun updateTrailer(value: TireLincPids.Value?): Boolean {
+    /** Accessory Views can be text without any fabricated scalar statistics.
+     * Independent BLE readings bypass ECU validation, history and alarms. */
+    internal fun updateAccessory(value: AccessoryValue?): Boolean {
         val available = value != null
-        val text = value?.text ?: if (TireLincPids.isPair(display.pid)) "-- / --" else "--"
+        val text = value?.text ?: AccessoryPids.missingText(display.pid)
         val number = value?.number ?: Double.NaN
         val changed = hasReceivedReading != available || lastDataStr != text
         hasReceivedReading = available
